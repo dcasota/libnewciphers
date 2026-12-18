@@ -1,0 +1,328 @@
+/* Mechanical audit of every "this value is public" marking (NC_CT_DECLASSIFY and the upstream hooks
+ * routed through it). Built with NC_CT_TESTING + NC_CT_AUDIT; runs natively (Valgrind not needed).
+ *
+ * For every declassification call site it reports:
+ *   1. CONTAINMENT: does the declassified byte string literally occur in the public output of that
+ *      operation (keygen: public key; sign: public key || signature || message; KEM: pk || ct)?
+ *      Values >= 8 bytes found there are mechanically verified public (category P).
+ *   2. KEY INDEPENDENCE: for values that are NOT in the output (restart flags, ranks, rejection
+ *      counters, challenge-derived data), the distribution of the declassified value is compared
+ *      between class A (one fixed secret key, fresh signing randomness each time) and class B (a fresh
+ *      random secret key each time) with a two-sample chi-square test. A secret-key-dependent
+ *      distribution would show up as a large statistic (z > 4). Values that are (almost) all distinct
+ *      (hash-like, e.g. Fiat-Shamir challenges) cannot be tested this way and are reported as
+ *      "unique values - covered by review" (category F).
+ * Statistical evidence, not proof; complements Valgrind strict mode, dudect and the manual review
+ * (docs/ct_review/).
+ *
+ * Usage: ct_audit [target|all|list] [iterations-level: quick|normal|thorough] */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "nc_common.h"
+#include "nc_ct.h"
+#include "nc_mlkem.h"
+#include "nc_mldsa.h"
+#include "nc_slhdsa.h"
+#include "nc_hqc.h"
+#include "nc_faest.h"
+#include "nc_mayo.h"
+#include "nc_uov.h"
+#include "nc_qruov.h"
+#include "nc_snova.h"
+#include "nc_mqom.h"
+#include "nc_sdith.h"
+#include "nc_sqisign.h"
+
+#if !defined(NC_CT_AUDIT)
+#error "ct_audit must be built with -DNC_CT_MODE=audit (NC_CT_TESTING + NC_CT_AUDIT)"
+#endif
+
+/* ------------------------------------------------------------------ deterministic RNG */
+static unsigned long long xs = 0x2545F4914F6CDD1DULL;
+static int det_rng(uint8_t *b, size_t n) {
+    for (size_t i = 0; i < n; i++) { xs ^= xs << 13; xs ^= xs >> 7; xs ^= xs << 17; b[i] = (uint8_t)xs; }
+    return NC_OK;
+}
+
+/* ------------------------------------------------------------------ per-site statistics */
+#define MAXSITES 512
+#define MAXVALS 4096
+typedef struct {
+    const char *file; int line; const char *phase;
+    size_t n, contained, minlen, maxlen;
+    size_t nv; unsigned long long val[MAXVALS]; size_t cnt[2][MAXVALS]; size_t overflow;
+    /* per-operation fingerprint of the value sequence at this site, class A (fixed key) */
+    unsigned long long op_fp, first_fp; size_t a_ops, a_ops_same;
+    /* class B (random keys): operations whose sequence equals the fixed key's */
+    size_t b_ops, b_ops_same;
+    /* all calls at this site (the log keeps at most NC_CT_AUDIT_PERSITE per operation) */
+    size_t calls[2], ops[2], unrecorded;
+} site_t;
+static site_t sites[MAXSITES];
+static size_t nsites;
+
+static size_t lost_records; /* log overflow in the current target */
+static size_t lost_total;   /* ... in all targets: any non-zero value makes the run fail */
+
+static site_t *site_for(const char *file, int line, const char *phase) {
+    for (size_t i = 0; i < nsites; i++)
+        if (sites[i].line == line && !strcmp(sites[i].file, file) && !strcmp(sites[i].phase, phase))
+            return &sites[i];
+    if (nsites >= MAXSITES) return NULL;
+    site_t *s = &sites[nsites++];
+    memset(s, 0, sizeof *s);
+    s->file = file; s->line = line; s->phase = phase; s->minlen = (size_t)-1;
+    s->op_fp = 1469598103934665603ULL; /* FNV-1a basis: a site first seen mid-operation must start
+                                          from the same value as the per-operation reset */
+    return s;
+}
+
+static int contains(const uint8_t *hay, size_t hn, const uint8_t *needle, size_t nn) {
+    if (nn == 0 || nn > hn) return 0;
+    for (size_t i = 0; i + nn <= hn; i++)
+        if (hay[i] == needle[0] && memcmp(hay + i, needle, nn) == 0) return 1;
+    return 0;
+}
+
+/* Fold the audit log of one operation into the site table. cls = 0 (fixed key) / 1 (random key). */
+static void collect(const char *phase, int cls, const uint8_t *pub, size_t publen) {
+    size_t n = nc_ct_audit_count();
+    for (size_t i = 0; i < nsites; i++) sites[i].op_fp = 1469598103934665603ULL; /* FNV-1a basis */
+    for (size_t i = 0; i < n; i++) {
+        const nc_ct_audit_rec *r = nc_ct_audit_get(i);
+        site_t *s = site_for(r->file, r->line, phase);
+        if (!s) { lost_records++; continue; }
+        s->n++;
+        if (r->len < s->minlen) s->minlen = r->len;
+        if (r->len > s->maxlen) s->maxlen = r->len;
+        size_t k = r->len < NC_CT_AUDIT_MAXBYTES ? r->len : NC_CT_AUDIT_MAXBYTES;
+        if (r->len >= 8 && contains(pub, publen, r->bytes, k)) s->contained++;
+        unsigned long long v = 0;
+        for (size_t j = 0; j < 8 && j < k; j++) v |= (unsigned long long)r->bytes[j] << (8 * j);
+        for (size_t j = 0; j < k; j++) { s->op_fp ^= r->bytes[j]; s->op_fp *= 1099511628211ULL; }
+        size_t j;
+        for (j = 0; j < s->nv; j++) if (s->val[j] == v) break;
+        if (j == s->nv) {
+            if (s->nv == MAXVALS) { s->overflow++; continue; }
+            s->val[s->nv++] = v;
+        }
+        s->cnt[cls][j]++;
+    }
+    /* class A: is the value sequence identical in every operation with the fixed key? */
+    if (cls == 0)
+        for (size_t i = 0; i < nsites; i++) {
+            site_t *s = &sites[i];
+            if (strcmp(s->phase, phase) || s->op_fp == 1469598103934665603ULL) continue;
+            if (s->a_ops == 0) s->first_fp = s->op_fp;
+            s->a_ops++;
+            if (s->op_fp == s->first_fp) s->a_ops_same++;
+        }
+    /* class B: does a random key ever produce the fixed key's sequence? (needs a class-A reference) */
+    if (cls == 1)
+        for (size_t i = 0; i < nsites; i++) {
+            site_t *s = &sites[i];
+            if (strcmp(s->phase, phase) || s->op_fp == 1469598103934665603ULL || s->a_ops == 0) continue;
+            s->b_ops++;
+            if (s->op_fp == s->first_fp) s->b_ops_same++;
+        }
+    /* call counts per site, including the calls beyond the per-site log cap */
+    for (size_t i = 0; i < nc_ct_audit_site_count(); i++) {
+        const nc_ct_audit_site *a = nc_ct_audit_site_get(i);
+        site_t *s = site_for(a->file, a->line, phase);
+        if (!s) { lost_records += a->total; continue; }
+        s->calls[cls] += a->total;
+        s->ops[cls]++;
+        s->unrecorded += a->total - a->recorded;
+    }
+    lost_records += nc_ct_audit_overflow();
+    nc_ct_audit_reset();
+}
+
+/* Two-sample chi-square on the value histograms, Wilson-Hilferty normal approximation -> z. */
+static double chi2_z(const site_t *s, int *df_out) {
+    double n0 = 0, n1 = 0;
+    for (size_t j = 0; j < s->nv; j++) { n0 += s->cnt[0][j]; n1 += s->cnt[1][j]; }
+    if (n0 == 0 || n1 == 0) { *df_out = 0; return 0; }
+    /* pool rare values (expected < 5) into one bin */
+    double chi = 0, r0 = 0, r1 = 0; int bins = 0;
+    for (size_t j = 0; j < s->nv; j++) {
+        double t = s->cnt[0][j] + s->cnt[1][j];
+        if (t * n0 / (n0 + n1) < 5 || t * n1 / (n0 + n1) < 5) { r0 += s->cnt[0][j]; r1 += s->cnt[1][j]; continue; }
+        double e0 = t * n0 / (n0 + n1), e1 = t * n1 / (n0 + n1);
+        chi += (s->cnt[0][j] - e0) * (s->cnt[0][j] - e0) / e0 + (s->cnt[1][j] - e1) * (s->cnt[1][j] - e1) / e1;
+        bins++;
+    }
+    if (r0 + r1 > 0) {
+        double t = r0 + r1, e0 = t * n0 / (n0 + n1), e1 = t * n1 / (n0 + n1);
+        if (e0 >= 5 && e1 >= 5) {
+            chi += (r0 - e0) * (r0 - e0) / e0 + (r1 - e1) * (r1 - e1) / e1;
+            bins++;
+        }
+    }
+    int df = bins - 1;
+    *df_out = df;
+    if (df < 1) return 0;
+    double k = df, z = (pow(chi / k, 1.0 / 3) - (1 - 2 / (9 * k))) / sqrt(2 / (9 * k));
+    return z;
+}
+
+/* ------------------------------------------------------------------ targets */
+typedef int (*kp_fn)(uint8_t *, uint8_t *);
+typedef int (*sg_fn)(uint8_t *, size_t *, const uint8_t *, size_t, const uint8_t *);
+typedef struct { const char *name; kp_fn kp; sg_fn sg; size_t pk, sk, sig; int iters; } sigt;
+#define SIG(nm, pfx, PFX, it) { nm, pfx##_keypair, pfx##_sign, PFX##_PUBLICKEYBYTES, PFX##_SECRETKEYBYTES, PFX##_BYTES, it }
+static const sigt SIGS[] = {
+    SIG("mldsa_44", nc_mldsa_44, NC_MLDSA_44, 150),
+    SIG("mldsa_65", nc_mldsa_65, NC_MLDSA_65, 150),
+    SIG("mldsa_87", nc_mldsa_87, NC_MLDSA_87, 100),
+    SIG("slhdsa_sha2_128f", nc_slhdsa_sha2_128f, NC_SLHDSA_SHA2_128F, 20),
+    SIG("slhdsa_shake_128f", nc_slhdsa_shake_128f, NC_SLHDSA_SHAKE_128F, 20),
+    SIG("faest_128s", nc_faest_128s, NC_FAEST_128S, 40),
+    SIG("faest_128f", nc_faest_128f, NC_FAEST_128F, 60),
+    SIG("faest_em_128s", nc_faest_em_128s, NC_FAEST_EM_128S, 40),
+    SIG("mayo_1", nc_mayo_mayo_1, NC_MAYO_MAYO_1, 400),
+    SIG("mayo_2", nc_mayo_mayo_2, NC_MAYO_MAYO_2, 400),
+    SIG("uov_ip", nc_uov_ip, NC_UOV_IP, 60),
+    SIG("uov_is", nc_uov_is, NC_UOV_IS, 60),
+    SIG("uov_ip_pkc_skc", nc_uov_ip_pkc_skc, NC_UOV_IP_PKC_SKC, 40),
+    SIG("qruov_1q127l3_aes", nc_qruov_1q127l3_aes, NC_QRUOV_1Q127L3_AES, 60),
+    SIG("qruov_1q31l3_shake", nc_qruov_1q31l3_shake, NC_QRUOV_1Q31L3_SHAKE, 60),
+    SIG("qruov_1q7l10_aes", nc_qruov_1q7l10_aes, NC_QRUOV_1Q7L10_AES, 60),
+    SIG("snova_i_k", nc_snova_i_k, NC_SNOVA_I_K, 300),
+    SIG("snova_i_s", nc_snova_i_s, NC_SNOVA_I_S, 300),
+    SIG("mqom_gf16_fast_ct", nc_mqom_cat1_gf16_fast_ct, NC_MQOM_CAT1_GF16_FAST_CT, 60),
+    SIG("mqom_gf2_shorter_ct", nc_mqom_cat1_gf2_shorter_ct, NC_MQOM_CAT1_GF2_SHORTER_CT, 30),
+    SIG("sdith_cat1_short", nc_sdith_cat1_short, NC_SDITH_CAT1_SHORT, 30),
+    SIG("sdith_cat1_fast", nc_sdith_cat1_fast, NC_SDITH_CAT1_FAST, 60),
+    SIG("sqisign_lvl1", nc_sqisign_lvl1, NC_SQISIGN_LVL1, 30),
+};
+
+static const uint8_t MSG[] = "ct_audit message";
+static int level_mult = 1;
+
+static void report(const char *target) {
+    printf("== %s: %zu declassification site(s)\n", target, nsites);
+    for (size_t i = 0; i < nsites; i++) {
+        const site_t *s = &sites[i];
+        const char *f = strrchr(s->file, '/');
+        f = f ? f + 1 : s->file;
+        int df = 0;
+        double z = 0;
+        char verdict[400];
+        if (s->maxlen >= 8 && s->contained == s->n) {
+            snprintf(verdict, sizeof verdict, "P: in public output (%zu/%zu)", s->contained, s->n);
+        } else if ((s->nv + s->overflow) * 10 >= s->n * 9 && s->n >= 10) {
+            snprintf(verdict, sizeof verdict, "F: %zu/%zu values distinct (hash-like) - covered by review",
+                     s->nv + s->overflow, s->n);
+        } else if (s->a_ops >= 3 && s->a_ops_same == s->a_ops && s->nv > 1 && s->b_ops >= 3 && s->b_ops_same == 0) {
+            snprintf(verdict, sizeof verdict,
+                     "D: determined by the key (identical sequence in all %zu fixed-key ops, different in all %zu"
+                     " random-key ops) - covered by review", s->a_ops, s->b_ops);
+        } else if (s->a_ops >= 3 && s->a_ops_same == s->a_ops && s->nv > 1 && s->b_ops >= 3 && s->b_ops_same == s->b_ops) {
+            snprintf(verdict, sizeof verdict,
+                     "C: constant sequence (identical in all %zu fixed-key and %zu random-key ops)", s->a_ops, s->b_ops);
+        } else {
+            z = chi2_z(s, &df);
+            snprintf(verdict, sizeof verdict, "R: %zu distinct values, key-independence chi2 df=%d z=%.2f -> %s",
+                     s->nv, df, z, df < 1 ? "single value / too few samples" : z > 4 ? "KEY-DEPENDENT?" : "no evidence of key dependence");
+        }
+        if (s->maxlen >= 8 && s->contained > 0 && s->contained < s->n)
+            snprintf(verdict + strlen(verdict), sizeof verdict - strlen(verdict), " [partly in output %zu/%zu]", s->contained, s->n);
+        if (s->unrecorded > 0)
+            snprintf(verdict + strlen(verdict), sizeof verdict - strlen(verdict),
+                     " [SAMPLED: first %d calls per op logged, %zu of %zu calls not logged; calls/op fixed key %.1f, random keys %.1f]",
+                     NC_CT_AUDIT_PERSITE, s->unrecorded, s->calls[0] + s->calls[1],
+                     s->ops[0] ? (double)s->calls[0] / (double)s->ops[0] : 0.0,
+                     s->ops[1] ? (double)s->calls[1] / (double)s->ops[1] : 0.0);
+        printf("   %-6s %s:%d len=%zu..%zu n=%zu  %s\n", s->phase, f, s->line, s->minlen, s->maxlen, s->n, verdict);
+    }
+    if (lost_records)
+        printf("   ERROR: %zu record(s) lost (log or site table full) - results for %s are incomplete\n", lost_records, target);
+    lost_total += lost_records;
+    lost_records = 0;
+}
+
+static int run_sig(const sigt *t) {
+    uint8_t *pk = malloc(t->pk), *sk = malloc(t->sk), *fsk = malloc(t->sk), *fpk = malloc(t->pk);
+    size_t publen = t->pk + t->sig + sizeof MSG;
+    uint8_t *pub = malloc(publen);
+    if (!pk || !sk || !fsk || !fpk || !pub) return 2;
+    nsites = 0;
+    nc_ct_audit_reset();
+    nc_randombytes_set_hook(det_rng);
+    /* the fixed key of class A */
+    if (t->kp(fpk, fsk)) return 2;
+    collect("keygen", 0, fpk, t->pk);
+    int iters = t->iters * level_mult;
+    for (int it = 0; it < iters; it++) {
+        for (int cls = 0; cls < 2; cls++) {
+            const uint8_t *usk = fsk, *upk = fpk;
+            if (cls == 1) {
+                if (t->kp(pk, sk)) return 2;
+                collect("keygen", 1, pk, t->pk);
+                usk = sk; upk = pk;
+            }
+            size_t siglen = 0;
+            memcpy(pub, upk, t->pk);
+            if (t->sg(pub + t->pk, &siglen, MSG, sizeof MSG, usk)) return 2;
+            memcpy(pub + t->pk + siglen, MSG, sizeof MSG);
+            collect("sign", cls, pub, t->pk + siglen + sizeof MSG);
+        }
+    }
+    nc_randombytes_set_hook(NULL);
+    report(t->name);
+    free(pk); free(sk); free(fsk); free(fpk); free(pub);
+    return 0;
+}
+
+static int run_hqc(void) {
+    static uint8_t fpk[NC_HQC_1_PUBLICKEYBYTES], fsk[NC_HQC_1_SECRETKEYBYTES], pk[NC_HQC_1_PUBLICKEYBYTES],
+        sk[NC_HQC_1_SECRETKEYBYTES], pub[NC_HQC_1_PUBLICKEYBYTES + NC_HQC_1_CIPHERTEXTBYTES], ss[NC_HQC_1_BYTES];
+    nsites = 0;
+    nc_ct_audit_reset();
+    nc_randombytes_set_hook(det_rng);
+    if (nc_hqc_1_keypair(fpk, fsk)) return 2;
+    collect("keygen", 0, fpk, sizeof fpk);
+    for (int it = 0; it < 40 * level_mult; it++)
+        for (int cls = 0; cls < 2; cls++) {
+            const uint8_t *usk = fsk, *upk = fpk;
+            if (cls == 1) {
+                if (nc_hqc_1_keypair(pk, sk)) return 2;
+                collect("keygen", 1, pk, sizeof pk);
+                usk = sk; upk = pk;
+            }
+            memcpy(pub, upk, NC_HQC_1_PUBLICKEYBYTES);
+            if (nc_hqc_1_encaps(pub + NC_HQC_1_PUBLICKEYBYTES, ss, upk)) return 2;
+            collect("encaps", cls, pub, sizeof pub);
+            if (nc_hqc_1_decaps(ss, pub + NC_HQC_1_PUBLICKEYBYTES, usk)) return 2;
+            collect("decaps", cls, pub, sizeof pub);
+        }
+    nc_randombytes_set_hook(NULL);
+    report("hqc_1");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    const char *which = argc > 1 ? argv[1] : "all";
+    if (argc > 2) {
+        if (!strcmp(argv[2], "quick")) level_mult = 1;
+        else if (!strcmp(argv[2], "normal")) level_mult = 3;
+        else if (!strcmp(argv[2], "thorough")) level_mult = 10;
+        else { fprintf(stderr, "level must be quick|normal|thorough\n"); return 2; }
+    }
+    size_t ns = sizeof SIGS / sizeof *SIGS;
+    if (!strcmp(which, "list")) {
+        for (size_t i = 0; i < ns; i++) puts(SIGS[i].name);
+        puts("hqc_1");
+        return 0;
+    }
+    int rc = 0, found = 0;
+    for (size_t i = 0; i < ns; i++)
+        if (!strcmp(which, "all") || !strcmp(which, SIGS[i].name)) { found = 1; rc |= run_sig(&SIGS[i]); fflush(stdout); }
+    if (!strcmp(which, "all") || !strcmp(which, "hqc_1")) { found = 1; rc |= run_hqc(); }
+    if (!found) { fprintf(stderr, "unknown target\n"); return 2; }
+    if (lost_total) rc |= 1;
+    return rc;
+}

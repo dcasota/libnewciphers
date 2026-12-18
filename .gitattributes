@@ -1,0 +1,2 @@
+# Store every file byte-for-byte: known-answer files and shell scripts must not get their line endings converted.
+* -text

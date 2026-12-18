@@ -1,0 +1,69 @@
+/* libnewciphers: private, force-included into every MAYO translation unit.
+ * Per-parameter-set code is namespaced by upstream's MAYO_NAMESPACE (patched prefix nc_mayo_).
+ * Shared helpers below are renamed here. */
+#ifndef NC_MAYO_NAMESPACE_H
+#define NC_MAYO_NAMESPACE_H
+#define randombytes nc_mayo_randombytes
+#define randombytes_init nc_mayo_randombytes_init
+#define mayo_secure_clear nc_mayo_secure_clear
+#define mayo_secure_free nc_mayo_secure_free
+/* AES (aes_c.c) and Keccak/SHA-3/SHAKE (fips202.c) */
+#define AES_128_CTR nc_mayo_AES_128_CTR
+#define AES_128_ECB_C nc_mayo_AES_128_ECB_C
+#define AES_256_ECB nc_mayo_AES_256_ECB
+#define aes128_ctr nc_mayo_aes128_ctr
+#define aes128_ctr_keyexp nc_mayo_aes128_ctr_keyexp
+#define aes128_ctx_release nc_mayo_aes128_ctx_release
+#define aes128_ecb nc_mayo_aes128_ecb
+#define aes128_ecb_keyexp nc_mayo_aes128_ecb_keyexp
+#define aes192_ctr nc_mayo_aes192_ctr
+#define aes192_ctr_keyexp nc_mayo_aes192_ctr_keyexp
+#define aes192_ctx_release nc_mayo_aes192_ctx_release
+#define aes192_ecb nc_mayo_aes192_ecb
+#define aes192_ecb_keyexp nc_mayo_aes192_ecb_keyexp
+#define aes256_ctr nc_mayo_aes256_ctr
+#define aes256_ctr_keyexp nc_mayo_aes256_ctr_keyexp
+#define aes256_ctx_release nc_mayo_aes256_ctx_release
+#define aes256_ecb nc_mayo_aes256_ecb
+#define aes256_ecb_keyexp nc_mayo_aes256_ecb_keyexp
+#define sha3_256 nc_mayo_sha3_256
+#define sha3_256_inc_absorb nc_mayo_sha3_256_inc_absorb
+#define sha3_256_inc_ctx_clone nc_mayo_sha3_256_inc_ctx_clone
+#define sha3_256_inc_ctx_release nc_mayo_sha3_256_inc_ctx_release
+#define sha3_256_inc_finalize nc_mayo_sha3_256_inc_finalize
+#define sha3_256_inc_init nc_mayo_sha3_256_inc_init
+#define sha3_384 nc_mayo_sha3_384
+#define sha3_384_inc_absorb nc_mayo_sha3_384_inc_absorb
+#define sha3_384_inc_ctx_clone nc_mayo_sha3_384_inc_ctx_clone
+#define sha3_384_inc_ctx_release nc_mayo_sha3_384_inc_ctx_release
+#define sha3_384_inc_finalize nc_mayo_sha3_384_inc_finalize
+#define sha3_384_inc_init nc_mayo_sha3_384_inc_init
+#define sha3_512 nc_mayo_sha3_512
+#define sha3_512_inc_absorb nc_mayo_sha3_512_inc_absorb
+#define sha3_512_inc_ctx_clone nc_mayo_sha3_512_inc_ctx_clone
+#define sha3_512_inc_ctx_release nc_mayo_sha3_512_inc_ctx_release
+#define sha3_512_inc_finalize nc_mayo_sha3_512_inc_finalize
+#define sha3_512_inc_init nc_mayo_sha3_512_inc_init
+#define shake128 nc_mayo_shake128
+#define shake128_absorb nc_mayo_shake128_absorb
+#define shake128_ctx_clone nc_mayo_shake128_ctx_clone
+#define shake128_ctx_release nc_mayo_shake128_ctx_release
+#define shake128_inc_absorb nc_mayo_shake128_inc_absorb
+#define shake128_inc_ctx_clone nc_mayo_shake128_inc_ctx_clone
+#define shake128_inc_ctx_release nc_mayo_shake128_inc_ctx_release
+#define shake128_inc_finalize nc_mayo_shake128_inc_finalize
+#define shake128_inc_init nc_mayo_shake128_inc_init
+#define shake128_inc_squeeze nc_mayo_shake128_inc_squeeze
+#define shake128_squeezeblocks nc_mayo_shake128_squeezeblocks
+#define shake256 nc_mayo_shake256
+#define shake256_absorb nc_mayo_shake256_absorb
+#define shake256_ctx_clone nc_mayo_shake256_ctx_clone
+#define shake256_ctx_release nc_mayo_shake256_ctx_release
+#define shake256_inc_absorb nc_mayo_shake256_inc_absorb
+#define shake256_inc_ctx_clone nc_mayo_shake256_inc_ctx_clone
+#define shake256_inc_ctx_release nc_mayo_shake256_inc_ctx_release
+#define shake256_inc_finalize nc_mayo_shake256_inc_finalize
+#define shake256_inc_init nc_mayo_shake256_inc_init
+#define shake256_inc_squeeze nc_mayo_shake256_inc_squeeze
+#define shake256_squeezeblocks nc_mayo_shake256_squeezeblocks
+#endif
