@@ -1,0 +1,10 @@
+[package]
+name = "nc_snova"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust port of the SNOVA signature scheme of libnewciphers (NIST additional signatures, round 3)."
+license = "MIT"
+publish = false
+
+[dependencies]
+nc_common = { path = "../nc_common" }

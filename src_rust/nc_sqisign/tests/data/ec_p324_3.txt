@@ -1,0 +1,431 @@
+fp 28590e2ef2c0f7bf
+fp 2f475794bc744e67
+fp 1e0ee3b7ae80be6e
+fp d3cc32fffe714554
+fp cb7a5c221d1b72a1
+fp 1e9dce86319e8379
+fp 7468f8ba35773f03
+fp 2b871e669fcb75a3
+fp 59e4022a70758e3a
+fp 81dff03684a07284
+fp 6d9c2d0d35adf39f
+fp c221b35317eeaf8f
+fp 4509bc421dee63fb
+fp cd7fd938e20098ab
+fp 7afc86a86017ea46
+fp eb84e32522e2a109
+fp dd0f01f1e9bb7c41
+fp db2b141efc7e1d5d
+fp 96c4333d0ef8f221
+fp 01f9637f1be07c94
+fp ba4ea1382914c314
+fp 0bb5e40dc94d2a22
+fp c434bbc8cd1be00a
+fp c0094bbd642e0146
+fp 009b115941af1a72
+fp f76209095d98f428
+fp c4e25e8e3e171352
+fp 309afc117a662b09
+fp 8a1063fa062e0e60
+fp c9052e0a36e44c00
+fp 01e0f132b0f32e32
+fp 0aae0a1b63ba123a
+fp 87b32739f6f38228
+fp aa873c37b6675ef1
+fp dbd7f4a3248203a8
+fp 4c5afe1b02c0f79b
+fp 3db879218cf79cc9
+fp 9f94c25f15cc5cbc
+fp f045ab42e21787ba
+fp db014429dd0a291f
+fp_special f97c94688b01c827
+fp_special 29cd6fdfe852de92
+fp_special c59d5c2f70019830
+fp_special c102e18d78142d23
+fp_decode 2afed16378041a66
+fp_decode_edge b5394bbf136e6c3b
+fp_reduce 062da6eb68d9dc4a
+fp2 fef01dabfb5aacc2
+fp2 900c7e028c731f05
+fp2 80bd5ee07226cc9e
+fp2 498f46e5c35890f0
+fp2 03092bd6a0c5fe5f
+fp2 669a376c62358a28
+fp2 fd9e611397054b3d
+fp2 b532a3fc04aa0981
+fp2 f25faed28e966eb5
+fp2 dd35882547ef89a4
+fp2 92239fc9a40ba9d3
+fp2 53ce151ecbcd6874
+fp2 80ca6c8ee97b3edc
+fp2 3b7719bc379bc3f9
+fp2 cbb4e90e420a8cce
+fp2 6e5fba3f3c2f7ea5
+fp2 9e8df3424e7be5bc
+fp2 085785e5a76ad964
+fp2 180182e1e44c7b0d
+fp2 20327d493745a741
+fp2 8913547c4664fd07
+fp2 5070edea95a4f695
+fp2 bf9de15aa9e253cb
+fp2 4cf6e4a79abdaf9d
+fp2 ca1e10f830b22f2f
+fp2 1e2ca641c9c9a78c
+fp2 03be2dd0f67bb27f
+fp2 b481f74d55efba3d
+fp2 e6ca9246be845689
+fp2 79ff5ef1ece38e13
+fp2_sqrt_special 7525ddf85d99beec
+fp2_sqrt_special 19685c6f48d46f40
+fp2_sqrt_special 189e1aa7edf75b70
+fp2_sqrt_special 21550f5e8e6a0908
+fp2_sqrt_special d8faea45faf47b40
+fp2_sqrt_special b4030ef44eef208c
+fp2_special 44b0b28ff12655a5
+fp2_batched_inv 7b59b0924be9b264
+fp2_batched_inv e58d2a451f3f5c43
+fp2_batched_inv 72630167c25c4409
+fp2_batched_inv c781a3df577f58cd
+ec_formulas 5f1192b09e55552d
+ec_formulas 9665073bae7ead9a
+ec_formulas bac7675c8c550be4
+ec_formulas 6a59e5807c4ce71a
+ec_formulas 64b717aba2b4ac55
+ec_formulas dcf2d64fe8ed1858
+ec_formulas 9d2ee6d96d814f17
+ec_formulas e860c7abf5126eaf
+ec_formulas 8a914d513e8c07f7
+ec_formulas bfe81450ac49c7fe
+ec_formulas e93098428b11f435
+ec_formulas ddeac92b128dd074
+ec_formulas 2408543a967da6f7
+ec_formulas fcb128fbd95a6bad
+ec_formulas fcacd5174d8ecff0
+ec_formulas 67660906c7c092b1
+ec_formulas d12a0ebaca52bc03
+ec_formulas b7fbf5dc5ebde563
+ec_formulas 7dbbbe53c70ce19e
+ec_formulas e0126cb9e232ce94
+ec_verify_A beaa9b19bb262add
+basis_full 45d70753305195ab
+basis_chall e14097bc0001ced1
+basis_resp cd0e9e5d1d2d7c78
+biscalar dd014fbcd7046f87
+tate 39e01429427ba78e
+dlog_full 722475b57b1465e2
+dlog_resp 169ce33ac273a3fc
+dlog_small 4064b9cb98bf8f50
+isogeny cf4fc06a6d50e84f
+isogeny 330705918b184b0d
+isogeny 79c4ab8b7d327159
+basis_full 58675137e29a6c35
+basis_chall a65333d736df5f42
+basis_resp b9dd2f37da7714a8
+biscalar 8df0df19a3de05c9
+tate 7a191ef4313386e9
+dlog_full d8afb4f51f6a38ba
+dlog_resp 166b6f7b544d1f2c
+dlog_small 85fb0fb05b35a489
+isogeny 6ec3c8ad4a925919
+isogeny d58f9d30ee2f40f1
+isogeny ec7998ccc2be8164
+basis_full c0fdacdb87039e8e
+basis_chall 21521ca922dcfc7f
+basis_resp 8d43dd7bed975df1
+biscalar 8e88689b7be49668
+tate 12b80dab65fbffa8
+dlog_full eadb06d5f5314d7b
+dlog_resp b6bf1d371658e083
+dlog_small 2477c73182d829f7
+isogeny 4e9f76a0e9eebd14
+isogeny 98d2c0ab3903ce5e
+isogeny 3da48f0da130abfd
+E0 7b2a9f7a5acef10b
+decode cd28def602587d8e
+chain_setup bff96f65864ed116
+chain ea2d2529f8ae137a
+chain 0496ce7eaf34cbbe
+chain abdee3c512ced2b9
+chain 6aa464bea0f2e531
+chain 20a3d5e72d54a405
+chain f4e255d740642fb5
+chain abdee3c512ced2b9
+chain 6aa464bea0f2e531
+chain_short a12a7929c9aa9aa5
+decode f3151f483b8eaf5a
+chain_setup 4330aa45f24e43e6
+chain 59526a686d6b0bc7
+chain fea409330153757b
+chain a85584ecf8604070
+chain 32a331db7a47a56f
+chain ef84170601234cc3
+chain 0dbeade41236efc4
+chain a85584ecf8604070
+chain 32a331db7a47a56f
+decode e8c93ec6b555f7a4
+chain_setup d23dc17e9ec351ad
+chain d63266977792d58d
+chain 7a76f42997ab041a
+chain 3a4a0becb5a0cb91
+chain 673ebe12a0fe6d7b
+chain 7625f87c0742f66f
+chain 7f317b7c55576cca
+chain 3a4a0becb5a0cb91
+chain 673ebe12a0fe6d7b
+flip 0 0 0
+flip 1 1 0
+flip 2 2 0
+flip 3 3 0
+flip 4 4 0
+flip 5 5 0
+flip 6 6 0
+flip 7 7 0
+flip 8 0 0
+flip 9 1 0
+flip 10 2 0
+flip 11 3 0
+flip 12 4 0
+flip 13 5 0
+flip 14 6 0
+flip 15 7 0
+flip 16 0 0
+flip 17 1 0
+flip 18 2 0
+flip 19 3 0
+flip 20 4 0
+flip 21 5 0
+flip 22 6 0
+flip 23 7 0
+flip 24 0 0
+flip 25 1 0
+flip 26 2 0
+flip 27 3 0
+flip 28 4 0
+flip 29 5 0
+flip 30 6 0
+flip 31 7 0
+flip 32 0 0
+flip 33 1 0
+flip 34 2 0
+flip 35 3 0
+flip 36 4 0
+flip 37 5 0
+flip 38 6 0
+flip 39 7 0
+flip 40 0 0
+flip 40 1 0
+flip 40 2 0
+flip 40 3 0
+flip 40 4 0
+flip 40 5 0
+flip 40 6 0
+flip 40 7 0
+flip 41 1 0
+flip 42 2 0
+flip 43 3 0
+flip 44 4 0
+flip 45 5 0
+flip 46 6 0
+flip 47 7 0
+flip 48 0 0
+flip 49 1 0
+flip 50 2 0
+flip 51 3 0
+flip 52 4 0
+flip 53 5 0
+flip 54 6 0
+flip 55 7 0
+flip 56 0 0
+flip 57 1 0
+flip 58 2 0
+flip 59 3 0
+flip 60 4 0
+flip 61 5 0
+flip 62 6 0
+flip 63 7 0
+flip 64 0 0
+flip 65 1 0
+flip 66 2 0
+flip 67 3 0
+flip 68 4 0
+flip 69 5 0
+flip 70 6 0
+flip 71 7 0
+flip 72 0 0
+flip 73 1 0
+flip 74 2 0
+flip 75 3 0
+flip 76 4 0
+flip 77 5 0
+flip 78 6 0
+flip 79 7 0
+flip 80 0 0
+flip 81 0 0
+flip 81 1 0
+flip 81 2 0
+flip 81 3 0
+flip 81 4 0
+flip 81 5 0
+flip 81 6 0
+flip 81 7 0
+flip 82 2 0
+flip 83 3 0
+flip 84 4 0
+flip 85 5 0
+flip 86 6 0
+flip 87 7 0
+flip 88 0 0
+flip 89 1 0
+flip 90 2 0
+flip 91 3 0
+flip 92 4 0
+flip 93 5 0
+flip 94 6 0
+flip 95 7 0
+flip 96 0 0
+flip 97 1 0
+flip 98 2 0
+flip 99 3 0
+flip 100 4 0
+flip 101 5 0
+flip 102 6 0
+flip 103 7 0
+flip 104 0 0
+flip 105 1 0
+flip 106 0 0
+flip 106 1 0
+flip 106 2 0
+flip 106 3 0
+flip 106 4 1
+flip 106 5 0
+flip 106 6 0
+flip 106 7 0
+flip 107 3 0
+flip 108 4 0
+flip 109 5 0
+flip 110 6 0
+flip 111 7 0
+flip 112 0 0
+flip 113 1 0
+flip 114 2 0
+flip 115 3 0
+flip 116 4 0
+flip 117 5 0
+flip 118 6 0
+flip 119 7 0
+flip 120 0 0
+flip 121 1 0
+flip 122 2 0
+flip 123 3 0
+flip 124 4 0
+flip 125 5 0
+flip 126 6 0
+flip 127 7 0
+flip 128 0 0
+flip 129 1 0
+flip 130 2 0
+flip 131 0 0
+flip 131 1 0
+flip 131 2 0
+flip 131 3 0
+flip 131 4 0
+flip 131 5 1
+flip 131 6 0
+flip 131 7 0
+flip 132 4 0
+flip 133 5 0
+flip 134 6 0
+flip 135 7 0
+flip 136 0 0
+flip 137 1 0
+flip 138 2 0
+flip 139 3 0
+flip 140 4 0
+flip 141 5 0
+flip 142 6 0
+flip 143 7 0
+flip 144 0 0
+flip 145 1 0
+flip 146 2 0
+flip 147 3 0
+flip 148 4 0
+flip 149 5 0
+flip 150 6 0
+flip 151 7 0
+flip 152 0 0
+flip 153 1 0
+flip 154 2 0
+flip 155 3 0
+flip 156 0 0
+flip 156 1 0
+flip 156 2 0
+flip 156 3 0
+flip 156 4 0
+flip 156 5 1
+flip 156 6 0
+flip 156 7 0
+flip 157 5 0
+flip 158 6 0
+flip 159 7 0
+flip 160 0 0
+flip 161 1 0
+flip 162 2 0
+flip 163 3 0
+flip 164 4 0
+flip 165 5 0
+flip 166 6 0
+flip 167 7 0
+flip 168 0 0
+flip 169 1 0
+flip 170 2 0
+flip 171 3 0
+flip 172 4 0
+flip 173 5 0
+flip 174 6 0
+flip 175 7 0
+flip 176 0 0
+flip 177 1 0
+flip 178 2 0
+flip 179 3 0
+flip 180 4 0
+flip 181 0 0
+flip 181 1 0
+flip 181 2 0
+flip 181 3 0
+flip 181 4 0
+flip 181 5 1
+flip 181 6 0
+flip 181 7 0
+flip 182 6 0
+flip 183 7 0
+flip 184 0 0
+flip 185 1 0
+flip 186 2 0
+flip 187 3 0
+flip 188 4 0
+flip 189 5 0
+flip 190 6 0
+flip 191 7 0
+flip 192 0 0
+flip 193 1 0
+flip 194 2 0
+flip 195 3 0
+flip 196 4 0
+flip 197 5 0
+flip 198 0 0
+flip 198 1 0
+flip 198 2 0
+flip 198 3 0
+flip 198 4 0
+flip 198 5 0
+flip 198 6 0
+flip 198 7 0
+flip 199 0 0
+flip 199 1 0
+flip 199 2 0
+flip 199 3 0
+flip 199 4 0
+flip 199 5 0
+flip 199 6 0
+flip 199 7 0
+verify0 1

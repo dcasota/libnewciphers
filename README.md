@@ -20,6 +20,7 @@ is a separate static library, and all of them can be linked into the same progra
 - [Tests](#tests)
 - [Timing side-channel checks](#timing-side-channel-checks)
 - [Security notes](#security-notes)
+- [Python and Rust ports](#python-and-rust-ports)
 - [Repository layout](#repository-layout)
 - [Licences](#licences)
 
@@ -337,6 +338,19 @@ in the Accordion code into a secret-dependent jump, which was found this way and
 Known remaining timing-related items are listed at the end of
 [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 
+## Python and Rust ports
+
+All 16 schemes are also available as native ports, with every parameter set of the C library.
+Both ports reproduce the same test vectors as the C code, bit for bit.
+
+| Port | Where | Run the tests | Notes |
+|---|---|---|---|
+| **Python** | [`src_python/`](src_python/README.md) | `cd src_python && python -m unittest discover -s tests` | Pure Python 3.11+, standard library only. Slow, and **not constant-time**: for study, testing and interoperability only. The full run takes roughly 20 minutes. |
+| **Rust** | [`src_rust/`](src_rust/README.md) | `cd src_rust && cargo test --release` | One crate per scheme, no `unsafe`, one external dependency (`getrandom`). Keeps the constant-time structure of the C code, but has **not** been checked with Valgrind or dudect. |
+
+Both ports read their test vectors from `tests/kat/` and some reference values from the C test
+sources, so they need the whole repository. HAWK is not ported.
+
 ## Repository layout
 
 ```
@@ -347,6 +361,8 @@ tests/              one test program per scheme, plus test_all.c
 tests/kat/          known-answer test vectors
 tests/ct/           timing-check programs: ct_check, ct_audit, dudect
 tools/ct/           scripts that build and run the Valgrind check
+src_python/         pure-Python port: package newciphers, tests, porting rules
+src_rust/           Rust port: Cargo workspace with one crate per scheme
 docs/               timing evidence, list of markings, reviewer reports, conventions
 ```
 

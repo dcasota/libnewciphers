@@ -2,3 +2,7 @@ build*/
 /b/
 *.log
 ctlogs/
+src_rust/target*/
+__pycache__/
+*.pyc
+

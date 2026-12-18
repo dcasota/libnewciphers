@@ -1,0 +1,10 @@
+[package]
+name = "nc_sdith"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust port of the SDitH (round-3, VOLE-in-the-head) signature scheme of libnewciphers."
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+nc_common = { path = "../nc_common" }

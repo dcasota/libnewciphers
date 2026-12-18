@@ -1,0 +1,17 @@
+[package]
+name = "nc_qruov"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust port of the QR-UOV signature scheme of libnewciphers (NIST additional signatures, round 3)."
+license = "0BSD"
+publish = false
+
+[features]
+default = []
+# Make `sign` follow the exact QR-UOV round-3 signing procedure (reproduces the official
+# signature KATs; the rank of the oil system then leaks through timing). Without the feature
+# `sign` is the leak-free variant of the C library; `sign_spec_compat` is always available.
+spec-compat = []
+
+[dependencies]
+nc_common = { path = "../nc_common" }

@@ -1,0 +1,11 @@
+[package]
+name = "nc_accordion"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust port of libnewciphers accordion modes: HCTR2 (AES-128/192/256), CHCTR2 (AES-128/256) and experimental HCTR2 over Rijndael-256."
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+nc_common = { path = "../nc_common" }
+nc_rijndael256 = { path = "../nc_rijndael256" }

@@ -1,0 +1,362 @@
+// Differential-test harness for the quat-top layer (ideal.c, qlapoty.c, stdorder.c, protocol.c).
+// Simulates the quaternion part of keygen + sign for several seeds and prints every output.
+// usage: qt_harness <first_seed_index> <count>
+// (the C library prints a few "should never happen" messages on stderr in the D2/D5 failure cases: expected)
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <rng.h>
+#include <prng.h>
+#include <mp.h>
+#include <quaternion.h>
+#include <internal.h>
+#include <lll.h>
+#include <quaternion_data.h>
+#include <quaternion_constants.h>
+#include <torsion_constants.h>
+#include <encoded_sizes.h>
+
+// non-static helpers of qlapoty.c without a prototype in the headers
+void quat_qlapoty_gen_to_dim2_lattice(ibz_mat_2x2_t *lat, ibz_vec_2_t *target, const quat_alg_elem_t *gen, const ibz_t *N);
+int quat_qlapoty_initialize_bounds(ibz_vec_2_t *ab, ibz_vec_2_t *omega, quat_alg_elem_t *gen, uint32_t *f_and_big_interval,
+                                   const ibz_t *N, const ibz_mat_2x2_t *Li, const ibz_t *twoe);
+void quat_qlapoty_loop_one(quat_alg_elem_t *alpha0, ibz_vec_2_t *short_solution, const quat_alg_elem_t *gen, const ibz_t *N,
+                           const ibz_vec_2_t *absq, const ibz_vec_2_t *omega, uint32_t f, int big_interval);
+int quat_qlapoty_loop_two(ibz_t *l, ibz_t *s, ibz_t *t, ibz_t *sc, ibz_t *tc, const quat_alg_elem_t *alpha0, const ibz_t *r,
+                          const ibz_vec_2_t *st0, const ibz_t *N, const ibz_t *twoe);
+
+static void pz(const char *l, const ibz_t *x) {
+    int n = (x->bitlen + 63) / 64;
+    printf("%s %d", l, x->bitlen);
+    for (int i = 0; i < n; i++) printf(" %llx", (unsigned long long)x->limbs[i]);
+    printf("\n");
+}
+static void pe(const char *l, const quat_alg_elem_t *e) {
+    char b[64];
+    snprintf(b, sizeof b, "%s.denom", l); pz(b, &e->denom);
+    for (int i = 0; i < 4; i++) { snprintf(b, sizeof b, "%s.c%d", l, i); pz(b, &e->coord.v[i]); }
+}
+static void pid(const char *l, const quat_ideal_t *e) {
+    char b[64];
+    snprintf(b, sizeof b, "%s.x", l); pz(b, &e->x);
+    snprintf(b, sizeof b, "%s.y", l); pz(b, &e->y);
+    snprintf(b, sizeof b, "%s.norm", l); pz(b, &e->norm);
+}
+static void pi(const char *l, int v) { printf("%s %d\n", l, v); }
+
+static uint64_t xs;
+static uint64_t xnext(void) { xs ^= xs << 13; xs ^= xs >> 7; xs ^= xs << 17; return xs; }
+
+static int qlap(const char *l, const quat_ideal_t *id) {
+    quat_alg_elem_t beta1, theta; ibz_t d1; char b[64];
+    quat_alg_elem_init(&beta1); quat_alg_elem_init(&theta); ibz_init(&d1);
+    int r = quat_qlapoty(&beta1, &d1, &theta, id);
+    snprintf(b, sizeof b, "%s.found", l); pi(b, r);
+    if (r) {
+        snprintf(b, sizeof b, "%s.beta1", l); pe(b, &beta1);
+        snprintf(b, sizeof b, "%s.d1", l); pz(b, &d1);
+        snprintf(b, sizeof b, "%s.theta", l); pe(b, &theta);
+    }
+    return r;
+}
+
+static void run(int idx) {
+    unsigned char seed[48];
+    for (int j = 0; j < 48; j++) seed[j] = (unsigned char)(idx * 37 + j * 11 + 5);
+    printf("seed %d\n", idx);
+    randombytes_init(seed, NULL, 256);
+    if (prng_seed() != 0) { printf("prng_seed failed\n"); exit(1); }
+    xs = 0x9E3779B97F4A7C15ull ^ ((uint64_t)(idx + 1) * 0x100000001B3ull);
+
+    // ---- keygen ----
+    quat_ideal_t sk; quat_ideal_init(&sk);
+    prng_domain_ctx_t dom;
+    prng_domain_seed(&dom, DS_KEYGEN_DOMAIN);
+    int found = quat_random_ideal_O0_given_prime_norm(&sk, &SEC_DEGREE, &dom);
+    pi("k1.found", found); pid("k1.sk", &sk);
+    found = quat_ideal_small_equivalent_coprime(NULL, &sk, &sk, &ibz_const_zero, &dom);
+    pi("k2.found", found); pid("k2.sk", &sk);
+    prng_domain_clear(&dom);
+    qlap("k3", &sk);
+
+    // ---- extra direct calls ----
+    {
+        quat_alg_elem_t gen, equiv; quat_ideal_t red; quat_lattice_t lat; ibz_mat_4x4_t gram;
+        quat_alg_elem_init(&gen); quat_alg_elem_init(&equiv); quat_ideal_init(&red); quat_lattice_init(&lat);
+        ibz_mat_4x4_init(&gram);
+        quat_ideal_shortest_equivalent(&gen, &equiv, &red, &sk);
+        pe("x1.gen", &gen); pe("x1.equiv", &equiv); pid("x1.red", &red);
+        quat_to_lattice(&lat, &sk);
+        pz("x2.denom", &lat.denom);
+        for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { char b[32]; snprintf(b, sizeof b, "x2.m%d%d", i, j); pz(b, &lat.basis.m[i][j]); }
+        quat_ideal_odd_inert_gen(&gen, &sk);
+        pe("x3.gen", &gen);
+        int r = quat_ideal_create_O0_inert(&red, &gen, &sk.norm);
+        pi("x4.r", r); pid("x4.red", &red);
+    }
+
+    // ---- commitment ----
+    quat_ideal_t ideal_commit; quat_ideal_init(&ideal_commit);
+    prng_domain_seed(&dom, DS_COMMITMENT_DOMAIN);
+    found = quat_random_ideal_O0_given_prime_norm(&ideal_commit, &COM_DEGREE, &dom);
+    pi("c1.found", found); pid("c1.com", &ideal_commit);
+    found = quat_ideal_small_equivalent_coprime(NULL, &ideal_commit, &ideal_commit, &ibz_const_two, &dom);
+    pi("c2.found", found); pid("c2.com", &ideal_commit);
+    prng_domain_clear(&dom);
+    qlap("c3", &ideal_commit);
+
+    // ---- challenge ideal: a - i + b*(j+(1+k)/2) with norm = 0 mod 2^f (Hensel lift of a for a random odd b) ----
+    int f = CHALLENGE_BITS;
+    ibz_vec_2_t vec; ibz_vec_2_init(&vec);
+    {
+        ibz_t a, b, c, F, t, pw, five;
+        ibz_init(&a); ibz_init(&b); ibz_init(&c); ibz_init(&F); ibz_init(&t); ibz_init(&pw); ibz_init(&five);
+        digit_t dg[IBZ_NLIMBS]; memset(dg, 0, sizeof dg);
+        int nl = (f + 63) / 64;
+        for (int i = 0; i < nl; i++) dg[i] = xnext();
+        dg[0] |= 1;
+        ibz_copy_digits(&b, dg, nl);
+        ibz_mul_2exp(&pw, &ibz_const_one, f);
+        ibz_mod(&b, &b, &pw);
+        ibz_set(&five, 5, 4);
+        ibz_mul(&c, &QUATALG_PINFTY.p, &five);
+        ibz_add(&c, &c, &ibz_const_one);
+        ibz_div_2exp(&c, &c, 2);
+        ibz_mul(&c, &c, &b); ibz_mul(&c, &c, &b); ibz_add(&c, &c, &ibz_const_one); // c b^2 + 1
+        ibz_set(&a, 0, 2);
+        for (int n = 0; n < f; n++) {
+            ibz_add(&F, &a, &b); ibz_mul(&F, &F, &a); ibz_add(&F, &F, &c);
+            ibz_div_2exp(&t, &F, n);
+            if (ibz_get(&t) & 1) { ibz_mul_2exp(&t, &ibz_const_one, n); ibz_add(&a, &a, &t); }
+        }
+        ibz_mod(&a, &a, &pw);
+        ibz_copy(&vec.v[0], &a); ibz_copy(&vec.v[1], &b);
+    }
+    pz("in.vec0", &vec.v[0]); pz("in.vec1", &vec.v[1]);
+    quat_ideal_t ideal_chall_two; quat_alg_elem_t chall_split;
+    quat_ideal_init(&ideal_chall_two); quat_alg_elem_init(&chall_split);
+    {
+        // copy of id2iso_kernel_dlogs_to_ideal_even (tail)
+        ibz_t two_pow, n; ibz_vec_4_t content; quat_alg_elem_t gen, split_test;
+        ibz_init(&two_pow); ibz_init(&n); ibz_vec_4_init(&content);
+        quat_alg_elem_init(&gen); quat_alg_elem_init(&split_test);
+        ibz_copy(&two_pow, &TWO_TO_CHALLENGE_BITS);
+        ibz_set(&gen.denom, 2, 3);
+        ibz_add(&gen.coord.v[0], &vec.v[0], &vec.v[0]);
+        ibz_set(&gen.coord.v[1], -2, 3);
+        ibz_add(&gen.coord.v[2], &vec.v[1], &vec.v[1]);
+        ibz_copy(&gen.coord.v[3], &vec.v[1]);
+        ibz_add(&gen.coord.v[0], &gen.coord.v[0], &vec.v[1]);
+        ibz_set_bound(&gen.coord.v[0], f + 10);
+        ibz_set_bound(&gen.coord.v[1], f + 10);
+        ibz_set_bound(&gen.coord.v[2], f + 10);
+        ibz_set_bound(&gen.coord.v[3], f + 10);
+        quat_alg_elem_set(&split_test, 1, 1, 1, 0, 0);
+        quat_alg_mul(&split_test, &gen, &split_test, &QUATALG_PINFTY);
+        quat_alg_make_primitive(&content, &n, &split_test, &MAXORD_O0);
+        if (!ibz_is_odd(&n)) {
+            ibz_vec_4_scalar_div(&split_test.coord, &n, &split_test.coord);
+            quat_alg_elem_copy(&gen, &split_test);
+            quat_alg_elem_set(&chall_split, 1, 1, -1, 0, 0);
+            ibz_mul_2exp(&two_pow, &ibz_const_one, f - 1);
+        } else {
+            quat_alg_elem_set(&chall_split, 1, 1, 0, 0, 0);
+        }
+        int ec = quat_ideal_create_O0_pow_two(&ideal_chall_two, &gen, &two_pow);
+        pi("h1.r", ec); pid("h1.chall", &ideal_chall_two); pe("h1.split", &chall_split);
+    }
+
+    // ---- response ----
+    quat_ideal_t ideal_skchall, aux_ideal, ideal_skchall_aux;
+    quat_alg_elem_t resp_quat, sk_chall_quat, aux_split;
+    ibz_t deg_odd, remain, random_aux_norm, g;
+    quat_ideal_init(&ideal_skchall); quat_ideal_init(&aux_ideal); quat_ideal_init(&ideal_skchall_aux);
+    quat_alg_elem_init(&resp_quat); quat_alg_elem_init(&sk_chall_quat); quat_alg_elem_init(&aux_split);
+    ibz_init(&deg_odd); ibz_init(&remain); ibz_init(&random_aux_norm); ibz_init(&g);
+    prng_domain_seed(&dom, DS_RESPONSE_DOMAIN);
+    quat_response_element(&ideal_skchall, &resp_quat, &deg_odd, &sk_chall_quat, &sk, &ideal_chall_two, &chall_split,
+                          &ideal_commit, &dom, RESPONSE_BITS - 1);
+    pid("r1.skchall", &ideal_skchall); pe("r1.resp", &resp_quat); pz("r1.deg", &deg_odd); pe("r1.skq", &sk_chall_quat);
+    ibz_gcd(&g, &ideal_skchall.norm, &ideal_commit.norm);
+    pi("r1.coprime", ibz_is_one(&g));
+    ibz_mul_2exp(&remain, &ibz_const_one, RESPONSE_BITS);
+    ibz_sub(&random_aux_norm, &remain, &deg_odd);
+    ibz_set_bound(&random_aux_norm, RESPONSE_BITS + 1);
+    found = quat_random_ideal_O0_given_arbitrary_odd_norm(&aux_ideal, &aux_split, &random_aux_norm, &sk_chall_quat, &dom);
+    prng_domain_clear(&dom);
+    pi("r2.found", found);
+    if (found) {
+        pid("r2.aux", &aux_ideal); pe("r2.split", &aux_split);
+        quat_ideal_intersect_O0(&ideal_skchall_aux, &aux_ideal, &ideal_skchall, &aux_split);
+        pid("r3.int", &ideal_skchall_aux);
+        qlap("r4", &ideal_skchall_aux);
+    }
+    // state of the default domain after everything
+    {
+        ibz_t x; ibz_init(&x);
+        ibz_rand_interval(&x, &ibz_const_zero, &TORSION_PLUS_2POWER);
+        pz("end.rand", &x);
+    }
+    // ================= direct tests of rarely taken branches =================
+    // ---- D1: qlapoty internals with enlarged sampling intervals ----
+    {
+        quat_alg_elem_t gen, sm, alpha0; quat_ideal_t small; ibz_mat_2x2_t Li; ibz_vec_2_t ab, omega, st0, absq;
+        uint32_t fb[2] = { 0, 0 }; ibz_t twoe, tmp, r, t, l, s, sc, tc;
+        quat_alg_elem_init(&gen); quat_alg_elem_init(&sm); quat_alg_elem_init(&alpha0); quat_ideal_init(&small);
+        ibz_mat_2x2_init(&Li); ibz_vec_2_init(&ab); ibz_vec_2_init(&omega); ibz_vec_2_init(&st0); ibz_vec_2_init(&absq);
+        ibz_init(&twoe); ibz_init(&tmp); ibz_init(&r); ibz_init(&t); ibz_init(&l); ibz_init(&s); ibz_init(&sc); ibz_init(&tc);
+        quat_ideal_shortest_equivalent(NULL, &sm, &small, &sk);
+        ibz_set_bound(&small.norm, ibz_bitsize(&QUATALG_PINFTY.p) / 2 + 10);
+        quat_ideal_odd_inert_gen(&gen, &small);
+        ibz_set_bound(&gen.coord.v[0], ibz_get_bound(&small.norm));
+        ibz_set_bound(&gen.coord.v[1], ibz_get_bound(&small.norm));
+        ibz_set_bound(&gen.coord.v[2], 2);
+        ibz_set_bound(&gen.coord.v[3], 1);
+        ibz_set_bound(&gen.denom, 3);
+        quat_qlapoty_gen_to_dim2_lattice(&Li, NULL, &gen, &small.norm);
+        ibz_copy(&tmp, &Li.m[0][0]); ibz_copy(&Li.m[0][0], &Li.m[0][1]); ibz_copy(&Li.m[0][1], &tmp);
+        ibz_copy(&tmp, &Li.m[1][0]); ibz_copy(&Li.m[1][0], &Li.m[1][1]); ibz_copy(&Li.m[1][1], &tmp);
+        quat_lll_dim2_short_basis(&Li, &Li, ibz_get_bound(&small.norm) + 2);
+        pz("d1.li00", &Li.m[0][0]); pz("d1.li01", &Li.m[0][1]); pz("d1.li10", &Li.m[1][0]); pz("d1.li11", &Li.m[1][1]);
+        ibz_mul_2exp(&twoe, &ibz_const_one, QUAT_qlapoty_used_power_of_two);
+        quat_alg_elem_t gen0; quat_alg_elem_init(&gen0); quat_alg_elem_copy(&gen0, &gen);
+        int fnd = quat_qlapoty_initialize_bounds(&ab, &omega, &gen, fb, &small.norm, &Li, &twoe);
+        pi("d1.init", fnd); pz("d1.a", &ab.v[0]); pz("d1.b", &ab.v[1]); pz("d1.om0", &omega.v[0]); pz("d1.om1", &omega.v[1]);
+        pe("d1.gen", &gen); pi("d1.f", (int)fb[0]); pi("d1.big", (int)fb[1]);
+        static const int js[3] = { 4, 9, 15 };
+        for (int ji = 0; ji < 3; ji++) for (int big = 0; big < 2; big++) for (uint32_t f1 = 0; f1 < 2; f1++) {
+            int j = js[ji];
+            ibz_mul_2exp(&absq.v[0], &ibz_const_one, 2 * j);
+            ibz_set(&tmp, 5, 4);
+            ibz_mul_2exp(&absq.v[1], &tmp, 2 * j);
+            quat_qlapoty_loop_one(&alpha0, &st0, &gen, &small.norm, &absq, &omega, f1, big);
+            pe("d1.alpha0", &alpha0); pz("d1.st0", &st0.v[0]); pz("d1.st1", &st0.v[1]);
+            if (f1 == 0 && ji < 1) {
+                quat_alg_norm(&r, &t, &alpha0, &QUATALG_PINFTY);
+                ibz_div(&r, &t, &r, &small.norm);
+                pz("d1.r", &r); pz("d1.rem", &t);
+                if (ibz_is_zero(&t)) {
+                    fnd = quat_qlapoty_loop_two(&l, &s, &t, &sc, &tc, &alpha0, &r, &st0, &small.norm, &twoe);
+                    pi("d1.l2", fnd);
+                    if (fnd) { pz("d1.l", &l); pz("d1.s", &s); pz("d1.t", &t); pz("d1.sc", &sc); pz("d1.tc", &tc); }
+                }
+            }
+        }
+        // ---- D2: initialize_bounds on synthetic reduced bases ----
+        static const int fes[9] = { -1, -2, -3, 1, 2, 3, 5, 2, 1 };
+        ibz_t sq, five, pw; ibz_init(&sq); ibz_init(&five); ibz_init(&pw);
+        ibz_add(&sq, &small.norm, &small.norm); ibz_sqrt_floor(&sq, &sq);
+        ibz_set(&five, 5, 4);
+        for (int cs = 0; cs < 9; cs++) {
+            ibz_mat_2x2_t L2; ibz_mat_2x2_init(&L2);
+            ibz_vec_2_t in; ibz_vec_2_init(&in);
+            if (fes[cs] == -1) { ibz_set(&in.v[0], 1, 2); ibz_set(&in.v[1], 0, 2); }
+            else if (fes[cs] == -2) { ibz_set(&in.v[0], 1, 2); ibz_set(&in.v[1], 2, 3); }
+            else if (fes[cs] == -3) { ibz_set(&in.v[0], 3, 3); ibz_set(&in.v[1], 4, 4); }
+            else {
+                ibz_pow(&pw, &five, fes[cs], 0);
+                for (int c = 0; c < 2; c++) {
+                    digit_t dg[IBZ_NLIMBS]; memset(dg, 0, sizeof dg);
+                    int nl = (ibz_bitsize(&sq) + 63) / 64;
+                    for (int i = 0; i < nl; i++) dg[i] = xnext();
+                    dg[nl - 1] >>= 1;
+                    ibz_copy_digits(&in.v[c], dg, nl);
+                    ibz_mod(&in.v[c], &in.v[c], &sq);
+                    ibz_div(&in.v[c], &tmp, &in.v[c], &pw);
+                    ibz_mul(&in.v[c], &in.v[c], &pw);
+                }
+            }
+            pz("in.w0", &in.v[0]); pz("in.w1", &in.v[1]);
+            ibz_copy(&L2.m[0][0], &in.v[0]); ibz_copy(&L2.m[1][0], &in.v[1]);
+            quat_alg_elem_t g2; quat_alg_elem_init(&g2); quat_alg_elem_copy(&g2, &gen0);
+            ibz_vec_2_t ab2, om2; ibz_vec_2_init(&ab2); ibz_vec_2_init(&om2);
+            fb[0] = 7; fb[1] = 7;
+            fnd = quat_qlapoty_initialize_bounds(&ab2, &om2, &g2, fb, &small.norm, &L2, &twoe);
+            pi("d2.init", fnd);
+            if (fnd) {
+                pz("d2.a", &ab2.v[0]); pz("d2.b", &ab2.v[1]); pz("d2.om0", &om2.v[0]); pz("d2.om1", &om2.v[1]);
+                pe("d2.gen", &g2); pi("d2.f", (int)fb[0]); pi("d2.big", (int)fb[1]);
+            }
+        }
+    }
+    // ---- D3: ideals with a 2-power part ----
+    {
+        quat_alg_elem_t g0, gen, opi; quat_ideal_t red; ibz_t nrm, pw;
+        quat_alg_elem_init(&g0); quat_alg_elem_init(&gen); quat_alg_elem_init(&opi); quat_ideal_init(&red);
+        ibz_init(&nrm); ibz_init(&pw);
+        quat_ideal_odd_inert_gen(&g0, &sk);
+        quat_alg_elem_set(&opi, 1, 1, 1, 0, 0);
+        for (int side = 0; side < 2; side++) {
+            quat_alg_elem_copy(&gen, &g0);
+            for (int m = 1; m <= 3; m++) {
+                if (side == 0) quat_alg_mul(&gen, &opi, &gen, &QUATALG_PINFTY);
+                else quat_alg_mul(&gen, &gen, &opi, &QUATALG_PINFTY);
+                ibz_mul_2exp(&pw, &ibz_const_one, m);
+                ibz_mul(&nrm, &pw, &sk.norm);
+                quat_ideal_init(&red);
+                int r = quat_ideal_create_O0_inert(&red, &gen, &nrm);
+                pi("d3.inert", r); pid("d3.red", &red);
+                quat_ideal_init(&red);
+                r = quat_ideal_create_O0_pow_two(&red, &gen, &pw);
+                pi("d3.pow2", r); pid("d3.red2", &red);
+            }
+        }
+    }
+    // ---- D4: products / gram matrices ----
+    {
+        quat_ideal_t a, b; quat_lattice_t prod; ibz_mat_4x4_t gram; ibz_t n1, n2;
+        quat_ideal_init(&a); quat_ideal_init(&b); quat_lattice_init(&prod); ibz_mat_4x4_init(&gram);
+        ibz_init(&n1); ibz_init(&n2);
+        ibz_set(&n1, 1000003, 21); ibz_set(&n2, 998244353, 31);
+        prng_domain_seed(&dom, DS_KEYGEN_DOMAIN);
+        int r1 = quat_random_ideal_O0_given_prime_norm(&a, &n1, &dom);
+        int r2 = quat_random_ideal_O0_given_prime_norm(&b, &n2, &dom);
+        pi("d4.r1", r1); pi("d4.r2", r2); pid("d4.a", &a); pid("d4.b", &b);
+        for (int k = 0; k < 2; k++) {
+            if (k == 0) quat_ideal_mul_O0(&prod, &a, &b); else quat_ideal_mul_O0(&prod, &sk, &ideal_commit);
+            pz("d4.denom", &prod.denom);
+            for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { char bb[32]; snprintf(bb, sizeof bb, "d4.p%d%d", i, j); pz(bb, &prod.basis.m[i][j]); }
+            quat_ideal_product_gram_matrix(&gram, &prod);
+            for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { char bb[32]; snprintf(bb, sizeof bb, "d4.g%d%d", i, j); pz(bb, &gram.m[i][j]); }
+        }
+        // ---- D6: small equivalent ideals with gen / other coprimality requests ----
+        quat_alg_elem_t gen; quat_ideal_t eq; ibz_t cp;
+        quat_alg_elem_init(&gen); quat_ideal_init(&eq); ibz_init(&cp);
+        int r = quat_ideal_small_equivalent_coprime(&gen, &eq, &sk, NULL, &dom);
+        pi("d6.r", r); pe("d6.gen", &gen); pid("d6.eq", &eq);
+        ibz_set(&cp, 255255, 19);
+        ibz_mul(&cp, &cp, &ideal_commit.norm);
+        r = quat_ideal_small_equivalent_coprime(&gen, &eq, &sk, &cp, &dom);
+        pi("d6.r", r); pe("d6.gen", &gen); pid("d6.eq", &eq);
+        // ---- D5: RepresentInteger on a (too) small norm ----
+        ibz_t nn, rem; ibz_init(&nn); ibz_init(&rem);
+        ibz_set(&nn, 3, 3);
+        ibz_mul(&nn, &nn, &QUATALG_PINFTY.p);
+        ibz_div(&nn, &rem, &nn, &QUAT_prime_cofactor);
+        if (ibz_is_even(&nn)) ibz_add(&nn, &nn, &ibz_const_one);
+        pz("d5.norm", &nn);
+        quat_ideal_init(&eq); quat_alg_elem_init(&gen);
+        r = quat_random_ideal_O0_given_arbitrary_odd_norm(&eq, &gen, &nn, &sk_chall_quat, &dom);
+        pi("d5.r", r);
+        if (r) { pid("d5.id", &eq); pe("d5.split", &gen); }
+        prng_domain_clear(&dom);
+    }
+    {
+        ibz_t x; ibz_init(&x);
+        ibz_rand_interval(&x, &ibz_const_zero, &TORSION_PLUS_2POWER);
+        pz("end2.rand", &x);
+    }
+    prng_clear();
+}
+
+int main(int argc, char **argv) {
+    int first = atoi(argv[1]), count = atoi(argv[2]);
+    pz("const.cofactor", &QUAT_prime_cofactor); pz("const.p", &QUATALG_PINFTY.p);
+    pz("const.o0denom", &MAXORD_O0.denom);
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { char b[32]; snprintf(b, sizeof b, "const.o0m%d%d", i, j); pz(b, &MAXORD_O0.basis.m[i][j]); }
+    pz("const.sec", &TWO_TO_SECURITY_BITS); pz("const.chall", &TWO_TO_CHALLENGE_BITS);
+    pz("const.chall2", &TWO_TO_CHALLENGE_PLUS_TWO_BITS); pz("const.tors", &TORSION_PLUS_2POWER);
+    pz("const.secdeg", &SEC_DEGREE); pz("const.comdeg", &COM_DEGREE);
+    for (int i = first; i < first + count; i++) run(i);
+    return 0;
+}

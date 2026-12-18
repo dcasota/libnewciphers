@@ -1,0 +1,1411 @@
+// Differential-test vector generator for the quat-base Rust port (nc_sqisign/src/lvlx/quaternion).
+// (Stored next to the vectors as tests/data/qb_harness_c.txt; it is a C source file.)
+//
+// Usage: qb_harness <group> <count> <variant>
+//   groups: alg lat dim2 dim4 int corn prime sb o0 dual lg2 real
+// Every output line is "<name> <inputs...> = <h1> <h2> ...": the inputs in full ("bitlen:limb0,limb1,..."
+// in hex for an ibz_t), the outputs as running FNV-1a marks (bitlen and the NLIMBS(bitlen) significant
+// limbs of every ibz_t result, and all integer results).
+//
+// Build: compile against the C reference library of the parameter set (RADIX_64, NDEBUG, REF build
+// flags of the libnewciphers CMake build) with the internal quaternion headers and
+// src/quaternion/ref/lvlx/lll on the include path, linked with the NIST CTR-DRBG randombytes.
+// tests/data/qb_base_<variant>.txt = groups alg lat dim2 dim4 int corn prime sb (in this order),
+// tests/data/qb_lll_<variant>.txt  = groups o0 dual lg2 real.
+//
+// The group "real" needs four capture hooks patched into a private copy of the C sources (the
+// library behaviour is unchanged while the hooks are NULL):
+//   lattice.c:           void (*qb_hook_ball)(const quat_lattice_t *, const ibz_t *) = 0;
+//                        called at the start of quat_lattice_sample_from_ball(lattice, radius)
+//   lll_applications.c:  void (*qb_hook_rb)(const quat_ideal_t *) = 0;
+//                        called at the start of quat_ideal_reduce_basis(ideal)
+//   lll/lehmer_xgcd.c:   void (*qb_hook_sb)(const ibz_mat_2x2_t *, int) = 0;
+//                        called at the start of quat_lll_dim2_short_basis(basis, det_bits)
+//   integers.c:          void (*qb_hook_corn)(const ibz_t *) = 0;
+//                        called at the start of ibz_cornacchia_prime(p)
+// It runs sqisign_keypair + sqisign_sign_signature on DRBG seeds and replays the captured inputs.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <quaternion.h>
+#include <internal.h>
+#include <lll.h>
+#include <rng.h>
+#include <prng.h>
+#include <quaternion_data.h>
+#include <quaternion_constants.h>
+#include <torsion_constants.h>
+#include <encoded_sizes.h>
+int ibz_mat_4x4_is_triangular(const ibz_mat_4x4_t *mat);
+void ibz_vec_2_add(ibz_vec_2_t *sum, const ibz_vec_2_t *a, const ibz_vec_2_t *b);
+void ibz_vec_2_sub(ibz_vec_2_t *diff, const ibz_vec_2_t *a, const ibz_vec_2_t *b);
+int ibz_vec_2_gaussian_is_unit(const ibz_vec_2_t *x);
+#include "lll_lg2.h"
+#include "lll_config.h"
+
+// ---- deterministic generator
+static uint64_t rs = 0x9E3779B97F4A7C15ULL;
+static uint64_t
+rnd(void)
+{
+    rs ^= rs >> 12;
+    rs ^= rs << 25;
+    rs ^= rs >> 27;
+    return rs * 0x2545F4914F6CDD1DULL;
+}
+
+// value of at most vb bits, bound bitlen (> vb), random sign if sgn
+static void
+mk_ibz(ibz_t *a, int bitlen, int vb, int sgn)
+{
+    memset(a, 0, sizeof *a);
+    int n = NLIMBS(bitlen);
+    for (int i = 0; i < n; i++) {
+        uint64_t w = rnd();
+        if (i * 64 >= vb)
+            w = 0;
+        else if ((i + 1) * 64 > vb)
+            w &= (((uint64_t)1) << (vb - i * 64)) - 1;
+        a->limbs[i] = w;
+    }
+    a->bitlen = bitlen;
+    if (sgn && (rnd() & 1))
+        ibz_neg(a, a);
+}
+
+static void
+rnd_ibz(ibz_t *a, int maxbits)
+{
+    int bitlen = 2 + (int)(rnd() % (uint64_t)(maxbits - 1));
+    int vb = (int)(rnd() % (uint64_t)bitlen);
+    if (rnd() % 8 == 0)
+        vb = (int)(rnd() % 3);
+    mk_ibz(a, bitlen, vb, 1);
+}
+
+static void
+rnd_ibz_nz(ibz_t *a, int maxbits)
+{
+    do {
+        rnd_ibz(a, maxbits);
+    } while (ibz_is_zero(a));
+}
+
+static void
+rnd_pos(ibz_t *a, int maxbits)
+{
+    rnd_ibz_nz(a, maxbits);
+    ibz_abs(a, a);
+}
+
+// ---- output
+static void
+pr(const ibz_t *a)
+{
+    printf(" %d:", a->bitlen);
+    int n = NLIMBS(a->bitlen);
+    for (int i = 0; i < n; i++)
+        printf("%s%llx", i ? "," : "", (unsigned long long)a->limbs[i]);
+}
+static void
+pr_int(long long v)
+{
+    printf(" %lld", v);
+}
+static void
+pr_vec2(const ibz_vec_2_t *v)
+{
+    pr(&v->v[0]);
+    pr(&v->v[1]);
+}
+static void
+pr_vec4(const ibz_vec_4_t *v)
+{
+    for (int i = 0; i < 4; i++)
+        pr(&v->v[i]);
+}
+static void
+pr_mat2(const ibz_mat_2x2_t *m)
+{
+    for (int i = 0; i < 2; i++)
+        for (int j = 0; j < 2; j++)
+            pr(&m->m[i][j]);
+}
+static void
+pr_mat4(const ibz_mat_4x4_t *m)
+{
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            pr(&m->m[i][j]);
+}
+static void
+pr_elem(const quat_alg_elem_t *e)
+{
+    pr(&e->denom);
+    pr_vec4(&e->coord);
+}
+static void
+pr_lat(const quat_lattice_t *l)
+{
+    pr(&l->denom);
+    pr_mat4(&l->basis);
+}
+
+// ---- hashing
+static uint64_t H;
+static int nmarks;
+static uint64_t marks[64];
+static void
+h_u64(uint64_t v)
+{
+    for (int i = 0; i < 8; i++) {
+        H ^= (v >> (8 * i)) & 0xff;
+        H *= 0x100000001b3ULL;
+    }
+}
+static void
+h_int(long long v)
+{
+    h_u64((uint64_t)v);
+}
+static void
+h(const ibz_t *a)
+{
+    h_u64((uint64_t)(int64_t)a->bitlen);
+    int n = NLIMBS(a->bitlen);
+    for (int i = 0; i < n; i++)
+        h_u64(a->limbs[i]);
+}
+static void
+h_vec2(const ibz_vec_2_t *v)
+{
+    h(&v->v[0]);
+    h(&v->v[1]);
+}
+static void
+h_vec4(const ibz_vec_4_t *v)
+{
+    for (int i = 0; i < 4; i++)
+        h(&v->v[i]);
+}
+static void
+h_mat2(const ibz_mat_2x2_t *m)
+{
+    for (int i = 0; i < 2; i++)
+        for (int j = 0; j < 2; j++)
+            h(&m->m[i][j]);
+}
+static void
+h_mat4(const ibz_mat_4x4_t *m)
+{
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            h(&m->m[i][j]);
+}
+static void
+h_elem(const quat_alg_elem_t *e)
+{
+    h(&e->denom);
+    h_vec4(&e->coord);
+}
+static void
+h_lat(const quat_lattice_t *l)
+{
+    h(&l->denom);
+    h_mat4(&l->basis);
+}
+static void
+begin(void)
+{
+    H = 0xcbf29ce484222325ULL;
+    nmarks = 0;
+}
+static void
+mark(void)
+{
+    marks[nmarks++] = H;
+}
+static void
+finish(void)
+{
+    printf(" =");
+    for (int i = 0; i < nmarks; i++)
+        printf(" %llx", (unsigned long long)marks[i]);
+    printf("\n");
+}
+
+static void
+rnd_elem(quat_alg_elem_t *e, int cb, int db)
+{
+    quat_alg_elem_init(e);
+    for (int i = 0; i < 4; i++)
+        rnd_ibz(&e->coord.v[i], cb);
+    rnd_ibz_nz(&e->denom, db);
+}
+
+// ---- group: algebra
+static void
+g_alg(int count)
+{
+    for (int t = 0; t < count; t++) {
+        quat_alg_t alg;
+        quat_alg_elem_t a, b, ra, rb, r, a2;
+        ibz_t num, den;
+        ibz_init(&num);
+        ibz_init(&den);
+        unsigned int pui = (unsigned int)(rnd() & 0x7fffffff) | 3;
+        if (t & 1)
+            quat_alg_init_set(&alg, &QUATALG_PINFTY.p);
+        else
+            quat_alg_init_set_ui(&alg, pui);
+        int cb = (t % 3 == 0) ? 40 : 250;
+        rnd_elem(&a, cb, 100);
+        rnd_elem(&b, cb, 100);
+        if (t % 7 == 3)
+            ibz_copy(&b.denom, &a.denom);
+        if (t % 11 == 5)
+            for (int i = 0; i < 4; i++)
+                ibz_set(&a.coord.v[i], 0, 0);
+        int32_t s[5];
+        for (int i = 0; i < 5; i++)
+            s[i] = (int32_t)(rnd() >> 33) - (1 << 30);
+        printf("alg");
+        pr_int(t & 1 ? -1 : (long long)pui);
+        pr(&alg.p);
+        pr_elem(&a);
+        pr_elem(&b);
+        for (int i = 0; i < 5; i++)
+            pr_int(s[i]);
+        begin();
+        h(&alg.p);
+        mark();
+        quat_alg_elem_init(&r);
+        quat_alg_coord_mul(&r.coord, &a.coord, &b.coord, &alg);
+        h_vec4(&r.coord);
+        mark();
+        quat_alg_elem_init(&ra);
+        quat_alg_elem_init(&rb);
+        quat_alg_equal_denom(&ra, &rb, &a, &b);
+        h_elem(&ra);
+        h_elem(&rb);
+        mark();
+        quat_alg_add(&r, &a, &b);
+        h_elem(&r);
+        mark();
+        quat_alg_sub(&r, &a, &b);
+        h_elem(&r);
+        mark();
+        quat_alg_mul(&r, &a, &b, &alg);
+        h_elem(&r);
+        mark();
+        quat_alg_norm(&num, &den, &a, &alg);
+        h(&num);
+        h(&den);
+        mark();
+        quat_alg_scalar(&r, &a.coord.v[0], &b.denom);
+        h_elem(&r);
+        mark();
+        quat_alg_conj(&r, &a);
+        h_elem(&r);
+        mark();
+        quat_alg_elem_copy(&r, &a);
+        quat_alg_normalize(&r);
+        h_elem(&r);
+        mark();
+        // a2 == a as algebra element, different representation
+        quat_alg_elem_init(&a2);
+        quat_alg_elem_scalar_mul(&a2, &b.denom, &a);
+        ibz_mul(&a2.denom, &a.denom, &b.denom);
+        h_elem(&a2);
+        h_int(quat_alg_elem_equal(&a, &b));
+        h_int(quat_alg_elem_equal(&a, &a2));
+        h_int(quat_alg_elem_is_zero(&a));
+        mark();
+        quat_alg_elem_scalar_mul(&r, &b.coord.v[1], &a);
+        h_elem(&r);
+        mark();
+        quat_alg_elem_copy(&r, &b);
+        h_elem(&r);
+        quat_alg_elem_copy_ibz(&r, &a.denom, &b.coord.v[3], &b.coord.v[2], &a.coord.v[1], &a.coord.v[0]);
+        h_elem(&r);
+        mark();
+        quat_alg_elem_set(&r, s[0], s[1], s[2], s[3], s[4]);
+        h_elem(&r);
+        mark();
+        finish();
+    }
+}
+
+// ---- group: lattice
+static void
+rnd_tri_lat(quat_lattice_t *l, int eb, int db)
+{
+    quat_lattice_init(l);
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            if (j < i)
+                ibz_set(&l->basis.m[i][j], 0, 0);
+            else if (j == i)
+                rnd_ibz_nz(&l->basis.m[i][j], eb);
+            else
+                rnd_ibz(&l->basis.m[i][j], eb);
+        }
+    rnd_ibz_nz(&l->denom, db);
+}
+
+static void
+g_lat(int count)
+{
+    for (int t = 0; t < count; t++) {
+        quat_lattice_t A, B, red;
+        quat_alg_elem_t x;
+        ibz_vec_4_t c, prim;
+        ibz_mat_4x4_t G;
+        ibz_t k, content;
+        ibz_init(&k);
+        ibz_init(&content);
+        ibz_vec_4_init(&c);
+        ibz_vec_4_init(&prim);
+        ibz_mat_4x4_init(&G);
+        quat_lattice_init(&red);
+        int eb = (t % 3 == 0) ? 20 : 120;
+        rnd_tri_lat(&A, eb, 40);
+        if (t % 5 == 4) { // make gcd(basis, denom) non-trivial
+            rnd_ibz_nz(&k, 30);
+            ibz_mat_4x4_scalar_mul(&A.basis, &k, &A.basis);
+            ibz_mul(&A.denom, &A.denom, &k);
+        }
+        switch (t % 4) {
+            case 0: // unrelated lattice
+                rnd_tri_lat(&B, eb, 40);
+                break;
+            case 1: // sublattice k*A
+                quat_lattice_init(&B);
+                rnd_ibz_nz(&k, 20);
+                ibz_mat_4x4_scalar_mul(&B.basis, &k, &A.basis);
+                ibz_copy(&B.denom, &A.denom);
+                break;
+            case 2: // same lattice, other representation
+                quat_lattice_init(&B);
+                rnd_ibz_nz(&k, 20);
+                ibz_mat_4x4_scalar_mul(&B.basis, &k, &A.basis);
+                ibz_mul(&B.denom, &A.denom, &k);
+                break;
+            default: // same lattice, column operation
+                quat_lattice_init(&B);
+                ibz_mat_4x4_copy(&B.basis, &A.basis);
+                ibz_copy(&B.denom, &A.denom);
+                for (int i = 0; i < 4; i++)
+                    ibz_add(&B.basis.m[i][3], &B.basis.m[i][3], &B.basis.m[i][1]);
+                break;
+        }
+        if (t & 1) { // element of A
+            ibz_vec_4_t v;
+            ibz_vec_4_init(&v);
+            for (int i = 0; i < 4; i++)
+                rnd_ibz(&v.v[i], 60);
+            quat_alg_elem_init(&x);
+            ibz_mat_4x4_eval(&x.coord, &A.basis, &v);
+            ibz_copy(&x.denom, &A.denom);
+            if (t % 3 == 1) {
+                rnd_ibz_nz(&k, 20);
+                ibz_vec_4_scalar_mul(&x.coord, &k, &x.coord);
+                ibz_mul(&x.denom, &x.denom, &k);
+            }
+        } else {
+            rnd_elem(&x, eb + 60, 40);
+        }
+        printf("lat");
+        pr_lat(&A);
+        pr_lat(&B);
+        pr_elem(&x);
+        begin();
+        h_int(ibz_mat_4x4_is_triangular(&A.basis));
+        h_int(ibz_mat_4x4_is_hnf(&A.basis));
+        mark();
+        quat_lattice_reduce_denom(&red, &A);
+        h_lat(&red);
+        mark();
+        int inA = quat_lattice_contains(&c, &A, &x);
+        if ((t & 1) && !inA) {
+            fprintf(stderr, "lat: element not in lattice?");
+            exit(1);
+        }
+        h_int(inA);
+        h_vec4(&c);
+        h_int(quat_lattice_contains(NULL, &B, &x));
+        mark();
+        h_int(quat_lattice_inclusion(&B, &A));
+        h_int(quat_lattice_inclusion(&A, &B));
+        h_int(quat_lattice_equal(&A, &B));
+        h_int(quat_lattice_equal(&A, &A));
+        mark();
+        quat_lattice_gram(&G, &A);
+        h_mat4(&G);
+        mark();
+        if (inA) { // precondition: x is in A
+            quat_alg_make_primitive(&prim, &content, &x, &A);
+            h_vec4(&prim);
+            h(&content);
+        }
+        mark();
+        finish();
+    }
+    // HNF predicate
+    for (int t = 0; t < count; t++) {
+        ibz_mat_4x4_t M;
+        ibz_mat_4x4_init(&M);
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) {
+                if (j < i)
+                    ibz_set(&M.m[i][j], 0, 0);
+                else if (j == i)
+                    rnd_pos(&M.m[i][j], 60);
+            }
+        for (int i = 0; i < 4; i++)
+            for (int j = i + 1; j < 4; j++) {
+                ibz_t q, r;
+                ibz_init(&q);
+                rnd_pos(&q, 80);
+                ibz_mod(&M.m[i][j], &q, &M.m[i][i]);
+            }
+        int i = (int)(rnd() % 4), j = (int)(rnd() % 4);
+        switch (t % 6) {
+            case 1:
+                ibz_neg(&M.m[i][j], &M.m[i][j]);
+                break;
+            case 2:
+                ibz_add(&M.m[i][j], &M.m[i][j], &M.m[i][i]);
+                break;
+            case 3:
+                ibz_set(&M.m[i][i], 0, 0);
+                break;
+            case 4:
+                ibz_set(&M.m[3][0], 1, 2);
+                break;
+            default:
+                break;
+        }
+        printf("hnf");
+        pr_mat4(&M);
+        begin();
+        h_int(ibz_mat_4x4_is_hnf(&M));
+        h_int(ibz_mat_4x4_is_triangular(&M));
+        mark();
+        finish();
+    }
+}
+
+// ---- group: dim2
+static void
+g_dim2(int count)
+{
+    for (int t = 0; t < count; t++) {
+        ibz_mat_2x2_t A, B, R, inv;
+        ibz_vec_2_t v, w, r, q, rr;
+        ibz_t m, det;
+        ibz_init(&det);
+        ibz_mat_2x2_init(&A);
+        ibz_mat_2x2_init(&B);
+        ibz_mat_2x2_init(&R);
+        ibz_vec_2_init(&v);
+        ibz_vec_2_init(&w);
+        ibz_vec_2_init(&r);
+        int eb = (t % 3 == 0) ? 12 : 200;
+        for (int i = 0; i < 2; i++)
+            for (int j = 0; j < 2; j++) {
+                rnd_ibz(&A.m[i][j], eb);
+                rnd_ibz(&B.m[i][j], eb);
+            }
+        if (t % 9 == 4) { // singular
+            ibz_copy(&A.m[1][0], &A.m[0][0]);
+            ibz_copy(&A.m[1][1], &A.m[0][1]);
+        }
+        rnd_ibz(&v.v[0], eb);
+        rnd_ibz(&v.v[1], eb);
+        rnd_ibz(&w.v[0], eb);
+        rnd_ibz(&w.v[1], eb);
+        if (t % 8 == 5) {
+            ibz_set(&v.v[0], (t & 16) ? 1 : 0, 2);
+            ibz_set(&v.v[1], (t & 16) ? 0 : -1, 2);
+        }
+        if (t % 13 == 6) {
+            ibz_set(&v.v[0], 0, 0);
+            ibz_set(&v.v[1], 0, 0);
+        }
+        do {
+            rnd_pos(&m, eb);
+        } while (ibz_is_one(&m));
+        if (t & 1) { // odd modulus
+            ibz_mul_2exp(&m, &m, 1);
+            ibz_add(&m, &m, &ibz_const_one);
+        }
+        int a0 = (int)(rnd() >> 33) - (1 << 30), a1 = (int)(rnd() >> 33) - (1 << 30);
+        printf("dim2");
+        pr_mat2(&A);
+        pr_mat2(&B);
+        pr_vec2(&v);
+        pr_vec2(&w);
+        pr(&m);
+        pr_int(a0);
+        pr_int(a1);
+        begin();
+        ibz_mat_2x2_det_from_ibz(&det, &A.m[0][0], &A.m[0][1], &A.m[1][0], &A.m[1][1]);
+        h(&det);
+        mark();
+        ibz_mat_2x2_eval(&r, &A, &v);
+        h_vec2(&r);
+        mark();
+        ibz_mat_2x2_scalar_mul(&R, &m, &A);
+        h_mat2(&R);
+        mark();
+        ibz_mat_2x2_mul(&R, &A, &B);
+        h_mat2(&R);
+        mark();
+        ibz_mat_2x2_init(&inv);
+        ibz_init(&det);
+        h_int(ibz_mat_2x2_inv_with_det_as_denom(&inv, &det, &A));
+        h_mat2(&inv);
+        h(&det);
+        h_int(ibz_mat_2x2_inv_with_det_as_denom(NULL, NULL, &B));
+        mark();
+        ibz_mat_2x2_mul_mod(&R, &A, &B, &m);
+        h_mat2(&R);
+        mark();
+        ibz_mat_2x2_init(&inv);
+        h_int(ibz_mat_2x2_inv_mod(&inv, &A, &m));
+        h_mat2(&inv);
+        mark();
+        ibz_vec_2_add(&r, &v, &w);
+        h_vec2(&r);
+        ibz_vec_2_sub(&r, &v, &w);
+        h_vec2(&r);
+        h_int(ibz_vec_2_is_zero(&v));
+        h_int(ibz_vec_2_is_zero(&w));
+        h_int(ibz_vec_2_gaussian_is_unit(&v));
+        mark();
+        ibz_vec_2_gaussian_mul(&r, &v, &w);
+        h_vec2(&r);
+        mark();
+        if (!ibz_vec_2_is_zero(&w)) {
+            ibz_vec_2_init(&q);
+            ibz_vec_2_init(&rr);
+            ibz_vec_2_gaussian_euclidean_division(&q, &rr, &v, &w);
+            h_vec2(&q);
+            h_vec2(&rr);
+        }
+        mark();
+        ibz_vec_2_gaussian_gcd(&r, &v, &w);
+        h_vec2(&r);
+        mark();
+        ibz_mat_2x2_copy(&R, &B);
+        h_mat2(&R);
+        ibz_mat_2x2_set(&R, a0, a1, -a1, a0 / 2);
+        h_mat2(&R);
+        ibz_vec_2_set(&r, a1, a0);
+        h_vec2(&r);
+        ibz_vec_2_copy(&r, &w);
+        h_vec2(&r);
+        mark();
+        finish();
+    }
+    // normalize: entries in [0, 2^e)
+    for (int t = 0; t < count; t++) {
+        ibz_mat_2x2_t A;
+        ibz_mat_2x2_init(&A);
+        int e = 2 + (int)(rnd() % 250);
+        for (int i = 0; i < 2; i++)
+            for (int j = 0; j < 2; j++) {
+                int vb = (t % 4 == 0) ? (int)(rnd() % (uint64_t)(e + 1)) : e;
+                mk_ibz(&A.m[i][j], e + 1 + (int)(rnd() % 3), vb, 0);
+            }
+        if (t % 5 == 2)
+            ibz_set(&A.m[0][0], 0, 0);
+        if (t % 7 == 3) {
+            ibz_set(&A.m[0][0], 1, 2);
+            ibz_mul_2exp(&A.m[0][0], &A.m[0][0], e - 1);
+        }
+        printf("norm2");
+        pr_mat2(&A);
+        pr_int(e);
+        begin();
+        ibz_mat_2x2_normalize(&A, e);
+        h_mat2(&A);
+        mark();
+        finish();
+    }
+}
+
+// ---- group: dim4
+static void
+g_dim4(int count)
+{
+    for (int t = 0; t < count; t++) {
+        ibz_mat_4x4_t A, B, R, inv;
+        ibz_vec_4_t v, w, r;
+        ibz_t s, det, c;
+        ibz_init(&det);
+        ibz_init(&c);
+        ibz_mat_4x4_init(&A);
+        ibz_mat_4x4_init(&B);
+        ibz_mat_4x4_init(&R);
+        ibz_vec_4_init(&v);
+        ibz_vec_4_init(&w);
+        ibz_vec_4_init(&r);
+        int eb = (t % 3 == 0) ? 10 : 150;
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < 4; j++) {
+                rnd_ibz(&A.m[i][j], eb);
+                rnd_ibz(&B.m[i][j], eb);
+            }
+            rnd_ibz(&v.v[i], eb);
+            rnd_ibz(&w.v[i], eb);
+        }
+        rnd_ibz_nz(&s, 60);
+        if (t % 9 == 4)
+            for (int j = 0; j < 4; j++)
+                ibz_copy(&A.m[2][j], &A.m[0][j]);
+        if (t % 13 == 6)
+            for (int j = 0; j < 4; j++)
+                ibz_set(&v.v[j], 0, 0);
+        if (t % 5 == 3) { // common factor
+            ibz_vec_4_scalar_mul(&v, &s, &v);
+            ibz_mat_4x4_scalar_mul(&B, &s, &B);
+        }
+        int32_t si[4];
+        for (int i = 0; i < 4; i++)
+            si[i] = (int32_t)(rnd() >> 33) - (1 << 30);
+        printf("dim4");
+        pr_mat4(&A);
+        pr_mat4(&B);
+        pr_vec4(&v);
+        pr_vec4(&w);
+        pr(&s);
+        for (int i = 0; i < 4; i++)
+            pr_int(si[i]);
+        begin();
+        ibz_mat_4x4_mul(&R, &A, &B);
+        h_mat4(&R);
+        mark();
+        ibz_vec_4_add(&r, &v, &w);
+        h_vec4(&r);
+        ibz_vec_4_sub(&r, &v, &w);
+        h_vec4(&r);
+        mark();
+        ibz_vec_4_content(&c, &v);
+        h(&c);
+        h_int(ibz_vec_4_is_zero(&v));
+        h_int(ibz_vec_4_is_zero(&w));
+        mark();
+        ibz_vec_4_scalar_mul(&r, &s, &w);
+        h_vec4(&r);
+        h_int(ibz_vec_4_scalar_div(&r, &s, &r));
+        h_vec4(&r);
+        h_int(ibz_vec_4_scalar_div(&r, &s, &v));
+        h_vec4(&r);
+        mark();
+        ibz_mat_4x4_transpose(&R, &A);
+        h_mat4(&R);
+        ibz_mat_4x4_zero(&R);
+        h_mat4(&R);
+        ibz_mat_4x4_identity(&R);
+        h_mat4(&R);
+        h_int(ibz_mat_4x4_equal(&A, &B));
+        h_int(ibz_mat_4x4_equal(&A, &A));
+        mark();
+        ibz_mat_4x4_scalar_mul(&R, &s, &A);
+        h_mat4(&R);
+        ibz_mat_4x4_gcd(&c, &B);
+        h(&c);
+        h_int(ibz_mat_4x4_scalar_div(&R, &s, &B));
+        h_mat4(&R);
+        mark();
+        ibz_mat_4x4_init(&inv);
+        ibz_init(&det);
+        h_int(ibz_mat_4x4_inv_with_det_as_denom(&inv, &det, &A));
+        h_mat4(&inv);
+        h(&det);
+        h_int(ibz_mat_4x4_inv_with_det_as_denom(NULL, &det, &B));
+        h(&det);
+        h_int(ibz_mat_4x4_inv_with_det_as_denom(NULL, NULL, &B));
+        mark();
+        ibz_mat_4x4_eval(&r, &A, &v);
+        h_vec4(&r);
+        ibz_mat_4x4_eval_t(&r, &v, &A);
+        h_vec4(&r);
+        quat_qf_eval(&c, &A, &v);
+        h(&c);
+        mark();
+        ibz_mat_4x4_copy(&R, &B);
+        h_mat4(&R);
+        ibz_vec_4_set(&r, si[0], si[1], si[2], si[3]);
+        h_vec4(&r);
+        ibz_vec_4_copy(&r, &w);
+        h_vec4(&r);
+        ibz_vec_4_copy_ibz(&r, &v.v[3], &w.v[2], &v.v[1], &w.v[0]);
+        h_vec4(&r);
+        ibz_mat_4x4_inv_make_coeff_pmp(&c, &v.v[0], &v.v[1], &v.v[2], &w.v[0], &w.v[1], &w.v[2]);
+        h(&c);
+        ibz_mat_4x4_inv_make_coeff_mpm(&c, &v.v[0], &v.v[1], &v.v[2], &w.v[0], &w.v[1], &w.v[2]);
+        h(&c);
+        mark();
+        finish();
+    }
+}
+
+// ---- group: integers
+static void
+g_int(int count)
+{
+    for (int t = 0; t < count; t++) {
+        ibz_t a, b, r;
+        ibz_init(&r);
+        int eb = (t % 3 == 0) ? 7 : 400;
+        rnd_ibz(&a, eb);
+        rnd_ibz_nz(&b, (t % 3 == 1) ? 60 : eb);
+        printf("int");
+        pr(&a);
+        pr(&b);
+        begin();
+        ibz_sum_two_squares(&r, &a, &b);
+        h(&r);
+        mark();
+        ibz_rounded_div(&r, &a, &b);
+        h(&r);
+        mark();
+        finish();
+    }
+}
+
+static void
+find_prime_1mod4(ibz_t *p, int bits)
+{
+    for (;;) {
+        mk_ibz(p, bits + 1 + (int)(rnd() % 3), bits, 0);
+#ifdef DBG
+        fprintf(stderr, "cand bits=%d\n", bits);
+#endif
+        p->limbs[0] = (p->limbs[0] & ~(uint64_t)3) | 1;
+        p->limbs[(bits - 1) / 64] |= ((uint64_t)1) << ((bits - 1) % 64);
+        if (ibz_probab_prime(p, 30))
+            return;
+    }
+}
+
+static void
+g_corn(int count)
+{
+    for (int t = 0; t < count; t++) {
+        ibz_t p, q, x, y;
+        ibz_init(&x);
+        ibz_init(&y);
+        int bits = 4 + (int)(rnd() % 300);
+        if (t % 4 == 0)
+            bits = 4 + (int)(rnd() % 40);
+        find_prime_1mod4(&p, bits);
+        switch (t % 10) {
+            case 3: // 3 mod 4
+                p.limbs[0] |= 2;
+                break;
+            case 5: // composite, 1 mod 4
+                find_prime_1mod4(&q, 3 + (int)(rnd() % 30));
+                ibz_mul(&p, &p, &q);
+                break;
+            case 7:
+                ibz_set(&p, (t & 16) ? 1 : 2, 3);
+                break;
+            case 9: // random number, 1 mod 4
+                mk_ibz(&p, bits + 1, bits, 0);
+                p.limbs[0] = (p.limbs[0] & ~(uint64_t)3) | 1;
+                break;
+            default:
+                break;
+        }
+#ifdef DBG
+        fprintf(stderr, "corn t=%d bits=%d bitlen=%d limb0=%llx\n", t, bits, p.bitlen, (unsigned long long)p.limbs[0]);
+#endif
+        printf("corn");
+        pr(&p);
+        begin();
+        h_int(ibz_cornacchia_prime(&x, &y, &p));
+        h(&x);
+        h(&y);
+        mark();
+        finish();
+    }
+    // quat_lll_dim2_sumofsquares directly
+    for (int t = 0; t < count / 2; t++) {
+        ibz_t p, r, x, y;
+        ibz_init(&x);
+        ibz_init(&y);
+        ibz_init(&r);
+        find_prime_1mod4(&p, 8 + (int)(rnd() % 400));
+        if (!ibz_sqrt_m1_mod_verified(&r, &p))
+            continue;
+        printf("sos");
+        pr(&p);
+        pr(&r);
+        begin();
+        quat_lll_dim2_sumofsquares(&x, &y, &p, &r);
+        h(&x);
+        h(&y);
+        mark();
+        finish();
+    }
+}
+
+static void
+seed_prng(unsigned char seed[48])
+{
+    for (int i = 0; i < 48; i++)
+        seed[i] = (unsigned char)(rnd() >> 24);
+    randombytes_init(seed, NULL, 256);
+    if (prng_seed() != 0) {
+        fprintf(stderr, "prng_seed failed\n");
+        exit(1);
+    }
+}
+static void
+pr_seed(const unsigned char seed[48])
+{
+    printf(" ");
+    for (int i = 0; i < 48; i++)
+        printf("%02x", seed[i]);
+}
+
+static void
+g_prime(int count)
+{
+    for (int t = 0; t < count; t++) {
+        unsigned char seed[48], nx[8];
+        ibz_t p;
+        ibz_init(&p);
+        int is3 = t & 1;
+        int bits = 8 + (int)(rnd() % 250);
+        seed_prng(seed);
+        printf("prime");
+        pr_seed(seed);
+        pr_int(is3);
+        pr_int(bits);
+        begin();
+        h_int(ibz_generate_random_prime(&p, is3, bits));
+        h(&p);
+        prng_random_bytes(&PRNG_default_domain, nx, 8);
+        for (int i = 0; i < 8; i++)
+            h_int(nx[i]);
+        mark();
+        finish();
+    }
+}
+
+// ---- group: dimension-2 short basis
+static void
+g_sb(int count)
+{
+    for (int t = 0; t < count; t++) {
+        ibz_mat_2x2_t L, R;
+        ibz_t g, det;
+        ibz_mat_2x2_init(&L);
+        ibz_mat_2x2_init(&R);
+        ibz_init(&det);
+        int nb = 12 + (int)(rnd() % (uint64_t)(2 * QUAT_P_BITS));
+        if (t % 5 == 0)
+            nb = 3 + (int)(rnd() % 60);
+        // [[A/g, B], [0, g]] with 0 <= B < A/g
+        mk_ibz(&L.m[0][0], nb + 1 + (int)(rnd() % 4), nb, 0);
+        L.m[0][0].limbs[(nb - 1) / 64] |= ((uint64_t)1) << ((nb - 1) % 64);
+        ibz_t q;
+        mk_ibz(&q, nb + 8, nb + 4, 0);
+        ibz_mod(&L.m[0][1], &q, &L.m[0][0]);
+        ibz_set(&L.m[1][0], 0, 2);
+        switch (t % 4) {
+            case 0:
+                ibz_set(&g, 1, 2);
+                break;
+            case 1:
+                ibz_set(&g, 2, 3);
+                break;
+            case 2:
+                ibz_set(&g, 4, 4);
+                break;
+            default:
+                rnd_pos(&g, 12);
+                break;
+        }
+        ibz_copy(&L.m[1][1], &g);
+        ibz_mul(&det, &L.m[0][0], &g);
+        int det_bits = ibz_bitsize(&det) + (int)(rnd() % 4);
+        printf("sb");
+        pr_mat2(&L);
+        pr_int(det_bits);
+        begin();
+        quat_lll_dim2_short_basis(&R, &L, det_bits);
+        h_mat2(&R);
+        mark();
+        finish();
+    }
+}
+
+// ---- realistic ideals
+static void
+rnd_prime_norm(ibz_t *n, int bits)
+{
+    for (;;) {
+        mk_ibz(n, bits + 1, bits, 0);
+        n->limbs[0] |= 1;
+        n->limbs[(bits - 1) / 64] |= ((uint64_t)1) << ((bits - 1) % 64);
+        if (ibz_probab_prime(n, 30))
+            return;
+    }
+}
+
+static void emit_o0(const quat_ideal_t *Iin);
+
+static void
+g_o0(int count)
+{
+    unsigned char seed[48];
+    seed_prng(seed);
+    for (int t = 0; t < count; t++) {
+        quat_ideal_t I, eq;
+        quat_lattice_t hnf, red;
+        ibz_t n;
+        quat_ideal_init(&I);
+        quat_ideal_init(&eq);
+        quat_lattice_init(&hnf);
+        quat_lattice_init(&red);
+        switch (t % 4) {
+            case 0:
+                ibz_copy(&n, &SEC_DEGREE);
+                break;
+            case 1:
+                ibz_copy(&n, &COM_DEGREE);
+                break;
+            default:
+                rnd_prime_norm(&n, 3 + (int)(rnd() % (uint64_t)(QUAT_P_BITS + SECURITY_BITS - 8)));
+                break;
+        }
+        if (!quat_random_ideal_O0_given_prime_norm(&I, &n, &PRNG_default_domain)) {
+            fprintf(stderr, "ideal sampling failed\n");
+            exit(1);
+        }
+        if (t % 4 == 3 && ibz_bitsize(&n) > QUAT_P_BITS / 2 + 8) {
+            // a small equivalent ideal, as used by the protocol
+            if (quat_ideal_small_equivalent_coprime(NULL, &eq, &I, &ibz_const_zero, &PRNG_default_domain))
+                quat_ideal_copy(&I, &eq);
+        }
+        emit_o0(&I);
+    }
+}
+
+static void
+emit_o0(const quat_ideal_t *Iin)
+{
+    {
+        quat_ideal_t I;
+        quat_lattice_t hnf, red;
+        quat_lattice_init(&hnf);
+        quat_lattice_init(&red);
+        memcpy(&I, Iin, sizeof I);
+        quat_to_lattice(&hnf, &I);
+        int bound = ibz_get_bound(&I.norm) + 2;
+        printf("o0");
+        pr(&I.x);
+        pr(&I.y);
+        pr(&I.norm);
+        pr_lat(&hnf);
+        pr_int(bound);
+        begin();
+        quat_lll_reduce_O0_ideal(&red, &hnf, &QUATALG_PINFTY, bound);
+        h_lat(&red);
+        mark();
+        quat_lattice_init(&red);
+        quat_ideal_reduce_basis(&red, &I);
+        h_lat(&red);
+        mark();
+        finish();
+    }
+}
+
+static void emit_dual(const quat_lattice_t *prod_in, const ibz_t *radius_in);
+
+static void
+g_dual(int count)
+{
+    unsigned char seed[48];
+    seed_prng(seed);
+    for (int t = 0; t < count; t++) {
+        quat_ideal_t sk, eq, com;
+        quat_lattice_t prod, red;
+        ibz_mat_4x4_t Ainv, U;
+        ibz_vec_4_t box;
+        ibz_t gd[4], n, g, radius, rn;
+        quat_alg_elem_t res;
+        quat_ideal_init(&sk);
+        quat_ideal_init(&eq);
+        quat_ideal_init(&com);
+        quat_lattice_init(&prod);
+        quat_lattice_init(&red);
+        ibz_mat_4x4_init(&Ainv);
+        ibz_mat_4x4_init(&U);
+        ibz_vec_4_init(&box);
+        ibz_init(&g);
+        ibz_init(&radius);
+        ibz_init(&rn);
+        quat_alg_elem_init(&res);
+        for (int i = 0; i < 4; i++)
+            ibz_init(&gd[i]);
+        int e = RESPONSE_BITS - 1;
+        for (;;) {
+            if (t % 3 != 2) {
+                // protocol shape: small equivalent of a secret-degree ideal times a commitment ideal
+                if (!quat_random_ideal_O0_given_prime_norm(&sk, &SEC_DEGREE, &PRNG_default_domain))
+                    exit(1);
+                if (!quat_ideal_small_equivalent_coprime(NULL, &eq, &sk, &ibz_const_zero, &PRNG_default_domain))
+                    continue;
+                if (!quat_random_ideal_O0_given_prime_norm(&com, &COM_DEGREE, &PRNG_default_domain))
+                    exit(1);
+                // as in commit(): replaced by a shorter equivalent ideal of odd norm
+                if (!quat_ideal_small_equivalent_coprime(NULL, &com, &com, &ibz_const_two, &PRNG_default_domain))
+                    continue;
+            } else {
+                // other honest shapes: two random prime-norm ideals
+                int b1 = QUAT_P_BITS / 2 - 20 + (int)(rnd() % 40);
+                int b2 = QUAT_P_BITS / 2 + SECURITY_BITS / 2 - 20 + (int)(rnd() % 20);
+                rnd_prime_norm(&n, b1);
+                if (!quat_random_ideal_O0_given_prime_norm(&eq, &n, &PRNG_default_domain))
+                    exit(1);
+                rnd_prime_norm(&n, b2);
+                if (!quat_random_ideal_O0_given_prime_norm(&com, &n, &PRNG_default_domain))
+                    exit(1);
+            }
+            ibz_gcd(&g, &eq.norm, &com.norm);
+            if (ibz_is_one(&g))
+                break;
+        }
+        quat_ideal_mul_O0(&prod, &eq, &com);
+        if (t % 4 == 1)
+            e -= 1 + (int)(rnd() % 12);
+        if (t % 8 == 5)
+            e = 4 + (int)(rnd() % 60);
+        ibz_mul_2exp(&radius, &ibz_const_one, e);
+        ibz_sub(&radius, &radius, &ibz_const_one);
+        ibz_set_bound(&radius, e + 1);
+        emit_dual(&prod, &radius);
+    }
+}
+
+static void
+emit_dual(const quat_lattice_t *prod_in, const ibz_t *radius_in)
+{
+    {
+        quat_lattice_t prod, red;
+        ibz_mat_4x4_t Ainv, U;
+        ibz_vec_4_t box;
+        ibz_t gd[4], radius, rn;
+        quat_alg_elem_t res;
+        quat_lattice_init(&red);
+        ibz_mat_4x4_init(&Ainv);
+        ibz_mat_4x4_init(&U);
+        ibz_vec_4_init(&box);
+        ibz_init(&rn);
+        quat_alg_elem_init(&res);
+        for (int i = 0; i < 4; i++)
+            ibz_init(&gd[i]);
+        memcpy(&prod, prod_in, sizeof prod);
+        memcpy(&radius, radius_in, sizeof radius);
+
+        printf("dual");
+        pr_lat(&prod);
+        pr(&radius);
+        begin();
+        quat_lll_dual_reduce_ideal(&red, gd, &Ainv, &prod, &QUATALG_PINFTY);
+        h_lat(&red);
+        mark();
+        for (int i = 0; i < 4; i++)
+            h(&gd[i]);
+        mark();
+        h_mat4(&Ainv);
+        mark();
+        // as in quat_lattice_sample_from_ball: radius doubled
+        ibz_t rad;
+        ibz_init(&rad);
+        ibz_mul_2exp(&rad, &radius, 1);
+        h_int(quat_lattice_bound_parallelogram(&box, &U, &prod, &rad));
+        h_vec4(&box);
+        h_mat4(&U);
+        mark();
+        // sampling with a fresh response-domain stream
+        unsigned char s2[48], nx[8];
+        seed_prng(s2);
+        prng_domain_ctx_t dom;
+        prng_domain_seed(&dom, DS_RESPONSE_DOMAIN);
+        int ok = quat_lattice_sample_from_ball(&res, &rn, &prod, &radius, &dom);
+#ifdef DBG
+        int t = 0, e = ibz_bitsize(&radius);
+        fprintf(stderr, "dual t=%d e=%d twoN_bits=%d box=%d,%d,%d,%d ok=%d""\n", t, e, ibz_bitsize(&prod.basis.m[0][0]), ibz_bitsize(&box.v[0]), ibz_bitsize(&box.v[1]), ibz_bitsize(&box.v[2]), ibz_bitsize(&box.v[3]), ok);
+#endif
+        pr_seed(s2);
+        h_int(ok);
+        if (ok) {
+            h_elem(&res);
+            h(&rn);
+        }
+        prng_random_bytes(&dom, nx, 8);
+        for (int i = 0; i < 8; i++)
+            h_int(nx[i]);
+        mark();
+        ok = quat_lattice_sample_from_ball(&res, NULL, &prod, &radius, &dom);
+        h_int(ok);
+        if (ok)
+            h_elem(&res);
+        mark();
+        finish();
+    }
+}
+
+// ---- group: the 2x2 Gram kernel (synthetic, driver-like preconditions)
+static void
+g_lg2(int count)
+{
+    const int P = FP_P_BITS;
+    for (int t = 0; t < count; t++) {
+        ibz_t Dk, Dkp1, mu;
+        quat_lll_gram2_t g2;
+        ibz_t U[2][2];
+        memset(&g2, 0, sizeof g2);
+        memset(U, 0, sizeof U);
+        int b0 = FP_E_BITS - 8 - (int)(rnd() % 200);
+        int b1 = b0 - (int)(rnd() % 120) + 20;
+        if (b1 > FP_E_BITS - 8)
+            b1 = FP_E_BITS - 8;
+        if (b1 < 8)
+            b1 = 8;
+        mk_ibz(&Dk, FP_E_BITS, b0, 0);
+        Dk.limbs[(b0 - 1) / 64] |= ((uint64_t)1) << ((b0 - 1) % 64);
+        mk_ibz(&Dkp1, FP_E_BITS, b1, 0);
+        Dkp1.limbs[(b1 - 1) / 64] |= ((uint64_t)1) << ((b1 - 1) % 64);
+        mk_ibz(&mu, FP_L_BITS, P - 1 - (int)(rnd() % 3), 1); // |mu| <= 1/2
+        int its = lg_outer_its_for_round(t % 40);
+        printf("lg2");
+        pr(&Dk);
+        pr(&Dkp1);
+        pr(&mu);
+        pr_int(P);
+        pr_int(its);
+        begin();
+        quat_lll_materialise_block(&g2, &Dk, &Dkp1, &mu, P);
+        h(&g2.a);
+        h(&g2.b);
+        h(&g2.c);
+        h_int(g2.e);
+        mark();
+        quat_lll_gram_lehmer(&g2, U, its);
+        h(&g2.a);
+        h(&g2.b);
+        h(&g2.c);
+        h_int(g2.e);
+        for (int i = 0; i < 2; i++)
+            for (int j = 0; j < 2; j++)
+                h(&U[i][j]);
+        mark();
+        finish();
+    }
+}
+
+// ---- group: inputs captured from real key generation + signing runs (needs the hook-patched library)
+#include <sig.h>
+extern void (*qb_hook_ball)(const quat_lattice_t *lattice, const ibz_t *radius);
+extern void (*qb_hook_rb)(const quat_ideal_t *ideal);
+extern void (*qb_hook_sb)(const ibz_mat_2x2_t *basis, int det_bits);
+extern void (*qb_hook_corn)(const ibz_t *p);
+#define CAP 8
+static quat_lattice_t cap_ball[CAP];
+static ibz_t cap_radius[CAP];
+static quat_ideal_t cap_rb[CAP];
+static ibz_mat_2x2_t cap_sb[CAP];
+static int cap_sb_bits[CAP];
+static ibz_t cap_corn[CAP];
+static int n_ball, n_rb, n_sb, n_corn, tot_ball, tot_rb, tot_sb, tot_corn;
+static void
+hook_ball(const quat_lattice_t *l, const ibz_t *r)
+{
+    tot_ball++;
+    if (n_ball < CAP) {
+        memcpy(&cap_ball[n_ball], l, sizeof *l);
+        memcpy(&cap_radius[n_ball], r, sizeof *r);
+        n_ball++;
+    }
+}
+static void
+hook_rb(const quat_ideal_t *i)
+{
+    tot_rb++;
+    if (n_rb < CAP)
+        memcpy(&cap_rb[n_rb++], i, sizeof *i);
+}
+static void
+hook_sb(const ibz_mat_2x2_t *b, int bits)
+{
+    tot_sb++;
+    if (n_sb < CAP) {
+        memcpy(&cap_sb[n_sb], b, sizeof *b);
+        cap_sb_bits[n_sb++] = bits;
+    }
+}
+static void
+hook_corn(const ibz_t *p)
+{
+    tot_corn++;
+    if (n_corn < CAP)
+        memcpy(&cap_corn[n_corn++], p, sizeof *p);
+}
+
+static void
+g_real(int count)
+{
+    for (int t = 0; t < count; t++) {
+        unsigned char seed[48], msg[32], pk[PUBLICKEY_BYTES], sk[SECRETKEY_BYTES], sig[SIGNATURE_BYTES];
+        unsigned long long sl = sizeof sig;
+        for (int i = 0; i < 48; i++)
+            seed[i] = (unsigned char)(rnd() >> 24);
+        for (int i = 0; i < 32; i++)
+            msg[i] = (unsigned char)(rnd() >> 24);
+        randombytes_init(seed, NULL, 256);
+        n_ball = n_rb = n_sb = n_corn = 0;
+        qb_hook_ball = hook_ball;
+        qb_hook_rb = hook_rb;
+        qb_hook_sb = hook_sb;
+        qb_hook_corn = hook_corn;
+        int rc = sqisign_keypair(pk, sk);
+        if (!rc)
+            rc = sqisign_sign_signature(sig, &sl, msg, sizeof msg, sk);
+        qb_hook_ball = 0;
+        qb_hook_rb = 0;
+        qb_hook_sb = 0;
+        qb_hook_corn = 0;
+        if (rc) {
+            fprintf(stderr, "keypair/sign failed""\n");
+            exit(1);
+        }
+        unsigned char s0[48];
+        seed_prng(s0);
+        for (int i = 0; i < n_ball; i++)
+            emit_dual(&cap_ball[i], &cap_radius[i]);
+        seed_prng(s0);
+        for (int i = 0; i < n_rb; i++)
+            emit_o0(&cap_rb[i]);
+        for (int i = 0; i < n_sb; i++) {
+            ibz_mat_2x2_t R;
+            ibz_mat_2x2_init(&R);
+            printf("sb");
+            pr_mat2(&cap_sb[i]);
+            pr_int(cap_sb_bits[i]);
+            begin();
+            quat_lll_dim2_short_basis(&R, &cap_sb[i], cap_sb_bits[i]);
+            h_mat2(&R);
+            mark();
+            finish();
+        }
+        for (int i = 0; i < n_corn; i++) {
+            ibz_t x, y;
+            ibz_init(&x);
+            ibz_init(&y);
+            printf("corn");
+            pr(&cap_corn[i]);
+            begin();
+            h_int(ibz_cornacchia_prime(&x, &y, &cap_corn[i]));
+            h(&x);
+            h(&y);
+            mark();
+            finish();
+        }
+    }
+    fprintf(stderr, "real: calls ball=%d reduce_basis=%d short_basis=%d cornacchia=%d""\n", tot_ball, tot_rb, tot_sb, tot_corn);
+}
+
+// ---- initial states of finit.c
+static void
+g_init(void)
+{
+    quat_alg_elem_t e;
+    quat_lattice_t l;
+    quat_ideal_t id;
+    ibz_vec_2_t v2;
+    ibz_vec_4_t v4;
+    ibz_mat_2x2_t m2;
+    ibz_mat_4x4_t m4;
+    ibz_t x;
+    quat_alg_elem_init(&e);
+    quat_lattice_init(&l);
+    quat_ideal_init(&id);
+    ibz_vec_2_init(&v2);
+    ibz_vec_4_init(&v4);
+    ibz_mat_2x2_init(&m2);
+    ibz_mat_4x4_init(&m4);
+    ibz_init(&x);
+    printf("init");
+    begin();
+    h_elem(&e);
+    h_lat(&l);
+    h(&id.x);
+    h(&id.y);
+    h(&id.norm);
+    h_vec2(&v2);
+    h_vec4(&v4);
+    h_mat2(&m2);
+    h_mat4(&m4);
+    h(&x);
+    h(&QUATALG_PINFTY.p);
+    mark();
+    finish();
+}
+
+int
+main(int argc, char **argv)
+{
+    if (argc < 3)
+        return 2;
+    const char *grp = argv[1];
+    int count = atoi(argv[2]);
+    for (const char *c = grp; *c; c++)
+        rs = rs * 131 + (unsigned char)*c;
+    for (int i = 0; i < 10; i++)
+        rnd();
+    {
+        // the C primality test draws from the default PRNG domain: seed it for input generation
+        unsigned char seed0[48];
+        seed_prng(seed0);
+    }
+    printf("# generated by scratchpad/qb/qb_harness.c against the C reference library, variant %s\n",
+           argc > 3 ? argv[3] : "?");
+    if (!strcmp(grp, "alg")) {
+        g_init();
+        g_alg(count);
+    }
+    else if (!strcmp(grp, "lat"))
+        g_lat(count);
+    else if (!strcmp(grp, "dim2"))
+        g_dim2(count);
+    else if (!strcmp(grp, "dim4"))
+        g_dim4(count);
+    else if (!strcmp(grp, "int"))
+        g_int(count);
+    else if (!strcmp(grp, "corn"))
+        g_corn(count);
+    else if (!strcmp(grp, "prime"))
+        g_prime(count);
+    else if (!strcmp(grp, "sb"))
+        g_sb(count);
+    else if (!strcmp(grp, "o0"))
+        g_o0(count);
+    else if (!strcmp(grp, "dual"))
+        g_dual(count);
+    else if (!strcmp(grp, "lg2"))
+        g_lg2(count);
+    else if (!strcmp(grp, "real"))
+        g_real(count);
+    else
+        return 2;
+    return 0;
+}

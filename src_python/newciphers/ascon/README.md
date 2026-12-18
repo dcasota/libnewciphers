@@ -1,0 +1,59 @@
+# ascon: Ascon-AEAD128, Ascon-Hash256, Ascon-XOF128, Ascon-CXOF128 (NIST SP 800-232)
+
+Pure-Python port of `../../../src/ascon` (C API: `include/nc_ascon.h`), which wraps the
+ascon-c reference implementation. Ascon uses no randomness.
+
+## Security statement
+
+Pure Python cannot be made constant-time (big integers, table lookups and the interpreter
+itself are data-dependent). The Python port is for study, testing and interoperability, not
+for protecting secrets.
+
+## What is ported
+
+| SP 800-232 name | Function | Result |
+|---|---|---|
+| Ascon-AEAD128 | `ascon_aead128_encrypt(m, ad, npub, k)` | ciphertext followed by the 16-byte tag |
+| Ascon-AEAD128 | `ascon_aead128_decrypt(c, ad, npub, k)` | the plaintext; `NcError` if the tag is wrong |
+| Ascon-Hash256 | `ascon_hash256(data)` | 32 bytes |
+| Ascon-XOF128 | `ascon_xof128(outlen, data)` | `outlen` bytes |
+| Ascon-CXOF128 | `ascon_cxof128(outlen, data, cs)` | `outlen` bytes; `cs` of at most 256 bytes |
+
+All four algorithms of the C header are ported. Nothing is missing.
+
+The arguments follow the C order without the output buffers. Key and nonce must be 16
+bytes. `m`, `ad`, `data` and `cs` may be `None` for empty. A ciphertext shorter than
+the tag, wrong key or nonce lengths, a customization string above 256 bytes and a negative
+output length raise `NcError`. An output length of 0 returns `b""`.
+
+Constants: `AEAD128_KEYBYTES`, `AEAD128_NONCEBYTES`, `AEAD128_TAGBYTES` (16 each),
+`HASH256_BYTES` (32), `CXOF128_MAX_CUSTOMBYTES` (256).
+
+A failed tag check raises `NcError` and returns nothing. C zeroes the output buffer.
+
+## Implementation
+
+`core.py`: the permutation on five 64-bit integers, little-endian byte order as in
+ascon-c, and the four modes. The initial values are built from the parameters (variant,
+rounds, rate, output bits) as in the upstream `constants.h`. The tag is compared with
+`ct_eq`.
+
+## Tests (`tests/test_ascon.py`): all pass
+
+| KAT file in `tests/kat/ascon/` | Vectors |
+|---|---|
+| `LWC_AEAD_KAT_128_128.txt` | 1089 of 1089 (encrypt, decrypt, one tampered decrypt each) |
+| `LWC_HASH_KAT_128_256.txt` | 257 of 257 |
+| `LWC_XOF_KAT_128_512.txt` | 257 of 257 (plus a shorter output as a prefix each) |
+| `LWC_CXOF_KAT_128_512.txt` | 1089 of 1089 (plus a shorter output as a prefix each) |
+
+The Hash and XOF files in the repository are trimmed to message lengths 0 to 256 bytes;
+the port checks every vector they contain. The full set always runs. Also tested, as in
+the C test: 200 AEAD round trips with changed ciphertext, AD, nonce and key; the limit of
+the customization string; argument checks.
+
+Run time of the whole test file: about 5 to 7 seconds.
+
+## Speed (one core, CPython 3.14, a loaded machine)
+
+About 4 s per MiB for AEAD128 and about 12 s per MiB for Hash256.

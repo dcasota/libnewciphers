@@ -1,0 +1,10 @@
+[package]
+name = "nc_rijndael256"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust port of libnewciphers Rijndael-256 (256-bit block, 256-bit key), constant-time and table-free."
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+nc_common = { path = "../nc_common" }

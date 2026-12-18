@@ -1,0 +1,10 @@
+[package]
+name = "nc_mayo"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust port of the MAYO signature scheme of libnewciphers (NIST additional signatures, round 3)."
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+nc_common = { path = "../nc_common" }

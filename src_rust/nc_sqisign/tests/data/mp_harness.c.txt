@@ -1,0 +1,624 @@
+// Differential-test vector generator for the mp layer (see nc_sqisign/src/lvlx/mp/tests.rs).
+// usage: harness <ncases> [trace_case]   -> prints "<op hex> <hash hex>" per case.
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <mp.h>
+#include <modqx.h>
+#include <mp_ct.h>
+#include <prng.h>
+#include <rng.h>
+
+#define CAP (IBZ_NLIMBS * 64)
+#define NL(b) (((b) + 63) / 64)
+
+static uint64_t S = 0x9E3779B97F4A7C15ULL;
+static uint64_t rng(void) { S ^= S << 13; S ^= S >> 7; S ^= S << 17; return S * 0x2545F4914F6CDD1DULL; }
+static int rnd(int n) { return (int)(rng() % (uint64_t)n); }
+static uint64_t H;
+static int TRACE = 0;
+static void hw(uint64_t w) { H = (H ^ w) * 0x100000001b3ULL; if (TRACE) printf("  hw %016llx\n", (unsigned long long)w); }
+static void hi(const ibz_t *x) { hw((uint64_t)(int64_t)x->bitlen); for (int i = 0; i < NL(x->bitlen); i++) hw(x->limbs[i]); }
+static void z(ibz_t *x) { memset(x, 0, sizeof *x); x->bitlen = 1; }
+static int imin(int a, int b) { return a < b ? a : b; }
+static int imax(int a, int b) { return a > b ? a : b; }
+
+static void gen(ibz_t *x, int maxbits, int nonneg)
+{
+    int kind = rnd(16);
+    int nbits = 1 + rnd(maxbits);
+    uint64_t mag[IBZ_NLIMBS];
+    memset(mag, 0, sizeof mag);
+    if (kind == 0) {
+    } else if (kind == 1) {
+        mag[0] = 1;
+    } else if (kind == 2) {
+        mag[(nbits - 1) / 64] = (uint64_t)1 << ((nbits - 1) % 64);
+    } else {
+        for (int i = 0; i < NL(nbits); i++)
+            mag[i] = (kind == 3) ? ~(uint64_t)0 : rng();
+        if (nbits % 64)
+            mag[NL(nbits) - 1] &= (((uint64_t)1) << (nbits % 64)) - 1;
+    }
+    int s = rnd(8);
+    int slack = 0;
+    if (s == 3) slack = 1;
+    else if (s == 4) slack = rnd(64);
+    else if (s == 5) slack = 64;
+    else if (s == 6) slack = rnd(200);
+    int bitlen = imin(nbits + 1 + slack, CAP);
+    int neg = rnd(2);
+    if (nonneg) neg = 0;
+    int garbage = rnd(2);
+    for (int i = 0; i < IBZ_NLIMBS; i++)
+        x->limbs[i] = garbage ? rng() : 0;
+    int n = NL(bitlen);
+    uint64_t carry = 1;
+    for (int i = 0; i < n; i++) {
+        uint64_t w = mag[i];
+        if (neg) { w = ~w + carry; carry = (carry && w == 0) ? 1 : 0; }
+        x->limbs[i] = w;
+    }
+    x->bitlen = bitlen;
+}
+
+static int mb(void)
+{
+    switch (rnd(8)) {
+    case 0: return 8;
+    case 1: return 64;
+    case 2: return 130;
+    case 3: return 300;
+    case 4: return 600;
+    case 5: return CAP / 2;
+    case 6: return CAP - 1;
+    default: return CAP - 70;
+    }
+}
+// sizes for gcd-like ops (room for a common factor and for the cofactors)
+static int mbg(void)
+{
+    switch (rnd(7)) {
+    case 0: return 8;
+    case 1: return 64;
+    case 2: return 130;
+    case 3: return 300;
+    case 4: return 600;
+    case 5: return CAP / 2 - 340;
+    default: return CAP - 700;
+    }
+}
+// sizes for moduli of the Montgomery code
+static int mbp(void)
+{
+    switch (rnd(8)) {
+    case 0: return 8;
+    case 1: return 64;
+    case 2: case 3: return 130;
+    case 4: case 5: return 300;
+    case 6: return 600;
+    default: return CAP - 300;
+    }
+}
+
+static void to_spint(spint *a, const ibz_t *x) // x >= 0
+{
+    for (int i = 0; i < MODQLIMBS; i++) {
+        uint64_t v = 0;
+        for (int k = 0; k < 61; k++) {
+            int bit = i * 61 + k;
+            if (bit < x->bitlen)
+                v |= ((x->limbs[bit / 64] >> (bit % 64)) & 1) << k;
+        }
+        a[i] = v;
+    }
+}
+
+static prng_domain_ctx_t DOM;
+
+static const int WEIGHTS[28] = { 3, 4, 2, 3, 8, 6, 8, 5, 8, 2, 2, 4, 6, 3, 2, 3, 2, 3, 1, 4, 4, 4, 4, 2, 2, 2, 4, 3 };
+
+static void one_case(int op)
+{
+    ibz_t a, b, c, d, e, f, g, t;
+    z(&a); z(&b); z(&c); z(&d); z(&e); z(&f); z(&g); z(&t);
+    switch (op) {
+    case 0: {
+        int64_t x = (int64_t)rng();
+        int bl = rnd(33);
+        ibz_set(&a, x, bl);
+        hi(&a);
+        ibz_init(&b);
+        hi(&b);
+        hi(&ibz_const_zero); hi(&ibz_const_one); hi(&ibz_const_two); hi(&ibz_const_three);
+        break;
+    }
+    case 1: {
+        gen(&a, mb(), 0);
+        ibz_copy(&b, &a);
+        hi(&b);
+        int nb = rnd(CAP + 1);
+        ibz_set_bound(&b, nb);
+        hi(&b);
+        c = a;
+        nb = rnd(CAP + 1);
+        ibz_set_bound_ct(&c, nb);
+        hi(&c);
+        hw((uint64_t)(int64_t)ibz_get_bound(&c));
+        hw((uint64_t)(int64_t)ibz_get(&a));
+        break;
+    }
+    case 2: {
+        gen(&a, mb(), 0);
+        gen(&b, mb(), 0);
+        ibz_swap(&a, &b);
+        hi(&a); hi(&b);
+        uint64_t m = rnd(2) ? ~(uint64_t)0 : 0;
+        ibz_cswap(&a, &b, m);
+        hi(&a); hi(&b);
+        break;
+    }
+    case 3: {
+        uint64_t dg[IBZ_NLIMBS], out[IBZ_NLIMBS + 2];
+        for (int i = 0; i < IBZ_NLIMBS; i++) dg[i] = rng();
+        int bl = rnd(CAP);
+        ibz_copy_bits(&a, dg, bl);
+        hi(&a);
+        int nw = rnd(IBZ_NLIMBS);
+        ibz_copy_digits(&b, dg, nw);
+        hi(&b);
+        gen(&c, mb(), 1);
+        int nwo = imin(NL(ibz_bitsize(&c)) + rnd(4), IBZ_NLIMBS + 2);
+        for (int i = 0; i < IBZ_NLIMBS + 2; i++) out[i] = 0x5555;
+        ibz_to_digits_n(out, nwo, &c);
+        for (int i = 0; i < IBZ_NLIMBS + 2; i++) hw(out[i]);
+        for (int i = 0; i < IBZ_NLIMBS + 2; i++) out[i] = 0;
+        ibz_to_digits(out, &c);
+        for (int i = 0; i < IBZ_NLIMBS + 2; i++) hw(out[i]);
+        break;
+    }
+    case 4: {
+        gen(&a, mb(), 0);
+        gen(&b, mb(), 0);
+        ibz_add(&c, &a, &b); hi(&c);
+        ibz_sub(&d, &a, &b); hi(&d);
+        ibz_neg(&e, &a); hi(&e);
+        ibz_abs(&f, &b); hi(&f);
+        uint64_t m = rnd(2) ? ~(uint64_t)0 : 0;
+        ibz_cneg(&g, &a, m); hi(&g);
+        break;
+    }
+    case 5: {
+        gen(&a, mb(), 0);
+        gen(&b, mb(), 0);
+        ibz_mul(&c, &a, &b); hi(&c);
+        break;
+    }
+    case 6: {
+        gen(&a, mb(), 0);
+        gen(&b, mb(), 0);
+        if (ibz_is_zero(&b)) ibz_set(&b, 1, 2);
+        if (rnd(4) == 0) {
+            gen(&t, 130, 0);
+            ibz_mul(&a, &t, &b);
+        }
+        ibz_div(&c, &d, &a, &b); hi(&c); hi(&d);
+        ibz_mod(&e, &a, &b); hi(&e);
+        hw((uint64_t)(int64_t)ibz_divides(&a, &b));
+        break;
+    }
+    case 7: {
+        gen(&a, mb(), 0);
+        int ex = imin(rnd(a.bitlen + 70), CAP);
+        ibz_div_2exp(&b, &a, (uint32_t)ex); hi(&b);
+        ex = rnd(CAP + 1);
+        ibz_mul_2exp(&c, &a, (uint32_t)ex); hi(&c);
+        ex = rnd(CAP - 1);
+        ibz_mod2exp(&d, &a, (uint32_t)ex); hi(&d);
+        hw((uint64_t)(int64_t)ibz_two_adic(&a));
+        break;
+    }
+    case 8: {
+        gen(&a, mb(), 0);
+        gen(&b, mb(), 0);
+        if (rnd(3) == 0) {
+            b = a;
+            ibz_set_bound(&b, imin(a.bitlen + rnd(130), CAP));
+        }
+        hw((uint64_t)(int64_t)ibz_cmp(&a, &b));
+        int32_t y = (int32_t)(uint32_t)rng();
+        if (y == INT32_MIN) y = 0;
+        if (rnd(4) == 0) y = ibz_get(&a);
+        if (y == INT32_MIN) y = 0;
+        hw((uint64_t)(int64_t)ibz_cmp_int32(&a, y));
+        hw((uint64_t)(int64_t)ibz_is_zero(&a));
+        hw((uint64_t)(int64_t)ibz_is_one(&a));
+        hw((uint64_t)(int64_t)ibz_is_positive(&a));
+        hw((uint64_t)(int64_t)ibz_is_even(&a));
+        hw((uint64_t)(int64_t)ibz_is_odd(&a));
+        hw((uint64_t)(int64_t)ibz_bitsize(&a));
+        hw((uint64_t)(int64_t)ibz_bitsize_ct(&a));
+        hw((uint64_t)(int64_t)ibz_size_in_base(&a, 2));
+        hw((uint64_t)(int64_t)ibz_size_in_base(&a, 16));
+        hw((uint64_t)(int64_t)ibz_size_in_base(&a, 10));
+        hw((uint64_t)(int64_t)ibz_size_in_base(&a, 256));
+        hw((uint64_t)(int64_t)ibz_size_in_base(&a, 3));
+        hw(ibz_ct_lt_mask(&a, &b));
+        hw(ibz_ct_nonzero_mask(&a));
+        int off = rnd(a.bitlen);
+        hw(ibz_extract_u64(&a, off));
+        hw((uint64_t)ibz_extract_i64(&a, off));
+        break;
+    }
+    case 9: {
+        gen(&a, 1 + rnd(64), 0);
+        int ex = rnd(40);
+        ibz_pow(&c, &a, (uint32_t)ex, 6); hi(&c);
+        break;
+    }
+    case 10: {
+        gen(&a, mb(), 0);
+        uint64_t dd = (rng() & 0xffffffffULL) | 1;
+        hw((uint64_t)ibz_mod_ui(&a, (unsigned long)dd));
+        break;
+    }
+    case 11: {
+        gen(&a, mb(), 1);
+        if (rnd(3) == 0) {
+            gen(&b, CAP / 2 - 1, 1);
+            ibz_mul(&a, &b, &b);
+            if (rnd(2) && !ibz_is_zero(&a)) {
+                t = a;
+                ibz_sub(&a, &t, &ibz_const_one);
+            }
+        }
+        ibz_sqrt_floor(&c, &a); hi(&c);
+        break;
+    }
+    case 12: {
+        gen(&a, mbg(), 0);
+        gen(&b, mbg(), 0);
+        int r = rnd(4);
+        if (r == 0) {
+            gen(&t, 1 + rnd(200), 0);
+            c = a; ibz_mul(&a, &c, &t);
+            c = b; ibz_mul(&b, &c, &t);
+        } else if (r == 1) {
+            b = a;
+        }
+        z(&c);
+        ibz_gcd(&c, &a, &b); hi(&c);
+        ibz_xgcd(&d, &e, &f, &a, &b); hi(&d); hi(&e); hi(&f);
+        ibz_abs(&t, &b);
+        if (ibz_is_zero(&t)) ibz_set(&t, 1, 2);
+        int ret = ibz_invmod(&g, &a, &t);
+        hw((uint64_t)(int64_t)ret); hi(&g);
+        break;
+    }
+    case 13: {
+        gen(&a, mbg(), 0);
+        int ex = rnd(600);
+        int ret = ibz_invmod_2e(&b, &a, ex);
+        hw((uint64_t)(int64_t)ret); hi(&b);
+        gen(&c, mbg(), 0);
+        gen(&d, mbg(), 0);
+        gen(&e, mbg(), 0);
+        gen(&f, mbg(), 0);
+        ex = 1 + rnd(500);
+        ret = ibz_invmat(&c, &d, &e, &f, ex);
+        hw((uint64_t)(int64_t)ret); hi(&c); hi(&d); hi(&e); hi(&f);
+        break;
+    }
+    case 14: {
+        int m = rnd(5);
+        int bits = m == 0 ? 8 : m == 1 ? 64 : m == 2 ? 130 : m == 3 ? 300 : CAP / 2 - 280;
+        do {
+            gen(&a, bits, 1);
+            if (ibz_is_zero(&a) || ibz_is_one(&a)) ibz_set(&a, 3, 3);
+            gen(&b, bits, 1);
+            if (ibz_is_zero(&b) || ibz_is_one(&b)) ibz_set(&b, 5, 4);
+            ibz_gcd(&g, &a, &b);
+        } while (!ibz_is_one(&g));
+        gen(&t, mb(), 0); ibz_mod(&c, &t, &a);
+        gen(&t, mb(), 0); ibz_mod(&d, &t, &b);
+        ibz_crt(&e, &c, &d, &a, &b); hi(&e);
+        break;
+    }
+    case 15: {
+        gen(&a, mbg(), 1);
+        a.limbs[0] |= 1;
+        gen(&t, mb(), 1); ibz_mod(&b, &t, &a);
+        ibz_gcd(&g, &b, &a); hi(&g);
+        // the C loop does not terminate for gcd(b, a) > 1
+        if (ibz_is_zero(&b) || ibz_is_one(&g))
+            hw((uint64_t)(int64_t)ibz_legendre(&b, &a));
+        break;
+    }
+    case 16: {
+        gen(&a, mbp(), 1);
+        a.limbs[0] |= 1;
+        gen(&t, mb(), 1); ibz_mod(&b, &t, &a);
+        gen(&t, mb(), 1); ibz_mod(&c, &t, &a);
+        ibz_pow_mod(&d, &b, &c, &a); hi(&d);
+        break;
+    }
+    case 17: {
+        int m = rnd(8);
+        int bits = m == 0 ? 8 : m == 1 ? 11 : m == 2 ? 30 : m == 3 ? 40 : m == 4 ? 64 : m == 5 ? 130 : m == 6 ? 300 : 600;
+        gen(&a, bits, rnd(8) != 0);
+        if (rnd(4) != 0) a.limbs[0] |= 1;
+        int reps = rnd(2) ? 1 : 30;
+        hw((uint64_t)(int64_t)ibz_probab_prime(&a, reps));
+        // n = 1 mod 4 (not necessarily prime)
+        gen(&b, bits, 1);
+        b.limbs[0] = (b.limbs[0] & ~(uint64_t)3) | 1;
+        int ret = ibz_sqrt_m1_mod_verified(&c, &b);
+        hw((uint64_t)(int64_t)ret);
+        if (ret) hi(&c);
+        break;
+    }
+    case 18: {
+        int m = rnd(6);
+        int bits = m == 0 ? 20 : m == 1 ? 40 : m == 2 ? 64 : m == 3 ? 130 : m == 4 ? 260 : 500;
+        int reps = rnd(2) ? 1 : 30;
+        gen(&a, bits, 1);
+        a.limbs[0] |= 1;
+        ibz_set(&t, 2, 3);
+        int iter = 0;
+        for (;;) {
+            int pr = ibz_probab_prime(&a, reps);
+            hw((uint64_t)(int64_t)pr);
+            if (pr) break;
+            b = a;
+            ibz_add(&a, &b, &t);
+            iter++;
+        }
+        hi(&a);
+        if (ibz_cmp_int32(&a, 7) < 0) break;
+        // a is an odd prime >= 7
+        for (int k = 0; k < 3; k++) {
+            gen(&t, mb(), 1); ibz_mod(&b, &t, &a);
+            hw((uint64_t)(int64_t)ibz_legendre(&b, &a));
+            z(&c);
+            int ret = ibz_sqrt_mod_p(&c, &b, &a);
+            hw((uint64_t)(int64_t)ret);
+            if (ret) hi(&c);
+        }
+        gen(&t, mb(), 1); ibz_mod(&b, &t, &a);
+        gen(&t, mb(), 1); ibz_mod(&c, &t, &a);
+        ibz_pow_mod(&d, &b, &c, &a); hi(&d);
+        if ((a.limbs[0] & 3) == 1) {
+            ibz_sqrt_m1_mod(&e, &a); hi(&e);
+            int ret = ibz_sqrt_m1_mod_verified(&f, &a);
+            hw((uint64_t)(int64_t)ret);
+            if (ret) hi(&f);
+        }
+        // direct modqx tests
+        {
+            spint pp[MODQLIMBS], two_p[MODQLIMBS], one[MODQLIMBS], xm[MODQLIMBS], ee[MODQLIMBS], s[MODQLIMBS], tm[MODQLIMBS], r[MODQLIMBS];
+            int numwords = (a.bitlen + MODQRADIX + 1) / MODQRADIX;
+            to_spint(pp, &a);
+            modqx_modcpy(pp, two_p, numwords);
+            modqx_modshl(1, two_p, numwords);
+            spint ndash = modqx_getndash(pp[0]);
+            hw(ndash);
+            modqx_modone(one, two_p, numwords);
+            to_spint(xm, &b);
+            modqx_nresx(xm, xm, two_p, numwords);
+            to_spint(ee, &c);
+            memset(s, 0, sizeof s);
+            modqx_modxpowe(pp, one, ndash, xm, ee, s, numwords);
+            for (int i = 0; i < numwords; i++) hw(s[i]);
+            modqx_redc(s, s, pp, ndash, numwords);
+            for (int i = 0; i < numwords; i++) hw(s[i]);
+            to_spint(tm, &d);
+            modqx_nresx(tm, tm, two_p, numwords);
+            memset(r, 0, sizeof r);
+            int ret = modqx_modcipolla(xm, tm, r, pp, two_p, one, ndash, numwords);
+            hw((uint64_t)(int64_t)ret);
+            for (int i = 0; i < numwords; i++) hw(r[i]);
+            modqx_modsub(xm, tm, s, two_p, numwords);
+            for (int i = 0; i < numwords; i++) hw(s[i]);
+            hw((uint64_t)(int64_t)modqx_modis0(s, pp, ndash, numwords));
+            hw((uint64_t)(int64_t)modqx_modcmp(xm, tm, pp, ndash, numwords));
+            hw((uint64_t)(int64_t)modqx_modshr(3, s, numwords));
+            for (int i = 0; i < numwords; i++) hw(s[i]);
+        }
+        break;
+    }
+    case 19: {
+        int bits = imin(mb(), CAP - 270);
+        gen(&a, bits, 0);
+        gen(&b, bits, 0);
+        if (ibz_cmp(&a, &b) > 0) ibz_swap(&a, &b);
+        // b - a + 1 must fit the bound of b (else the C rejection loop never terminates)
+        int bl = imax(a.bitlen, b.bitlen);
+        ibz_set_bound(&a, bl);
+        ibz_set_bound(&b, bl);
+        int ret;
+        if (rnd(2)) ret = ibz_rand_interval(&c, &a, &b);
+        else ret = ibz_rand_interval_with_domain(&c, &a, &b, &DOM);
+        hw((uint64_t)(int64_t)ret); hi(&c);
+        int32_t mm = (int32_t)(rng() >> 34) + 1;
+        if (rnd(2)) mm = 1 + rnd(1000);
+        if (rnd(2)) ret = ibz_rand_interval_minm_m(&d, mm);
+        else ret = ibz_rand_interval_minm_m_with_domain(&d, mm, &DOM);
+        hw((uint64_t)(int64_t)ret); hi(&d);
+        break;
+    }
+    case 20: {
+        gen(&a, mb(), 0);
+        gen(&b, mb(), 0);
+        int rb = rnd(2) ? imin(imax(a.bitlen, b.bitlen) + 1, CAP) : 1 + rnd(CAP);
+        ibz_add_and_set_bound(&c, &a, &b, rb); hi(&c);
+        int32_t k = (int32_t)(uint32_t)rng();
+        if (k == INT32_MIN) k = 1;
+        if (rnd(3) == 0) k = rnd(5) - 2;
+        rb = rnd(2) ? imin(a.bitlen + 32, CAP) : 1 + rnd(CAP);
+        ibz_mul_by_int_and_set_bound(&d, &a, k, rb); hi(&d);
+        rb = rnd(2) ? imin(imax(a.bitlen, 32) + 1, CAP) : 1 + rnd(CAP);
+        ibz_add_int_and_set_bound(&e, &a, k, rb); hi(&e);
+        break;
+    }
+    case 21: {
+        gen(&a, mb(), 0);
+        int maxs = rnd(CAP);
+        int sh = rnd(2 * maxs + 1) - maxs;
+        int ob = 1 + rnd(CAP);
+        ibz_ct_shift(&c, &a, sh, maxs, ob); hi(&c);
+        sh = rnd(maxs + 1);
+        ob = 1 + rnd(CAP);
+        ibz_ct_shl(&d, &a, sh, maxs, ob); hi(&d);
+        break;
+    }
+    case 22: {
+        gen(&a, mb(), 0);
+        gen(&b, mb(), 0);
+        int P = rnd(a.bitlen + b.bitlen);
+        int ob = 1 + rnd(imin(CAP, 64 * (NL(a.bitlen) + NL(b.bitlen) + 1)));
+        ibz_ct_highmul_p(&c, &a, &b, P, ob); hi(&c);
+        int maxs = rnd(CAP);
+        int sh = rnd(2 * maxs + 1) - maxs;
+        ob = 1 + rnd(imin(CAP, 64 * (NL(a.bitlen) + NL(b.bitlen) + 1)));
+        ibz_ct_highmul_s(&d, &a, &b, sh, maxs, ob); hi(&d);
+        break;
+    }
+    case 23: {
+        gen(&a, imin(mb(), CAP - 270), 1);
+        if (ibz_is_zero(&a)) ibz_set(&a, 1, 2);
+        int P = 64 + rnd(CAP - 140);
+        int nr = rnd(7);
+        int32_t so = 0;
+        ibz_ct_fp_recip(&c, &so, &a, P, nr);
+        hw((uint64_t)(int64_t)so); hi(&c);
+        break;
+    }
+    case 24: {
+        gen(&a, mb(), 0);
+        int pl = rnd(IBZ_NLIMBS - 1);
+        int nq = 1 + rnd(IBZ_NLIMBS - pl);
+        ibz_ct_round_shift_limb(&c, &a, pl * 64, nq * 64); hi(&c);
+        break;
+    }
+    case 25: {
+        static char buf[CAP + 8];
+        gen(&a, 1 + rnd(700), 0);
+        int ret = ibz_convert_to_str(&a, buf, 16);
+        hw((uint64_t)(int64_t)ret);
+        for (size_t i = 0; i < strlen(buf); i++) hw((uint64_t)(unsigned char)buf[i]);
+        ret = ibz_set_from_str(&b, buf, 16);
+        hw((uint64_t)(int64_t)ret); hi(&b);
+        ret = ibz_convert_to_str(&a, buf, 10);
+        hw((uint64_t)(int64_t)ret);
+        for (size_t i = 0; i < strlen(buf); i++) hw((uint64_t)(unsigned char)buf[i]);
+        ret = ibz_set_from_str(&c, buf, 10);
+        hw((uint64_t)(int64_t)ret); hi(&c);
+        break;
+    }
+    case 26: {
+        // structured limb patterns (stress the quotient-digit corrections of the divisions)
+        ibz_t *v[2] = { &a, &b };
+        for (int q = 0; q < 2; q++) {
+            int n = 1 + rnd(IBZ_NLIMBS - 2);
+            memset(v[q]->limbs, 0, sizeof v[q]->limbs);
+            for (int i = 0; i < n; i++) {
+                int k = rnd(6);
+                uint64_t w = 0;
+                if (k == 1) w = 1;
+                else if (k == 2) w = ~(uint64_t)0;
+                else if (k == 3) w = (uint64_t)1 << 63;
+                else if (k == 4) w = ~(uint64_t)0 << 32;
+                else if (k == 5) w = rng();
+                v[q]->limbs[i] = w;
+            }
+            v[q]->bitlen = n * 64 + 1 + rnd(64);
+            if (rnd(2)) { t = *v[q]; ibz_neg(v[q], &t); }
+        }
+        if (ibz_is_zero(&b)) ibz_set(&b, 1, 2);
+        ibz_div(&c, &d, &a, &b); hi(&c); hi(&d);
+        ibz_mod(&e, &a, &b); hi(&e);
+        ibz_gcd(&f, &a, &b); hi(&f);
+        z(&c); z(&d); z(&e);
+        ibz_xgcd(&c, &d, &e, &a, &b); hi(&c); hi(&d); hi(&e);
+        ibz_abs(&t, &b);
+        int ret = ibz_invmod(&g, &a, &t);
+        hw((uint64_t)(int64_t)ret); hi(&g);
+        ibz_abs(&t, &a);
+        z(&c);
+        ibz_sqrt_floor(&c, &t); hi(&c);
+        break;
+    }
+    case 27: {
+        uint64_t x = rng(), y = rng();
+        if (rnd(4) == 0) x >>= rnd(64);
+        if (rnd(4) == 0) y >>= rnd(64);
+        int sr = rnd(130);
+        hw(ct_isqrt_32((uint32_t)x));
+        hw((uint64_t)ct_mul_high_halves((int64_t)x, (int64_t)y));
+        hw((uint64_t)ct_mul_high((int64_t)x, (int64_t)y));
+        hw(ct_sqr_high_halves((int64_t)x));
+        hw(ct_sqr_high((int64_t)x));
+        hw(ct_div_unsigned_nonzero(x, y | 1));
+        hw(ct_div_unsigned_nonzero(x, (y >> 1) + 1));
+        hw(ct_abs64((int64_t)x));
+        hw(ct_shr_sat64(x, (uint32_t)sr));
+        hw((uint64_t)(int64_t)ct_max0((int32_t)x));
+        hw(ct_mask(x & 1));
+        hw(ct_mask(x));
+        hw((uint64_t)(int64_t)ct_select32((int32_t)(x & 1), (int32_t)(x >> 8), (int32_t)(y >> 8)));
+        hw((uint64_t)(int64_t)ct_max((int32_t)x, (int32_t)y));
+        hw((uint64_t)(int64_t)ct_min((int32_t)x, (int32_t)y));
+        hw((uint64_t)ct_select_u32((uint32_t)(x & 1), (uint32_t)(x >> 8), (uint32_t)(y >> 8)));
+        hw(ct_select_u64(x & 1, x, y));
+        hw((uint64_t)ct_max_u32((uint32_t)x, (uint32_t)y));
+        hw((uint64_t)ct_min_u32((uint32_t)x, (uint32_t)y));
+        hw(ct_max_u64(x, y));
+        hw((uint64_t)ct_limb_bit_length(x));
+        hw((uint64_t)ct_is_digit_lessthan(x, y));
+        hw((uint64_t)ct_is_u64_lessthan(y, x));
+        hw((uint64_t)ct_is_digit_nonzero(x));
+        hw((uint64_t)ct_is_digit_zero(x >> 63));
+        uint64_t av, sg;
+        ct_abs_sign_i64((int64_t)x, &av, &sg);
+        hw(av); hw(sg);
+        int32_t i1 = (int32_t)x, i2 = (int32_t)y;
+        ct_negate_mask_i32_inplace((uint32_t)0 - (uint32_t)(y & 1), &i1);
+        hw((uint64_t)(int64_t)i1);
+        ct_swap_i32((uint32_t)0 - (uint32_t)((y >> 1) & 1), &i1, &i2);
+        hw((uint64_t)(int64_t)i1); hw((uint64_t)(int64_t)i2);
+        uint64_t u1 = x, u2 = y;
+        ct_swap_u64((uint64_t)0 - ((y >> 2) & 1), &u1, &u2);
+        hw(u1); hw(u2);
+        int64_t s1 = (int64_t)x, s2 = (int64_t)y;
+        ct_swap_i64((uint64_t)0 - ((y >> 3) & 1), &s1, &s2);
+        hw((uint64_t)s1); hw((uint64_t)s2);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+int main(int argc, char **argv)
+{
+    int ncases = atoi(argv[1]);
+    int trace = argc > 2 ? atoi(argv[2]) : -1;
+    unsigned char seed[48];
+    for (int i = 0; i < 48; i++) seed[i] = (unsigned char)(i * 7 + 1);
+    randombytes_init(seed, NULL, 256);
+    if (prng_seed() != 0) return 1;
+    if (prng_domain_seed(&DOM, DS_RESPONSE_DOMAIN) != 0) return 2;
+    int total = 0;
+    for (int i = 0; i < 28; i++) total += WEIGHTS[i];
+    for (int n = 0; n < ncases; n++) {
+        int r = rnd(total), op = 0;
+        while (r >= WEIGHTS[op]) { r -= WEIGHTS[op]; op++; }
+        H = 0xcbf29ce484222325ULL;
+        TRACE = (n == trace);
+        if (getenv("HV")) { fprintf(stderr, "case %d op %d\n", n, op); }
+        one_case(op);
+        printf("%x %016llx\n", op, (unsigned long long)H); fflush(stdout);
+    }
+    return 0;
+}

@@ -1,0 +1,399 @@
+// Differential-test generator for the Rust port of the gf/ec/hd/verification layers of SQIsign.
+// Usage: ec_diff <pk0 hex> <sm0 hex> <pk1 hex> <sm1 hex> <pk2 hex> <sm2 hex>   (the three KAT vectors of the level)
+// Prints lines "<label> <fnv1a-64 of the outputs>" and "flip <byte> <bit> <accepted>"; the Rust test
+// (src/lvlx/ec/tests.rs) regenerates the same inputs from the same PRNG and compares every line.
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <ec.h>
+#include <isog.h>
+#include <biextension.h>
+#include <hd.h>
+#include <verification.h>
+#include <encoded_sizes.h>
+#include <ec_params.h>
+#include <sig.h>
+
+#define NO NWORDS_ORDER
+#define FB FP_ENCODED_BYTES
+
+static uint64_t S = 0x5151517369676e21ULL;
+static uint64_t rnd64(void) { uint64_t z = (S += 0x9e3779b97f4a7c15ULL); z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL; z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL; return z ^ (z >> 31); }
+static void rnd_bytes(uint8_t *b, size_t n) { for (size_t i = 0; i < n; i++) b[i] = (uint8_t)rnd64(); }
+
+static uint64_t H = 0xcbf29ce484222325ULL;
+static void h_bytes(const uint8_t *b, size_t n) { for (size_t i = 0; i < n; i++) { H ^= b[i]; H *= 0x100000001b3ULL; } }
+static void h_u32(uint32_t v) { uint8_t b[4]; for (int i = 0; i < 4; i++) b[i] = (uint8_t)(v >> (8 * i)); h_bytes(b, 4); }
+static void h_u64(uint64_t v) { uint8_t b[8]; for (int i = 0; i < 8; i++) b[i] = (uint8_t)(v >> (8 * i)); h_bytes(b, 8); }
+static void h_fp(const fp_t *a) { uint8_t b[FB]; fp_encode(b, a); h_bytes(b, FB); }
+static void h_fp2(const fp2_t *a) { h_fp(&a->re); h_fp(&a->im); }
+static void h_pt(const ec_point_t *P) { h_fp2(&P->x); h_fp2(&P->z); }
+static void h_basis(const ec_basis_t *B) { h_pt(&B->P); h_pt(&B->Q); h_pt(&B->PmQ); }
+static void h_curve(const ec_curve_t *E) { h_fp2(&E->A); h_fp2(&E->C); h_pt(&E->A24); h_u32(E->is_A24_computed_and_normalized ? 1 : 0); }
+static void h_scal(const digit_t *s) { for (int i = 0; i < NO; i++) h_u64(s[i]); }
+static void emit(const char *label) { printf("%s %016llx\n", label, (unsigned long long)H); H = 0xcbf29ce484222325ULL; }
+
+static void rnd_fp(fp_t *a) { uint8_t b[FB + 8]; rnd_bytes(b, sizeof b); fp_decode_reduce(a, b, sizeof b); }
+static void rnd_fp2(fp2_t *a) { rnd_fp(&a->re); rnd_fp(&a->im); }
+static void rnd_pt(ec_point_t *P) { rnd_fp2(&P->x); rnd_fp2(&P->z); }
+static void rnd_scal(digit_t *s) { for (int i = 0; i < NO; i++) s[i] = rnd64(); }
+// keep the low `bits` bits
+static void mask_scal(digit_t *s, int bits) { for (int i = 0; i < NO; i++) { if (64 * i >= bits) s[i] = 0; else if (64 * (i + 1) > bits) s[i] &= (((digit_t)1) << (bits - 64 * i)) - 1; } }
+static void sub_scal(digit_t *r, const digit_t *a, const digit_t *b, int bits) { unsigned bo = 0; for (int i = 0; i < NO; i++) { digit_t d = a[i] - b[i]; unsigned b1 = a[i] < b[i]; digit_t d2 = d - bo; unsigned b2 = d < bo; r[i] = d2; bo = b1 | b2; } mask_scal(r, bits); }
+
+static int unhex(const char *s, unsigned char *o) { int n = 0; while (s[0] && s[1]) { unsigned v; sscanf(s, "%2x", &v); o[n++] = (unsigned char)v; s += 2; } return n; }
+
+static void test_fp(void)
+{
+    fp_t a, b, c, x, y;
+    uint8_t buf[2 * FB + 64];
+    uint32_t r;
+    for (int i = 0; i < 40; i++) {
+        rnd_fp(&a); rnd_fp(&b);
+        fp_add(&c, &a, &b); h_fp(&c); fp_sub(&c, &a, &b); h_fp(&c); fp_neg(&c, &a); h_fp(&c);
+        fp_mul(&c, &a, &b); h_fp(&c); fp_sqr(&c, &a); h_fp(&c);
+        c = a; fp_inv(&c); h_fp(&c); fp_half(&c, &a); h_fp(&c); fp_div3(&c, &a); h_fp(&c);
+        fp_exp3div4(&c, &a); h_fp(&c); c = a; fp_sqrt(&c); h_fp(&c);
+        h_u32(fp_is_square(&a)); fp_sqr(&c, &a); h_u32(fp_is_square(&c)); x = c; fp_neg(&c, &x); h_u32(fp_is_square(&c));
+        h_u32(fp_is_zero(&a)); h_u32(fp_is_equal(&a, &b)); c = a; h_u32(fp_is_equal(&a, &c));
+        uint32_t v = (uint32_t)rnd64(); fp_mul_small(&c, &a, v); h_fp(&c); fp_mul_small(&c, &a, v & 0xffff); h_fp(&c);
+        uint64_t w = rnd64(); fp_set_small(&c, w); h_fp(&c); fp_set_small(&c, w & 0x7fffffff); h_fp(&c);
+        fp_select(&c, &a, &b, 0); h_fp(&c); fp_select(&c, &a, &b, 0xFFFFFFFF); h_fp(&c);
+        x = a; y = b; fp_cswap(&x, &y, 0xFFFFFFFF); h_fp(&x); h_fp(&y); fp_cswap(&x, &y, 0); h_fp(&x); h_fp(&y);
+        emit("fp");
+    }
+    fp_t sp[4];
+    fp_set_zero(&sp[0]); fp_set_one(&sp[1]); fp_set_one(&x); fp_neg(&sp[2], &x); fp_set_small(&sp[3], 2);
+    for (int k = 0; k < 4; k++) {
+        a = sp[k];
+        c = a; fp_inv(&c); h_fp(&c); c = a; fp_sqrt(&c); h_fp(&c); h_u32(fp_is_square(&a)); h_u32(fp_is_zero(&a));
+        fp_half(&c, &a); h_fp(&c); fp_div3(&c, &a); h_fp(&c); fp_encode(buf, &a); h_bytes(buf, FB); h_u32(fp_is_equal(&a, &ONE));
+        emit("fp_special");
+    }
+    for (int i = 0; i < 30; i++) {
+        rnd_bytes(buf, FB);
+        if (i % 3 == 1) buf[FB - 1] &= 0x01;
+        if (i % 3 == 2) { rnd_fp(&a); fp_encode(buf, &a); }
+        r = fp_decode(&c, buf); h_u32(r); h_fp(&c);
+    }
+    emit("fp_decode");
+    fp_set_one(&x); fp_neg(&a, &x); fp_encode(buf, &a); r = fp_decode(&c, buf); h_u32(r); h_fp(&c); // p - 1
+    buf[0] += 1; r = fp_decode(&c, buf); h_u32(r); h_fp(&c);                                       // p
+    memset(buf, 0xff, FB); r = fp_decode(&c, buf); h_u32(r); h_fp(&c);
+    memset(buf, 0, FB); r = fp_decode(&c, buf); h_u32(r); h_fp(&c);
+    emit("fp_decode_edge");
+    size_t lens[7] = { 0, 1, FB - 1, FB, FB + 1, 2 * FB, 2 * FB + 37 };
+    for (int k = 0; k < 7; k++) { rnd_bytes(buf, lens[k]); fp_decode_reduce(&c, buf, lens[k]); h_fp(&c); }
+    memset(buf, 0xff, 2 * FB); fp_decode_reduce(&c, buf, 2 * FB); h_fp(&c);
+    emit("fp_reduce");
+}
+
+static void test_fp2(void)
+{
+    fp2_t x, y, z, t, u;
+    uint8_t buf[2 * FB];
+    for (int i = 0; i < 30; i++) {
+        rnd_fp2(&x); rnd_fp2(&y);
+        fp2_add(&z, &x, &y); h_fp2(&z); fp2_sub(&z, &x, &y); h_fp2(&z); fp2_neg(&z, &x); h_fp2(&z);
+        fp2_mul(&z, &x, &y); h_fp2(&z); fp2_sqr(&z, &x); h_fp2(&z); z = x; fp2_inv(&z); h_fp2(&z);
+        fp2_half(&z, &x); h_fp2(&z); fp2_frob(&z, &x); h_fp2(&z); fp2_add_one(&z, &x); h_fp2(&z);
+        fp2_mul_by_i(&z, &x, 0); h_fp2(&z); fp2_mul_by_i(&z, &x, 1); h_fp2(&z);
+        h_u32(fp2_is_square(&x));
+        z = x; fp2_sqrt(&z); h_fp2(&z);
+        fp2_sqr(&t, &x); h_u32(fp2_is_square(&t)); z = t; fp2_sqrt(&z); h_fp2(&z);
+        z = x; h_u32(fp2_sqrt_verify(&z)); h_fp2(&z); z = t; h_u32(fp2_sqrt_verify(&z)); h_fp2(&z);
+        h_u32(fp2_less_than(&x, &y)); h_u32(fp2_less_than(&y, &x)); h_u32(fp2_less_than(&x, &x));
+        u = x; u.re = y.re; h_u32(fp2_less_than(&x, &u)); h_u32(fp2_less_than(&u, &x));
+        uint32_t v = (uint32_t)rnd64() & 0xff; fp2_mul_small(&z, &x, v); h_fp2(&z);
+        digit_t e[2]; e[0] = rnd64(); e[1] = rnd64(); fp2_pow_vartime(&z, &x, e, 2); h_fp2(&z); fp2_pow_vartime(&z, &x, e, 1); h_fp2(&z);
+        fp2_select(&z, &x, &y, 0); h_fp2(&z); fp2_select(&z, &x, &y, 0xFFFFFFFF); h_fp2(&z);
+        t = x; u = y; fp2_cswap(&t, &u, 0xFFFFFFFF); h_fp2(&t); h_fp2(&u); fp2_cswap(&t, &u, 0); h_fp2(&t); h_fp2(&u);
+        h_u32(fp2_is_zero(&x)); h_u32(fp2_is_one(&x)); h_u32(fp2_is_equal(&x, &y)); t = x; h_u32(fp2_is_equal(&x, &t));
+        fp2_encode(buf, &x); h_bytes(buf, 2 * FB); h_u32(fp2_decode(&z, buf)); h_fp2(&z);
+        rnd_bytes(buf, 2 * FB); buf[FB - 1] &= 1; h_u32(fp2_decode(&z, buf)); h_fp2(&z);
+        emit("fp2");
+    }
+    // square roots of elements of the base field and of purely imaginary elements
+    for (int i = 0; i < 6; i++) {
+        fp2_set_zero(&x); rnd_fp(&x.re); z = x; fp2_sqrt(&z); h_fp2(&z); h_u32(fp2_is_square(&x));
+        fp2_neg(&y, &x); z = y; fp2_sqrt(&z); h_fp2(&z);
+        fp2_set_zero(&x); rnd_fp(&x.im); z = x; fp2_sqrt(&z); h_fp2(&z); z = x; h_u32(fp2_sqrt_verify(&z)); h_fp2(&z);
+        emit("fp2_sqrt_special");
+    }
+    fp2_set_zero(&x); z = x; fp2_sqrt(&z); h_fp2(&z); z = x; fp2_inv(&z); h_fp2(&z); h_u32(fp2_is_square(&x)); h_u32(fp2_is_zero(&x));
+    fp2_set_one(&x); z = x; fp2_sqrt(&z); h_fp2(&z); h_u32(fp2_is_one(&x)); fp2_set_small(&x, 5); h_fp2(&x); h_u32(fp2_is_one(&x));
+    emit("fp2_special");
+    fp2_t arr[7];
+    int lens[4] = { 1, 4, 7, 5 };
+    for (int k = 0; k < 4; k++) {
+        for (int j = 0; j < lens[k]; j++) rnd_fp2(&arr[j]);
+        if (k == 3) fp2_set_zero(&arr[2]);
+        fp2_batched_inv(arr, lens[k]);
+        for (int j = 0; j < lens[k]; j++) h_fp2(&arr[j]);
+        emit("fp2_batched_inv");
+    }
+}
+
+// formula-level tests on a random (not supersingular) curve with random x-only "points"
+static void test_ec_formulas(void)
+{
+    for (int i = 0; i < 20; i++) {
+        ec_curve_t E, E2, E3;
+        ec_point_t P, Q, PQ, R, Sx, A24, T;
+        ec_basis_t B;
+        digit_t k[NO], l[NO];
+        fp2_t lam;
+        ec_curve_init(&E);
+        rnd_fp2(&E.A); rnd_fp2(&E.C);
+        if (i % 4 == 0) fp2_set_one(&E.C);
+        E2 = E; E3 = E;
+        rnd_pt(&P); rnd_pt(&Q); rnd_pt(&PQ);
+        h_u32((uint32_t)ec_curve_verify_A(&E.A));
+        A24.x = E.A; A24.z = E.C; ec_xDBL(&R, &P, &A24); h_pt(&R);
+        ec_xDBL_E0(&R, &P); h_pt(&R);
+        fp2_add(&A24.z, &E.C, &E.C); fp2_add(&A24.x, &E.A, &A24.z); fp2_add(&A24.z, &A24.z, &A24.z);
+        ec_xDBL_A24(&R, &P, &A24, false); h_pt(&R);
+        ec_dbl(&R, &P, &E); h_pt(&R);              // not normalized: xDBL path
+        ec_dbl_iter(&R, 3, &P, &E2); h_pt(&R); h_curve(&E2);
+        ec_dbl_iter(&R, 0, &P, &E2); h_pt(&R);
+        ec_dbl_iter(&R, 60, &P, &E2); h_pt(&R); h_curve(&E2);
+        ec_curve_normalize_A24(&E); h_curve(&E);
+        ec_xDBL_A24(&R, &P, &E.A24, true); h_pt(&R);
+        ec_dbl(&R, &P, &E); h_pt(&R);
+        ec_xADD(&R, &P, &Q, &PQ); h_pt(&R);
+        ec_xDBLADD(&R, &Sx, &P, &Q, &PQ, &E.A24); h_pt(&R); h_pt(&Sx);
+        rnd_scal(k); rnd_scal(l);
+        E2 = E3; ec_mul(&R, k, 40, &P, &E2); h_pt(&R); h_curve(&E2);
+        E2 = E3; ec_mul(&R, k, TORSION_EVEN_POWER, &P, &E2); h_pt(&R); h_curve(&E2);
+        h_u32((uint32_t)ec_ladder3pt(&R, k, &P, &Q, &PQ, &E)); h_pt(&R);
+        h_u32(ec_is_zero(&P)); h_u32(ec_is_equal(&P, &Q));
+        rnd_fp2(&lam); fp2_mul(&T.x, &P.x, &lam); fp2_mul(&T.z, &P.z, &lam); h_u32(ec_is_equal(&P, &T));
+        ec_point_init(&T); h_u32(ec_is_zero(&T)); h_u32(ec_is_equal(&T, &T)); h_u32(ec_is_equal(&P, &T));
+        h_u32(ec_is_two_torsion(&P, &E)); h_u32(ec_is_four_torsion(&P, &E));
+        fp2_set_zero(&T.x); fp2_set_one(&T.z); h_u32(ec_is_two_torsion(&T, &E)); h_u32(ec_is_four_torsion(&T, &E));
+        T = P; ec_normalize_point(&T); h_pt(&T);
+        E2 = E3; ec_normalize_curve(&E2); h_curve(&E2);
+        E2 = E3; ec_normalize_curve_and_A24(&E2); h_curve(&E2);
+        ec_bary_coordinates_t uvw; ec_points_to_bary_coordinates(&uvw, &P, &Q, &PQ); h_fp2(&uvw.u); h_fp2(&uvw.v); h_fp2(&uvw.w);
+        // biladder recoding on arbitrary inputs, all parity combinations and zero scalars
+        B.P = P; B.Q = Q; B.PmQ = PQ;
+        for (int c = 0; c < 6; c++) {
+            digit_t kk[NO], ll[NO];
+            memcpy(kk, k, sizeof kk); memcpy(ll, l, sizeof ll);
+            if (c < 4) { kk[0] = (kk[0] & ~(digit_t)1) | (digit_t)(c & 1); ll[0] = (ll[0] & ~(digit_t)1) | (digit_t)(c >> 1); }
+            if (c == 4) memset(kk, 0, sizeof kk);
+            if (c == 5) memset(ll, 0, sizeof ll);
+            int kb = (c % 2) ? 70 : 129;
+            ec_point_init(&R);
+            h_u32((uint32_t)ec_biscalar_mul(&R, kk, ll, kb, &B, &E3)); h_pt(&R);
+            E2 = E3; ec_point_init(&R);
+            h_u32((uint32_t)ec_biscalar_mul_verif(&R, kk, ll, kb, &B, &E2)); h_pt(&R); h_curve(&E2);
+        }
+        // A = 0
+        ec_curve_init(&E2);
+        ec_point_init(&R); h_u32((uint32_t)ec_biscalar_mul(&R, k, l, 100, &B, &E2)); h_pt(&R);
+        ec_point_init(&R); h_u32((uint32_t)ec_biscalar_mul_verif(&R, k, l, 100, &B, &E2)); h_pt(&R);
+        emit("ec_formulas");
+    }
+    fp2_t A;
+    fp2_set_small(&A, 2); h_u32((uint32_t)ec_curve_verify_A(&A)); fp2_neg(&A, &A); h_u32((uint32_t)ec_curve_verify_A(&A));
+    fp2_set_zero(&A); h_u32((uint32_t)ec_curve_verify_A(&A));
+    ec_curve_t E; h_u32((uint32_t)ec_curve_init_from_A(&E, &A)); h_curve(&E);
+    emit("ec_verify_A");
+}
+
+// tests on supersingular curves: bases, hints, pairings, discrete logarithms, isogenies
+static void test_curve(ec_curve_t *E0, int idx, ec_curve_t *next)
+{
+    const int f = TORSION_EVEN_POWER;
+    const int fr = RESPONSE_BITS + HD_EXTRA_TORSION;
+    const int fc = CHALLENGE_BITS + EC_EXTRA_TORSION;
+    ec_curve_t E, E2;
+    ec_basis_t B, B2, Bc, RS, RSe, T2;
+    ec_point_t R, K;
+    digit_t a[NO], b[NO], c[NO], d[NO], m[NO], r1[NO], r2[NO], s1[NO], s2[NO];
+    uint8_t hint;
+    fp2_t w;
+
+    // bases and hints
+    E = *E0; hint = ec_curve_to_basis_2f_to_hint(&B, &E, f, 0); h_u32(hint); h_basis(&B); h_curve(&E);
+    E2 = *E0; h_u32((uint32_t)ec_curve_to_basis_2f_from_hint(&B2, &E2, f, hint)); h_basis(&B2); h_curve(&E2);
+    E2 = *E0; h_u32((uint32_t)ec_curve_to_basis_2f_from_hint(&B2, &E2, f, hint & 1)); h_basis(&B2);       // fallback search
+    E2 = *E0; h_u32((uint32_t)ec_curve_to_basis_2f_from_hint(&B2, &E2, fr, (uint8_t)(hint ^ 1))); h_basis(&B2); // wrong QR bit
+    emit("basis_full");
+    E2 = *E0; hint = ec_curve_to_basis_2f_to_hint(&Bc, &E2, fc, 0); h_u32(hint); h_basis(&Bc);
+    E2 = *E0; h_u32((uint32_t)ec_curve_to_basis_2f_from_hint(&B2, &E2, fc, hint)); h_basis(&B2);
+    emit("basis_chall");
+    E2 = *E0; hint = ec_curve_to_basis_2f_to_hint(&B2, &E2, f, fr); h_u32(hint); h_basis(&B2);
+    E2 = *E0; h_u32((uint32_t)ec_curve_to_basis_2f_from_hint(&T2, &E2, fr, hint)); h_basis(&T2);
+    emit("basis_resp");
+
+    // scalar multiplications on the full basis
+    rnd_scal(a); rnd_scal(b); rnd_scal(c); rnd_scal(d);
+    mask_scal(a, f); mask_scal(b, f); mask_scal(c, f); mask_scal(d, f);
+    h_u32((uint32_t)ec_biscalar_mul(&RS.P, a, b, f, &B, &E)); h_pt(&RS.P);
+    h_u32((uint32_t)ec_biscalar_mul(&RS.Q, c, d, f, &B, &E)); h_pt(&RS.Q);
+    sub_scal(r1, a, c, f); sub_scal(r2, b, d, f);
+    h_u32((uint32_t)ec_biscalar_mul(&RS.PmQ, r1, r2, f, &B, &E)); h_pt(&RS.PmQ);
+    E2 = E; h_u32((uint32_t)ec_biscalar_mul_verif(&R, a, b, f, &B, &E2)); h_pt(&R); h_u32(ec_is_equal(&R, &RS.P));
+    E2 = E; ec_dbl_iter_basis(&T2, f - 1, &B, &E2); h_basis(&T2);
+    for (int k = 0; k < 4; k++) { digit_t u[NO] = { 0 }, v[NO] = { 0 }; u[0] = k & 1; v[0] = k >> 1; ec_point_init(&R); h_u32((uint32_t)ec_biscalar_mul(&R, u, v, 1, &T2, &E)); h_pt(&R); }
+    E2 = E; ec_mul(&R, a, f, &B.P, &E2); h_pt(&R);
+    emit("biscalar");
+
+    // pairings and discrete logarithms
+    E2 = E; pairing_reduced_tate(&w, f, &B.P, &B.Q, &B.PmQ, &E2); h_fp2(&w);
+    E2 = E; ec_dbl_iter_basis(&T2, f - fr, &B, &E2);
+    pairing_reduced_tate(&w, fr, &T2.P, &T2.Q, &T2.PmQ, &E2); h_fp2(&w);
+    emit("tate");
+    E2 = E; pairing_dlog_2_tate(r1, r2, s1, s2, &B, &RS, &E2, f); h_scal(r1); h_scal(r2); h_scal(s1); h_scal(s2); h_curve(&E2);
+    emit("dlog_full");
+    E2 = E; ec_dbl_iter_basis(&RSe, f - fr, &RS, &E2);
+    E2 = E; pairing_dlog_2_tate(r1, r2, s1, s2, &B, &RSe, &E2, fr); h_scal(r1); h_scal(r2); h_scal(s1); h_scal(s2);
+    emit("dlog_resp");
+    E2 = E; ec_dbl_iter_basis(&RSe, f - 7, &RS, &E2);
+    E2 = E; pairing_dlog_2_tate(r1, r2, s1, s2, &B, &RSe, &E2, 7); h_scal(r1); h_scal(r2); h_scal(s1); h_scal(s2);
+    emit("dlog_small");
+
+    // isogenies: kernel P + [m]Q of order 2^len
+    int lens[3] = { fc, 2 * (5 + idx), 2 };
+    for (int k = 0; k < 3; k++) {
+        ec_isog_even_t phi;
+        ec_curve_t img;
+        rnd_scal(m);
+        h_u32((uint32_t)ec_ladder3pt(&K, m, &B.P, &B.Q, &B.PmQ, &E)); h_pt(&K);
+        phi.curve = E; phi.length = (unsigned)lens[k];
+        ec_dbl_iter(&phi.kernel, f - lens[k], &K, &phi.curve);
+        uint32_t ret = iso_isogeny_2chain(&img, &phi); h_u32(ret);
+        if (ret == 0) h_curve(&img);
+        if (k == 0) *next = img;
+        // kernel of too large order: must be rejected
+        if (k == 1) { phi.curve = E; ec_dbl_iter(&phi.kernel, f - lens[k] - 1, &K, &phi.curve); h_u32(iso_isogeny_2chain(&img, &phi)); }
+        emit("isogeny");
+    }
+}
+
+// the dimension-2 chain on the kernel which the verifier builds from a signature
+static void test_chain(const uint8_t *pkb, const uint8_t *sm, int idx)
+{
+    public_key_t pk;
+    signature_t sig;
+    ec_basis_t bas_EA, B_chall, B_aux;
+    ec_isog_even_t phi;
+    ec_curve_t E_chall, E_aux;
+    uint8_t buf[SIGNATURE_BYTES > PUBLICKEY_BYTES ? SIGNATURE_BYTES : PUBLICKEY_BYTES];
+    memset(&pk, 0, sizeof pk);
+    public_key_from_bytes(&pk, pkb);
+    signature_from_bytes(&sig, sm);
+    h_curve(&pk.curve); h_u32(pk.hint_pk); h_fp2(&sig.E_aux_A);
+    for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) h_scal(sig.mat_Bchall_can_to_B_chall[i][j]);
+    h_scal(sig.chall_coeff); h_u32(sig.hint_aux); h_u32(sig.hint_chall);
+    public_key_to_bytes(buf, &pk); h_bytes(buf, PUBLICKEY_BYTES);
+    signature_to_bytes(buf, &sig); h_bytes(buf, SIGNATURE_BYTES);
+    emit("decode");
+
+    const int fr = RESPONSE_BITS + HD_EXTRA_TORSION;
+    const int fc = CHALLENGE_BITS + EC_EXTRA_TORSION;
+    h_u32((uint32_t)ec_curve_init_from_A(&E_aux, &sig.E_aux_A));
+    phi.curve = pk.curve; phi.length = fc;
+    h_u32((uint32_t)ec_curve_to_basis_2f_from_hint(&bas_EA, &phi.curve, fc, pk.hint_pk));
+    h_u32((uint32_t)ec_ladder3pt(&phi.kernel, sig.chall_coeff, &bas_EA.P, &bas_EA.Q, &bas_EA.PmQ, &phi.curve));
+    E_chall = phi.curve;
+    h_u32(iso_isogeny_2chain(&E_chall, &phi)); h_curve(&E_chall);
+    h_u32((uint32_t)ec_curve_to_basis_2f_from_hint(&B_chall, &E_chall, fr, sig.hint_chall));
+    h_u32((uint32_t)ec_curve_to_basis_2f_from_hint(&B_aux, &E_aux, fr, sig.hint_aux));
+    ec_basis_t tmp = B_chall;
+    h_u32((uint32_t)ec_biscalar_mul_verif(&B_chall.P, sig.mat_Bchall_can_to_B_chall[0][0], sig.mat_Bchall_can_to_B_chall[1][0], fr, &tmp, &E_chall));
+    h_u32((uint32_t)ec_biscalar_mul_verif(&B_chall.Q, sig.mat_Bchall_can_to_B_chall[0][1], sig.mat_Bchall_can_to_B_chall[1][1], fr, &tmp, &E_chall));
+    h_basis(&B_chall); h_basis(&B_aux);
+    emit("chain_setup");
+
+    theta_kernel_couple_points_t ker;
+    theta_copy_bases_to_kernel(&ker, &B_chall, &B_aux);
+    for (int mode = 0; mode < 4; mode++) {
+        for (int np = 0; np <= 4; np += 4) {
+            theta_couple_curve_t E12, E34;
+            theta_couple_point_t pts[4];
+            E12.E1 = E_chall; E12.E2 = E_aux;
+            ec_curve_init(&E34.E1); ec_curve_init(&E34.E2);
+            // points (X, 0) and (0, Y)
+            pts[0].P1 = tmp.P; ec_point_init(&pts[0].P2);
+            ec_point_init(&pts[1].P1); pts[1].P2 = B_aux.PmQ;
+            pts[2].P1 = tmp.PmQ; ec_point_init(&pts[2].P2);
+            ec_point_init(&pts[3].P1); pts[3].P2 = B_aux.P;
+            int ret;
+            if (mode == 0) ret = theta_chain_compute_and_eval(RESPONSE_BITS, &E12, &ker, &E34, pts, (uint8_t)np);
+            else if (mode == 1) ret = theta_chain_compute_and_eval_E1(RESPONSE_BITS, &E12, &ker, &E34, pts, (uint8_t)np);
+            else if (mode == 2) ret = theta_chain_compute_and_eval_E2(RESPONSE_BITS, &E12, &ker, &E34, pts, (uint8_t)np);
+            else ret = theta_chain_compute_and_eval_verify(RESPONSE_BITS, &E12, &ker, &E34, pts, (uint8_t)np);
+            h_u32((uint32_t)ret); h_curve(&E12.E1); h_curve(&E12.E2);
+            if (ret) {
+                if (mode != 2) h_curve(&E34.E1);
+                if (mode == 0 || mode == 2) h_curve(&E34.E2);
+                for (int j = 0; j < np; j++) { if (mode != 2) h_pt(&pts[j].P1); if (mode == 0 || mode == 2) h_pt(&pts[j].P2); }
+            }
+            emit("chain");
+        }
+    }
+    // a shorter chain on the doubled kernel: the codomain is not a product, the chain must fail at the splitting
+    if (idx == 0) {
+        theta_couple_curve_t E12, E34;
+        theta_kernel_couple_points_t ker2;
+        E12.E1 = E_chall; E12.E2 = E_aux;
+        theta_DBL_couple_point_iter(&ker2.T1, 10, &ker.T1, &E12);
+        theta_DBL_couple_point_iter(&ker2.T2, 10, &ker.T2, &E12);
+        h_pt(&ker2.T1.P1); h_pt(&ker2.T2.P2);
+        h_u32((uint32_t)theta_chain_compute_and_eval(RESPONSE_BITS - 10, &E12, &ker2, &E34, NULL, 0));
+        emit("chain_short");
+    }
+}
+
+int main(int argc, char **argv)
+{
+    static uint8_t pk[3][PUBLICKEY_BYTES], sm[3][SIGNATURE_BYTES + 4096];
+    int smlen[3];
+    if (argc < 7) return 1;
+    for (int i = 0; i < 3; i++) { unhex(argv[1 + 2 * i], pk[i]); smlen[i] = unhex(argv[2 + 2 * i], sm[i]); }
+
+    test_fp();
+    test_fp2();
+    test_ec_formulas();
+
+    public_key_t pkt;
+    memset(&pkt, 0, sizeof pkt);
+    public_key_from_bytes(&pkt, pk[0]);
+    ec_curve_t E, next;
+    E = pkt.curve;
+    for (int i = 0; i < 3; i++) { test_curve(&E, i, &next); E = next; }
+    // E0 (A = 0): precomputed basis
+    {
+        ec_curve_t E0, E2; ec_basis_t B; fp2_t A; digit_t a[NO], b[NO]; ec_point_t R;
+        fp2_set_zero(&A); ec_curve_init_from_A(&E0, &A);
+        E2 = E0; h_u32(ec_curve_to_basis_2f_to_hint(&B, &E2, TORSION_EVEN_POWER, 0)); h_basis(&B); h_curve(&E2);
+        E2 = E0; h_u32((uint32_t)ec_curve_to_basis_2f_from_hint(&B, &E2, RESPONSE_BITS + 2, 0)); h_basis(&B);
+        E2 = E0; ec_curve_to_basis_2f_to_hint(&B, &E2, TORSION_EVEN_POWER, 0);
+        rnd_scal(a); rnd_scal(b); mask_scal(a, TORSION_EVEN_POWER); mask_scal(b, TORSION_EVEN_POWER);
+        h_u32((uint32_t)ec_biscalar_mul(&R, a, b, TORSION_EVEN_POWER, &B, &E2)); h_pt(&R);
+        emit("E0");
+    }
+    for (int i = 0; i < 3; i++) test_chain(pk[i], sm[i], i);
+
+    // verifier: acceptance of single-bit modifications of the signature of vector 0
+    {
+        int mlen = smlen[0] - SIGNATURE_BYTES;
+        uint8_t s[SIGNATURE_BYTES];
+        for (int i = 0; i < SIGNATURE_BYTES; i++) {
+            int allbits = (i >= SIGNATURE_BYTES - 2) || ((i >= 2 * FB) && (i < 2 * FB + 4 * RESPONSE_BYTES) && ((i - 2 * FB) % RESPONSE_BYTES == RESPONSE_BYTES - 1)) || i == FB - 1 || i == 2 * FB - 1;
+            for (int bit = 0; bit < 8; bit++) {
+                if (!allbits && bit != (i % 8)) continue;
+                memcpy(s, sm[0], SIGNATURE_BYTES);
+                s[i] ^= (uint8_t)(1 << bit);
+                int ok = sqisign_verify(s, SIGNATURE_BYTES, sm[0] + SIGNATURE_BYTES, mlen, pk[0]) == 0;
+                printf("flip %d %d %d\n", i, bit, ok);
+            }
+        }
+        printf("verify0 %d\n", sqisign_verify(sm[0], SIGNATURE_BYTES, sm[0] + SIGNATURE_BYTES, mlen, pk[0]) == 0);
+    }
+    return 0;
+}

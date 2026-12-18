@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["nc_*"]
+
+# codegen-units = 1: besides better code, this avoids a MinGW linker failure when the
+# repository lives under a path with non-ASCII characters (many object files per crate
+# are passed to ld through a response file that it cannot decode).
+[profile.release]
+opt-level = 3
+codegen-units = 1
+
+[profile.dev]
+codegen-units = 1
+
+[profile.test]
+opt-level = 2
+codegen-units = 1
