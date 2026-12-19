@@ -23,8 +23,9 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Topic :: Security :: Cryptography",
 ]
-# No "license" entry on purpose: the project has not chosen a licence for its own code yet
-# (see the root README, section "Licences"). Add it here before publishing a distribution.
+license = {text = "MIT"}
+# The ports of third-party schemes are translations of code under the licences listed in the
+# root README, section "Licences"; those terms apply to them as well.
 
 [tool.setuptools]
 # No run-time dependencies. The known-answer vectors stay in the repository (../tests/kat) and

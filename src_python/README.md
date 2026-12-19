@@ -50,6 +50,7 @@ What the native backend does and does not protect:
   dudect-style measurement through the Python API (`native/ct_timing.py`, numbers below) is a
   plausibility check for two operations, not a proof.
 - Everything in the warning of the root README still applies: most schemes are candidates.
+  The complete list of limitations of all three languages is in `../LIMITATIONS.md`.
 
 ## Backends: selecting and inspecting
 

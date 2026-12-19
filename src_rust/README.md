@@ -62,7 +62,8 @@ wiped with `nc_common::ct::memzero`. AES in `nc_common` is bitsliced and uses no
 
 **The Rust port has NOT been checked with Valgrind or dudect.** Safe Rust also has no volatile
 writes, so wiping memory and hiding values from the optimizer rely on `std::hint::black_box`, which
-is a best-effort barrier. SQIsign is not constant-time in the C library either.
+is a best-effort barrier. SQIsign is not constant-time in the C library either. The complete
+list of limitations of all three languages is in `../LIMITATIONS.md`.
 
 ## Random numbers and errors
 

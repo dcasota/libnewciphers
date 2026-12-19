@@ -11,7 +11,8 @@ is a separate static library, and all of them can be linked into the same progra
 > Only ML-KEM, ML-DSA, SLH-DSA and Ascon are final standards. Everything else is a candidate
 > or a pre-draft that can still change or be broken; do not protect long-lived data with it.
 > The code has been tested and checked for timing leaks as described below, but it has had
-> no independent external security audit. See [Security notes](#security-notes).
+> no independent external security audit. See [Security notes](#security-notes) and the
+> complete list in [`LIMITATIONS.md`](LIMITATIONS.md).
 
 ## Contents
 
@@ -86,7 +87,7 @@ upstream code.
 | MQOM | MQOM v3.0.0 (round-3 package) | MIT |
 | SDitH | SDitH v3.0.0 | Apache-2.0 |
 | SQIsign | the-sqisign `nist-v3` (no GMP) | Apache-2.0 |
-| Rijndael-256, wGCM, Accordion | Written for this library (HCTR2 checked against Google's vectors) | see [Licences](#licences) |
+| Rijndael-256, wGCM, Accordion | Written for this library (HCTR2 checked against Google's vectors) | MIT |
 
 </details>
 
@@ -404,7 +405,9 @@ code into a secret-dependent jump, which was found this way and fixed.
   changed without making it invalid; this follows from the specification, which does not
   claim strong unforgeability.
 
-Known remaining timing-related items are listed at the end of
+**Everything that is not verified, not covered or not fixable is listed in one place:
+[`LIMITATIONS.md`](LIMITATIONS.md).** It also records which test runs the current state
+passed. The timing measurements themselves are in
 [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 
 ## Python and Rust ports
@@ -476,6 +479,8 @@ tools/ct/           scripts that build and run the Valgrind check
 src_python/         Python package newciphers: native backend, pure port, tests, porting rules
 src_rust/           Rust port: Cargo workspace with one crate per scheme
 docs/               timing evidence, list of markings, reviewer reports, conventions
+LIMITATIONS.md      verification status and every known limitation
+LICENSE             MIT licence of the code written for this library
 ```
 
 ## Licences
@@ -484,8 +489,10 @@ Every scheme keeps the licence of the code it is based on. The licence and notic
 next to the sources, in `src/<scheme>/`, and the table under
 [What is inside](#what-is-inside) gives an overview.
 
-No licence has been chosen yet for the code written for this library (Rijndael-256, wGCM,
-Accordion, the common code, the tests and the tools).
+The code written for this library is under the **MIT licence**, see [`LICENSE`](LICENSE):
+Rijndael-256, wGCM, Accordion, the common code, the wrappers and headers, the tests, the
+tools, the documentation, and the Python and Rust ports. The ports of third-party schemes are
+translations of that code, so the upstream licence terms apply to them as well.
 
 ## Acknowledgements
 

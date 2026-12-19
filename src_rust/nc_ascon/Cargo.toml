@@ -3,7 +3,7 @@ name = "nc_ascon"
 version = "0.1.0"
 edition = "2021"
 description = "Native Rust port of libnewciphers Ascon (SP 800-232): Ascon-AEAD128, Ascon-Hash256, Ascon-XOF128, Ascon-CXOF128."
-license = "MIT OR Apache-2.0"
+license = "MIT"
 publish = false
 
 [dependencies]
