@@ -82,7 +82,6 @@ static void t_alg(void)
     static const uint8_t mldsa87[] = {0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13};
     static const uint8_t slh_shake256f[] = {0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1f};
     static const uint8_t x25519[] = {0x2b, 0x65, 0x6e};
-    static const uint8_t ed25519[] = {0x2b, 0x65, 0x70};
     const nc_keys_alg_info *a, *b;
     size_t i, j, n_oid = 0;
 
@@ -122,13 +121,12 @@ static void t_alg(void)
             CHECK(nc_keys_spki_len(a->id) == 0);
         }
     }
-    CHECK(n_oid == 20); /* 3 ML-KEM + 3 ML-DSA + 12 SLH-DSA + X25519 + Ed25519 */
+    CHECK(n_oid == 19); /* 3 ML-KEM + 3 ML-DSA + 12 SLH-DSA + X25519 */
     /* values typed in from the RFC texts, independent of the generated table */
     CHECK(nc_keys_alg_from_oid(mlkem768, sizeof mlkem768) == NC_KEYS_ALG_MLKEM_768);
     CHECK(nc_keys_alg_from_oid(mldsa87, sizeof mldsa87) == NC_KEYS_ALG_MLDSA_87);
     CHECK(nc_keys_alg_from_oid(slh_shake256f, sizeof slh_shake256f) == NC_KEYS_ALG_SLHDSA_SHAKE_256F);
     CHECK(nc_keys_alg_from_oid(x25519, sizeof x25519) == NC_KEYS_ALG_X25519);
-    CHECK(nc_keys_alg_from_oid(ed25519, sizeof ed25519) == NC_KEYS_ALG_ED25519);
     a = nc_keys_alg_get(NC_KEYS_ALG_MLKEM_768);
     CHECK(a && a->pk_len == 1184 && a->sk_len == 2400 && a->seed_len == 64 && a->kind == NC_KEYS_KIND_KEM);
     CHECK(a && !strcmp(a->oid_text, "2.16.840.1.101.3.4.4.2") && !strcmp(a->std_name, "ML-KEM-768"));
@@ -139,13 +137,9 @@ static void t_alg(void)
     CHECK(a && a->pk_len == 32 && a->sk_len == 64 && a->seed_len == 0 && !strcmp(a->oid_text, "2.16.840.1.101.3.4.3.20"));
     a = nc_keys_alg_get(NC_KEYS_ALG_X25519);
     CHECK(a && a->pk_len == 32 && a->sk_len == 32 && a->kind == NC_KEYS_KIND_DH && !strcmp(a->oid_text, "1.3.101.110"));
-    a = nc_keys_alg_get(NC_KEYS_ALG_ED25519);
-    CHECK(a && a->pk_len == 32 && a->sk_len == 32 && a->seed_len == 0 && a->kind == NC_KEYS_KIND_SIG);
-    CHECK(a && a->sk_format == NC_KEYS_SKFMT_CURVE && !strcmp(a->oid_text, "1.3.101.112") && !strcmp(a->std_name, "Ed25519"));
     /* stable numbers */
     CHECK(NC_KEYS_ALG_MLKEM_512 == 0x0101 && NC_KEYS_ALG_MLDSA_44 == 0x0201 && NC_KEYS_ALG_SLHDSA_SHA2_128S == 0x0301);
-    CHECK(NC_KEYS_ALG_X25519 == 0x0401 && NC_KEYS_ALG_ED25519 == 0x0501 && NC_KEYS_ALG_HQC_1 == 0x1001);
-    CHECK(nc_keys_alg_from_name("ed25519") == NC_KEYS_ALG_ED25519 && nc_keys_alg_from_name("Ed25519") == NC_KEYS_ALG_ED25519);
+    CHECK(NC_KEYS_ALG_X25519 == 0x0401 && NC_KEYS_ALG_HQC_1 == 0x1001);
     CHECK(nc_keys_alg_from_name("hqc_1") == NC_KEYS_ALG_HQC_1 && nc_keys_alg_from_name("SLH-DSA-SHAKE-192f") == NC_KEYS_ALG_SLHDSA_SHAKE_192F);
 }
 
@@ -473,32 +467,6 @@ static void run_vector(const vec *v)
         CHECKF(n == dlen && n == nc_keys_spki_len(alg) && memcmp(der, der2, n) == 0, v->file);
     } else {
         CHECKF(k.alg == want_alg && k.form == form_of(v->form), v->file);
-        if (!strcmp(v->expect, "attrs")) {
-            /* a key with attributes: decoded, but never written again with them */
-            nc_keys_private k2 = k, d;
-            CHECKF(k.has_attributes == 1 && k.pub != NULL && k.key != NULL, v->file);
-            if (k.pub == NULL || k.key == NULL) return;
-            CHECKF(nc_keys_pkcs8_encode(&k, der2, sizeof der2, &n) == NC_KEYS_ERR_ARG, v->file);
-            k2.has_attributes = 0;
-            n = 0;
-            CHECKF(nc_keys_pkcs8_encode(&k2, der2, sizeof der2, &n) == 0 && n == nc_keys_pkcs8_len(&k2) && n < dlen, v->file);
-            memset(&d, 0, sizeof d);
-            CHECKF(nc_keys_pkcs8_decode(der2, n, &d) == 0 && d.alg == k.alg && d.form == k.form && d.has_attributes == 0, v->file);
-            CHECKF(d.key != NULL && d.key_len == k.key_len && memcmp(d.key, k.key, k.key_len) == 0, v->file);
-            CHECKF(d.pub != NULL && d.pub_len == k.pub_len && memcmp(d.pub, k.pub, k.pub_len) == 0, v->file);
-            if (strcmp(v->pair, "-") != 0) { /* the publicKey field is the key of the paired file */
-                const uint8_t *ppk = NULL;
-                size_t ppklen = 0, pdlen = 0;
-                nc_keys_alg palg = NC_KEYS_ALG_NONE;
-                tlen = read_file(v->pair, text, sizeof text);
-                CHECKF(tlen != (size_t)-1, v->pair);
-                if (tlen == (size_t)-1) return;
-                CHECKF(nc_keys_pem_decode(NC_KEYS_PEM_PUBLIC, (const char *)text, tlen, pder, sizeof pder, &pdlen) == 0, v->pair);
-                CHECKF(nc_keys_spki_decode(pder, pdlen, &palg, &ppk, &ppklen) == 0 && palg == k.alg, v->pair);
-                CHECKF(ppk != NULL && ppklen == k.pub_len && memcmp(ppk, k.pub, k.pub_len) == 0, v->file);
-            }
-            return;
-        }
         n = 0;
         CHECKF(nc_keys_pkcs8_encode(&k, der2, sizeof der2, &n) == 0, v->file);
         CHECKF(n == dlen && n == nc_keys_pkcs8_len(&k) && memcmp(der, der2, n) == 0, v->file);
@@ -571,61 +539,6 @@ static void t_vectors(void)
         printf("  %-13s %u vectors\n", MANIFESTS[m], n_vec - before);
         CHECKF(n_vec - before >= 30, MANIFESTS[m]);
     }
-}
-
-/* RFC 8410 section 10: the Ed25519 example keys, with the values typed in from the RFC text
- * (section 10.3: "the value of the private key is D4 EE 72 DB ..."; the public key is the
- * BIT STRING content of section 10.1 and the [1] field of the second private-key example).
- * That the public key belongs to the private key is checked where the arithmetic is
- * (tests/test_ed25519.c); this layer does none. */
-static void t_rfc8410_ed25519(void)
-{
-    static const uint8_t SEED[32] = {0xD4, 0xEE, 0x72, 0xDB, 0xF9, 0x13, 0x58, 0x4A, 0xD5, 0xB6, 0xD8,
-                                     0xF1, 0xF7, 0x69, 0xF8, 0xAD, 0x3A, 0xFE, 0x7C, 0x28, 0xCB, 0xF1,
-                                     0xD4, 0xFB, 0xE0, 0x97, 0xA8, 0x8F, 0x44, 0x75, 0x58, 0x42};
-    static const uint8_t PUB[32] = {0x19, 0xBF, 0x44, 0x09, 0x69, 0x84, 0xCD, 0xFE, 0x85, 0x41, 0xBA,
-                                    0xC1, 0x67, 0xDC, 0x3B, 0x96, 0xC8, 0x50, 0x86, 0xAA, 0x30, 0xB6,
-                                    0xB6, 0xCB, 0x0C, 0x5C, 0x38, 0xAD, 0x70, 0x31, 0x66, 0xE1};
-    static const char *const PRIV[2] = {"rfc8410/ed25519_priv.pem", "rfc8410/ed25519_priv_attr_pub.pem"};
-    static unsigned char text[MAXFILE];
-    static uint8_t der[MAXFILE];
-    static char pem[MAXFILE];
-    nc_keys_private k;
-    nc_keys_alg alg = NC_KEYS_ALG_NONE;
-    const uint8_t *key = NULL;
-    size_t tlen, dlen = 0, keylen = 0, n = 0, plen = 0;
-    int i;
-
-    tlen = read_file("rfc8410/ed25519_pub.pem", text, sizeof text);
-    CHECK(tlen != (size_t)-1);
-    if (tlen == (size_t)-1) return;
-    CHECK(nc_keys_pem_decode(NC_KEYS_PEM_PUBLIC, (const char *)text, tlen, der, sizeof der, &dlen) == 0);
-    CHECK(nc_keys_spki_decode(der, dlen, &alg, &key, &keylen) == 0 && alg == NC_KEYS_ALG_ED25519);
-    CHECK(key != NULL && keylen == 32 && memcmp(key, PUB, 32) == 0);
-    CHECK(dlen == 44 && nc_keys_spki_len(NC_KEYS_ALG_ED25519) == 44);
-    for (i = 0; i < 2; i++) {
-        tlen = read_file(PRIV[i], text, sizeof text);
-        CHECKF(tlen != (size_t)-1, PRIV[i]);
-        if (tlen == (size_t)-1) return;
-        dlen = 0;
-        memset(&k, 0, sizeof k);
-        CHECKF(nc_keys_pem_decode(NC_KEYS_PEM_PRIVATE, (const char *)text, tlen, der, sizeof der, &dlen) == 0, PRIV[i]);
-        CHECKF(nc_keys_pkcs8_decode(der, dlen, &k) == 0 && k.alg == NC_KEYS_ALG_ED25519 && k.form == NC_KEYS_FORM_RAW, PRIV[i]);
-        CHECKF(k.seed == NULL && k.key != NULL && k.key_len == 32 && memcmp(k.key, SEED, 32) == 0, PRIV[i]);
-        CHECKF(k.has_attributes == i && (k.pub != NULL) == i, PRIV[i]);
-        if (k.pub != NULL) CHECKF(k.pub_len == 32 && memcmp(k.pub, PUB, 32) == 0, PRIV[i]);
-    }
-    /* our own encoding of the RFC key is the first example, octet for octet and as PEM text
-     * (the RFC prints it on one line of 64 characters) */
-    memset(&k, 0, sizeof k);
-    k.alg = NC_KEYS_ALG_ED25519;
-    k.form = NC_KEYS_FORM_RAW;
-    k.key = SEED;
-    k.key_len = 32;
-    CHECK(nc_keys_pkcs8_encode(&k, der, sizeof der, &n) == 0 && n == 48);
-    CHECK(nc_keys_pem_encode(NC_KEYS_PEM_PRIVATE, der, n, pem, sizeof pem, &plen) == 0);
-    tlen = read_file(PRIV[0], text, sizeof text);
-    CHECK(tlen != (size_t)-1 && tlen == plen && memcmp(pem, text, plen) == 0);
 }
 
 /* ---------------------------------------------------------------- round trips, arguments */
@@ -1025,7 +938,6 @@ int main(void)
     t_der();
     t_pem();
     t_vectors();
-    t_rfc8410_ed25519();
     t_roundtrip();
     t_raw();
     t_fuzz();

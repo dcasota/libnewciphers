@@ -1,4 +1,4 @@
-# fiat-crypto field arithmetic for P-256, P-384, P-521 (third-party code, unchanged)
+# fiat-crypto field arithmetic for P-256 and P-384 (third-party code, unchanged)
 
 Source: https://github.com/mit-plv/fiat-crypto, commit
 `88d4884b1206953d47654a6d91b0fab7849a4866` (2026-12-18), directory `fiat-rust/src/` (the
@@ -16,10 +16,8 @@ uses the code under the MIT licence (`LICENSE-MIT`). Copyright: the fiat-crypto 
 | `p256_32.rs` | `fiat-rust/src/p256_32.rs` | `8989f42c2f0dc7a46cb5331dcdf37ddf5ead6af97b30f9d057aff6f35437dd93` |
 | `p384_64.rs` | `fiat-rust/src/p384_64.rs` | `f52d2dc1312383cfe9436c24d10301be4a968826102183d5ed9055edf07d0c4b` |
 | `p384_32.rs` | `fiat-rust/src/p384_32.rs` | `f31821f32fc9354018238766d86096cdf4acd9b3207b3bc28a070d7b31cd794b` |
-| `p521_64.rs` | `fiat-rust/src/p521_64.rs` | `f50f5c2010df6185b80a410455a63473d4edbd25454b42b8c2f6bbb6b8f0b40d` |
-| `p521_32.rs` | `fiat-rust/src/p521_32.rs` | `8e57b625a669016808e73d4651b125102a9dc82b0b08da6a43959d27959e5234` |
 
-They are compiled as the private modules `fiat::p256_64` ... `fiat::p521_32` of the crate; the
+They are compiled as the private modules `fiat::p256_64` ... `fiat::p384_32` of the crate; the
 wrappers are in `../field.rs`. Unlike the C files they were generated without
 `--use-value-barrier`; libnewciphers does not use their `selectznz` / `cmovznz` and does its own
 table selection with `nc_common::ct` masks.

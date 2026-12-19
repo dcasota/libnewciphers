@@ -7,7 +7,7 @@ Vector files from ../tests/kat/ecdh/ (sources and versions: README.md there):
 - KeyPair.rsp                    NIST CAVP key pairs d -> Q, 10 per curve
 - PKV.rsp                        NIST CAVP public-key validation, 12 per curve
 - rfc5903_sec8.txt               RFC 5903 Section 8
-- wycheproof_ecdh_ecpoint.txt    Project Wycheproof ecdh_secp*r1_ecpoint_test (355 + 790 + 661)
+- wycheproof_ecdh_ecpoint.txt    Project Wycheproof ecdh_secp*r1_ecpoint_test (355 + 790)
 - own_public_keys.txt            SELF-MADE keys for the validation tests (not a standard)
 plus invalid-curve / invalid-encoding tests built here (labelled "own"), a check of the complete
 addition formulas against an independent affine implementation, and API tests.
@@ -23,7 +23,7 @@ from newciphers.common import NcError, set_randombytes_hook
 KAT_DIR = os.path.normpath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests", "kat", "ecdh")
 )
-CURVES = {"P-256": ecdh.p256, "P-384": ecdh.p384, "P-521": ecdh.p521}
+CURVES = {"P-256": ecdh.p256, "P-384": ecdh.p384}
 
 
 def read_sections(name):
@@ -119,7 +119,7 @@ def is_probable_prime(n):
 
 
 def sqrt_mod(a, p):
-    """Square root for p = 3 mod 4 (all three primes), or None."""
+    """Square root for p = 3 mod 4 (both primes), or None."""
     r = pow(a, (p + 1) // 4, p)
     return r if r * r % p == a % p else None
 
@@ -135,8 +135,9 @@ class TestDomainParameters(unittest.TestCase):
             # Hasse bound: |n - (p + 1)| <= 2 sqrt(p), so n is the full group order (cofactor 1)
             self.assertLessEqual((c.n - c.p - 1) ** 2, 4 * c.p, name)
         self.assertEqual([(c.PUBLICKEYBYTES, c.SECRETKEYBYTES, c.BYTES) for c in CURVES.values()],
-                         [(65, 32, 32), (97, 48, 48), (133, 66, 66)])
-        self.assertEqual(sorted(ecdh.PARAMETER_SETS), ["p256", "p384", "p521"])
+                         [(65, 32, 32), (97, 48, 48)])
+        self.assertEqual(sorted(ecdh.PARAMETER_SETS), ["p256", "p384"])
+        self.assertFalse(hasattr(ecdh, "p521"))  # P-521 is not part of the library
 
     def test_complete_formulas_against_affine_reference(self):
         rnd = random.Random(5903)
@@ -210,7 +211,7 @@ class TestVectors(unittest.TestCase):
                 if not expect:
                     with self.assertRaises(NcError):
                         c.shared_secret((1).to_bytes(c.SECRETKEYBYTES, "big"), q)
-        self.assertEqual(total, 36)
+        self.assertEqual(total, 24)
         self.assertLess(unencodable, total)
 
     def test_rfc5903(self):
@@ -251,7 +252,6 @@ class TestVectors(unittest.TestCase):
         self.assertEqual(counts, {
             ("P-256", "valid"): 330, ("P-256", "invalid"): 24, ("P-256", "acceptable"): 1,
             ("P-384", "valid"): 771, ("P-384", "invalid"): 18, ("P-384", "acceptable"): 1,
-            ("P-521", "valid"): 632, ("P-521", "invalid"): 28, ("P-521", "acceptable"): 1,
         })
 
 
@@ -278,7 +278,7 @@ class TestInvalidKeysOwn(unittest.TestCase):
                 else:
                     invalid += 1
                     self.reject(c, pub, "%s %s" % (name, r["kind"]))
-        self.assertEqual((valid, invalid), (48, 218))
+        self.assertEqual((valid, invalid), (32, 132))
 
     def test_invalid_curve_points(self):
         rnd = random.Random(8446)
@@ -423,10 +423,6 @@ class TestApi(unittest.TestCase):
             (pk, sk), calls = run([c.n - 1, c.n, top, 41])
             self.assertEqual((int.from_bytes(sk, "big"), calls), (42, 4))
             self.assertEqual(pk, c.public_from_private(sk))
-            if c.bits % 8:
-                # P-521: the seven surplus bits of the first byte are discarded, not rejected
-                (pk, sk), calls = run([(0xFE << (8 * (L - 1))) | 7])
-                self.assertEqual((int.from_bytes(sk, "big"), calls), (8, 1))
             # a generator that only returns rejected candidates: error after KEYPAIR_MAX_TRIES draws
             calls = []
 

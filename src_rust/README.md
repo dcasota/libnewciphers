@@ -13,7 +13,7 @@ the same keys, ciphertexts and signatures. Each crate proves this with the known
 
 You need a stable Rust toolchain, version 1.83 or newer (edition 2021).
 `cargo +1.83 check --workspace --all-targets` in this directory succeeds; Rust 1.78 is refused,
-because `nc_ecdh`, `nc_ed25519`, `nc_hybrid` and `nc_x25519` declare `rust-version = "1.83"`. The workspace and
+because `nc_ecdh`, `nc_hybrid` and `nc_x25519` declare `rust-version = "1.83"`. The workspace and
 the other crates declare no minimum. The rustls integration, `../integrations/rustls`, needs
 more: it does not build with 1.83 (one of its dependencies needs edition 2024) and builds with
 1.85, which its `Cargo.toml` declares; versions between were not tried. From this directory:
@@ -112,11 +112,10 @@ allocation fails, safe Rust aborts the process, where the C library returns an e
 | `nc_kdf` | complete: HMAC and HKDF; RFC 4231, NIST CAVP (1275 vectors), RFC 5869, Wycheproof |
 | `nc_aead` | complete: AES-GCM, ChaCha20-Poly1305, AES key wrap KW and KWP, nonce generator; NIST CAVP, RFC and Wycheproof vectors; portable code only, bit-by-bit GHASH with the feature `ghash-bitwise` |
 | `nc_x25519` | complete: RFC 7748 vectors (1,000,000 iterations with `NC_FULL_KAT=1`), 518 Wycheproof cases, both field implementations |
-| `nc_ed25519` | complete: Ed25519, Ed25519ctx, Ed25519ph (RFC 8032); the 10 RFC vectors, 210 Wycheproof cases, 12 ed25519-speccheck and 97 further edge cases with libsodium verdicts, 212 signatures made by OpenSSL, both field implementations. Added after the workspace run below; tested by itself |
-| `nc_ecdh` | complete: P-256, P-384, P-521; NIST CAVP, RFC 5903, 1,806 Wycheproof tests, both field implementations |
+| `nc_ecdh` | complete: P-256 and P-384, the curves of the hybrids (no P-521); NIST CAVP, RFC 5903, 1,145 Wycheproof tests, both field implementations |
 | `nc_hybrid` | complete: X-Wing (**provisional**, draft -11; the three draft vectors) and the three TLS groups of RFC 10024 (36 OpenSSL interoperability samples; the RFC has no vectors) |
-| `nc_hpke` | complete: RFC 9180 (96 official vectors) and the **provisional** post-quantum part (12 vectors of draft-ietf-hpke-pq-05, 19 TurboSHAKE vectors) |
-| `nc_keys` | complete: DER, SubjectPublicKeyInfo, PKCS#8, PEM and raw container (174 vector files); import checks with the features `mlkem`, `mldsa`, `slhdsa`; wrapped keys, key hierarchy and re-wrap with the feature `envelope` |
+| `nc_hpke` | complete: RFC 9180 with the DHKEMs over P-256, P-384 and X25519 (64 official vectors; DHKEM(P-521) and DHKEM(X448) are not implemented) and the **provisional** post-quantum part (12 vectors of draft-ietf-hpke-pq-05, 19 TurboSHAKE vectors) |
+| `nc_keys` | complete: DER, SubjectPublicKeyInfo, PKCS#8, PEM and raw container (172 vector files; an Ed25519 key is refused as unsupported); import checks with the features `mlkem`, `mldsa`, `slhdsa`; wrapped keys, key hierarchy and re-wrap with the feature `envelope` |
 
-Whole workspace on 2026-12-19 (Windows 11, `cargo test --workspace --release`): all 80 test
-binaries and doc-test groups ok (726 tests passed, 12 ignored), 0 failed, no compiler warnings.
+Whole workspace on 2026-12-19 (Windows 11, `cargo test --workspace --release`): all 77 test
+binaries and doc-test groups ok (717 tests passed, 12 ignored), 0 failed, no compiler warnings.

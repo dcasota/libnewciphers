@@ -172,7 +172,7 @@ fn run_file(name: &str) -> (usize, usize, usize) {
 
 #[test]
 fn rfc9180_vectors() {
-    assert_eq!(run_file("rfc9180_cfrg.txt"), (96, 72 * 6, 96 * 3));
+    assert_eq!(run_file("rfc9180_cfrg.txt"), (64, 48 * 6, 64 * 3));
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn turboshake_rfc9861() {
     assert_eq!(kdf_derive(KDF_HKDF_SHA256, 8, b""), Err(HpkeError::Unsupported));
 }
 
-const KEMS: [u16; 10] = [0x0010, 0x0011, 0x0012, 0x0020, 0x0040, 0x0041, 0x0042, 0x0050, 0x0051, 0x647a];
+const KEMS: [u16; 9] = [0x0010, 0x0011, 0x0020, 0x0040, 0x0041, 0x0042, 0x0050, 0x0051, 0x647a];
 const KDFS: [u16; 7] = [1, 2, 3, 0x10, 0x11, 0x12, 0x13];
 const AEADS: [u16; 4] = [1, 2, 3, 0xFFFF];
 const PSK: &[u8; 32] = b"0123456789abcdef0123456789abcdef";
@@ -304,7 +304,7 @@ fn roundtrips_all_suites_and_modes() {
             }
         }
     }
-    assert_eq!(n, 4 * 7 * 4 * 4 + 6 * 7 * 4 * 2);
+    assert_eq!(n, 3 * 7 * 4 * 4 + 6 * 7 * 4 * 2); // 3 DHKEMs with 4 modes, 6 KEMs with 2
 }
 
 #[test]
@@ -382,7 +382,6 @@ fn arguments_psk_rules_limits_roles() {
     let t = [
         (0x0010u16, 32, 65, 65, 32, 32),
         (0x0011, 48, 97, 97, 48, 48),
-        (0x0012, 64, 133, 133, 66, 66),
         (0x0020, 32, 32, 32, 32, 32),
         (0x0040, 32, 768, 800, 64, 32),
         (0x0041, 32, 1088, 1184, 64, 32),
@@ -400,6 +399,10 @@ fn arguments_psk_rules_limits_roles() {
     assert_eq!([1u16, 2, 3, 0xFFFF, 0, 4].map(aead_nk), [16, 32, 32, 0, 0, 0]);
     assert!(aead_nn(1) == 12 && aead_nt(3) == 16 && aead_nn(0xFFFF) == 0);
     assert!(kem_npk(0x0021) == 0 && kdf_nh(4) == 0 && !kem_has_auth(0x0021));
+    // DHKEM(P-521) of RFC 9180 is not in the library
+    assert_eq!((kem_nsecret(0x0012), kem_nenc(0x0012), kem_npk(0x0012), kem_nsk(0x0012), kem_nrandom(0x0012)), (0, 0, 0, 0, 0));
+    assert!(!kem_has_auth(0x0012) && !Suite::new(0x0012, 1, 1).is_supported() && !Suite::new(0x0012, 1, 1).is_provisional());
+    assert_eq!((MAX_NSECRET, MAX_NSK, MAX_NPK, MAX_NENC), (48, 64, 1665, 1665));
     let su = Suite::new(0x0020, 1, 1);
     assert!(su.is_supported() && !su.is_provisional());
     assert!(!Suite::new(0x0021, 1, 1).is_supported() && !Suite::new(0x0020, 4, 1).is_supported() && !Suite::new(0x0020, 1, 0).is_supported());
@@ -411,6 +414,9 @@ fn arguments_psk_rules_limits_roles() {
     assert_eq!(seal(&Suite::new(0x0020, 4, 1), &k.pk, b"", b"", msg).err(), Some(HpkeError::Unsupported));
     assert_eq!(seal(&Suite::new(0x0020, 1, 0), &k.pk, b"", b"", msg).err(), Some(HpkeError::Unsupported));
     assert_eq!(generate_key_pair(0x0021).err(), Some(HpkeError::Unsupported));
+    assert_eq!(seal(&Suite::new(0x0012, 3, 1), &[4u8; 133], b"", b"", msg).err(), Some(HpkeError::Unsupported));
+    assert_eq!(generate_key_pair(0x0012).err(), Some(HpkeError::Unsupported));
+    assert_eq!(derive_key_pair(0x0012, msg).err(), Some(HpkeError::Unsupported));
     assert_eq!(derive_key_pair(0x0021, msg).err(), Some(HpkeError::Unsupported));
     assert_eq!(seal(&su, &k.pk[1..], b"", b"", msg).err(), Some(HpkeError::Key));
     let (enc, ct) = seal(&su, &k.pk, b"", b"", msg).unwrap();
@@ -501,7 +507,7 @@ fn invalid_keys_and_enc() {
     let (enc, ct) = seal_auth(&su, &k.pk, b"", b"", msg, &k.sk_s).unwrap();
     assert_eq!(open_auth(&su, &enc, &k.sk, b"", b"", &ct, &low1), Err(HpkeError::Key));
     // NIST curves
-    for kem in [0x0010u16, 0x0011, 0x0012] {
+    for kem in [0x0010u16, 0x0011] {
         let su = Suite::new(kem, 1, 2);
         let k = keys(kem);
         let mut pk = k.pk.clone();

@@ -1,5 +1,5 @@
 //! SubjectPublicKeyInfo (RFC 5280), PKCS#8 / OneAsymmetricKey (RFC 5958) with the key formats
-//! of RFC 9935 (ML-KEM), RFC 9881 (ML-DSA), RFC 9909 (SLH-DSA) and RFC 8410 (X25519, Ed25519), and the
+//! of RFC 9935 (ML-KEM), RFC 9881 (ML-DSA), RFC 9909 (SLH-DSA) and RFC 8410 (X25519), and the
 //! library's own raw container. Private-key octets are only copied or borrowed; all decisions
 //! are taken on tags, lengths and object identifiers.
 
@@ -50,7 +50,7 @@ pub enum Form {
     Expanded,
     /// Seed and expanded key (ML-KEM, ML-DSA: CHOICE `both`).
     Both,
-    /// The algorithm has a single private-key format (SLH-DSA, X25519, Ed25519).
+    /// The algorithm has a single private-key format (SLH-DSA, X25519).
     Raw,
 }
 

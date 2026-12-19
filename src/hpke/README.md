@@ -14,14 +14,23 @@ encrypts any number of messages under a counter nonce.
 | Part of RFC 9180 | Status |
 |---|---|
 | Section 4: LabeledExtract / LabeledExpand, DHKEM (Encap, Decap, AuthEncap, AuthDecap) | implemented |
-| Section 5.1: key schedule, VerifyPSKInputs, modes Base, PSK, Auth, AuthPSK | implemented (Auth / AuthPSK for the DHKEMs) |
+| Section 5.1: key schedule, VerifyPSKInputs, modes Base, PSK, Auth, AuthPSK | implemented (Auth / AuthPSK for the three DHKEMs) |
 | Section 5.2: context, nonce = base_nonce XOR seq, sequence-number overflow | implemented; 64-bit sequence number (allowed by the RFC), error at 2^64 - 1 |
 | Section 5.3: secret export, export-only AEAD 0xFFFF | implemented |
 | Section 6.1: single-shot Seal / Open, four modes | implemented |
 | Section 6.2: single-shot export (SendExport / ReceiveExport) | not a function of its own: `setup_*` followed by `context_export` |
-| Section 7.1: GenerateKeyPair, DeriveKeyPair (rejection sampling with counter and the P-521 bit mask), Serialize / Deserialize, input validation of 7.1.4 | implemented |
+| Section 7.1: GenerateKeyPair, DeriveKeyPair (rejection sampling with counter; the bit mask is 0xFF for P-256 and P-384), Serialize / Deserialize, input validation of 7.1.4 | implemented |
 | Section 7.2.1: input length limits | checked for HKDF-SHA256 (2^61 - x); the SHA-384/512 limits exceed any `size_t` |
+| DHKEM(P-256, HKDF-SHA256) 0x0010, DHKEM(P-384, HKDF-SHA384) 0x0011, DHKEM(X25519, HKDF-SHA256) 0x0020 | implemented |
+| DHKEM(P-521, HKDF-SHA512) 0x0012 | **not implemented** (the library has no P-521: no post-quantum hybrid uses it) |
 | DHKEM(X448, HKDF-SHA512) 0x0021 | **not implemented** (the library has no X448) |
+
+**Scope:** this is RFC 9180 with three of its five KEMs. A suite with KEM 0x0012 or 0x0021 is
+refused everywhere: `nc_hpke_suite_is_supported` returns 0, the size lookups return 0, every
+other function returns `NC_HPKE_ERR_UNSUPPORTED`. A peer that insists on DHKEM(P-521) or
+DHKEM(X448) cannot be reached with this library. The P-256, P-384 and X25519 DHKEMs are here
+for interoperability with RFC 9180 peers and because the same groups are the classical halves
+of the hybrid KEMs below; no default of the library uses a DHKEM alone.
 
 One deliberate deviation in wording: RFC 9180 section 7.1.2 says an X25519 private key is
 serialised clamped. This library stores the 32 bytes as derived and clamps inside every scalar
@@ -70,7 +79,7 @@ for data that must stay readable unless you also keep this version of the code.
   in `nc_hpke.c` and reachable as `nc_hpke_kdf_derive`.
 - **No Auth modes** for the ML-KEM and hybrid KEMs (they have no authenticated encapsulation):
   `NC_HPKE_ERR_UNSUPPORTED`. The revised HPKE base draft removes the Auth modes altogether;
-  here they remain for the four DHKEMs as RFC 9180 defines them. Auth / AuthPSK with a DHKEM
+  here they remain for the three DHKEMs as RFC 9180 defines them. Auth / AuthPSK with a DHKEM
   *and* a one-stage KDF is accepted, but is specified by no document beyond the generic key
   schedule and covered by no test vector.
 
@@ -82,7 +91,6 @@ Any KEM can be combined with any KDF and any AEAD.
 |---|---|---|---|---|---|---|---|
 | DHKEM(P-256, HKDF-SHA256) | 0x0010 | 32 | 65 | 65 | 32 | yes | RFC 9180 |
 | DHKEM(P-384, HKDF-SHA384) | 0x0011 | 48 | 97 | 97 | 48 | yes | RFC 9180 |
-| DHKEM(P-521, HKDF-SHA512) | 0x0012 | 64 | 133 | 133 | 66 | yes | RFC 9180 |
 | DHKEM(X25519, HKDF-SHA256) | 0x0020 | 32 | 32 | 32 | 32 | yes | RFC 9180 |
 | ML-KEM-512 | 0x0040 | 32 | 768 | 800 | 64 | no | PROVISIONAL |
 | ML-KEM-768 | 0x0041 | 32 | 1088 | 1184 | 64 | no | PROVISIONAL |
@@ -90,6 +98,9 @@ Any KEM can be combined with any KDF and any AEAD.
 | MLKEM768-P256 | 0x0050 | 32 | 1153 | 1249 | 32 | no | PROVISIONAL |
 | MLKEM1024-P384 | 0x0051 | 32 | 1665 | 1665 | 32 | no | PROVISIONAL |
 | MLKEM768-X25519 (X-Wing) | 0x647a | 32 | 1120 | 1216 | 32 | no | PROVISIONAL |
+
+Largest values: `NC_HPKE_MAX_NSECRET` 48, `NC_HPKE_MAX_NENC` 1665, `NC_HPKE_MAX_NPK` 1665,
+`NC_HPKE_MAX_NSK` 64.
 
 | KDF | Code point | Nh | Kind | Status |
 |---|---|---|---|---|
@@ -178,7 +189,7 @@ application).
   offline dictionary attack on a guessable value. RFC 9180 recommends Nh bytes or more.
 - One-stage KDFs: `psk`, `psk_id`, `info` at most 65535 bytes each, exported values at most
   65535 bytes. HKDF: exported values at most 255 * Nh bytes.
-- Public keys are validated (section 7.1.4): P-256/384/521 points with full validation in
+- Public keys are validated (section 7.1.4): P-256/384 points with full validation in
   `nc_ecdh` (format byte, range, curve equation; the result is never the point at infinity);
   X25519 results are checked for the all-zero value in the DHKEMs (not in MLKEM768-X25519,
   where X-Wing specifies the bare function and binds `ct_T` and `ek_T` in the combiner);
@@ -233,7 +244,7 @@ verdicts:
   peer's public value);
 - "this candidate scalar is out of range" in DeriveKeyPair and RandomScalar (rejection
   sampling; reveals only that a discarded candidate was rejected, probability about 2^-32 per
-  candidate for P-256 and negligible for the other curves);
+  candidate for P-256 and negligible for P-384);
 - the accept / reject verdict of AEAD decryption (the tag is compared in constant time and
   checked before any plaintext is produced, inside `nc_aead`).
 
@@ -253,7 +264,9 @@ Targets in `tests/ct/ct_check.c` (Valgrind): `hpke_x25519`, `hpke_p256`, `hpke_m
 rejected), export, PSK mode, AuthPSK for the DHKEMs, both KDF kinds. Run on 2026-12-19 under
 Valgrind 3.20 on Linux (library built with `-O2 -g` and `NC_CT_TESTING`, normal mode): 0
 contexts in each of the four targets, with GCC 12.5 and with clang 22.1. Strict and audit modes
-were not run, and the other six KEMs have no target of their own.
+were not run. `ct_check.c` has a fifth target, `hpke_mlkem1024_p384`, added later (see
+`docs/CT_EVIDENCE.md`); DHKEM(P-384), ML-KEM-512, ML-KEM-1024 and MLKEM768-P256 have no target
+of their own.
 
 Targets in `tests/ct/dudect.c`: `hpke_x25519_open`, `hpke_mlkem_768_open` (fixed against random
 recipient key). **dudect has not been run** on them. The Rust and Python ports have not been
@@ -264,14 +277,15 @@ measured at all; pure Python is not constant time.
 `tests/test_hpke.c`, vectors in `tests/kat/hpke/` (sources, commits and trimming rule in the
 README there):
 
-- the official RFC 9180 vectors: 96 suite/mode combinations, every intermediate value
-  (DeriveKeyPair of all keys, enc, shared_secret, key_schedule_context, secret, key,
-  base_nonce, exporter_secret), 432 ciphertexts on both sides, 288 exported values;
+- the official RFC 9180 vectors of the KEMs 0x0010 and 0x0020: 64 suite/mode combinations,
+  every intermediate value (DeriveKeyPair of all keys, enc, shared_secret,
+  key_schedule_context, secret, key, base_nonce, exporter_secret), 288 ciphertexts on both
+  sides, 192 exported values (the vectors of DHKEM(P-521) and DHKEM(X448) are not used);
 - the 12 vectors of draft-ietf-hpke-pq-05 that do not need X448: every KEM and every KDF of
   the provisional part at least once; 120 ciphertexts, 60 exported values;
 - the 19 TurboSHAKE vectors of RFC 9861 with D = 0x1F;
 - KEM 0x647a against `nc_hybrid_xwing_*`;
-- round trips of all 784 valid KEM x KDF x AEAD x mode combinations (single-shot, in place,
+- round trips of all 672 valid KEM x KDF x AEAD x mode combinations (single-shot, in place,
   context, export), refusal of the 336 Auth combinations of KEMs without Auth;
 - tampering with every byte of ciphertext and tag, `aad`, `info`, `enc`; wrong key, wrong mode,
   wrong PSK / psk_id / sender key; cross-suite confusion (other KDF, other AEAD, other KEM);
@@ -282,5 +296,6 @@ README there):
   RNG failure, a run on a small stack.
 
 What no independent vector confirms is listed in `tests/kat/hpke/README.md` (in short: P-384
-and HKDF-SHA384 only through the draft vectors; the one-stage PSK path; Auth with a one-stage
+and HKDF-SHA384 only through the draft vectors; no DHKEM with HKDF-SHA512 inside, since
+DHKEM(P-521) is gone; the one-stage PSK path; Auth with a one-stage
 KDF).

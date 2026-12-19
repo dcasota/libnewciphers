@@ -29,8 +29,22 @@ on:
         type: boolean
         default: false
 
+# Hardening rules of this file:
+# - every action is pinned to a full commit id (the comment after it names the release); a tag
+#   such as @v7 can be moved by whoever controls the action's repository, a commit id cannot.
+#   All pinned releases run on Node.js 24. To update: take the commit of the new release tag
+#   (gh api repos/actions/<name>/git/ref/tags/<tag>) and change id and comment together;
+# - the token is read-only by default; only the publishing job may write repository contents,
+#   and checkout does not leave the token in the work tree (persist-credentials: false);
+# - tools are pinned: zig by SHA-256 (tools/release/fetch-zig.sh), Ninja by version;
+# - no workflow expression is expanded inside a shell command (values go through env).
 permissions:
   contents: read
+
+# A second run for the same tag or branch waits; a release is never cancelled half way.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -71,14 +85,17 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
       - name: Install Ninja
-        run: python -m pip install ninja
+        run: |
+          python -m pip install --only-binary=:all: "ninja==1.13.2"
 
       - name: Check the tag against the version
         run: |
@@ -108,18 +125,19 @@ jobs:
           NC_TEST_FILTER: ${{ matrix.filter }}
           NC_PYTHON: python
           NC_WORK: ${{ runner.temp }}/nc-release
+          NC_PLATFORM: ${{ matrix.platform }}
           NC_DIST: ${{ github.workspace }}/dist
-        run: bash tools/release/build.sh ${{ matrix.platform }}
+        run: bash tools/release/build.sh "$NC_PLATFORM"
 
       - name: Keep the test logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-logs-${{ matrix.platform }}
           path: ${{ runner.temp }}/nc-release/${{ matrix.platform }}/c/release-tests
           if-no-files-found: ignore
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.platform }}
           path: |
@@ -154,14 +172,17 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
       - name: Install Ninja
-        run: python -m pip install ninja
+        run: |
+          python -m pip install --only-binary=:all: "ninja==1.13.2"
 
       - name: Install the pinned zig
         run: |
@@ -177,11 +198,12 @@ jobs:
           NC_TEST_FILTER: 'faest'
           NC_PYTHON: python
           NC_WORK: ${{ runner.temp }}/nc-release
-        run: bash tools/release/build.sh build-test ${{ matrix.platform }}
+          NC_PLATFORM: ${{ matrix.platform }}
+        run: bash tools/release/build.sh build-test "$NC_PLATFORM"
 
       - name: Keep the test log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-logs-faest-${{ matrix.platform }}
           path: ${{ runner.temp }}/nc-release/${{ matrix.platform }}/c/release-tests
@@ -195,9 +217,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           pattern: dist-*

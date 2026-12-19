@@ -1,5 +1,5 @@
 /* libnewciphers - nc_hpke tests. Vector files in tests/kat/hpke (see the README there).
- *  1. rfc9180_cfrg.txt: the official RFC 9180 vectors (96 suites x modes): DeriveKeyPair of
+ *  1. rfc9180_cfrg.txt: the official RFC 9180 vectors (64 suites x modes; those of the KEMs the library has): DeriveKeyPair of
  *     every key, enc, shared_secret, key_schedule_context, secret, key, base_nonce,
  *     exporter_secret, every ciphertext (sender and receiver, with the sequence numbers in
  *     between filled by real messages), every exported value, single-shot open
@@ -385,7 +385,7 @@ static void test_turboshake(void)
 
 /* ------------------------------------------------------------------ round trips */
 
-static const uint16_t KEMS[] = { 0x0010, 0x0011, 0x0012, 0x0020, 0x0040, 0x0041, 0x0042, 0x0050, 0x0051, 0x647a };
+static const uint16_t KEMS[] = { 0x0010, 0x0011, 0x0020, 0x0040, 0x0041, 0x0042, 0x0050, 0x0051, 0x647a };
 static const uint16_t KDFS[] = { 1, 2, 3, 0x10, 0x11, 0x12, 0x13 };
 static const uint16_t AEADS[] = { 1, 2, 3, 0xFFFF };
 #define NKEMS (sizeof KEMS / sizeof KEMS[0])
@@ -605,12 +605,12 @@ static void test_tamper(void)
      * equal Nenc and Nsk among the KEMs, so the length check already separates them */
     {
         nc_hpke_suite a = { 0x0020, 1, 1 }, b = { 0x0010, 1, 1 };
-        CHECK(nc_hpke_seal(&a, g_enc, ct, KEYS[3].pk, 32, NULL, 0, NULL, 0, msg, 24) == 0, "seal");
-        CHECK(nc_hpke_open(&b, pt, g_enc, 32, KEYS[3].sk, 32, NULL, 0, NULL, 0, ct, 40) == NC_HPKE_ERR_KEY,
+        CHECK(nc_hpke_seal(&a, g_enc, ct, KEYS[2].pk, 32, NULL, 0, NULL, 0, msg, 24) == 0, "seal");
+        CHECK(nc_hpke_open(&b, pt, g_enc, 32, KEYS[2].sk, 32, NULL, 0, NULL, 0, ct, 40) == NC_HPKE_ERR_KEY,
               "X25519 message with the P-256 suite");
         /* ML-KEM-768 vs MLKEM768-X25519 share nothing either */
         b.kem = 0x0041;
-        CHECK(nc_hpke_open(&b, pt, g_enc, 32, KEYS[5].sk, 64, NULL, 0, NULL, 0, ct, 40) == NC_HPKE_ERR_KEY,
+        CHECK(nc_hpke_open(&b, pt, g_enc, 32, KEYS[4].sk, 64, NULL, 0, NULL, 0, ct, 40) == NC_HPKE_ERR_KEY,
               "X25519 message with the ML-KEM suite");
     }
     /* auth: wrong sender key, and auth vs base */
@@ -638,7 +638,7 @@ static void test_tamper(void)
     /* PSK: wrong psk, wrong psk_id */
     {
         nc_hpke_suite su = { 0x0041, 0x11, 3 };
-        const keys_t *k = &KEYS[5];
+        const keys_t *k = &KEYS[4];
         uint8_t psk2[32];
         memcpy(psk2, PSK, 32);
         psk2[31] ^= 1;
@@ -661,7 +661,7 @@ static void test_arguments(void)
     static uint8_t big[70000];
     uint8_t ct[64], pt[64], out[64], enc[NC_HPKE_MAX_NENC], sk[NC_HPKE_MAX_NSK];
     nc_hpke_suite su = { 0x0020, 1, 1 }, bad;
-    const keys_t *k = &KEYS[3];
+    const keys_t *k = &KEYS[2];
     nc_hpke_ctx cs, cr, cx;
     int mode, r;
 
@@ -669,7 +669,10 @@ static void test_arguments(void)
     CHECK(nc_hpke_kem_nsecret(0x0010) == 32 && nc_hpke_kem_nenc(0x0010) == 65 && nc_hpke_kem_npk(0x0010) == 65
           && nc_hpke_kem_nsk(0x0010) == 32, "P-256 sizes (RFC 9180 table 2)");
     CHECK(nc_hpke_kem_nsecret(0x0011) == 48 && nc_hpke_kem_nenc(0x0011) == 97 && nc_hpke_kem_nsk(0x0011) == 48, "P-384");
-    CHECK(nc_hpke_kem_nsecret(0x0012) == 64 && nc_hpke_kem_nenc(0x0012) == 133 && nc_hpke_kem_nsk(0x0012) == 66, "P-521");
+    /* DHKEM(P-521) and DHKEM(X448) of RFC 9180 are not in the library */
+    CHECK(nc_hpke_kem_nsecret(0x0012) == 0 && nc_hpke_kem_nenc(0x0012) == 0 && nc_hpke_kem_npk(0x0012) == 0
+          && nc_hpke_kem_nsk(0x0012) == 0 && nc_hpke_kem_nrandom(0x0012) == 0 && !nc_hpke_kem_has_auth(0x0012), "P-521 is unknown");
+    CHECK(NC_HPKE_MAX_NSECRET == 48 && NC_HPKE_MAX_NSK == 64 && NC_HPKE_MAX_NPK == 1665 && NC_HPKE_MAX_NENC == 1665, "maxima");
     CHECK(nc_hpke_kem_nsecret(0x0020) == 32 && nc_hpke_kem_nenc(0x0020) == 32 && nc_hpke_kem_nsk(0x0020) == 32, "X25519");
     CHECK(nc_hpke_kem_nenc(0x0040) == 768 && nc_hpke_kem_npk(0x0040) == 800 && nc_hpke_kem_nsk(0x0040) == 64
           && nc_hpke_kem_nenc(0x0041) == 1088 && nc_hpke_kem_npk(0x0041) == 1184
@@ -689,6 +692,8 @@ static void test_arguments(void)
     CHECK(!nc_hpke_kdf_is_one_stage(1) && nc_hpke_kdf_is_one_stage(0x10) && nc_hpke_kdf_is_one_stage(0x13), "one-stage");
     CHECK(nc_hpke_aead_nk(1) == 16 && nc_hpke_aead_nk(2) == 32 && nc_hpke_aead_nk(3) == 32 && nc_hpke_aead_nk(0xFFFF) == 0
           && nc_hpke_aead_nn(1) == 12 && nc_hpke_aead_nt(3) == 16 && nc_hpke_aead_nn(0xFFFF) == 0, "AEAD sizes");
+    bad = su; bad.kem = 0x0012;
+    CHECK(!nc_hpke_suite_is_supported(&bad) && !nc_hpke_suite_is_provisional(&bad), "P-521 suite");
     bad = su; bad.kem = 0x0021;
     CHECK(nc_hpke_suite_is_supported(&su) && !nc_hpke_suite_is_supported(&bad) && !nc_hpke_suite_is_supported(NULL)
           && !nc_hpke_suite_is_provisional(&su), "suite checks");
@@ -700,12 +705,16 @@ static void test_arguments(void)
     /* unknown algorithms */
     bad = su; bad.kem = 0x0021;
     CHECK(nc_hpke_seal(&bad, enc, ct, k->pk, 32, NULL, 0, NULL, 0, msg, 8) == NC_HPKE_ERR_UNSUPPORTED, "X448");
+    bad = su; bad.kem = 0x0012;
+    CHECK(nc_hpke_seal(&bad, enc, ct, k->pk, 32, NULL, 0, NULL, 0, msg, 8) == NC_HPKE_ERR_UNSUPPORTED, "P-521");
     bad = su; bad.kdf = 4;
     CHECK(nc_hpke_seal(&bad, enc, ct, k->pk, 32, NULL, 0, NULL, 0, msg, 8) == NC_HPKE_ERR_UNSUPPORTED, "KDF 4");
     bad = su; bad.aead = 0;
     CHECK(nc_hpke_seal(&bad, enc, ct, k->pk, 32, NULL, 0, NULL, 0, msg, 8) == NC_HPKE_ERR_UNSUPPORTED, "AEAD 0");
     CHECK(nc_hpke_generate_key_pair(0x0021, enc, sk) == NC_HPKE_ERR_UNSUPPORTED
           && nc_hpke_derive_key_pair(0x0021, enc, sk, msg, 8) == NC_HPKE_ERR_UNSUPPORTED, "X448 keys");
+    CHECK(nc_hpke_generate_key_pair(0x0012, enc, sk) == NC_HPKE_ERR_UNSUPPORTED
+          && nc_hpke_derive_key_pair(0x0012, enc, sk, msg, 8) == NC_HPKE_ERR_UNSUPPORTED, "P-521 keys");
 
     /* NULL pointers */
     CHECK(nc_hpke_seal(NULL, enc, ct, k->pk, 32, NULL, 0, NULL, 0, msg, 8) != 0, "NULL suite");
@@ -846,10 +855,10 @@ static void test_arguments(void)
     CHECK(nc_hpke_key_schedule(&cx, &bad, 1, 2, PSK, 32, NULL, 0, NULL, 0, NULL, 0, NULL) == NC_HPKE_ERR_UNSUPPORTED,
           "auth key schedule for ML-KEM");
     /* deterministic setup: wrong ikmE length for the KEMs with fixed randomness */
-    CHECK(nc_hpke_setup_sender_derand(&cx, enc, &bad, 0, KEYS[5].pk, 1184, NULL, 0, NULL, 0, NULL, 0, NULL, 0, PSK, 31)
+    CHECK(nc_hpke_setup_sender_derand(&cx, enc, &bad, 0, KEYS[4].pk, 1184, NULL, 0, NULL, 0, NULL, 0, NULL, 0, PSK, 31)
           == NC_HPKE_ERR_FAIL && cx.role == 0, "ML-KEM ikmE length");
     bad.kem = 0x647a;
-    CHECK(nc_hpke_setup_sender_derand(&cx, enc, &bad, 0, KEYS[9].pk, 1216, NULL, 0, NULL, 0, NULL, 0, NULL, 0, big, 65)
+    CHECK(nc_hpke_setup_sender_derand(&cx, enc, &bad, 0, KEYS[8].pk, 1216, NULL, 0, NULL, 0, NULL, 0, NULL, 0, big, 65)
           == NC_HPKE_ERR_FAIL, "hybrid ikmE length");
     printf("argument, PSK, limit, role and state tests done\n");
 }
@@ -868,7 +877,7 @@ static void test_invalid_keys(void)
         static const uint8_t low2[32] = { 0xe0, 0xeb, 0x7a, 0x7c, 0x3b, 0x41, 0xb8, 0xae, 0x16, 0x56, 0xe3,
                                           0xfa, 0xf1, 0x9f, 0xc4, 0x6a, 0xda, 0x09, 0x8d, 0xeb, 0x9c, 0x32,
                                           0xb1, 0xfd, 0x86, 0x62, 0x05, 0x16, 0x5f, 0x49, 0xb8, 0x00 };
-        const keys_t *k = &KEYS[3];
+        const keys_t *k = &KEYS[2];
         su.kem = 0x0020;
         memset(pk, 0, 32);
         CHECK(nc_hpke_seal(&su, enc, ct, pk, 32, NULL, 0, NULL, 0, msg, 4) == NC_HPKE_ERR_KEY && all_zero(ct, 20),
@@ -883,7 +892,7 @@ static void test_invalid_keys(void)
     }
     /* NIST curves: point not on the curve, wrong format byte, coordinates out of range,
      * scalar 0 and scalar >= n */
-    for (ki = 0; ki < 3; ki++) {
+    for (ki = 0; ki < 2; ki++) {
         const keys_t *k = &KEYS[ki];
         su.kem = KEMS[ki];
         memcpy(pk, k->pk, k->npk);
@@ -908,7 +917,7 @@ static void test_invalid_keys(void)
               && nc_hpke_open(&su, pt, enc, k->nenc, sk, k->nsk, NULL, 0, NULL, 0, ct, 20) == NC_HPKE_ERR_KEY, "skR >= n");
     }
     /* ML-KEM and hybrids: an encapsulation key with coefficients >= q fails the FIPS 203 check */
-    for (ki = 4; ki < NKEMS; ki++) {
+    for (ki = 3; ki < NKEMS; ki++) {
         const keys_t *k = &KEYS[ki];
         su.kem = KEMS[ki];
         memcpy(pk, k->pk, k->npk);
@@ -921,7 +930,7 @@ static void test_invalid_keys(void)
         CHECK(nc_hpke_seal(&su, enc, ct, k->pk, k->npk - 1, NULL, 0, NULL, 0, msg, 4) == NC_HPKE_ERR_KEY, "pk length");
     }
     /* hybrids with a NIST curve: invalid group element in pk and in enc */
-    for (ki = 7; ki < 9; ki++) {
+    for (ki = 6; ki < 8; ki++) {
         const keys_t *k = &KEYS[ki];
         su.kem = KEMS[ki];
         memcpy(pk, k->pk, k->npk);
@@ -1069,7 +1078,7 @@ int main(void)
     for (i = 0; i < sizeof PSK; i++) PSK[i] = (uint8_t)(0x40 + i);
 
     n = run_vector_file("rfc9180_cfrg.txt", &with_enc, &nenc, &nexp);
-    CHECK(n == 96 && nenc == 72 * 6 && nexp == 96 * 3, "rfc9180_cfrg.txt: %d vectors, %d encryptions, %d exports", n, nenc, nexp);
+    CHECK(n == 64 && nenc == 48 * 6 && nexp == 64 * 3, "rfc9180_cfrg.txt: %d vectors, %d encryptions, %d exports", n, nenc, nexp);
     printf("RFC 9180 vectors: %d (%d with encryptions), %d ciphertexts, %d exports\n", n, with_enc, nenc, nexp);
     with_enc = nenc = nexp = 0;
     n = run_vector_file("hpke_pq_05.txt", &with_enc, &nenc, &nexp);

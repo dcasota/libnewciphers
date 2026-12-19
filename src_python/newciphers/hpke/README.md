@@ -4,9 +4,11 @@ Pure-Python port of `nc_hpke` (`../../../include/nc_hpke.h`, `../../../src/hpke`
 Key Encryption. Standard library only (`hashlib`, `hmac`) plus the packages `newciphers.aead`,
 `newciphers.x25519`, `newciphers.ecdh`, `newciphers.mlkem`.
 
-- **RFC 9180** (stable): modes Base, PSK, Auth, AuthPSK; DHKEM over P-256, P-384, P-521, X25519;
-  HKDF-SHA256/384/512; AES-128-GCM, AES-256-GCM, ChaCha20Poly1305, export-only. DHKEM(X448) is
-  not implemented.
+- **RFC 9180** (stable): modes Base, PSK, Auth, AuthPSK; DHKEM over P-256, P-384, X25519
+  (three of the five KEMs of the RFC);
+  HKDF-SHA256/384/512; AES-128-GCM, AES-256-GCM, ChaCha20Poly1305, export-only. DHKEM(P-521)
+  0x0012 and DHKEM(X448) 0x0021 are not implemented: `hpke_suite_is_supported` is false, the
+  size lookups return 0, every other function raises `HpkeError` with `ERR_UNSUPPORTED`.
 - **PROVISIONAL** (Internet-Drafts, may change): draft-ietf-hpke-pq-05 with
   draft-ietf-hpke-hpke-05, draft-irtf-cfrg-hybrid-kems-12, draft-irtf-cfrg-concrete-hybrid-kems-04
   and RFC 9861: ML-KEM-512/768/1024 (0x0040-0x0042), MLKEM768-P256 0x0050, MLKEM1024-P384 0x0051,
@@ -70,11 +72,11 @@ operation in the C library.
 
 ## Tests
 
-`NEWCIPHERS_BACKEND=pure python -m unittest tests.test_hpke` (from `src_python`), about 75 s:
-the same vector files as the C test (all 96 RFC 9180 vectors with every intermediate value, all
+`NEWCIPHERS_BACKEND=pure python -m unittest tests.test_hpke` (from `src_python`), about 22 s:
+the same vector files as the C test (all 64 RFC 9180 vectors with every intermediate value, all
 12 vectors of draft-ietf-hpke-pq-05, the TurboSHAKE vectors of RFC 9861 with messages up to
 17^4 bytes - 15 of 19; all with `NC_FULL_KAT=1`), KEM 0x647a against `newciphers.hybrid.xwing`,
-round trips of all 784 valid suite/mode combinations through the context (single-shot for a
+round trips of all 672 valid suite/mode combinations through the context (single-shot for a
 third of them; all with `NC_FULL_KAT=1`), tampering (a sample of the byte positions for the
 slow KEMs), cross-suite confusion, PSK rules, limits, invalid keys, roles, failed open,
 sequence-number limit, RNG use and failure. Sequence numbers 5 to 254, which the vector file

@@ -34,5 +34,3 @@ openssl-3.5.8/slhdsa_shake_256s_priv.pem priv slhdsa_shake_256s raw ok openssl-3
 openssl-3.5.8/slhdsa_shake_256s_pub.pem pub slhdsa_shake_256s - ok - # OpenSSL 3.5.8
 openssl-3.5.8/x25519_priv.pem priv x25519 raw ok openssl-3.5.8/x25519_pub.pem # OpenSSL 3.5.8
 openssl-3.5.8/x25519_pub.pem pub x25519 - ok - # OpenSSL 3.5.8
-openssl-3.5.8/ed25519_priv.pem priv ed25519 raw ok openssl-3.5.8/ed25519_pub.pem # OpenSSL 3.5.8
-openssl-3.5.8/ed25519_pub.pem pub ed25519 - ok - # OpenSSL 3.5.8

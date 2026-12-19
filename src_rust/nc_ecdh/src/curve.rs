@@ -7,8 +7,8 @@ use crate::field::Field;
 use nc_common::ct::{ct_is_zero_u64, ct_mask_u64, memzero};
 use nc_common::{randombytes, NcError};
 
-/// Largest field element in bytes (P-521).
-const MAXF: usize = 66;
+/// Largest field element in bytes (P-384).
+const MAXF: usize = 48;
 
 /// Candidates `keypair` draws before it reports an error (same bound as the C library).
 pub(crate) const KEYPAIR_MAX_TRIES: usize = 64;
@@ -17,7 +17,8 @@ pub(crate) const KEYPAIR_MAX_TRIES: usize = 64;
 pub(crate) struct Params {
     /// Bytes of a field element, of a scalar and of a shared secret.
     pub flen: usize,
-    /// Mask of the first byte of a key-generation candidate.
+    /// Mask of the first byte of a key-generation candidate (0xff on both curves: the bit
+    /// length of n is a multiple of 8).
     pub topmask: u8,
     pub p: &'static [u8],
     pub b: &'static [u8],
@@ -212,7 +213,7 @@ fn invert<F: Field>(c: &Params, a: &F) -> F {
     let mut acc = F::one();
     let last = c.flen - 1;
     for (i, pb) in c.p.iter().enumerate() {
-        // the last byte of p is 0xff on all three curves
+        // the last byte of p is 0xff on both curves
         let e = if i == last { pb.wrapping_sub(2) } else { *pb };
         for bit in (0..8).rev() {
             acc = acc.sqr();

@@ -42,7 +42,6 @@
 #include "nc_wgcm.h"
 #include "nc_aead.h"
 #include "nc_x25519.h"
-#include "nc_ed25519.h"
 #include "nc_ecdh.h"
 #include "nc_hybrid.h"
 #include "nc_hash.h"
@@ -389,14 +388,7 @@ static int setup_x25519(void) {
 static void op_x25519_shared(void) { nc_x25519_shared_secret(sout, wkey, x25519_peer); }
 static void op_x25519_public(void) { nc_x25519_public_from_private(sout, wkey); }
 
-/* ---- Ed25519: secret = the seed (class 0: one fixed seed, class 1: random seeds); the message
- * is fixed and public. ed25519_sign: the whole signing operation (SHA-512 of the seed, two
- * fixed-base scalar multiplications, arithmetic modulo L). ed25519_public_from_private: key
- * derivation alone. Reuses the key pool of the symmetric targets. */
-static void op_ed25519_sign(void) { size_t l; nc_ed25519_sign(sout, &l, MSG, sizeof MSG, wkey); }
-static void op_ed25519_public(void) { nc_ed25519_public_from_private(sout, wkey); }
-
-/* ---- nc_ecdh (P-256 / P-384 / P-521): secret = private scalar (class 0: one fixed valid key,
+/* ---- nc_ecdh (P-256 / P-384): secret = private scalar (class 0: one fixed valid key,
  * class 1: random valid keys from keypair()); the peer public key is one fixed valid point. */
 typedef struct {
     size_t flen;
@@ -404,16 +396,16 @@ typedef struct {
     int (*public_from_private)(uint8_t *, const uint8_t *);
     int (*shared_secret)(uint8_t *, const uint8_t *, const uint8_t *);
 } ecdh_dd_t;
-static const ecdh_dd_t ECDH_DD[3] = {
+static const ecdh_dd_t ECDH_DD[2] = {
     {NC_ECDH_P256_BYTES, nc_ecdh_p256_keypair, nc_ecdh_p256_public_from_private, nc_ecdh_p256_shared_secret},
     {NC_ECDH_P384_BYTES, nc_ecdh_p384_keypair, nc_ecdh_p384_public_from_private, nc_ecdh_p384_shared_secret},
-    {NC_ECDH_P521_BYTES, nc_ecdh_p521_keypair, nc_ecdh_p521_public_from_private, nc_ecdh_p521_shared_secret},
 };
 static const ecdh_dd_t *ecdh_cur;
-static uint8_t ecdh_sk[POOL + 1][NC_ECDH_P521_SECRETKEYBYTES], ecdh_wsk[NC_ECDH_P521_SECRETKEYBYTES];
-static uint8_t ecdh_peer[NC_ECDH_P521_PUBLICKEYBYTES], ecdh_out[NC_ECDH_P521_PUBLICKEYBYTES];
+/* sized for the largest curve, P-384 */
+static uint8_t ecdh_sk[POOL + 1][NC_ECDH_P384_SECRETKEYBYTES], ecdh_wsk[NC_ECDH_P384_SECRETKEYBYTES];
+static uint8_t ecdh_peer[NC_ECDH_P384_PUBLICKEYBYTES], ecdh_out[NC_ECDH_P384_PUBLICKEYBYTES];
 static int setup_ecdh(int curve) {
-    uint8_t sk[NC_ECDH_P521_SECRETKEYBYTES], pk[NC_ECDH_P521_PUBLICKEYBYTES];
+    uint8_t sk[NC_ECDH_P384_SECRETKEYBYTES], pk[NC_ECDH_P384_PUBLICKEYBYTES];
     ecdh_cur = &ECDH_DD[curve];
     for (int i = 0; i <= POOL; i++)
         if (ecdh_cur->keypair(pk, ecdh_sk[i])) return -1;
@@ -421,7 +413,6 @@ static int setup_ecdh(int curve) {
 }
 static int setup_ecdh_p256(void) { return setup_ecdh(0); }
 static int setup_ecdh_p384(void) { return setup_ecdh(1); }
-static int setup_ecdh_p521(void) { return setup_ecdh(2); }
 static void prep_ecdh(int i) { memcpy(ecdh_wsk, ecdh_sk[i], sizeof ecdh_wsk); }
 static void op_ecdh_shared(void) { ecdh_cur->shared_secret(ecdh_out, ecdh_wsk, ecdh_peer); }
 static void op_ecdh_public(void) { ecdh_cur->public_from_private(ecdh_out, ecdh_wsk); }
@@ -891,14 +882,10 @@ static const target_t TARGETS[] = {
     {"mldsa_65_sign_ctx_det", setup_nc_mldsa_65, prep_sign, op_mldsa_ctxdet, 10},
     {"x25519_shared_secret", setup_x25519, prep_sym, op_x25519_shared, 10},
     {"x25519_public_from_private", setup_x25519, prep_sym, op_x25519_public, 10},
-    {"ed25519_sign", sym_setup, prep_sym, op_ed25519_sign, 10},
-    {"ed25519_public_from_private", sym_setup, prep_sym, op_ed25519_public, 10},
     {"ecdh_p256_shared_secret", setup_ecdh_p256, prep_ecdh, op_ecdh_shared, 20},
     {"ecdh_p256_public_from_private", setup_ecdh_p256, prep_ecdh, op_ecdh_public, 20},
     {"ecdh_p384_shared_secret", setup_ecdh_p384, prep_ecdh, op_ecdh_shared, 50},
     {"ecdh_p384_public_from_private", setup_ecdh_p384, prep_ecdh, op_ecdh_public, 50},
-    {"ecdh_p521_shared_secret", setup_ecdh_p521, prep_ecdh, op_ecdh_shared, 100},
-    {"ecdh_p521_public_from_private", setup_ecdh_p521, prep_ecdh, op_ecdh_public, 100},
     {"hpke_x25519_open", setup_hpke_x, prep_hpke_x, op_hpke_x, 20},
     {"hpke_mlkem_768_open", setup_hpke_m, prep_hpke_m, op_hpke_m, 20},
     {"hybrid_xwing_decaps", setup_hybrid_xwing, prep_hybrid_xwing, op_hybrid_xwing, 20},

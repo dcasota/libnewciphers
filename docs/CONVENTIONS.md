@@ -45,10 +45,10 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
     primitives of the shared core), so `ctest` in a single-scheme build runs at least two tests.
   - The all-in-one link test (`all_link`), `ct_check`, `ct_audit` and `ct_dudect` exist only when
     every scheme is built (the list is `NC_ALL_TEST_NEEDS` in the root `CMakeLists.txt`; it
-    includes the libraries `hash`, `kdf`, `aead`, `x25519`, `ed25519`, `ecdh`, `hybrid`, `hpke` and `keys`).
+    includes the libraries `hash`, `kdf`, `aead`, `x25519`, `ecdh`, `hybrid`, `hpke` and `keys`).
 - Must compile warning-clean enough to be sane with `-O2` (don't chase every upstream warning).
 
-## Symbol hygiene (critical — all 25 scheme directories are linked into one binary)
+## Symbol hygiene (critical — all 24 scheme directories are linked into one binary)
 - Every upstream ships its own Keccak/SHAKE, AES, randombytes, etc. These WILL clash.
 - Every non-static symbol in `libnc_<scheme>.a` must start with `nc_<scheme>_` (or `NC_<SCHEME>_`).
   Technique: a private `src/<scheme>/nc_<scheme>_namespace.h` with `#define foo nc_<scheme>_foo` force-included

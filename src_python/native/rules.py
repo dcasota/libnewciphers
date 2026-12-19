@@ -159,11 +159,6 @@ RULES = [
         "ct": ("cap", ("add", ("mul", ("div", ("add", ("len", "pt"), 7), 8), 8), "NC_AEAD_AES_KW_OVERHEAD"))}),
     ("aead", r"aes_kwp_unwrap", {"pt": ("cap", ("sub", ("len", "ct"), "NC_AEAD_AES_KW_OVERHEAD"))}),
 
-    # Ed25519 (nc_ed25519.h): 64-byte signature, 32-byte private key (seed) and public key
-    ("ed25519", r"sign(_ctx|_ph)?", {
-        "sig": ("cap", "NC_ED25519_BYTES"), "sk": ("fix", "NC_ED25519_SECRETKEYBYTES")}),
-    ("ed25519", r"verify(_ctx|_ph)?", {"pk": ("fix", "NC_ED25519_PUBLICKEYBYTES")}),
-
     # TLS hybrid groups: the key shares are named after their TLS role (nc_hybrid.h)
     ("hybrid", r"\w+mlkem\d+_keypair(_derand)?", {"client_share": ("cap", "@PUBLICKEYBYTES")}),
     ("hybrid", r"\w+mlkem\d+_keypair_derand", {"coins": ("fix", "@KEYPAIR_SEEDBYTES")}),

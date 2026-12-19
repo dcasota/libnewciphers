@@ -8,17 +8,13 @@ it; the C, Rust and Python tests read the same manifests.
 - `kind`: `pub` (label `PUBLIC KEY`, SubjectPublicKeyInfo) or `priv` (label `PRIVATE KEY`,
   PKCS#8 / OneAsymmetricKey).
 - `alg`: library name of the algorithm (`mlkem_768`), `-` if it is not one of this library.
-- `form`: `seed`, `expanded`, `both` (ML-KEM, ML-DSA), `raw` (SLH-DSA, X25519, Ed25519), `-`.
+- `form`: `seed`, `expanded`, `both` (ML-KEM, ML-DSA), `raw` (SLH-DSA, X25519), `-`.
 - `expect`:
   - `ok`: decodes; algorithm and form as stated; encoding the result again gives the same DER
     octets and (for the directories in strict PEM layout) the same PEM text; with the scheme
     available, the import check passes and the derived public key equals the one in `pair`.
   - `mismatch`: the encoding is valid (decodes and re-encodes as above), but the scheme's import
     check must reject the key.
-  - `attrs`: a valid key that carries an `attributes` field: it decodes (algorithm and form as
-    stated, `has_attributes` set, `publicKey` present and equal to the key in `pair`); the
-    encoder refuses to write it with attributes, and without them writes a shorter encoding
-    that decodes to the same private and public key.
   - `format`: the PEM armour is fine, the DER structure must be rejected as malformed.
   - `length`: the structure is fine, a key has the wrong length for its algorithm.
   - `unsupported`: a well-formed structure of an algorithm this library does not have (the
@@ -41,18 +37,18 @@ is copied verbatim (only the indentation of the RFC is removed).
 RFC 8410 has no stand-alone X25519 key, only an X25519 certificate (section 10.2). Its
 SubjectPublicKeyInfo (44 octets at offset 115 of the certificate, as the RFC's own dump shows) is
 cut out and re-armoured as `rfc8410/x25519_pub_from_cert.pem`: the only file in `rfc.txt` that is
-not a verbatim copy. The Ed25519 examples of section 10 are decoded as keys of `nc_ed25519`: the
-public key of section 10.1, the private key of section 10.3 (`ok`) and the same private key
-"encoded with an attribute and the public key" (`attrs`). The tests also compare the decoded
-octets with the values printed in the RFC (private key `D4 EE 72 DB ... 58 42`, public key
-`19 BF 44 09 ... 66 E1`); that the two belong together is checked by the tests of `nc_ed25519`,
-because `nc_keys` does no arithmetic. The keys of
+not a verbatim copy. The Ed25519 examples of section 10 (Ed25519 is not an algorithm of this
+library: it has no classical signature scheme) are the `unsupported` cases: the public key of
+section 10.1 and the two private keys of section 10.3 pass the generic parser, including the
+attributes and publicKey fields, and the typed decoders must refuse them (C
+`NC_KEYS_ERR_UNSUPPORTED`, Rust `NcError::Unsupported`, Python `KeysError` code
+`"unsupported"`). The keys of
 appendix A ("Invalid Encodings") must be rejected: one is BER with indefinite lengths (valid
 BER; this library reads DER only), the other three tag the publicKey field 0xA1 instead of 0x81.
 
 The certificates of the appendices are not used (X.509 is not implemented).
 
-## openssl.txt: interoperability samples (36 files)
+## openssl.txt: interoperability samples (34 files)
 
 `openssl-3.5.8/`: generated on the development machine with
 `OpenSSL 3.5.8 25 Aug 2026 (Library: OpenSSL 3.5.8 25 Aug 2026)`, platform mingw64 (Git Bash):
@@ -64,13 +60,13 @@ The certificates of the appendices are not used (X.509 is not implemented).
     # the same for ML-KEM-512, ML-KEM-1024 and (with ml-dsa.output_formats) ML-DSA-44/65/87
     openssl genpkey -algorithm SLH-DSA-SHA2-128s -out slhdsa_sha2_128s_priv.pem
     openssl pkey -in slhdsa_sha2_128s_priv.pem -pubout -out slhdsa_sha2_128s_pub.pem
-    # the same for SLH-DSA-SHAKE-128f, SLH-DSA-SHA2-192f, SLH-DSA-SHAKE-256s, X25519 and ED25519
+    # the same for SLH-DSA-SHAKE-128f, SLH-DSA-SHA2-192f, SLH-DSA-SHAKE-256s and X25519
 
 These are throw-away keys made for this test. The tests check that the decoder accepts every
 file, that the encoder reproduces it byte for byte (DER and PEM text), that the three forms of
 one key are consistent and that the private key yields the public key OpenSSL wrote (the last
 check needs an import function of `nc_keys`, which exists for ML-KEM, ML-DSA and SLH-DSA; for
-X25519 and Ed25519 the key pair is decoded and re-encoded only).
+X25519 the key pair is decoded and re-encoded only).
 
 ## negative.txt: self-made inputs (97 files)
 

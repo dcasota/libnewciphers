@@ -161,17 +161,16 @@ functions keep no shared state except the process-wide RNG override.
 
 | Check | Result |
 |---|---|
-| Native library built from the final tree | 0 build warnings; `gen_bindings.py --check`: up to date, 770 functions, API hash `6c677c0d7b1f5528` |
+| Native library built from the final tree | 0 build warnings; `gen_bindings.py --check`: up to date, 757 functions, API hash `17597e900f6e8a3d` |
 | `tests.test_native_backend` in the strict default mode `native` | 34 tests, OK |
-| Whole suite, `NEWCIPHERS_BACKEND=native+reference` (all known-answer tests through the C library) | 613 tests, OK, 8 skipped (the `NC_FULL_KAT=1` ones) |
-| Whole suite, `NEWCIPHERS_BACKEND=pure` | 613 tests, OK, 8 skipped (the `NC_FULL_KAT=1` ones) |
+| Whole suite, `NEWCIPHERS_BACKEND=native+reference` (all known-answer tests through the C library) | 597 tests, OK, 8 skipped (the `NC_FULL_KAT=1` ones) |
+| Whole suite, `NEWCIPHERS_BACKEND=pure` | 597 tests, OK, 8 skipped (the `NC_FULL_KAT=1` ones) |
 | Native against pure, same random bytes, keys / signatures / ciphertexts compared bit for bit | default run: 13 signature and 4 KEM parameter sets identical. With `NC_FULL_KAT=1` (all 115 signature sets and all 6 KEM sets): identical in the run made before the eight packages below were added; not repeated since |
-| Hash, HMAC / HKDF, AES-GCM, ChaCha20-Poly1305, AES key wrap, X25519, ECDH (3 curves), hybrid groups (4 sets): native against pure on random and derandomised inputs and with the same DRBG bytes, stateful classes included | identical |
-| HPKE: every function, all modes, native against pure from the same randomness; error codes | identical for 4 suites in the default run and for 70 suites (10 KEMs x 7 KDF / AEAD pairs) with `NC_FULL_KAT=1` |
+| Hash, HMAC / HKDF, AES-GCM, ChaCha20-Poly1305, AES key wrap, X25519, ECDH (2 curves), hybrid groups (4 sets): native against pure on random and derandomised inputs and with the same DRBG bytes, stateful classes included | identical |
+| HPKE: every function, all modes, native against pure from the same randomness; error codes | identical for 4 suites in the default run and for 63 suites (9 KEMs x 7 KDF / AEAD pairs) with `NC_FULL_KAT=1` |
 | Key encodings, import checks, wrapped keys (KWP, HPKE Base and PSK), re-wrap, key hierarchy: native against pure; error codes; every octet of a KWP container modified | identical; the 122 rows of the algorithm table of the C library equal the Python table field by field |
-| Ed25519, added afterwards (native library rebuilt: 0 build warnings; `gen_bindings.py --check`: up to date, 770 functions, API hash `6c677c0d7b1f5528`): `tests.test_ed25519`, `tests.test_keys`, `tests.test_keys_env` in `native+reference` and in `pure`; `tests.test_native_backend`; `tests.test_native_cross` (Ed25519 native against pure call by call with the error cases; the 123 rows of the algorithm table; every one of the 770 C functions reached) | OK. The other test modules were not run again, so the totals in the rows above describe the tree before Ed25519 |
 | Error behaviour of both backends side by side | default run: 2097 invalid calls, no difference in the rules of PORTING.md (78 wrong-type calls where a pure port is laxer than `NcError`). With `NC_FULL_KAT=1`: 6505 invalid calls, no difference (863 laxer wrong-type calls) |
-| Every function of `../include/nc_*.h` called through the Python API | 770 of 770 |
+| Every function of `../include/nc_*.h` called through the Python API | 757 of 757 |
 | The generator refuses what it does not fully understand (a buffer without a length, a pointer field without a stated meaning, a size lookup that is not a size function) | 17 mutated rule sets, all refused |
 | Library missing, wrong file, built from other headers, misspelt backend name | hard errors, no key material produced (subprocess tests) |
 | Eight threads; ML-KEM, ML-DSA, HQC, Ascon, X25519, hashing, AES-GCM, HPKE contexts, wrapped keys; GIL released during a C call | OK |
@@ -301,7 +300,7 @@ set_randombytes_hook(None)                              # back to the system RNG
 
 The table describes the pure port; `newciphers/<scheme>/README.md` is the authoritative, more
 detailed source for each scheme. The native backend covers every function and parameter set of
-`../include/nc_*.h` (770 functions at the time of writing; `tests/test_native_cross.py` fails if
+`../include/nc_*.h` (757 functions at the time of writing; `tests/test_native_cross.py` fails if
 one is not reachable through the Python API).
 
 | Scheme | Status of the pure port (default test run; more with `NC_FULL_KAT=1`) |
@@ -322,6 +321,6 @@ one is not reachable through the Python API).
 | mqom | complete: 18 sets; 3 vectors per category-1 set and 1 per category-3/5 set, 10 per set with `NC_FULL_KAT=1` |
 | sdith | complete: 12 sets; 20 vectors (3 per category-1 set, 1 per category-3/5 set), 80 with `NC_FULL_KAT=1` |
 | sqisign | complete: levels 1/3/5; key generation and signing for 3/2/1 vectors and 5 verifications per level, all 100 per level with `NC_FULL_KAT=1` |
-| hash, kdf, aead, x25519, ed25519, ecdh, hybrid, hpke, keys | the classical primitives, the hybrid groups, HPKE and the key encodings / wrapped keys: scope, vectors and limits in `newciphers/<name>/README.md` |
+| hash, kdf, aead, x25519, ecdh, hybrid, hpke, keys | the classical primitives, the hybrid groups, HPKE and the key encodings / wrapped keys: scope, vectors and limits in `newciphers/<name>/README.md` |
 
 The shared code (`newciphers.common`) is complete and tested.

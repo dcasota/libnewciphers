@@ -8,14 +8,16 @@ encryption record, which the JSON files give only implicitly (seq = nonce XOR ba
 the script checks that this is the index of the record in the JSON array).
 
 rfc9180_cfrg.txt   every vector of the CFRG file whose KEM the library has (all but
-                   DHKEM(X448), kem_id 0x0021), every KDF, AEAD and mode. Trimming rule: of the
+                   DHKEM(P-521), kem_id 0x0012, and DHKEM(X448), kem_id 0x0021), every KDF,
+                   AEAD and mode. Trimming rule: of the
                    257 encryption records per vector the six with sequence numbers 0, 1, 2, 4,
                    255, 256 are kept (the ones RFC 9180 appendix A prints); every key-schedule
                    value and every export record is kept.
 hpke_pq_05.txt     every vector of the hpke-pq file except the one with DHKEM(X448); untrimmed.
 
 The script also parses appendix A of the RFC text and checks that each of its vectors is
-identical, field by field, to the JSON vector of the same suite and mode.
+identical, field by field, to the JSON vector of the same suite and mode (this includes the
+appendix vectors of DHKEM(P-521), which are then not written to the output file).
 """
 import json
 import os
@@ -23,6 +25,7 @@ import re
 import sys
 
 KEEP_SEQ = (0, 1, 2, 4, 255, 256)
+DROPPED_KEMS = (0x12, 0x21)  # DHKEM(P-521), DHKEM(X448): not in the library
 FIELDS = ("mode", "kem_id", "kdf_id", "aead_id", "info", "ikmE", "ikmR", "ikmS", "skEm", "skRm",
           "skSm", "pkEm", "pkRm", "pkSm", "psk", "psk_id", "enc", "shared_secret", "suite_id",
           "key_schedule_context", "secret", "key", "base_nonce", "exporter_secret")
@@ -149,7 +152,7 @@ def main():
         rfc = f.read().replace("\r", "").replace("\f", "")
     print("appendix A == JSON: %d vectors, %d setup values, %d encryptions, %d exports"
           % check_appendix(parse_appendix(rfc), cfrg))
-    kept = [v for v in cfrg if v["kem_id"] != 0x21]
+    kept = [v for v in cfrg if v["kem_id"] not in DROPPED_KEMS]
     with open(inside(outdir, "rfc9180_cfrg.txt"), "w", newline="\n") as out:
         out.write(HEADER_CFRG)
         print("rfc9180_cfrg.txt: %d of %d vectors" % (emit(out, kept, KEEP_SEQ), len(cfrg)))
@@ -163,7 +166,8 @@ HEADER_CFRG = """\
 # RFC 9180 (HPKE) test vectors. Source: test-vectors.json of
 # https://github.com/cfrg/draft-irtf-cfrg-hpke, commit b1f7cb0cdeab6906c61b3d6574e8bdfdbe1cd3fb.
 # Converted by tools/convert.py (layout only). Kept: every vector except DHKEM(X448)
-# (kem_id 33); of each vector the encryptions with sequence numbers 0, 1, 2, 4, 255, 256,
+# (kem_id 33) and DHKEM(P-521) (kem_id 18), which this library does not have; of each
+# vector the encryptions with sequence numbers 0, 1, 2, 4, 255, 256,
 # all key-schedule values and all exports. See README.md.
 
 """

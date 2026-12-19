@@ -8,12 +8,12 @@ Originals (see tests/kat/ecdh/README.md for URLs, versions and SHA-256):
     KAS_ECC_CDH_PrimitiveTest.txt   from NIST CAVP ecccdhtestvectors.zip
     KeyPair.rsp, PKV.rsp            from NIST CAVP 186-4ecdsatestvectors.zip
     rfc5903.txt                     RFC 5903 (text form)
-    ecdh_secp{256,384,521}r1_ecpoint_test.json   Project Wycheproof, testvectors_v1/
+    ecdh_secp{256,384}r1_ecpoint_test.json       Project Wycheproof, testvectors_v1/
 
 Rules:
-  * NIST files: the sections [P-256], [P-384], [P-521] are copied line by line; all other
-    sections (P-192, P-224, the binary curves) are dropped. Comment lines of the header are kept.
-  * RFC 5903: the values i, gix, giy, r, grx, gry, girx, giry of Sections 8.1 - 8.3 are copied
+  * NIST files: the sections [P-256], [P-384] are copied line by line; all other
+    sections (P-192, P-224, P-521, the binary curves) are dropped. Comment lines of the header are kept.
+  * RFC 5903: the values i, gix, giy, r, grx, gry, girx, giry of Sections 8.1 and 8.2 are copied
     with the blanks between the 32-bit groups removed.
   * Wycheproof: one record per test with tcId, comment, flags, public, private, shared, result
     copied verbatim from the JSON (hex strings unchanged, "public" may be empty or of another
@@ -26,7 +26,7 @@ import os
 import re
 import sys
 
-CURVES = {"P-256": "secp256r1", "P-384": "secp384r1", "P-521": "secp521r1"}
+CURVES = {"P-256": "secp256r1", "P-384": "secp384r1"}
 
 
 def inside(base, *parts):
@@ -43,7 +43,7 @@ def inside(base, *parts):
 
 def nist(srcdir, dstdir, name, note):
     src, dst = inside(srcdir, name), inside(dstdir, name)
-    out = ["# " + note, "# Trimmed to the sections [P-256], [P-384], [P-521]; lines copied unchanged.", ""]
+    out = ["# " + note, "# Trimmed to the sections [P-256], [P-384]; lines copied unchanged.", ""]
     keep = False
     with open(src, "r", encoding="ascii") as f:
         for line in f:
@@ -64,8 +64,8 @@ def rfc5903(srcdir, dstdir):
     src, dst = inside(srcdir, "rfc5903.txt"), inside(dstdir, "rfc5903_sec8.txt")
     with open(src, "r", encoding="ascii") as f:
         text = f.read().splitlines()
-    sections = {"8.1.": "P-256", "8.2.": "P-384", "8.3.": "P-521"}
-    out = ["# RFC 5903 (June 2010), Section 8 'Test Vectors': 8.1 256-bit, 8.2 384-bit, 8.3 521-bit",
+    sections = {"8.1.": "P-256", "8.2.": "P-384"}
+    out = ["# RFC 5903 (June 2010), Section 8 'Test Vectors': 8.1 256-bit and 8.2 384-bit",
            "# random ECP group. Values copied from the RFC text, blanks between groups removed.",
            "# i, r: private keys; (gix, giy), (grx, gry): public keys; girx: shared secret.", ""]
     cur = None
@@ -77,7 +77,7 @@ def rfc5903(srcdir, dstdir):
             cur = sections[head]
             out.append("[%s]" % cur)
             out.append("")
-        elif head == "9.":
+        elif head in ("8.3.", "9."):
             cur = None
         m = re.match(r"^(i|gix|giy|r|grx|gry|girx|giry):$", line)
         if cur and m:
@@ -97,7 +97,7 @@ def rfc5903(srcdir, dstdir):
 
 def wycheproof(srcdir, dstdir):
     dst = inside(dstdir, "wycheproof_ecdh_ecpoint.txt")
-    out = ["# Project Wycheproof, testvectors_v1/ecdh_secp{256,384,521}r1_ecpoint_test.json",
+    out = ["# Project Wycheproof, testvectors_v1/ecdh_secp{256,384}r1_ecpoint_test.json",
            "# (schema ecdh_ecpoint_test_schema_v1.json), converted to text: every test of every group,",
            "# fields copied verbatim. result: valid | invalid | acceptable (the only 'acceptable'",
            "# tests use a compressed public key, which this library rejects).", ""]

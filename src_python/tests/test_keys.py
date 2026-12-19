@@ -49,7 +49,7 @@ IMPORT = {1: check.mlkem_import, 2: check.mldsa_import, 3: check.slhdsa_import}
 
 class AlgTable(unittest.TestCase):
     def test_table(self):
-        self.assertEqual(len(keys.ALGS), 123)
+        self.assertEqual(len(keys.ALGS), 122)
         n_oid = 0
         prev = 0
         names = set()
@@ -74,7 +74,7 @@ class AlgTable(unittest.TestCase):
                 with self.assertRaises(KeysError) as cm:
                     keys.spki_encode(a.alg, bytes(a.pk_len))
                 self.assertEqual(cm.exception.code, "unsupported")
-        self.assertEqual(n_oid, 20)  # 3 ML-KEM + 3 ML-DSA + 12 SLH-DSA + X25519 + Ed25519
+        self.assertEqual(n_oid, 19)
 
     def test_known_values(self):
         # typed in from the RFC texts, independent of the generated table
@@ -82,7 +82,6 @@ class AlgTable(unittest.TestCase):
         self.assertEqual(keys.alg_from_oid(bytes.fromhex("608648016503040313")), Alg.MLDSA_87)
         self.assertEqual(keys.alg_from_oid(bytes.fromhex("60864801650304031f")), Alg.SLHDSA_SHAKE_256F)
         self.assertEqual(keys.alg_from_oid(bytes.fromhex("2b656e")), Alg.X25519)
-        self.assertEqual(keys.alg_from_oid(bytes.fromhex("2b6570")), Alg.ED25519)
         self.assertIsNone(keys.alg_from_oid(b""))
         self.assertIsNone(keys.alg_from_oid(b"\x2b\x65"))
         a = keys.alg_info(Alg.MLKEM_768)
@@ -94,11 +93,6 @@ class AlgTable(unittest.TestCase):
         self.assertEqual((a.pk_len, a.sk_len, a.seed_len, a.oid_text), (32, 64, 0, "2.16.840.1.101.3.4.3.20"))
         a = keys.alg_info(Alg.X25519)
         self.assertEqual((a.pk_len, a.sk_len, a.kind, a.oid_text), (32, 32, keys.DH, "1.3.101.110"))
-        a = keys.alg_info(Alg.ED25519)
-        self.assertEqual((a.pk_len, a.sk_len, a.seed_len, a.kind, a.oid_text, a.std_name),
-                         (32, 32, 0, keys.SIG, "1.3.101.112", "Ed25519"))
-        self.assertEqual(Alg.ED25519, 0x0501)
-        self.assertEqual((keys.alg_from_name("ed25519"), keys.alg_from_name("Ed25519")), (Alg.ED25519, Alg.ED25519))
         self.assertEqual((Alg.MLKEM_512, Alg.MLDSA_44, Alg.SLHDSA_SHA2_128S, Alg.X25519, Alg.HQC_1),
                          (0x0101, 0x0201, 0x0301, 0x0401, 0x1001))
         self.assertEqual(keys.alg_from_name("SLH-DSA-SHAKE-192f"), Alg.SLHDSA_SHAKE_192F)
@@ -253,17 +247,6 @@ class Vectors(unittest.TestCase):
             return 0
         k = keys.pkcs8_decode(data)
         self.assertEqual((k.alg, k.form), (want, v["form"]), f)
-        if v["expect"] == "attrs":  # a key with attributes: decoded, but never written again with them
-            self.assertTrue(k.has_attributes and k.public is not None and k.key is not None, f)
-            with self.assertRaises(KeysError, msg=f) as cm:
-                keys.pkcs8_encode(k)
-            self.assertEqual(cm.exception.code, "arg", f)
-            enc = keys.pkcs8_encode(k._replace(has_attributes=False))
-            self.assertLess(len(enc), len(data), f)
-            self.assertEqual(keys.pkcs8_decode(enc), k._replace(has_attributes=False), f)
-            if v["pair"] != "-":  # the publicKey field is the key of the paired file
-                self.assertEqual(keys.spki_decode(pem.decode(pem.PUBLIC, kat(v["pair"]))), (k.alg, k.public), f)
-            return 0
         self.assertEqual(keys.pkcs8_encode(k), data, f)
         fn = IMPORT.get(int(k.alg) >> 8)
         if fn is None:
@@ -286,24 +269,6 @@ class Vectors(unittest.TestCase):
             self.assertEqual(cm.exception.code, "mismatch", f)
         return 1
 
-    def test_rfc8410_ed25519_values(self):
-        """RFC 8410 section 10: the Ed25519 example keys, with the values typed in from the RFC
-        text. That the public key belongs to the private key is checked where the arithmetic is
-        (tests/test_ed25519.py); this layer does none."""
-        seed = bytes.fromhex("d4ee72dbf913584ad5b6d8f1f769f8ad3afe7c28cbf1d4fbe097a88f44755842")
-        public = bytes.fromhex("19bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1")
-        der = pem.decode(pem.PUBLIC, kat("rfc8410/ed25519_pub.pem"))
-        self.assertEqual(keys.spki_decode(der), (Alg.ED25519, public))
-        self.assertEqual(len(der), 44)
-        for i, f in enumerate(("rfc8410/ed25519_priv.pem", "rfc8410/ed25519_priv_attr_pub.pem")):
-            k = keys.pkcs8_decode(pem.decode(pem.PRIVATE, kat(f)))
-            self.assertEqual((k.alg, k.form, k.seed, k.key), (Alg.ED25519, "raw", None, seed), f)
-            self.assertEqual((k.has_attributes, k.public), (i == 1, public if i == 1 else None), f)
-        # our own encoding of the RFC key is the first example, octet for octet and as PEM text
-        enc = keys.pkcs8_encode(keys.PrivateKey(Alg.ED25519, "raw", key=seed))
-        self.assertEqual(len(enc), 48)
-        self.assertEqual(pem.encode(pem.PRIVATE, enc), kat("rfc8410/ed25519_priv.pem"))
-
     def test_manifests(self):
         n = n_import = 0
         for m in ("rfc.txt", "openssl.txt", "negative.txt"):
@@ -313,7 +278,7 @@ class Vectors(unittest.TestCase):
                 with self.subTest(file=v["file"]):
                     n_import += self.run_vector(v)
                 n += 1
-        self.assertEqual((n, n_import), (174, 57))
+        self.assertEqual((n, n_import), (172, 57))
 
 
 class RoundTrips(unittest.TestCase):

@@ -23,8 +23,10 @@ afterwards (`nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`, `nc_ecdh`, `nc_hybrid`,
 `nc_keys`). What was measured for them is in **section 6**, and it is less: Valgrind in normal mode
 with two compilers, and the dudect runs of section 5a, nothing else. The 55 targets of sections 1–3 were **not** run again with GCC 12.5 or clang 22.1 on the tree
 that contains the new libraries; the one run of all 77 targets on that tree was made with the
-release compiler (section 5a). `nc_ed25519` was added after those eight; its measurement is in
-**section 7**.
+release compiler (section 5a). ECDH on P-521 (with DHKEM(P-521) in HPKE) was part of the tree
+when sections 5a and 6 were measured and was removed afterwards, together with an Ed25519
+library that the tree held for a short time; what was run after the removal is at the end of
+section 6.
 
 ## 1. Valgrind "ctgrind" (secret-dependent branches and memory addresses)
 
@@ -290,8 +292,9 @@ size.
 **The harness.** It had 19 targets at the first measurement, 27 after the audit and 56 in the
 run of 5a below: the eight libraries added after the audit brought targets for HMAC, HKDF,
 AES-GCM, key wrap, ChaCha20-Poly1305, X25519, ECDH, the hybrids and HPKE. Targets added after
-that run (two for `nc_ed25519`, section 7, and the secret-only targets named in 5a) were not
-part of it. A target prepares 17 secrets, one fixed (class 0) and a pool of 16 random ones
+that run (the secret-only targets named in 5a) were not
+part of it, and the two P-521 targets of that run were removed later with the curve; the
+harness now has 62 targets. A target prepares 17 secrets, one fixed (class 0) and a pool of 16 random ones
 (class 1). Before every measurement the selected secret is copied into one fixed working
 buffer outside the timed region, so both classes touch the same addresses.
 
@@ -307,7 +310,7 @@ MinGW tables in 5c and 5d) was measured with the old loop.
 
 Binaries built with zig 0.17.1 (clang 22.1.8), the compiler of the release archives, from the
 source tree of 2026-12-19, 15:38 CET (the sixteen schemes and the eight libraries of section
-6; before `nc_ed25519`), with the fixed loop. Level `normal`, all 56 targets, Core i9-13905H.
+6; `nc_ecdh` still had P-521), with the fixed loop. Level `normal`, all 56 targets, Core i9-13905H.
 **The machine was not quiet:** an emulation job and compilations were running.
 
 | Run | Flagged (max\|t\| > 4.5), in the order of the list below | Largest max\|t\| of the other 50 targets |
@@ -318,7 +321,7 @@ source tree of 2026-12-19, 15:38 CET (the sixteen schemes and the eight librarie
 
 Samples per target: 20,000 for the symmetric, AEAD and KDF targets; 10,000 for ML-KEM; 2,000
 for ML-DSA, HQC, MAYO, SNOVA and X25519; 1,000 for UOV, P-256, HPKE and the hybrids; 400 for
-QR-UOV, FAEST, MQOM, SDitH and P-384; 200 for SLH-DSA, SQIsign and P-521. 200 to 2,000 samples
+QR-UOV, FAEST, MQOM, SDitH and P-384; 200 for SLH-DSA, SQIsign and P-521 (a curve the library had then). 200 to 2,000 samples
 can only show a large effect.
 
 The same six targets were flagged in all three runs:
@@ -508,7 +511,9 @@ not show.
 
 ## 6. The libraries added after the audit (Valgrind, normal mode only; 2026-12-19)
 
-Eight libraries were added after the audit. `ct_check` got 22 targets for them. They were run on
+Eight libraries were added after the audit. `ct_check` got 22 targets for them; the table lists
+the 21 that still exist (the 22nd, `ecdh_p521`, showed 0 with both compilers as well and was
+removed later together with P-521). They were run on
 2026-12-19 under Valgrind 3.20 on Linux, the library built with `-O2 -g` and `NC_CT_TESTING`, in
 normal mode, with two compilers:
 
@@ -519,7 +524,7 @@ normal mode, with two compilers:
 | `nc_aead` | `aead_aes_gcm`, `aead_chacha20_poly1305`, `aead_aes_kw` | the portable backend, forced: bitsliced AES and portable GHASH | 0 | 0 |
 | `nc_aead` | `aead_aes_gcm_hw`, `aead_aes_kw_hw` | the same steps on the hardware backend (AES-NI, PCLMULQDQ) | 0 | 0 |
 | `nc_x25519` | `x25519` | keypair, public_from_private, shared_secret (accepted, and rejected for a low-order peer key), shared_secret_raw, scalarmult, check_nonzero | 0 | 0 |
-| `nc_ecdh` | `ecdh_p256`, `ecdh_p384`, `ecdh_p521` | key generation with a rejected and an accepted candidate, public key from private key, shared secret on both sides, invalid peer key, secret scalar 0 | 0 | 0 |
+| `nc_ecdh` | `ecdh_p256`, `ecdh_p384` | key generation with a rejected and an accepted candidate, public key from private key, shared secret on both sides, invalid peer key, secret scalar 0 | 0 | 0 |
 | `nc_hybrid` | `hybrid_xwing`, `hybrid_x25519mlkem768`, `hybrid_secp256r1mlkem768`, `hybrid_secp384r1mlkem1024` | key generation, encapsulation, decapsulation (valid, modified ML-KEM part, rejected ECDH part), derandomised functions with secret coins, rejected encapsulation key | 0 | 0 |
 | `nc_hpke` | `hpke_x25519`, `hpke_p256`, `hpke_mlkem_768`, `hpke_xwing` | key generation, sender setup and seal, receiver setup and open (accepted and rejected), export, PSK mode, AuthPSK for the DHKEMs, both kinds of KDF | 0 | 0 |
 | `nc_keys` | `keys` | PKCS#8, PEM and raw container, encode and decode, for ML-KEM and ML-DSA in all three forms, SLH-DSA and X25519; key octets secret | 0 | 0 |
@@ -534,7 +539,7 @@ fixes below.
   it without a branch; `nc_hpke` branched on the return code. The verdict depends only on the
   peer's public value being a low-order point (argument in the comment at the site and in
   `docs/CT_DECLASSIFICATIONS.md`), so the return code is now marked public in `src/hpke/nc_hpke.c`
-  (`grp_dh`, line 454) at the place where it is first branched on. Negative control: without the
+  (`grp_dh`, now line 450) at the place where it is first branched on. Negative control: without the
   marking memcheck reports `dhkem_encap`. Because of this finding the wrapped-key target `keys_env`
   had left out the suite with X25519 during development; it is included now.
 - *AES-GCM with an IV that is not 96 bits long* — with such an IV the first counter block J0 is
@@ -566,41 +571,20 @@ secret-dependent branch for the checker until it is marked with that argument.
 Limits that apply as in section 1: memcheck does not see instructions with variable latency. The
 portable GHASH, Poly1305, X25519 and ECDH multiply secret values and rely on a constant-time
 multiplier (`src/aead/README.md`, `src/x25519/README.md`, `src/ecdh/README.md`). And memcheck only
-covers the code paths the harness executes: four of the ten HPKE KEMs, and no target of their own
-for the import checks of `nc_keys`.
+covers the code paths the harness executes: in that run four of the then ten HPKE KEMs (a fifth
+target, `hpke_mlkem1024_p384`, was added later; the library now has nine KEMs), and no target of
+their own for the import checks of `nc_keys`.
 
-## 7. `nc_ed25519`, added after section 6 (Valgrind, normal mode only; 2026-12-19)
-
-`nc_ed25519` (Ed25519, Ed25519ctx, Ed25519ph; RFC 8032) was added after the eight libraries of
-section 6. `ct_check` got one target for it, `ed25519`, and the target `keys` now also runs the
-Ed25519 key encodings. Measured on 2026-12-19 under Valgrind 3.20 on Linux (WSL, Photon OS 5), the
-whole library built with `-O2 -g` and `NC_CT_TESTING`, normal mode:
-
-| Library | Target | What the target runs | GCC 12.5 | clang 22.1 |
-|---|---|---|---|---|
-| `nc_ed25519` | `ed25519` | keypair (seed from the poisoned RNG), keypair_derand (seed marked secret), public_from_private, sign for a message of 0, 28 and 300 bytes, sign_ctx, sign_ph; then verify, verify_ctx, verify_ph on the outputs, which the harness has marked public | 0 | 0 |
-| `nc_keys` | `keys` (run again) | as in section 6, with Ed25519 added to the algorithms in the single-format (`RAW`) group | 0 | 0 |
-| `nc_x25519` | `x25519` (run again; shares the field code) | as in section 6 | 0 | 0 |
-| `nc_ed25519` | `ed25519_negative_control` (not in `ct_check list`) | the same steps, then `nc_ed25519_verify` on a valid signature that is marked secret again. Verification is variable time by design, so memcheck **must** report it | 11 contexts | 7 contexts |
-
-"0" = `ERROR SUMMARY: 0 errors from 0 contexts`. The negative control shows that the harness sees
-secret-dependent branches in this code (first reports with GCC: the range check of S in
-`ed_verify_core`, the comparisons in `ge_frombytes_strict`).
-
-What is secret in the target: the seed, and through it SHA-512(seed), the scalar, the prefix, the
-nonce r and every intermediate value of the two scalar multiplications, of the reductions modulo L
-and of the point encodings. The public key and the signature are secret-derived until the
-function returns; the harness marks them public after the call. **`nc_ed25519` contains no
-`NC_CT_DECLASSIFY`**, so normal and strict mode are the same build for it.
-
-**Not done:** strict mode and `ct_audit` on the whole program (nothing to audit in this library);
-any other compiler or optimisation level; the other targets of `ct_check` on this tree (only
-`ed25519`, `keys` and `x25519` were run, of 78); the Rust and Python ports. dudect:
-`tests/ct/dudect.c` has the targets `ed25519_sign` and `ed25519_public_from_private` (one fixed
-seed against random seeds). One run on Windows 11 (MinGW-w64 GCC 13.2, the machine busy with other
-work) with 2,000 measurements each gave max |t| = 0.73 and 0.42 ("no evidence of leak"); that is
-an indication only. As for X25519, the code multiplies secret values and relies on a
-constant-time multiplier, which memcheck does not model.
+**After the removal of Ed25519 and P-521 (2026-12-19).** The removal deleted the target
+`ecdh_p521`, the Ed25519 targets and the Ed25519 part of `keys`, and it changed code that other
+targets run: the KEM table and the buffer sizes of `src/hpke/nc_hpke.c` (now those of P-384) and the
+algorithm table of `nc_keys`. The code of P-256, P-384 and X25519 is unchanged. Seven targets were run
+again on the tree after the removal (WSL, Photon OS 5, Valgrind 3.20, GCC 12.5, whole library built with `-O2 -g` and
+`NC_CT_TESTING`, normal mode): `keys`, `keys_env`, `ecdh_p256`, `ecdh_p384`, `hpke_p256`,
+`hpke_mlkem1024_p384` and `x25519`. Result: `ERROR SUMMARY: 0 errors from 0 contexts` and exit code 0 for each of the seven. `ct_check list` prints 77 targets, none for
+Ed25519 or P-521. Not run again: the other targets, clang, the strict mode, `ct_audit` and
+dudect. With the Ed25519 target the harness lost its negative control (a variable-time
+verification given a signature marked secret, which memcheck reported, as it had to).
 
 ## Residual leakage (known, documented)
 
@@ -617,8 +601,8 @@ constant-time multiplier, which memcheck does not model.
 | The libraries added after the audit: dudect | level `normal` only, on zig-built binaries, on a busy machine (section 5a) |
 | `hpke_mlkem_768_open`, `hybrid_xwing_decaps`, `hybrid_xwing_decaps_valid`, `hybrid_x25519mlkem768_decaps_valid`, `hpke_mlkem1024_p384_open` in dudect | flagged (max\|t\| 19 to 132 at 50,000 measurements); their secret-only variants show nothing (max\|t\| at most 3.1) and the ρ-only control `mlkem_768_decaps_public` is flagged (415 / 426): effect of public data. Seed expansion cannot be isolated (section 5a) |
 | The libraries added after the audit: Valgrind with other compilers than GCC 12.5, clang 22.1 and zig 0.17.1 | not measured |
-| The 55 targets of the sixteen schemes on the tree with the new libraries | not run again with GCC 12.5 or clang 22.1; the numbers of sections 1–3 describe the tree before the libraries were added. One run of all 77 targets with zig 0.17.1 in normal mode (section 5a) |
-| Multiplier timing in portable GHASH, Poly1305, X25519, Ed25519, ECDH | assumed constant-time; true for the x86-64 and ARMv8-A processors whose vendors say so, not for some small or old cores; `-DNC_AEAD_GHASH_BITWISE=ON` removes the assumption for GHASH only |
+| The 55 targets of the sixteen schemes on the tree with the new libraries | not run again with GCC 12.5 or clang 22.1; the numbers of sections 1–3 describe the tree before the libraries were added. One run of all 77 targets of that day with zig 0.17.1 in normal mode (section 5a) |
+| Multiplier timing in portable GHASH, Poly1305, X25519, ECDH | assumed constant-time; true for the x86-64 and ARMv8-A processors whose vendors say so, not for some small or old cores; `-DNC_AEAD_GHASH_BITWISE=ON` removes the assumption for GHASH only |
 | Parameter sets not run under Valgrind | FAEST 192/256, SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
 | Valgrind does not model variable-latency instructions | division/modulo on secrets reviewed per scheme |
 | Power / EM side channels | out of scope |

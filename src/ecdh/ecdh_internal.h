@@ -1,4 +1,4 @@
-/* libnewciphers - ECDH: definitions shared by the three curve files (private header). */
+/* libnewciphers - ECDH: definitions shared by the curve files (private header). */
 #ifndef NC_ECDH_INTERNAL_H
 #define NC_ECDH_INTERNAL_H
 
@@ -24,7 +24,7 @@
 #endif
 
 /* Candidates keypair() draws before it reports an error. A candidate is rejected with
- * probability < 2^-32 (P-256), < 2^-190 (P-384), < 2^-260 (P-521); 64 rejections in a row mean a
+ * probability < 2^-32 (P-256), < 2^-190 (P-384); 64 rejections in a row mean a
  * broken random number generator (for example one that returns only 0xff bytes). */
 #define NC_ECDH_KEYPAIR_MAX_TRIES 64
 

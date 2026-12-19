@@ -3,10 +3,12 @@
  * 1. RFC 9180 (February 2022), STABLE part:
  *      modes   Base, PSK, Auth, AuthPSK
  *      KEMs    DHKEM(P-256, HKDF-SHA256) 0x0010, DHKEM(P-384, HKDF-SHA384) 0x0011,
- *              DHKEM(P-521, HKDF-SHA512) 0x0012, DHKEM(X25519, HKDF-SHA256) 0x0020
+ *              DHKEM(X25519, HKDF-SHA256) 0x0020
  *      KDFs    HKDF-SHA256 0x0001, HKDF-SHA384 0x0002, HKDF-SHA512 0x0003
  *      AEADs   AES-128-GCM 0x0001, AES-256-GCM 0x0002, ChaCha20Poly1305 0x0003, export-only 0xFFFF
- *    NOT implemented: DHKEM(X448, HKDF-SHA512) 0x0021 (the library has no X448).
+ *    NOT implemented: DHKEM(P-521, HKDF-SHA512) 0x0012 and DHKEM(X448, HKDF-SHA512) 0x0021
+ *    (the library has neither P-521 nor X448: no post-quantum hybrid uses them). A suite
+ *    with one of these KEMs gives NC_HPKE_ERR_UNSUPPORTED.
  *
  * 2. PROVISIONAL part - post-quantum HPKE after the Internet-Draft draft-ietf-hpke-pq-05
  *    (6 July 2026) together with the documents it builds on: draft-ietf-hpke-hpke-05
@@ -22,13 +24,13 @@
  *    These KEMs have no authenticated encapsulation: the Auth and AuthPSK modes are refused
  *    for them (NC_HPKE_ERR_UNSUPPORTED). Use the PSK mode or a signature instead.
  *    The Auth and AuthPSK modes themselves exist only in RFC 9180; the revised HPKE base
- *    document (draft-ietf-hpke-hpke) removes them. They are offered here for the four DHKEMs
+ *    document (draft-ietf-hpke-hpke) removes them. They are offered here for the three DHKEMs
  *    with every KDF of this header (with a one-stage KDF this combination is not covered by
  *    any specification text beyond the generic key schedule, and by no test vector).
  *
  * Everything is a byte string: public keys, private keys and encapsulated keys ("enc") are
  * the serialised forms of the specifications, with the fixed lengths Npk, Nsk, Nenc of the KEM.
- *   DHKEM P-256/384/521   pk = 0x04 || X || Y, sk = scalar big-endian in [1, n-1]
+ *   DHKEM P-256/384       pk = 0x04 || X || Y, sk = scalar big-endian in [1, n-1]
  *   DHKEM X25519          pk, sk = 32 bytes (sk is kept as derived; the clamping of RFC 7748
  *                         is applied inside every scalar multiplication. RFC 9180 section 7.1.2
  *                         asks for a clamped serialisation, its own test vectors print the
@@ -76,7 +78,6 @@ extern "C" {
 /* ---- KEM identifiers ---- */
 #define NC_HPKE_KEM_DHKEM_P256_HKDF_SHA256   0x0010
 #define NC_HPKE_KEM_DHKEM_P384_HKDF_SHA384   0x0011
-#define NC_HPKE_KEM_DHKEM_P521_HKDF_SHA512   0x0012
 #define NC_HPKE_KEM_DHKEM_X25519_HKDF_SHA256 0x0020
 #define NC_HPKE_KEM_MLKEM_512                0x0040 /* PROVISIONAL */
 #define NC_HPKE_KEM_MLKEM_768                0x0041 /* PROVISIONAL */
@@ -109,10 +110,10 @@ typedef struct {
 } nc_hpke_suite;
 
 /* ---- Sizes ---- */
-#define NC_HPKE_MAX_NSECRET 64   /* KEM shared secret */
+#define NC_HPKE_MAX_NSECRET 48   /* KEM shared secret (DHKEM(P-384)) */
 #define NC_HPKE_MAX_NENC    1665 /* encapsulated key */
 #define NC_HPKE_MAX_NPK     1665 /* public key */
-#define NC_HPKE_MAX_NSK     66   /* private key */
+#define NC_HPKE_MAX_NSK     64   /* private key (ML-KEM: the seed d || z) */
 #define NC_HPKE_MAX_NH      64
 #define NC_HPKE_MAX_NK      32
 #define NC_HPKE_NN          12   /* nonce length of the three AEADs */
@@ -152,19 +153,19 @@ int    nc_hpke_suite_is_provisional(const nc_hpke_suite *suite);
 int nc_hpke_generate_key_pair(uint16_t kem, uint8_t *pk, uint8_t *sk);
 
 /* DeriveKeyPair(ikm) (RFC 9180 section 7.1.3; draft-ietf-hpke-pq-05 sections 3 and 4).
- * ikm is secret and should have at least Nsk bytes of entropy. For P-256/384/521 this is
+ * ikm is secret and should have at least Nsk bytes of entropy. For P-256/384 this is
  * rejection sampling: NC_HPKE_ERR_KEY after 256 rejected candidates (never happens in
  * practice); that a candidate was rejected is the only thing the timing reveals. */
 int nc_hpke_derive_key_pair(uint16_t kem, uint8_t *pk, uint8_t *sk,
                             const uint8_t *ikm, size_t ikmlen);
 
 /* pk(sk): the public key of a private key. NC_HPKE_ERR_KEY if sk is not a valid private key
- * (wrong length; P-256/384/521: scalar outside [1, n-1]; MLKEM1024-P384: a seed whose P-384
+ * (wrong length; P-256/384: scalar outside [1, n-1]; MLKEM1024-P384: a seed whose P-384
  * candidate is out of range, probability 2^-192). */
 int nc_hpke_public_from_private(uint16_t kem, uint8_t *pk, const uint8_t *sk, size_t sklen);
 
 /* DeserializePublicKey with the validation of RFC 9180 section 7.1.4: checks the length and
- * the key (P-256/384/521: uncompressed point on the curve, coordinates in range; ML-KEM
+ * the key (P-256/384: uncompressed point on the curve, coordinates in range; ML-KEM
  * part: FIPS 203 section 7.2 modulus check; X25519: every 32-byte string is accepted, as
  * RFC 7748 specifies - the all-zero check is made on the Diffie-Hellman result) and copies
  * it to pk (Npk bytes; pk may be the pointer in, or NULL to validate only).

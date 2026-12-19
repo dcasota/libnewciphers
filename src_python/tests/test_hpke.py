@@ -3,7 +3,7 @@
 Run from src_python:   NEWCIPHERS_BACKEND=pure python -m unittest tests.test_hpke
 
 Vector files from ../tests/kat/hpke/ (read at run time; sources in the README there):
-- rfc9180_cfrg.txt: the official RFC 9180 vectors, 96 suite/mode combinations: DeriveKeyPair,
+- rfc9180_cfrg.txt: the official RFC 9180 vectors, 64 suite/mode combinations: DeriveKeyPair,
   enc, shared_secret, key_schedule_context, secret, key, base_nonce, exporter_secret, every
   ciphertext and every exported value
 - hpke_pq_05.txt: the 12 vectors of draft-ietf-hpke-pq-05 (PROVISIONAL part)
@@ -27,7 +27,7 @@ KAT_DIR = os.path.normpath(
 h = bytes.fromhex
 FULL = os.environ.get("NC_FULL_KAT") == "1"
 
-KEMS = (0x0010, 0x0011, 0x0012, 0x0020, 0x0040, 0x0041, 0x0042, 0x0050, 0x0051, 0x647A)
+KEMS = (0x0010, 0x0011, 0x0020, 0x0040, 0x0041, 0x0042, 0x0050, 0x0051, 0x647A)
 KDFS = (1, 2, 3, 0x10, 0x11, 0x12, 0x13)
 AEADS = (1, 2, 3, 0xFFFF)
 PSK = b"0123456789abcdef0123456789abcdef"
@@ -196,7 +196,7 @@ class TestVectors(unittest.TestCase):
         return len(vs), ne, nx
 
     def test_rfc9180(self):
-        self.assertEqual(self.run_file("rfc9180_cfrg.txt"), (96, 72 * 6, 96 * 3))
+        self.assertEqual(self.run_file("rfc9180_cfrg.txt"), (64, 48 * 6, 64 * 3))
 
     def test_hpke_pq_05(self):
         self.assertEqual(self.run_file("hpke_pq_05.txt"), (12, 120, 60))
@@ -266,7 +266,7 @@ class TestRoundTrips(unittest.TestCase):
                         e1 = cs.export(b"ctx", 32)
                         self.assertEqual(e1, cr.export(b"ctx", 32), ident)
                         self.assertNotEqual(e1, cr.export(b"ctx2", 32), ident)
-        self.assertEqual(n, 4 * 7 * 4 * 4 + 6 * 7 * 4 * 2)
+        self.assertEqual(n, 3 * 7 * 4 * 4 + 6 * 7 * 4 * 2)  # 3 DHKEMs with 4 modes, 6 KEMs with 2
 
 
 class TestNegative(unittest.TestCase):
@@ -329,7 +329,7 @@ class TestNegative(unittest.TestCase):
         self.assertEqual(code(hpke.hpke_open, su, enc, k.sk, INFO, AAD, ct), hpke.ERR_OPEN)
 
     def test_sizes_and_identifiers(self):
-        table = ((0x0010, 32, 65, 65, 32, 32), (0x0011, 48, 97, 97, 48, 48), (0x0012, 64, 133, 133, 66, 66),
+        table = ((0x0010, 32, 65, 65, 32, 32), (0x0011, 48, 97, 97, 48, 48),
                  (0x0020, 32, 32, 32, 32, 32), (0x0040, 32, 768, 800, 64, 32), (0x0041, 32, 1088, 1184, 64, 32),
                  (0x0042, 32, 1568, 1568, 64, 32), (0x0050, 32, 1153, 1249, 32, 160),
                  (0x0051, 32, 1665, 1665, 32, 80), (0x647A, 32, 1120, 1216, 32, 64))
@@ -343,13 +343,21 @@ class TestNegative(unittest.TestCase):
         self.assertFalse(hpke.hpke_kdf_is_one_stage(3))
         self.assertTrue(hpke.hpke_kdf_is_one_stage(0x10) and hpke.hpke_kdf_is_one_stage(0x13))
         self.assertEqual((hpke.hpke_kem_npk(0x21), hpke.hpke_kem_has_auth(0x21)), (0, False))
+        # DHKEM(P-521) of RFC 9180 is not in the library
+        self.assertEqual((hpke.hpke_kem_nsecret(0x12), hpke.hpke_kem_nenc(0x12), hpke.hpke_kem_npk(0x12),
+                          hpke.hpke_kem_nsk(0x12), hpke.hpke_kem_nrandom(0x12), hpke.hpke_kem_has_auth(0x12)),
+                         (0, 0, 0, 0, 0, False))
+        self.assertFalse(hasattr(hpke, "KEM_DHKEM_P521_HKDF_SHA512"))
+        self.assertEqual((hpke.MAX_NSECRET, hpke.MAX_NSK, hpke.MAX_NPK, hpke.MAX_NENC), (48, 64, 1665, 1665))
         self.assertTrue(hpke.hpke_suite_is_supported((0x20, 1, 1)))
-        for bad in ((0x21, 1, 1), (0x20, 4, 1), (0x20, 1, 0)):
+        for bad in ((0x21, 1, 1), (0x12, 3, 1), (0x20, 4, 1), (0x20, 1, 0)):
             self.assertFalse(hpke.hpke_suite_is_supported(bad))
             self.assertEqual(code(hpke.hpke_seal, bad, bytes(32), b"", b"", b"x"), hpke.ERR_UNSUPPORTED)
         self.assertFalse(hpke.hpke_suite_is_provisional((0x20, 1, 1)))
         self.assertTrue(hpke.hpke_suite_is_provisional((0x20, 0x11, 1)) and hpke.hpke_suite_is_provisional((0x41, 1, 1)))
         self.assertEqual(code(hpke.hpke_generate_key_pair, 0x21), hpke.ERR_UNSUPPORTED)
+        self.assertEqual(code(hpke.hpke_generate_key_pair, 0x12), hpke.ERR_UNSUPPORTED)
+        self.assertEqual(code(hpke.hpke_derive_key_pair, 0x12, b"x"), hpke.ERR_UNSUPPORTED)
         self.assertEqual(code(hpke.hpke_derive_key_pair, 0x21, b"x"), hpke.ERR_UNSUPPORTED)
         self.assertTrue(issubclass(HpkeError, NcError))
 
@@ -441,7 +449,7 @@ class TestNegative(unittest.TestCase):
             self.assertEqual(code(hpke.hpke_open, su, p, k.sk, b"", b"", bytes(20)), hpke.ERR_KEY)
         enc, ct = hpke.hpke_seal_auth(su, k.pk, b"", b"", msg, k.skS)
         self.assertEqual(code(hpke.hpke_open_auth, su, enc, k.sk, b"", b"", ct, low1), hpke.ERR_KEY)
-        for kem in (0x0010, 0x0011, 0x0012):
+        for kem in (0x0010, 0x0011):
             su, k = HpkeSuite(kem, 1, 2), Keys.of(kem)
             off = k.pk[:-1] + bytes([k.pk[-1] ^ 1])
             self.assertEqual(code(hpke.hpke_deserialize_public_key, kem, off), hpke.ERR_KEY)

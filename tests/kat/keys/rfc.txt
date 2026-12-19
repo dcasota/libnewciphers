@@ -33,9 +33,9 @@ rfc9881/bad_mldsa_44_2.pem priv mldsa_44 expanded mismatch - # RFC 9881 appendix
 rfc9881/bad_mldsa_44_3.pem priv mldsa_44 expanded mismatch - # RFC 9881 appendix C.4 example 3: t0 does not match s1, s2
 rfc9909/slhdsa_sha2_128s_pub.pem pub slhdsa_sha2_128s - ok - # RFC 9909 appendix C.1
 rfc9909/slhdsa_sha2_128s_priv.pem priv slhdsa_sha2_128s raw ok rfc9909/slhdsa_sha2_128s_pub.pem # RFC 9909 appendix C.2
-rfc8410/ed25519_pub.pem pub ed25519 - ok - # RFC 8410 section 10.1 (Ed25519)
-rfc8410/ed25519_priv.pem priv ed25519 raw ok rfc8410/ed25519_pub.pem # RFC 8410 section 10.3 (Ed25519, v1)
-rfc8410/ed25519_priv_attr_pub.pem priv ed25519 raw attrs rfc8410/ed25519_pub.pem # RFC 8410 section 10.3 (Ed25519, v2 with attributes and publicKey)
+rfc8410/ed25519_pub.pem pub - - unsupported - # RFC 8410 section 10.1 (Ed25519)
+rfc8410/ed25519_priv.pem priv - - unsupported - # RFC 8410 section 10.3 (Ed25519, v1)
+rfc8410/ed25519_priv_attr_pub.pem priv - - unsupported - # RFC 8410 section 10.3 (Ed25519, v2 with attributes and publicKey)
 rfc8410/invalid_ber_indefinite.pem priv - - format - # RFC 8410 appendix A: BER with indefinite lengths (valid BER, not DER; this library reads DER only)
 rfc8410/invalid_x25519_explicit_pub.pem priv - - format - # RFC 8410 appendix A: X25519 key of the 'incorrect keys' list; publicKey is tagged 0xA1 (EXPLICIT) instead of 0x81
 rfc8410/invalid_ed25519_short_1.pem priv - - format - # RFC 8410 appendix A: wrong public key length (first octet removed), publicKey tagged 0xA1

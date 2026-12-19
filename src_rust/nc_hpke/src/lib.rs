@@ -1,9 +1,10 @@
 //! Rust counterpart of `nc_hpke` (`include/nc_hpke.h`, `src/hpke`): Hybrid Public Key Encryption.
 //!
 //! 1. **RFC 9180** (February 2022), stable: modes Base, PSK, Auth, AuthPSK; DHKEM(P-256,
-//!    HKDF-SHA256) `0x0010`, DHKEM(P-384, HKDF-SHA384) `0x0011`, DHKEM(P-521, HKDF-SHA512)
-//!    `0x0012`, DHKEM(X25519, HKDF-SHA256) `0x0020`; HKDF-SHA256/384/512; AES-128-GCM,
-//!    AES-256-GCM, ChaCha20Poly1305, export-only. DHKEM(X448) is not implemented.
+//!    HKDF-SHA256) `0x0010`, DHKEM(P-384, HKDF-SHA384) `0x0011`,
+//!    DHKEM(X25519, HKDF-SHA256) `0x0020`; HKDF-SHA256/384/512; AES-128-GCM,
+//!    AES-256-GCM, ChaCha20Poly1305, export-only. DHKEM(P-521) `0x0012` and DHKEM(X448)
+//!    `0x0021` are not implemented (`HpkeError::Unsupported`).
 //! 2. **PROVISIONAL**, after the Internet-Draft `draft-ietf-hpke-pq-05` (6 July 2026) with
 //!    `draft-ietf-hpke-hpke-05` (one-stage KDFs), `draft-irtf-cfrg-hybrid-kems-12`,
 //!    `draft-irtf-cfrg-concrete-hybrid-kems-04` and RFC 9861 (TurboSHAKE): the KEMs ML-KEM-512
@@ -104,7 +105,6 @@ pub const MODE_AUTH_PSK: u8 = 0x03;
 
 pub const KEM_DHKEM_P256_HKDF_SHA256: u16 = 0x0010;
 pub const KEM_DHKEM_P384_HKDF_SHA384: u16 = 0x0011;
-pub const KEM_DHKEM_P521_HKDF_SHA512: u16 = 0x0012;
 pub const KEM_DHKEM_X25519_HKDF_SHA256: u16 = 0x0020;
 /// PROVISIONAL (draft-ietf-hpke-pq-05).
 pub const KEM_MLKEM_512: u16 = 0x0040;
@@ -138,10 +138,10 @@ pub const AEAD_AES_256_GCM: u16 = 0x0002;
 pub const AEAD_CHACHA20_POLY1305: u16 = 0x0003;
 pub const AEAD_EXPORT_ONLY: u16 = 0xFFFF;
 
-pub const MAX_NSECRET: usize = 64;
+pub const MAX_NSECRET: usize = 48;
 pub const MAX_NENC: usize = 1665;
 pub const MAX_NPK: usize = 1665;
-pub const MAX_NSK: usize = 66;
+pub const MAX_NSK: usize = 64;
 pub const MAX_NH: usize = 64;
 pub const MAX_NK: usize = 32;
 /// Nonce length of the three AEADs.
@@ -198,7 +198,6 @@ enum Grp {
     None,
     P256,
     P384,
-    P521,
     X25519,
 }
 
@@ -228,10 +227,9 @@ const fn kd(id: u16, nsecret: usize, nenc: usize, npk: usize, nsk: usize, nrando
     KemDesc { id, nsecret, nenc, npk, nsk, nrandom, kind, grp, ml, hash, label }
 }
 
-static KEMS: [KemDesc; 10] = [
+static KEMS: [KemDesc; 9] = [
     kd(0x0010, 32, 65, 65, 32, 32, Kind::Dh, Grp::P256, Ml::None, HashId::Sha256, b""),
     kd(0x0011, 48, 97, 97, 48, 48, Kind::Dh, Grp::P384, Ml::None, HashId::Sha384, b""),
-    kd(0x0012, 64, 133, 133, 66, 66, Kind::Dh, Grp::P521, Ml::None, HashId::Sha512, b""),
     kd(0x0020, 32, 32, 32, 32, 32, Kind::Dh, Grp::X25519, Ml::None, HashId::Sha256, b""),
     kd(0x0040, 32, 768, 800, 64, 32, Kind::MlKem, Grp::None, Ml::L512, HashId::Sha256, b""),
     kd(0x0041, 32, 1088, 1184, 64, 32, Kind::MlKem, Grp::None, Ml::L768, HashId::Sha256, b""),
@@ -563,7 +561,6 @@ fn grp_nsk(g: Grp) -> usize {
     match g {
         Grp::P256 | Grp::X25519 => 32,
         Grp::P384 => 48,
-        Grp::P521 => 66,
         Grp::None => 0,
     }
 }
@@ -575,7 +572,6 @@ fn grp_pk(g: Grp, sk: &[u8]) -> Res<Vec<u8>> {
     match g {
         Grp::P256 => nc_ecdh::p256::public_from_private(sk),
         Grp::P384 => nc_ecdh::p384::public_from_private(sk),
-        Grp::P521 => nc_ecdh::p521::public_from_private(sk),
         Grp::X25519 => nc_x25519::public_from_private(sk).map(|a| a.to_vec()),
         Grp::None => Err(NcError::Unsupported),
     }
@@ -587,7 +583,6 @@ fn grp_validate(g: Grp, pk: &[u8]) -> bool {
     match g {
         Grp::P256 => nc_ecdh::p256::validate_public(pk),
         Grp::P384 => nc_ecdh::p384::validate_public(pk),
-        Grp::P521 => nc_ecdh::p521::validate_public(pk),
         Grp::X25519 => pk.len() == 32,
         Grp::None => false,
     }
@@ -600,7 +595,6 @@ fn grp_dh(g: Grp, sk: &[u8], pk: &[u8], check_zero: bool) -> Res<Vec<u8>> {
     match g {
         Grp::P256 => nc_ecdh::p256::shared_secret(sk, pk),
         Grp::P384 => nc_ecdh::p384::shared_secret(sk, pk),
-        Grp::P521 => nc_ecdh::p521::shared_secret(sk, pk),
         Grp::X25519 => {
             if check_zero {
                 nc_x25519::shared_secret(sk, pk).map(|a| a.to_vec())
@@ -702,9 +696,7 @@ fn dhkem_derive(k: &KemDesc, ikm: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
         // rejection sampling: the first candidate in [1, n-1] is the key
         for counter in 0..=255u8 {
             labeled_expand(k.hash, &mut sk, &prk[..nh], &sid, b"candidate", &[&[counter]])?;
-            if k.grp == Grp::P521 {
-                sk[0] &= 0x01; // bitmask; 0xFF for P-256 and P-384
-            }
+            // the bitmask of RFC 9180 section 7.1.3 is 0xFF for P-256 and P-384: nothing to clear
             if let Ok(pk) = grp_pk(k.grp, &sk) {
                 return Ok(pk);
             }
@@ -737,7 +729,7 @@ fn dhkem_extract_and_expand(k: &KemDesc, dh: &[u8], enc: &[u8], pk_r: &[u8], pk_
 
 fn dhkem_encap(k: &KemDesc, pk_r: &[u8], sk_s: Option<&[u8]>, ikm_e: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
     let (enc, mut sk_e) = dhkem_derive(k, ikm_e)?;
-    let mut dh = Vec::with_capacity(2 * 66);
+    let mut dh = Vec::with_capacity(2 * 48);
     let r = (|| {
         let mut d = grp_dh(k.grp, &sk_e, pk_r, true)?;
         dh.extend_from_slice(&d);
@@ -757,7 +749,7 @@ fn dhkem_encap(k: &KemDesc, pk_r: &[u8], sk_s: Option<&[u8]>, ikm_e: &[u8]) -> R
 }
 
 fn dhkem_decap(k: &KemDesc, enc: &[u8], sk_r: &[u8], pk_s: Option<&[u8]>) -> Res<Vec<u8>> {
-    let mut dh = Vec::with_capacity(2 * 66);
+    let mut dh = Vec::with_capacity(2 * 48);
     let r = (|| {
         let mut d = grp_dh(k.grp, sk_r, enc, true)?;
         dh.extend_from_slice(&d);

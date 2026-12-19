@@ -28,12 +28,12 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 KEM, SIG, DH = "KEM", "SIG", "DH"
 
 # (family id, scheme, kind). Families 0x01..0x0f: algorithms with an IETF encoding.
-# 0x06..0x0f are reserved for further standardised algorithms and for the hybrid KEMs.
+# 0x05..0x0f are reserved for further standardised algorithms and for the hybrid KEMs.
 FAMILIES = [
     (0x01, "mlkem", KEM),
     (0x02, "mldsa", SIG),
     (0x03, "slhdsa", SIG),
-    # 0x04: X25519, 0x05: Ed25519 (no header needed, fixed sizes; added below)
+    # 0x04: X25519 (no header needed, fixed sizes; added below)
     (0x10, "hqc", KEM),
     (0x11, "faest", SIG),
     (0x12, "mayo", SIG),
@@ -58,8 +58,6 @@ SLHDSA_OID = {
 }
 # RFC 8410 section 3: id-X25519 = 1.3.101.110
 X25519_OID = "1.3.101.110"
-# RFC 8410 section 3: id-Ed25519 = 1.3.101.112
-ED25519_OID = "1.3.101.112"
 
 # private-key formats inside PKCS#8
 FMT_NONE, FMT_CHOICE, FMT_RAW, FMT_CURVE = "NONE", "SEED_CHOICE", "RAW", "CURVE"
@@ -116,9 +114,6 @@ def build():
             algs.append(a)
     algs.append({"id": 0x0401, "enum": "X25519", "name": "x25519", "std": "X25519", "kind": DH,
                  "pk": 32, "sk": 32, "seed": 0, "fmt": FMT_CURVE, "oid": X25519_OID, "macro": None})
-    # Ed25519: the private key is the 32-byte seed of RFC 8032 (the CurvePrivateKey of RFC 8410)
-    algs.append({"id": 0x0501, "enum": "ED25519", "name": "ed25519", "std": "Ed25519", "kind": SIG,
-                 "pk": 32, "sk": 32, "seed": 0, "fmt": FMT_CURVE, "oid": ED25519_OID, "macro": None})
     algs.sort(key=lambda a: a["id"])
     return algs
 

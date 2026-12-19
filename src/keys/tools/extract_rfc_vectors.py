@@ -56,13 +56,11 @@ PLAN += [
     ("rfc9909", 0, "rfc9909/slhdsa_sha2_128s_pub.pem", "pub", "slhdsa_sha2_128s", "-", "ok", "-", "RFC 9909 appendix C.1"),
     ("rfc9909", 1, "rfc9909/slhdsa_sha2_128s_priv.pem", "priv", "slhdsa_sha2_128s", "raw", "ok",
      "rfc9909/slhdsa_sha2_128s_pub.pem", "RFC 9909 appendix C.2"),
-    # RFC 8410: the Ed25519 examples (private key D4EE..5842, public key 19BF..66E1; section 10.3
-    # says the second private-key example is "the same Ed25519 private key encoded with an
-    # attribute and the public key")
-    ("rfc8410", 3, "rfc8410/ed25519_pub.pem", "pub", "ed25519", "-", "ok", "-", "RFC 8410 section 10.1 (Ed25519)"),
-    ("rfc8410", 5, "rfc8410/ed25519_priv.pem", "priv", "ed25519", "raw", "ok", "rfc8410/ed25519_pub.pem",
-     "RFC 8410 section 10.3 (Ed25519, v1)"),
-    ("rfc8410", 6, "rfc8410/ed25519_priv_attr_pub.pem", "priv", "ed25519", "raw", "attrs", "rfc8410/ed25519_pub.pem",
+    # RFC 8410: Ed25519 is not an algorithm of this library; the examples exercise the generic
+    # SPKI / OneAsymmetricKey parser (attributes and publicKey fields).
+    ("rfc8410", 3, "rfc8410/ed25519_pub.pem", "pub", "-", "-", "unsupported", "-", "RFC 8410 section 10.1 (Ed25519)"),
+    ("rfc8410", 5, "rfc8410/ed25519_priv.pem", "priv", "-", "-", "unsupported", "-", "RFC 8410 section 10.3 (Ed25519, v1)"),
+    ("rfc8410", 6, "rfc8410/ed25519_priv_attr_pub.pem", "priv", "-", "-", "unsupported", "-",
      "RFC 8410 section 10.3 (Ed25519, v2 with attributes and publicKey)"),
     ("rfc8410", 7, "rfc8410/invalid_ber_indefinite.pem", "priv", "-", "-", "format", "-",
      "RFC 8410 appendix A: BER with indefinite lengths (valid BER, not DER; this library reads DER only)"),

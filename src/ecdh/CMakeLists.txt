@@ -1,12 +1,11 @@
-# libnewciphers - ECDH on NIST P-256, P-384, P-521: the classical half of the hybrid key
+# libnewciphers - ECDH on NIST P-256 and P-384: the classical half of the hybrid key
 # exchanges SecP256r1MLKEM768 / SecP384r1MLKEM1024.
 # Each nc_ecdh_<curve>.c includes its fiat-crypto field arithmetic (fiat/<curve>_64.c or _32.c,
 # all functions static) and the curve template ecdh_curve.inc - those files are not compiled
 # on their own.
 set(NC_ECDH_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/nc_ecdh_p256.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/nc_ecdh_p384.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/nc_ecdh_p521.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/nc_ecdh_p384.c)
 add_library(nc_ecdh STATIC ${NC_ECDH_SOURCES})
 target_link_libraries(nc_ecdh PUBLIC nc_common)
 target_include_directories(nc_ecdh PUBLIC ${NC_ROOT_DIR}/include)

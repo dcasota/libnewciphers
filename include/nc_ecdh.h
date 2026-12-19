@@ -1,4 +1,4 @@
-/* libnewciphers - ECDH on the NIST curves P-256 (secp256r1), P-384 (secp384r1), P-521 (secp521r1)
+/* libnewciphers - ECDH on the NIST curves P-256 (secp256r1) and P-384 (secp384r1)
  *
  * Elliptic-curve Diffie-Hellman: the ECC CDH primitive of SP 800-56A Rev. 3 Sec. 5.7.1.2 with
  * cofactor 1, with the encodings TLS 1.3 uses (RFC 8446 Sec. 4.2.8.2 and 7.4.2). This is the
@@ -7,14 +7,14 @@
  * post-quantum security is the goal.
  *
  * Encodings (all fixed length, big-endian):
- *   public key     SEC 1 uncompressed point  0x04 || X || Y      65 / 97 / 133 bytes
- *   private key    the scalar d, 1 <= d <= n-1                   32 / 48 / 66 bytes
- *   shared secret  the x-coordinate of d * Q                     32 / 48 / 66 bytes
+ *   public key     SEC 1 uncompressed point  0x04 || X || Y      65 / 97 bytes
+ *   private key    the scalar d, 1 <= d <= n-1                   32 / 48 bytes
+ *   shared secret  the x-coordinate of d * Q                     32 / 48 bytes
  * The shared secret is the raw x-coordinate, as SP 800-56A and TLS define it. It is not
  * uniformly distributed: feed it to a KDF (HKDF, the TLS key schedule, a hybrid combiner).
  *
  * NOT implemented: ECDSA, compressed or hybrid point encodings (0x02 / 0x03 / 0x06 / 0x07 are
- * rejected), other curves.
+ * rejected), other curves (no P-521, no P-224, no Brainpool or Koblitz curve).
  *
  * Field arithmetic: machine-verified code of the fiat-crypto project (src/ecdh/fiat/,
  * MIT / Apache-2.0 / BSD-1-Clause). Group law (complete formulas of Renes, Costello, Batina
@@ -47,16 +47,12 @@ extern "C" {
 #define NC_ECDH_P384_SECRETKEYBYTES 48
 #define NC_ECDH_P384_BYTES          48
 
-#define NC_ECDH_P521_PUBLICKEYBYTES 133
-#define NC_ECDH_P521_SECRETKEYBYTES 66  /* 521 bits: the first byte is 0x00 or 0x01 */
-#define NC_ECDH_P521_BYTES          66
-
-/* The four functions exist once per curve: nc_ecdh_p256_*, nc_ecdh_p384_*, nc_ecdh_p521_*.
+/* The four functions exist once per curve: nc_ecdh_p256_*, nc_ecdh_p384_*.
  *
  * keypair(pk, sk)
  *   New key pair. The private scalar is uniform in [1, n-1], by rejection sampling as in
  *   FIPS 186-5 A.2.2 with A.4.2 / SP 800-56A Rev. 3 Sec. 5.6.1.2.2: SECRETKEYBYTES bytes from
- *   nc_randombytes() (P-521: the 7 surplus bits of the first byte are cleared) give c; if
+ *   nc_randombytes() give c; if
  *   c > n-2 a new candidate is drawn (as SP 800-56A does); d = c + 1. pk = d * G. Only the fact that a discarded
  *   candidate was rejected is revealed. Returns NC_ERR if the random number generator fails or
  *   returns 64 rejected candidates in a row (pk and sk are then zeroed).
@@ -92,13 +88,6 @@ int nc_ecdh_p384_public_from_private(uint8_t pk[NC_ECDH_P384_PUBLICKEYBYTES],
 int nc_ecdh_p384_shared_secret(uint8_t ss[NC_ECDH_P384_BYTES], const uint8_t sk[NC_ECDH_P384_SECRETKEYBYTES],
                                const uint8_t peer_pk[NC_ECDH_P384_PUBLICKEYBYTES]);
 int nc_ecdh_p384_validate_public(const uint8_t pk[NC_ECDH_P384_PUBLICKEYBYTES]);
-
-int nc_ecdh_p521_keypair(uint8_t pk[NC_ECDH_P521_PUBLICKEYBYTES], uint8_t sk[NC_ECDH_P521_SECRETKEYBYTES]);
-int nc_ecdh_p521_public_from_private(uint8_t pk[NC_ECDH_P521_PUBLICKEYBYTES],
-                                     const uint8_t sk[NC_ECDH_P521_SECRETKEYBYTES]);
-int nc_ecdh_p521_shared_secret(uint8_t ss[NC_ECDH_P521_BYTES], const uint8_t sk[NC_ECDH_P521_SECRETKEYBYTES],
-                               const uint8_t peer_pk[NC_ECDH_P521_PUBLICKEYBYTES]);
-int nc_ecdh_p521_validate_public(const uint8_t pk[NC_ECDH_P521_PUBLICKEYBYTES]);
 
 #ifdef __cplusplus
 }

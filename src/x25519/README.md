@@ -5,13 +5,16 @@ Security", January 2016** (final RFC, nothing provisional), function X25519 only
 
 **X25519 is not post-quantum.** A quantum computer running Shor's algorithm recovers the
 private key from the public key. X25519 is in this library only as the classical half of the
-hybrid key exchanges (`nc_hybrid`: X-Wing and the TLS group X25519MLKEM768), where a
-post-quantum KEM covers that risk and X25519 covers the risk that the post-quantum scheme
-breaks. Do not use it alone where post-quantum security is the goal.
+hybrid key exchanges (`nc_hybrid`: X-Wing and the TLS group X25519MLKEM768; `nc_hpke`: the
+hybrid KEM MLKEM768-X25519), where a post-quantum KEM covers that risk and X25519 covers the
+risk that the post-quantum scheme breaks, and as the group of DHKEM(X25519) of plain HPKE
+(RFC 9180), kept for interoperability. No default of the library uses it alone. Do not use it
+alone where post-quantum security is the goal.
 
-**Not implemented:** signatures (Ed25519 is a library of its own, `nc_ed25519`), X448 / Curve448, the NIST curves
-(P-256, P-384, P-521), Edwards or Weierstrass forms of Curve25519, point validation beyond
-what RFC 7748 prescribes, fixed-base precomputation.
+**Not implemented:** signatures (the library has no Ed25519 and no other classical signature
+scheme), X448 / Curve448, the NIST curves (P-256 and P-384 are in `nc_ecdh`), Edwards or
+Weierstrass forms of Curve25519, point validation beyond what RFC 7748 prescribes, fixed-base
+precomputation.
 
 ## API
 

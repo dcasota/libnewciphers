@@ -38,8 +38,9 @@ the handshake (rustls 0.23.49 has no `SignatureScheme` for it), the pure ML-KEM 
 
 ### What the provider can authenticate
 
-`nc_rustls` offers **no RSA, no ECDSA and no Ed25519**: the Rust port of libnewciphers has no RSA
-and no ECDSA, and its Ed25519 (`nc_ed25519`) is not wired into this provider. A configuration built
+`nc_rustls` offers **no RSA, no ECDSA and no Ed25519**: libnewciphers contains no classical
+signature scheme at all (its classical parts, X25519, P-256 and P-384, are there only as the
+classical halves of the hybrid key exchanges and for the DHKEMs of HPKE). A configuration built
 from `nc_rustls::provider()` alone verifies only certificate chains signed with ML-DSA or
 SLH-DSA whose end-entity key is an ML-DSA key, and signs the handshake only with an ML-DSA key.
 It cannot talk to a server with an RSA or ECDSA certificate. For today's servers use the

@@ -1,11 +1,11 @@
 /* libnewciphers - ECDH on a prime-order Weierstrass curve y^2 = x^3 - 3x + b (cofactor 1).
  *
- * Template: included once per curve by nc_ecdh_p256.c, nc_ecdh_p384.c, nc_ecdh_p521.c after
- *   - the field layer (ecdh_fe_mont.inc or ecdh_fe_solinas.inc): type fe, fe_mul, fe_sqr,
+ * Template: included once per curve by nc_ecdh_p256.c and nc_ecdh_p384.c after
+ *   - the field layer (ecdh_fe_mont.inc): type fe, fe_mul, fe_sqr,
  *     fe_add, fe_sub, fe_set_one, fe_from_be, fe_to_be
  *   - EC_FN(name)      the exported name nc_ecdh_<curve>_##name
  *   - EC_FLEN          bytes of a field element = of a scalar = of a shared secret
- *   - EC_TOPMASK       mask of the first byte of a key-generation candidate
+ *   - EC_TOPMASK       mask of the first byte of a key-generation candidate (0xff on both curves)
  *   - EC_P, EC_B, EC_GX, EC_GY, EC_N   domain parameters, EC_FLEN big-endian bytes each
  *
  * What is secret: the private scalar, every point computed from it, the shared secret.
@@ -217,7 +217,7 @@ static void fe_invert(fe r, const fe a)
     size_t i;
     int bit;
     memcpy(e, EC_P, EC_FLEN);
-    e[EC_FLEN - 1] = (uint8_t)(e[EC_FLEN - 1] - 2); /* the last byte of p is 0xff on all three curves */
+    e[EC_FLEN - 1] = (uint8_t)(e[EC_FLEN - 1] - 2); /* the last byte of p is 0xff on both curves */
     fe_set_one(acc);
     for (i = 0; i < EC_FLEN; i++) {
         for (bit = 7; bit >= 0; bit--) {

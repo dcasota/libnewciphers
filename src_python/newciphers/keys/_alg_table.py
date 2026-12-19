@@ -21,7 +21,6 @@ ALG_TABLE = (
     (0x030b, "slhdsa_shake_256s", "SLH-DSA-SHAKE-256s", "SIG", "RAW", "2.16.840.1.101.3.4.3.30", bytes.fromhex("60864801650304031e"), 64, 128, 0),
     (0x030c, "slhdsa_shake_256f", "SLH-DSA-SHAKE-256f", "SIG", "RAW", "2.16.840.1.101.3.4.3.31", bytes.fromhex("60864801650304031f"), 64, 128, 0),
     (0x0401, "x25519", "X25519", "DH", "CURVE", "1.3.101.110", bytes.fromhex("2b656e"), 32, 32, 0),
-    (0x0501, "ed25519", "Ed25519", "SIG", "CURVE", "1.3.101.112", bytes.fromhex("2b6570"), 32, 32, 0),
     (0x1001, "hqc_1", None, "KEM", "NONE", None, None, 2241, 32, 0),
     (0x1002, "hqc_3", None, "KEM", "NONE", None, None, 4514, 32, 0),
     (0x1003, "hqc_5", None, "KEM", "NONE", None, None, 7237, 32, 0),

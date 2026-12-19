@@ -14,8 +14,6 @@
  *   ML-DSA-44/65/87          RFC 9881   private key: CHOICE { seed [0], expandedKey, both }
  *   SLH-DSA (12 sets)        RFC 9909   private key: the 4n-byte key, no further wrapping
  *   X25519                   RFC 8410   private key: CurvePrivateKey ::= OCTET STRING (32 bytes)
- *   Ed25519                  RFC 8410   private key: CurvePrivateKey ::= OCTET STRING (the
- *                                       32-byte seed of RFC 8032, the key of nc_ed25519)
  * HQC and the round-3 signature candidates (FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH,
  * SQIsign) have NO standard object identifier. This library does not invent any: the SPKI and
  * PKCS#8 functions return NC_KEYS_ERR_UNSUPPORTED for them. For these keys there is only the
@@ -32,9 +30,10 @@
  *
  * NOT implemented: BER (indefinite lengths, non-minimal lengths; RFC 5958 asks acceptors to
  * take BER, this decoder takes DER only), X.509 certificates, CMS, JOSE/COSE, encrypted
- * PKCS#8 (EncryptedPrivateKeyInfo, PBES2), the "ENCRYPTED PRIVATE KEY" label, X448 / Ed448,
- * HashML-DSA / HashSLH-DSA identifiers, the Ed25519ph / Ed25519ctx distinction (RFC 8410 has
- * one identifier for an Ed25519 key, whatever it is used for).
+ * PKCS#8 (EncryptedPrivateKeyInfo, PBES2), the "ENCRYPTED PRIVATE KEY" label, X448 / Ed25519 /
+ * Ed448 (an Ed25519 key of RFC 8410 is recognised as well-formed by the generic parsers and
+ * refused by the typed decoders with NC_KEYS_ERR_UNSUPPORTED: the library has no classical
+ * signature scheme), HashML-DSA / HashSLH-DSA identifiers.
  *
  * Decoders return pointers INTO the caller's input buffer (no copy, no allocation); the
  * result is valid as long as that buffer is. The library keeps no state and never allocates.
@@ -92,7 +91,6 @@ typedef enum nc_keys_alg {
     NC_KEYS_ALG_SLHDSA_SHAKE_256S = 0x030b,  /* SLH-DSA-SHAKE-256s */
     NC_KEYS_ALG_SLHDSA_SHAKE_256F = 0x030c,  /* SLH-DSA-SHAKE-256f */
     NC_KEYS_ALG_X25519 = 0x0401,  /* X25519 */
-    NC_KEYS_ALG_ED25519 = 0x0501,  /* Ed25519 */
     NC_KEYS_ALG_HQC_1 = 0x1001,
     NC_KEYS_ALG_HQC_3 = 0x1002,
     NC_KEYS_ALG_HQC_5 = 0x1003,
@@ -197,7 +195,7 @@ typedef enum nc_keys_alg {
     NC_KEYS_ALG_SQISIGN_LVL3 = 0x1802,
     NC_KEYS_ALG_SQISIGN_LVL5 = 0x1803
 } nc_keys_alg;
-#define NC_KEYS_ALG_COUNT 123 /* number of algorithms in the table */
+#define NC_KEYS_ALG_COUNT 122 /* number of algorithms in the table */
 /* END GENERATED ALGORITHM IDENTIFIERS */
 
 #define NC_KEYS_KIND_KEM 1 /* key-encapsulation mechanism */
@@ -208,7 +206,7 @@ typedef enum nc_keys_alg {
 #define NC_KEYS_SKFMT_NONE        0 /* no standard encoding (raw container only) */
 #define NC_KEYS_SKFMT_SEED_CHOICE 1 /* CHOICE { seed [0], expandedKey, both } (ML-KEM, ML-DSA) */
 #define NC_KEYS_SKFMT_RAW         2 /* the key bytes themselves (SLH-DSA) */
-#define NC_KEYS_SKFMT_CURVE       3 /* CurvePrivateKey: a nested OCTET STRING (X25519, Ed25519) */
+#define NC_KEYS_SKFMT_CURVE       3 /* CurvePrivateKey: a nested OCTET STRING (X25519) */
 
 typedef struct nc_keys_alg_info {
     nc_keys_alg id;
@@ -335,7 +333,7 @@ int nc_keys_pkcs8_parse(const uint8_t *der, size_t derlen, nc_keys_pkcs8_raw *ou
 #define NC_KEYS_FORM_SEED     1 /* seed only           (ML-KEM, ML-DSA: CHOICE seed [0]) */
 #define NC_KEYS_FORM_EXPANDED 2 /* expanded key only   (ML-KEM, ML-DSA: CHOICE expandedKey) */
 #define NC_KEYS_FORM_BOTH     3 /* seed and expanded   (ML-KEM, ML-DSA: CHOICE both) */
-#define NC_KEYS_FORM_RAW      4 /* the algorithm has a single private-key format (SLH-DSA, X25519, Ed25519) */
+#define NC_KEYS_FORM_RAW      4 /* the algorithm has a single private-key format (SLH-DSA, X25519) */
 
 /* A private key as a view onto byte strings (nothing is copied).
  *   SEED:      seed (seed_len of the algorithm);                 key = NULL

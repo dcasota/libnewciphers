@@ -20,7 +20,7 @@
 /* ------------------------------------------------------------------ algorithm tables */
 
 enum { K_DH = 1, K_MLKEM = 2, K_HYBRID = 3 };
-enum { G_NONE = 0, G_P256, G_P384, G_P521, G_X25519 };
+enum { G_NONE = 0, G_P256, G_P384, G_X25519 };
 enum { M_NONE = 0, M_512, M_768, M_1024 };
 
 typedef struct {
@@ -36,7 +36,6 @@ typedef struct {
 static const kem_desc KEMS[] = {
     { 0x0010, 32, 65, 65, 32, 32, K_DH, G_P256, M_NONE, NC_HASH_SHA256, NULL, 0 },
     { 0x0011, 48, 97, 97, 48, 48, K_DH, G_P384, M_NONE, NC_HASH_SHA384, NULL, 0 },
-    { 0x0012, 64, 133, 133, 66, 66, K_DH, G_P521, M_NONE, NC_HASH_SHA512, NULL, 0 },
     { 0x0020, 32, 32, 32, 32, 32, K_DH, G_X25519, M_NONE, NC_HASH_SHA256, NULL, 0 },
     { 0x0040, 32, 768, 800, 64, 32, K_MLKEM, G_NONE, M_512, 0, NULL, 0 },
     { 0x0041, 32, 1088, 1184, 64, 32, K_MLKEM, G_NONE, M_768, 0, NULL, 0 },
@@ -393,12 +392,12 @@ int nc_hpke_kdf_derive(uint16_t kdf, uint8_t *out, size_t outlen, const uint8_t 
 
 /* ------------------------------------------------------------------ groups */
 
-#define MAX_NDH  66
-#define MAX_GSK  66
-#define MAX_GPK  133
+#define MAX_NDH  48  /* P-384 */
+#define MAX_GSK  48
+#define MAX_GPK  97
 
-static size_t grp_nsk(int g) { return g == G_P256 ? 32 : g == G_P384 ? 48 : g == G_P521 ? 66 : 32; }
-static size_t grp_npk(int g) { return g == G_P256 ? 65 : g == G_P384 ? 97 : g == G_P521 ? 133 : 32; }
+static size_t grp_nsk(int g) { return g == G_P256 ? 32 : g == G_P384 ? 48 : 32; }
+static size_t grp_npk(int g) { return g == G_P256 ? 65 : g == G_P384 ? 97 : 32; }
 static size_t grp_ndh(int g) { return grp_nsk(g); }
 
 /* pk = sk * G. Fails (pk zeroed) if sk is not a valid private key of the group; for the NIST
@@ -409,7 +408,6 @@ static int grp_pk(int g, uint8_t *pk, const uint8_t *sk)
     switch (g) {
     case G_P256: return nc_ecdh_p256_public_from_private(pk, sk);
     case G_P384: return nc_ecdh_p384_public_from_private(pk, sk);
-    case G_P521: return nc_ecdh_p521_public_from_private(pk, sk);
     case G_X25519: return nc_x25519_public_from_private(pk, sk);
     default: return -1;
     }
@@ -421,7 +419,6 @@ static int grp_validate(int g, const uint8_t *pk)
     switch (g) {
     case G_P256: return nc_ecdh_p256_validate_public(pk);
     case G_P384: return nc_ecdh_p384_validate_public(pk);
-    case G_P521: return nc_ecdh_p521_validate_public(pk);
     case G_X25519: return 0;
     default: return -1;
     }
@@ -436,7 +433,6 @@ static int grp_dh(int g, uint8_t *dh, const uint8_t *sk, const uint8_t *pk, int 
     switch (g) {
     case G_P256: return nc_ecdh_p256_shared_secret(dh, sk, pk);
     case G_P384: return nc_ecdh_p384_shared_secret(dh, sk, pk);
-    case G_P521: return nc_ecdh_p521_shared_secret(dh, sk, pk);
     case G_X25519:
         if (!check_zero) return nc_x25519_shared_secret_raw(dh, sk, pk);
         r = nc_x25519_shared_secret(dh, sk, pk);
@@ -534,7 +530,7 @@ static int dhkem_derive(const kem_desc *k, uint8_t *pk, uint8_t *sk, const uint8
                     r = NC_HPKE_ERR_FAIL;
                     break;
                 }
-                if (k->grp == G_P521) sk[0] &= 0x01; /* bitmask; 0xFF for P-256 and P-384 */
+                /* the bitmask of RFC 9180 section 7.1.3 is 0xFF for P-256 and P-384: nothing to clear */
                 if (grp_pk(k->grp, pk, sk) == 0) {
                     r = 0;
                     break;
@@ -838,7 +834,7 @@ int nc_hpke_derive_key_pair(uint16_t kem, uint8_t *pk, uint8_t *sk, const uint8_
 int nc_hpke_generate_key_pair(uint16_t kem, uint8_t *pk, uint8_t *sk)
 {
     const kem_desc *k = kem_find(kem);
-    uint8_t rnd[MAX_GSK];
+    uint8_t rnd[NC_HPKE_MAX_NSK];
     int r = 0;
     if (k == NULL) return NC_HPKE_ERR_UNSUPPORTED;
     if (pk == NULL || sk == NULL) {

@@ -1,5 +1,5 @@
 # libnewciphers - nc_hpke: Hybrid Public Key Encryption
-#   RFC 9180 (Base, PSK, Auth, AuthPSK; DHKEM over P-256/P-384/P-521/X25519; HKDF-SHA2; AES-GCM,
+#   RFC 9180 (Base, PSK, Auth, AuthPSK; DHKEM over P-256/P-384/X25519; HKDF-SHA2; AES-GCM,
 #   ChaCha20Poly1305, export-only) and, PROVISIONAL, draft-ietf-hpke-pq-05 (ML-KEM and
 #   ML-KEM + ECDH hybrid KEMs, SHAKE / TurboSHAKE one-stage KDFs),
 #   over nc_hash, nc_kdf, nc_aead, nc_x25519, nc_ecdh, nc_mlkem

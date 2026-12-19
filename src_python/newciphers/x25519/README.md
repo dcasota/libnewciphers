@@ -5,8 +5,10 @@ of **RFC 7748 (January 2016)**, written with Python integers directly from the f
 RFC 7748 Sec. 5. Standard library only.
 
 **X25519 is not post-quantum**: Shor's algorithm breaks it. It is here as the classical half
-of the hybrid key exchanges (X-Wing, X25519MLKEM768). **Not implemented:** Ed25519 (see `newciphers.ed25519`), X448, the
-NIST curves.
+of the hybrid key exchanges (X-Wing, X25519MLKEM768, HPKE MLKEM768-X25519) and as the group of
+DHKEM(X25519) of plain HPKE (RFC 9180); no default uses it alone. **Not implemented:**
+signatures (the library has no Ed25519 and no other classical signature scheme), X448, the
+NIST curves (P-256 and P-384 are in `newciphers.ecdh`).
 
 ## Security statement
 

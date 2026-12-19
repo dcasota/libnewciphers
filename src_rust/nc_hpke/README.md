@@ -4,9 +4,11 @@ Rust counterpart of `../../src/hpke` (`include/nc_hpke.h`): Hybrid Public Key En
 `#![forbid(unsafe_code)]`, depends only on `nc_common`, `nc_hash`, `nc_kdf`, `nc_aead`,
 `nc_x25519`, `nc_ecdh`, `nc_mlkem` (and on `nc_hybrid` for one test).
 
-- **RFC 9180** (stable): modes Base, PSK, Auth, AuthPSK; DHKEM over P-256, P-384, P-521, X25519;
-  HKDF-SHA256/384/512; AES-128-GCM, AES-256-GCM, ChaCha20Poly1305, export-only. DHKEM(X448) is
-  not implemented.
+- **RFC 9180** (stable): modes Base, PSK, Auth, AuthPSK; DHKEM over P-256, P-384, X25519
+  (three of the five KEMs of the RFC);
+  HKDF-SHA256/384/512; AES-128-GCM, AES-256-GCM, ChaCha20Poly1305, export-only. DHKEM(P-521)
+  `0x0012` and DHKEM(X448) `0x0021` are not implemented: `Suite::is_supported()` is false, the
+  size lookups return 0, every other function returns `HpkeError::Unsupported`.
 - **PROVISIONAL** (Internet-Drafts, may change): draft-ietf-hpke-pq-05 with
   draft-ietf-hpke-hpke-05, draft-irtf-cfrg-hybrid-kems-12, draft-irtf-cfrg-concrete-hybrid-kems-04
   and RFC 9861: ML-KEM-512/768/1024 (`0x0040`-`0x0042`), MLKEM768-P256 `0x0050`, MLKEM1024-P384
@@ -48,7 +50,7 @@ this crate owns them. The Rust port has NOT been checked with Valgrind or dudect
 ## Tests
 
 `cargo test -p nc_hpke --release`: the same vector files as the C test (`../../tests/kat/hpke/`:
-96 RFC 9180 vectors with every intermediate value, 12 vectors of draft-ietf-hpke-pq-05, 19
-TurboSHAKE vectors of RFC 9861), KEM `0x647a` against `nc_hybrid::xwing`, round trips of all 784
+64 RFC 9180 vectors with every intermediate value, 12 vectors of draft-ietf-hpke-pq-05, 19
+TurboSHAKE vectors of RFC 9861), KEM `0x647a` against `nc_hybrid::xwing`, round trips of all 672
 valid suite/mode combinations, tampering, cross-suite confusion, PSK rules, limits, invalid
 keys, roles, failed open, sequence-number limit (unit test), RNG use and failure.

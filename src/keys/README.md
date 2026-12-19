@@ -19,7 +19,6 @@ and the key hierarchy are built on it and are described in part 2 of this file.
 | ML-DSA-44/65/87 identifiers and key formats | RFC 9881 |
 | SLH-DSA (all 12 parameter sets) identifiers and key formats | RFC 9909 |
 | X25519 identifier and key formats | RFC 8410 |
-| Ed25519 identifier and key formats | RFC 8410 |
 | algorithm identifier `nc_keys_alg` with name, OID, key lengths | library-specific |
 | raw container for keys without a standard encoding | library-specific, **not a standard** |
 
@@ -36,7 +35,6 @@ by OpenSSL 3.5.
 | SLH-DSA-SHA2-128s, -128f, -192s, -192f, -256s, -256f | 2.16.840.1.101.3.4.3.20 ... .25 | RFC 9909 section 3 |
 | SLH-DSA-SHAKE-128s, -128f, -192s, -192f, -256s, -256f | 2.16.840.1.101.3.4.3.26 ... .31 | RFC 9909 section 3 |
 | X25519 | 1.3.101.110 | RFC 8410 section 3 |
-| Ed25519 | 1.3.101.112 | RFC 8410 section 3 |
 
 For all of them the AlgorithmIdentifier parameters MUST be absent; the encoder writes none and
 the decoder rejects any (also NULL).
@@ -80,10 +78,11 @@ attributes [0] OPTIONAL, publicKey [1] OPTIONAL }`. The content of `privateKey` 
   directly, no further wrapping.
 - **X25519** (RFC 8410 section 7): `CurvePrivateKey ::= OCTET STRING`, i.e. a nested OCTET
   STRING with the 32 octets.
-- **Ed25519** (RFC 8410 section 7): the same `CurvePrivateKey`; its 32 octets are the seed of
-  RFC 8032 section 5.1.5, which is exactly the private key of `nc_ed25519`. The public key in
-  a SubjectPublicKeyInfo is the 32-octet point encoding. RFC 8410 has one identifier for an
-  Ed25519 key; whether it is used for Ed25519, Ed25519ctx or Ed25519ph is not in the key.
+- **Ed25519 is not an algorithm of this library** (it has no classical signature scheme). A
+  key with the identifier 1.3.101.112 of RFC 8410 is well-formed for the generic parsers
+  (`nc_keys_spki_parse`, `nc_keys_pkcs8_parse`); the typed decoders `nc_keys_spki_decode` and
+  `nc_keys_pkcs8_decode` refuse it with `NC_KEYS_ERR_UNSUPPORTED` (Rust:
+  `NcError::Unsupported`, Python: `KeysError` with the code `"unsupported"`).
 
 Version and public key: the encoder writes version 0 without `publicKey` and version 1 with it.
 The decoder accepts version 0 or 1 and enforces "version 1 if and only if publicKey is present"
@@ -111,11 +110,7 @@ a pairwise test can catch. The pairwise test draws 32 random bytes; an RNG failu
 as `NC_KEYS_ERR_RNG`.
 
 Not checked anywhere: X25519 keys (this layer does no arithmetic; RFC 8410's clamping is done
-by the X25519 function itself), Ed25519 keys (there is no `nc_keys_ed25519_import`: the
-`publicKey` field of a OneAsymmetricKey is returned as it is and is **not** compared with the
-key that `nc_ed25519_public_from_private` derives from the seed; `nc_ed25519` never uses a
-stored public key for signing, so a wrong one cannot leak the private key, but a caller who
-publishes it should derive it instead), and the FIPS 203 section 7.2 modulus check of an ML-KEM
+by the X25519 function itself), and the FIPS 203 section 7.2 modulus check of an ML-KEM
 *public* key from a SubjectPublicKeyInfo (call `nc_mlkem_*_check_pk`; encapsulation runs it
 anyway).
 
@@ -201,7 +196,7 @@ verdict in `nc_keys_pem.c`, and the verdict of the consistency comparison in
 `nc_keys_check_util.h`.
 
 Verification: target `keys` in `tests/ct/ct_check.c` (PKCS#8 encode / decode, PEM encode /
-decode and raw container for ML-KEM and ML-DSA in all three forms, SLH-DSA, X25519 and Ed25519,
+decode and raw container for ML-KEM and ML-DSA in all three forms, SLH-DSA and X25519,
 with and without public key; key octets marked secret). During development the body of that target was
 run under Valgrind memcheck in a stand-alone harness on Linux (WSL), gcc 12 and clang at -O2,
 -O3 and -Os: no finding; with `NC_CT_STRICT` (declassifications ignored) the only findings are
@@ -220,9 +215,9 @@ targets. No dudect target (timing of a byte copy and of branch-free character ma
 - encrypted PKCS#8: EncryptedPrivateKeyInfo with PBES2 and the label `ENCRYPTED PRIVATE KEY`
   (the key management layer of part 2 has the library's own wrapped-key format instead)
 - BER input; legacy PEM with RFC 1421 headers; several blocks in one file
-- X448, Ed448 (not algorithms of this library); HashML-DSA / HashSLH-DSA identifiers
+- X448, Ed25519, Ed448 (not algorithms of this library); HashML-DSA / HashSLH-DSA identifiers
   (signature algorithm identifiers, not needed for keys of the pure schemes)
-- an import check for Ed25519 and X25519 keys (public key recomputed from the private key)
+- an import check for X25519 keys (public key recomputed from the private key)
 - identifiers for the hybrid KEMs (X-Wing, X25519MLKEM768): identifier range reserved, no entry
 
 ## Tests and vectors
@@ -233,7 +228,7 @@ made them: `tests/kat/keys/README.md`):
 - 41 files extracted from RFC 9935, RFC 9881, RFC 9909 and RFC 8410: seed / expanded / both
   private keys and public keys, the inconsistent keys of the appendices, the invalid encodings
   of RFC 8410 appendix A;
-- 36 interoperability samples written by OpenSSL 3.5.8: accepted, and reproduced byte for byte
+- 34 interoperability samples written by OpenSSL 3.5.8: accepted, and reproduced byte for byte
   (DER and PEM text);
 - 97 self-made files: malformed DER and PEM that must be rejected with the stated error,
   unusual PEM layouts that must be accepted;

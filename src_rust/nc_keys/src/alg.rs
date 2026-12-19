@@ -24,7 +24,7 @@ pub enum SkFormat {
     SeedChoice,
     /// The key bytes themselves (SLH-DSA).
     Raw,
-    /// `CurvePrivateKey`: a nested OCTET STRING (X25519, Ed25519).
+    /// `CurvePrivateKey`: a nested OCTET STRING (X25519).
     Curve,
 }
 

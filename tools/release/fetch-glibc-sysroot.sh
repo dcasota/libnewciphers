@@ -38,8 +38,8 @@ mkdir -p "$dir"
 tmp="$(mktemp -d "$dir/.fetch.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 curl -fsSL --max-time 600 -o "$tmp/$deb" "$url"
-if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$tmp/$deb" | cut -d' ' -f1)"
-else got="$(shasum -a 256 "$tmp/$deb" | cut -d' ' -f1)"; fi
+if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum < "$tmp/$deb" | cut -d' ' -f1)"
+else got="$(shasum -a 256 < "$tmp/$deb" | cut -d' ' -f1)"; fi
 if [ "$got" != "$sum" ]; then
   echo "fetch-glibc-sysroot.sh: SHA-256 of $deb is $got, expected $sum" >&2; exit 1
 fi

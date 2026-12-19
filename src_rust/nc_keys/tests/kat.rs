@@ -29,7 +29,7 @@ impl Rng {
 
 #[test]
 fn alg_table() {
-    assert_eq!(ALGS.len(), 123);
+    assert_eq!(ALGS.len(), 122);
     let mut n_oid = 0;
     for (i, a) in ALGS.iter().enumerate() {
         assert_eq!(a.alg.info().alg, a.alg);
@@ -66,13 +66,12 @@ fn alg_table() {
             assert_eq!(nc_keys::spki_encode(a.alg, &vec![0u8; a.pk_len]).unwrap_err(), NcError::Unsupported);
         }
     }
-    assert_eq!(n_oid, 20); // 3 ML-KEM + 3 ML-DSA + 12 SLH-DSA + X25519 + Ed25519
+    assert_eq!(n_oid, 19);
     // values typed in from the RFC texts, independent of the generated table
     assert_eq!(Alg::from_oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x02]), Some(Alg::Mlkem768));
     assert_eq!(Alg::from_oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13]), Some(Alg::Mldsa87));
     assert_eq!(Alg::from_oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1f]), Some(Alg::SlhdsaShake256f));
     assert_eq!(Alg::from_oid(&[0x2b, 0x65, 0x6e]), Some(Alg::X25519));
-    assert_eq!(Alg::from_oid(&[0x2b, 0x65, 0x70]), Some(Alg::Ed25519));
     assert_eq!(Alg::from_oid(&[]), None);
     assert_eq!(Alg::from_oid(&[0x2b, 0x65]), None);
     let a = Alg::Mlkem768.info();
@@ -84,13 +83,8 @@ fn alg_table() {
     assert_eq!((a.pk_len, a.sk_len, a.seed_len, a.oid_text), (32, 64, 0, Some("2.16.840.1.101.3.4.3.20")));
     let a = Alg::X25519.info();
     assert_eq!((a.pk_len, a.sk_len, a.kind, a.oid_text), (32, 32, Kind::Dh, Some("1.3.101.110")));
-    let a = Alg::Ed25519.info();
-    assert_eq!((a.pk_len, a.sk_len, a.seed_len, a.kind, a.oid_text, a.std_name),
-               (32, 32, 0, Kind::Sig, Some("1.3.101.112"), Some("Ed25519")));
     assert_eq!((Alg::Mlkem512.id(), Alg::Mldsa44.id(), Alg::SlhdsaSha2128s.id(), Alg::X25519.id(), Alg::Hqc1.id()),
                (0x0101, 0x0201, 0x0301, 0x0401, 0x1001));
-    assert_eq!(Alg::Ed25519.id(), 0x0501);
-    assert_eq!((Alg::from_name("ed25519"), Alg::from_name("Ed25519")), (Some(Alg::Ed25519), Some(Alg::Ed25519)));
     assert_eq!(Alg::from_name("hqc_1"), Some(Alg::Hqc1));
     assert_eq!(Alg::from_name("SLH-DSA-SHAKE-192f"), Some(Alg::SlhdsaShake192f));
     assert_eq!(Alg::from_name("ml-kem-768"), None);
@@ -326,25 +320,6 @@ fn vector_files() {
             }
             let k = nc_keys::pkcs8_decode(&der).unwrap();
             assert_eq!((k.alg, k.form), (want, form_of(&v.form)), "{f}");
-            if v.expect == "attrs" {
-                // a key with attributes: decoded, but never written again with them
-                assert!(k.has_attributes && k.public.is_some() && k.key.is_some(), "{f}");
-                assert_eq!(nc_keys::pkcs8_encode(&k).unwrap_err(), NcError::InvalidInput, "{f}");
-                let mut k2 = k;
-                k2.has_attributes = false;
-                let enc = nc_keys::pkcs8_encode(&k2).unwrap();
-                assert!(enc.as_bytes().len() < der.len(), "{f}");
-                let d = nc_keys::pkcs8_decode(enc.as_bytes()).unwrap();
-                assert_eq!((d.alg, d.form, d.seed, d.key, d.public, d.has_attributes),
-                           (k.alg, k.form, k.seed, k.key, k.public, false), "{f}");
-                if v.pair != "-" {
-                    // the publicKey field is the key of the paired file
-                    let pder = pem::decode(pem::PUBLIC, &kat(&v.pair)).unwrap();
-                    let (palg, ppk) = nc_keys::spki_decode(&pder).unwrap();
-                    assert_eq!((palg, Some(ppk)), (k.alg, k.public), "{f}");
-                }
-                continue;
-            }
             assert_eq!(nc_keys::pkcs8_encode(&k).unwrap().as_bytes(), &der[..], "{f}");
             let Some(r) = import(&k) else { continue };
             n_import += 1;
@@ -371,36 +346,10 @@ fn vector_files() {
             }
         }
     }
-    assert_eq!(n, 174);
+    assert_eq!(n, 172);
     println!("{n} vector files, {n_import} private keys run through a scheme import check");
     #[cfg(all(feature = "mlkem", feature = "mldsa", feature = "slhdsa"))]
     assert_eq!(n_import, 57);
-}
-
-/// RFC 8410 section 10: the Ed25519 example keys, with the values typed in from the RFC text
-/// (section 10.3: "the value of the private key is D4 EE 72 DB ..."; the public key is the
-/// BIT STRING content of section 10.1 and the [1] field of the second private-key example).
-/// That the public key belongs to the private key is checked where the arithmetic is
-/// (`nc_ed25519`); this layer does none.
-#[test]
-fn rfc8410_ed25519_values() {
-    let seed = nc_common::hex::decode("d4ee72dbf913584ad5b6d8f1f769f8ad3afe7c28cbf1d4fbe097a88f44755842");
-    let public = nc_common::hex::decode("19bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1");
-    let der = pem::decode(pem::PUBLIC, &kat("rfc8410/ed25519_pub.pem")).unwrap();
-    assert_eq!(nc_keys::spki_decode(&der).unwrap(), (Alg::Ed25519, &public[..]));
-    assert_eq!(der.len(), 44);
-    for (i, f) in ["rfc8410/ed25519_priv.pem", "rfc8410/ed25519_priv_attr_pub.pem"].iter().enumerate() {
-        let der = pem::decode(pem::PRIVATE, &kat(f)).unwrap();
-        let k = nc_keys::pkcs8_decode(&der).unwrap();
-        assert_eq!((k.alg, k.form, k.seed, k.key), (Alg::Ed25519, Form::Raw, None, Some(&seed[..])), "{f}");
-        assert_eq!(k.has_attributes, i == 1, "{f}");
-        assert_eq!(k.public, if i == 1 { Some(&public[..]) } else { None }, "{f}");
-    }
-    // our own encoding of the RFC key is the first example, octet for octet and as PEM text
-    let k = PrivateKey { alg: Alg::Ed25519, form: Form::Raw, seed: None, key: Some(&seed), public: None, has_attributes: false };
-    let enc = nc_keys::pkcs8_encode(&k).unwrap();
-    assert_eq!(enc.as_bytes().len(), 48);
-    assert_eq!(pem::encode(pem::PRIVATE, enc.as_bytes()).unwrap(), kat("rfc8410/ed25519_priv.pem"));
 }
 
 fn fill(n: usize, seed: usize) -> Vec<u8> {

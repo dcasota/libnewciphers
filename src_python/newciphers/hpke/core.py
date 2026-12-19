@@ -37,7 +37,6 @@ MODE_AUTH_PSK = 0x03
 
 KEM_DHKEM_P256_HKDF_SHA256 = 0x0010
 KEM_DHKEM_P384_HKDF_SHA384 = 0x0011
-KEM_DHKEM_P521_HKDF_SHA512 = 0x0012
 KEM_DHKEM_X25519_HKDF_SHA256 = 0x0020
 KEM_MLKEM_512 = 0x0040  # PROVISIONAL
 KEM_MLKEM_768 = 0x0041  # PROVISIONAL
@@ -60,10 +59,10 @@ AEAD_AES_256_GCM = 0x0002
 AEAD_CHACHA20_POLY1305 = 0x0003
 AEAD_EXPORT_ONLY = 0xFFFF
 
-MAX_NSECRET = 64
+MAX_NSECRET = 48
 MAX_NENC = 1665
 MAX_NPK = 1665
-MAX_NSK = 66
+MAX_NSK = 64
 MAX_NH = 64
 MAX_NK = 32
 NN = 12
@@ -143,7 +142,6 @@ _KEMS = {
     for k in (
         _Kem(0x0010, 32, 65, 65, 32, 32, "dh", _ecdh.p256, hash="sha256"),
         _Kem(0x0011, 48, 97, 97, 48, 48, "dh", _ecdh.p384, hash="sha384"),
-        _Kem(0x0012, 64, 133, 133, 66, 66, "dh", _ecdh.p521, hash="sha512"),
         _Kem(0x0020, 32, 32, 32, 32, 32, "dh", _X, hash="sha256"),
         _Kem(0x0040, 32, 768, 800, 64, 32, "mlkem", ml=_mlkem.mlkem_512),
         _Kem(0x0041, 32, 1088, 1184, 64, 32, "mlkem", ml=_mlkem.mlkem_768),
@@ -400,8 +398,7 @@ def _dhkem_derive(k, ikm):
         return _grp_pk(k.grp, sk), sk
     for counter in range(256):  # rejection sampling
         cand = bytearray(_labeled_expand(k.hash, prk, k.suite_id, b"candidate", bytes([counter]), k.nsk))
-        if k.grp is _ecdh.p521:
-            cand[0] &= 0x01  # bitmask; 0xFF for P-256 and P-384
+        # the bitmask of RFC 9180 section 7.1.3 is 0xFF for P-256 and P-384: nothing to clear
         try:
             return k.grp.public_from_private(bytes(cand)), bytes(cand)
         except NcError:

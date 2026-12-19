@@ -30,9 +30,6 @@ CURVES = [
     ("P-384", 48,
      (1 << 384) - (1 << 128) - (1 << 96) + (1 << 32) - 1,
      0xB3312FA7E23EE7E4988E056BE3F82D19181D9C6EFE8141120314088F5013875AC656398D8A2ED19D2A85C8EDD3EC2AEF),
-    ("P-521", 66,
-     (1 << 521) - 1,
-     0x0051953EB9618E1C9A1F929A21A0B68540EEA2DA725B99B315F3B8B489918EF109E156193951EC7E937B1652C0BD3BB1BF073573DF883D2C34F1EF451FD46B503F00),
 ]
 
 
@@ -54,7 +51,7 @@ def own_dir_file(path):
     return inside(os.path.dirname(os.path.abspath(path)), os.path.basename(path))
 
 
-def sqrt_mod(a, p):  # p = 3 mod 4 for all three primes
+def sqrt_mod(a, p):  # p = 3 mod 4 for both primes
     r = pow(a, (p + 1) // 4, p)
     return r if r * r % p == a % p else None
 

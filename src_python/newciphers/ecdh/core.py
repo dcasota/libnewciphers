@@ -1,4 +1,4 @@
-"""ECDH on NIST P-256, P-384 and P-521 with Python integers. NOT constant-time (see the README).
+"""ECDH on NIST P-256 and P-384 with Python integers. NOT constant-time (see the README).
 
 The structure follows ``src/ecdh/ecdh_curve.inc``: full public-key validation, a fixed 4-bit
 window scalar multiplication over the complete addition formulas of Renes, Costello and Batina
@@ -10,7 +10,7 @@ compared step by step.
 from ..common import NcError, randombytes
 
 # Number of candidates keypair() draws before it gives up (same bound as the C library). A
-# candidate is rejected with probability < 2^-32 (P-256), < 2^-190 (P-384), < 2^-260 (P-521), so
+# candidate is rejected with probability < 2^-32 (P-256), < 2^-190 (P-384), so
 # the bound is only ever reached with a broken random number generator.
 KEYPAIR_MAX_TRIES = 64
 
@@ -31,7 +31,8 @@ class Curve:
         self.SECRETKEYBYTES = self.BYTES
         #: SEC 1 uncompressed point: 0x04 || X || Y
         self.PUBLICKEYBYTES = 1 + 2 * self.BYTES
-        # mask for the first byte of a key-generation candidate (P-521: 521 = 65 * 8 + 1)
+        # mask for the first byte of a key-generation candidate (0xFF on both curves: the bit
+        # length is a multiple of 8)
         self._top_mask = 0xFF >> (8 * self.BYTES - bits)
 
     def __repr__(self):
@@ -199,8 +200,7 @@ class Curve:
         """New key pair ``(pk, sk)``.
 
         Rejection sampling as in FIPS 186-5 A.2.2 / SP 800-56A Rev. 3 Sec. 5.6.1.2.2: draw
-        ``SECRETKEYBYTES`` random bytes, keep the low ``bits`` bits as c (P-521 clears the seven
-        surplus bits of the first byte), start again if c > n - 2, otherwise d = c + 1.
+        ``SECRETKEYBYTES`` random bytes, take them as c, start again if c > n - 2, otherwise d = c + 1.
         """
         for _ in range(KEYPAIR_MAX_TRIES):
             raw = randombytes(self.SECRETKEYBYTES)
@@ -232,8 +232,8 @@ class Curve:
         return aff[0].to_bytes(self.BYTES, "big")
 
 
-# Domain parameters: FIPS 186-4 D.1.2.3 - D.1.2.5 / SP 800-186 Sec. 3.2.1.3 - 3.2.1.5 (= SEC 2
-# secp256r1, secp384r1, secp521r1). The tests check p and n for primality, G for being on the
+# Domain parameters: FIPS 186-4 D.1.2.3 and D.1.2.4 / SP 800-186 Sec. 3.2.1.3 and 3.2.1.4 (= SEC 2
+# secp256r1, secp384r1). The tests check p and n for primality, G for being on the
 # curve and n * G for being the point at infinity.
 p256 = Curve(
     "p256", 256,
@@ -253,13 +253,4 @@ p384 = Curve(
     n=0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973,
 )
 
-p521 = Curve(
-    "p521", 521,
-    p=(1 << 521) - 1,
-    b=0x0051953EB9618E1C9A1F929A21A0B68540EEA2DA725B99B315F3B8B489918EF109E156193951EC7E937B1652C0BD3BB1BF073573DF883D2C34F1EF451FD46B503F00,
-    gx=0x00C6858E06B70404E9CD9E3ECB662395B4429C648139053FB521F828AF606B4D3DBAA14B5E77EFE75928FE1DC127A2FFA8DE3348B3C1856A429BF97E7E31C2E5BD66,
-    gy=0x011839296A789A3BC0045C8A5FB42C7D1BD998F54449579B446817AFBD17273E662C97EE72995EF42640C550B9013FAD0761353C7086A272C24088BE94769FD16650,
-    n=0x01FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFA51868783BF2F966B7FCC0148F709A5D03BB5C9B8899C47AEBB6FB71E91386409,
-)
-
-PARAMETER_SETS = {"p256": p256, "p384": p384, "p521": p521}
+PARAMETER_SETS = {"p256": p256, "p384": p384}

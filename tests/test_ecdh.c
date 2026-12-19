@@ -1,12 +1,12 @@
-/* libnewciphers - tests of nc_ecdh (ECDH on NIST P-256, P-384, P-521).
+/* libnewciphers - tests of nc_ecdh (ECDH on NIST P-256 and P-384).
  *
  * Working directory: tests/kat/ecdh (set by CTest). Vector files (see README.md there):
  *   KAS_ECC_CDH_PrimitiveTest.txt   NIST CAVP ECC CDH primitive, 25 vectors per curve
  *   KeyPair.rsp                     NIST CAVP key pairs d -> Q, 10 per curve
  *   PKV.rsp                         NIST CAVP public-key validation, 12 per curve
  *   rfc5903_sec8.txt                RFC 5903 Section 8, one exchange per curve
- *   wycheproof_ecdh_ecpoint.txt     Project Wycheproof ecdh_secp{256,384,521}r1_ecpoint_test
- *                                   (355 + 790 + 661 tests, converted from JSON)
+ *   wycheproof_ecdh_ecpoint.txt     Project Wycheproof ecdh_secp{256,384}r1_ecpoint_test
+ *                                   (355 + 790 tests, converted from JSON)
  *   own_public_keys.txt             SELF-MADE keys for the validation tests (not a standard)
  *
  * The same source is built twice: test_ecdh against the library (64-bit field code where the
@@ -33,13 +33,12 @@ static long checks = 0;
         }                                                             \
     } while (0)
 
-#define MAXF 66            /* largest field element */
+#define MAXF 48            /* largest field element (P-384) */
 #define MAXPK (1 + 2 * MAXF)
 
 typedef struct {
     const char *name; /* section name in the vector files */
     size_t flen, pklen;
-    unsigned bits;
     int (*keypair)(uint8_t *pk, uint8_t *sk);
     int (*public_from_private)(uint8_t *pk, const uint8_t *sk);
     int (*shared_secret)(uint8_t *ss, const uint8_t *sk, const uint8_t *peer_pk);
@@ -47,16 +46,14 @@ typedef struct {
     const char *n_hex; /* group order, for the range tests (FIPS 186-4 D.1.2) */
 } curve_t;
 
-static const curve_t CURVES[3] = {
-    {"P-256", NC_ECDH_P256_BYTES, NC_ECDH_P256_PUBLICKEYBYTES, 256, nc_ecdh_p256_keypair,
+#define NCURVES 2
+static const curve_t CURVES[NCURVES] = {
+    {"P-256", NC_ECDH_P256_BYTES, NC_ECDH_P256_PUBLICKEYBYTES, nc_ecdh_p256_keypair,
      nc_ecdh_p256_public_from_private, nc_ecdh_p256_shared_secret, nc_ecdh_p256_validate_public,
      "FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551"},
-    {"P-384", NC_ECDH_P384_BYTES, NC_ECDH_P384_PUBLICKEYBYTES, 384, nc_ecdh_p384_keypair,
+    {"P-384", NC_ECDH_P384_BYTES, NC_ECDH_P384_PUBLICKEYBYTES, nc_ecdh_p384_keypair,
      nc_ecdh_p384_public_from_private, nc_ecdh_p384_shared_secret, nc_ecdh_p384_validate_public,
      "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973"},
-    {"P-521", NC_ECDH_P521_BYTES, NC_ECDH_P521_PUBLICKEYBYTES, 521, nc_ecdh_p521_keypair,
-     nc_ecdh_p521_public_from_private, nc_ecdh_p521_shared_secret, nc_ecdh_p521_validate_public,
-     "01FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFA51868783BF2F966B7FCC0148F709A5D03BB5C9B8899C47AEBB6FB71E91386409"},
 };
 
 /* ---- helpers ---------------------------------------------------------------------------------- */
@@ -168,7 +165,7 @@ static long for_records(const char *file, record_fn fn)
         if (line[0] == '#') continue;
         if (line[0] == '[') {
             int i;
-            for (i = 0; i < 3; i++)
+            for (i = 0; i < NCURVES; i++)
                 if (!strncmp(line + 1, CURVES[i].name, 5) && line[6] == ']') cur = &CURVES[i];
             continue; /* other bracket lines ("[B.4.2 ...]") are headings */
         }
@@ -328,7 +325,7 @@ static void rec_rfc5903(const curve_t *c, const record_t *r)
 
 /* ---- Wycheproof ------------------------------------------------------------------------------- */
 
-static long n_wy[3][3]; /* [curve][valid, invalid, acceptable] */
+static long n_wy[NCURVES][3]; /* [curve][valid, invalid, acceptable] */
 static long n_wy_badlen;
 
 static void rec_wycheproof(const curve_t *c, const record_t *r)
@@ -463,7 +460,6 @@ static void test_api(const curve_t *c)
         CHECK(c->shared_secret(ss_a, sk_a, pk_b) == 0 && c->shared_secret(ss_b, sk_b, pk_a) == 0 &&
                   !memcmp(ss_a, ss_b, c->flen) && !all_zero(ss_a, c->flen),
               "%s: round trip %d", c->name, round);
-        if (c->bits == 521) CHECK(sk_a[0] <= 1 && ss_a[0] <= 1 && pk_a[1] <= 1, "P-521 leading byte");
     }
 
     /* overlapping buffers: ss on top of sk, ss inside peer_pk, pk on top of sk */
@@ -531,7 +527,7 @@ static void test_api(const curve_t *c)
     be_add(d, c->flen, 1);
     CHECK(c->keypair(pk, sk) == 0 && !memcmp(sk, d, c->flen) && !memcmp(pk, neg_g, c->pklen) && rng_calls == 1,
           "%s: candidate n-2", c->name);
-    /* c = n - 1, n, 2^bits - 1 are rejected; the fourth candidate (41) gives d = 42 */
+    /* c = n - 1, n, 2^(8 * flen) - 1 are rejected; the fourth candidate (41) gives d = 42 */
     queue_reset(c);
     queue_push(c, d); /* n - 1 */
     queue_push(c, n);
@@ -543,17 +539,6 @@ static void test_api(const curve_t *c)
     d[c->flen - 1] = 42;
     CHECK(c->keypair(pk, sk) == 0 && !memcmp(sk, d, c->flen) && rng_calls == 4, "%s: three rejections", c->name);
     CHECK(c->public_from_private(pk_b, d) == 0 && !memcmp(pk, pk_b, c->pklen), "%s: pk after rejections", c->name);
-    if (c->bits == 521) {
-        /* the 7 surplus bits of the first byte are cleared, not rejected: fe 00 .. 07 -> d = 8 */
-        queue_reset(c);
-        memset(d, 0, c->flen);
-        d[0] = 0xFE;
-        d[c->flen - 1] = 7;
-        queue_push(c, d);
-        d[0] = 0;
-        d[c->flen - 1] = 8;
-        CHECK(c->keypair(pk, sk) == 0 && !memcmp(sk, d, c->flen) && rng_calls == 1, "P-521: surplus bits");
-    }
     /* RNG failure at the first call, and at the second call after one rejection */
     queue_reset(c);
     rng_fail_at = 0;
@@ -585,21 +570,20 @@ int main(void)
     long n;
 
     n = for_records("KAS_ECC_CDH_PrimitiveTest.txt", rec_cdh);
-    CHECK(n == 75 && n_cdh == 75, "CAVP ECC CDH: %ld records (expected 75; working directory tests/kat/ecdh?)", n);
+    CHECK(n == 50 && n_cdh == 50, "CAVP ECC CDH: %ld records (expected 50; working directory tests/kat/ecdh?)", n);
     n = for_records("KeyPair.rsp", rec_keypair);
-    CHECK(n_keypair == 30, "CAVP KeyPair: %ld vectors (expected 30)", n_keypair);
+    CHECK(n_keypair == 20, "CAVP KeyPair: %ld vectors (expected 20)", n_keypair);
     n = for_records("PKV.rsp", rec_pkv);
-    CHECK(n == 36 && n_pkv == 36, "CAVP PKV: %ld vectors (expected 36)", n_pkv);
+    CHECK(n == 24 && n_pkv == 24, "CAVP PKV: %ld vectors (expected 24)", n_pkv);
     n = for_records("rfc5903_sec8.txt", rec_rfc5903);
-    CHECK(n == 3 && n_rfc == 3, "RFC 5903: %ld records (expected 3)", n);
+    CHECK(n == 2 && n_rfc == 2, "RFC 5903: %ld records (expected 2)", n);
     n = for_records("wycheproof_ecdh_ecpoint.txt", rec_wycheproof);
-    CHECK(n == 1806, "Wycheproof: %ld records (expected 1806)", n);
+    CHECK(n == 1145, "Wycheproof: %ld records (expected 1145)", n);
     CHECK(n_wy[0][0] == 330 && n_wy[0][1] == 24 && n_wy[0][2] == 1, "Wycheproof P-256 counts");
     CHECK(n_wy[1][0] == 771 && n_wy[1][1] == 18 && n_wy[1][2] == 1, "Wycheproof P-384 counts");
-    CHECK(n_wy[2][0] == 632 && n_wy[2][1] == 28 && n_wy[2][2] == 1, "Wycheproof P-521 counts");
     n = for_records("own_public_keys.txt", rec_own);
-    CHECK(n == 266 && n_own_valid == 48 && n_own_invalid == 218, "own keys: %ld records", n);
-    for (i = 0; i < 3; i++) {
+    CHECK(n == 164 && n_own_valid == 32 && n_own_invalid == 132, "own keys: %ld records", n);
+    for (i = 0; i < NCURVES; i++) {
         test_encoding_changes(&CURVES[i]);
         test_api(&CURVES[i]);
     }
@@ -612,7 +596,7 @@ int main(void)
            "",
 #endif
            n_cdh, n_keypair, n_pkv, n_pkv_unencodable, n_rfc, n_wy[0][0] + n_wy[0][1] + n_wy[0][2] + n_wy[1][0] +
-               n_wy[1][1] + n_wy[1][2] + n_wy[2][0] + n_wy[2][1] + n_wy[2][2],
+               n_wy[1][1] + n_wy[1][2],
            n_wy_badlen, n_own_valid, n_own_invalid, checks, failures);
     return failures ? 1 : 0;
 }

@@ -1,9 +1,9 @@
 """HPKE - Hybrid Public Key Encryption (pure-Python port of ``nc_hpke``, ../../include/nc_hpke.h).
 
 1. RFC 9180 (February 2022): modes Base, PSK, Auth, AuthPSK; DHKEM(P-256, HKDF-SHA256) 0x0010,
-   DHKEM(P-384, HKDF-SHA384) 0x0011, DHKEM(P-521, HKDF-SHA512) 0x0012, DHKEM(X25519, HKDF-SHA256)
+   DHKEM(P-384, HKDF-SHA384) 0x0011, DHKEM(X25519, HKDF-SHA256)
    0x0020; HKDF-SHA256/384/512; AES-128-GCM, AES-256-GCM, ChaCha20Poly1305, export-only.
-   DHKEM(X448) is not implemented.
+   DHKEM(P-521) 0x0012 and DHKEM(X448) 0x0021 are not implemented (``ERR_UNSUPPORTED``).
 2. PROVISIONAL (Internet-Drafts, may change): draft-ietf-hpke-pq-05 with draft-ietf-hpke-hpke-05,
    draft-irtf-cfrg-hybrid-kems-12, draft-irtf-cfrg-concrete-hybrid-kems-04 and RFC 9861: the KEMs
    ML-KEM-512/768/1024 (0x0040-0x0042), MLKEM768-P256 0x0050, MLKEM1024-P384 0x0051,
@@ -43,7 +43,6 @@ from .core import (
     MODE_AUTH_PSK,
     KEM_DHKEM_P256_HKDF_SHA256,
     KEM_DHKEM_P384_HKDF_SHA384,
-    KEM_DHKEM_P521_HKDF_SHA512,
     KEM_DHKEM_X25519_HKDF_SHA256,
     KEM_MLKEM_512,
     KEM_MLKEM_768,
@@ -132,7 +131,6 @@ __all__ = [
     "MODE_AUTH_PSK",
     "KEM_DHKEM_P256_HKDF_SHA256",
     "KEM_DHKEM_P384_HKDF_SHA384",
-    "KEM_DHKEM_P521_HKDF_SHA512",
     "KEM_DHKEM_X25519_HKDF_SHA256",
     "KEM_MLKEM_512",
     "KEM_MLKEM_768",

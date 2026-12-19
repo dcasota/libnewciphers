@@ -26,7 +26,6 @@ pub enum Alg {
     SlhdsaShake256s = 0x030b,
     SlhdsaShake256f = 0x030c,
     X25519 = 0x0401,
-    Ed25519 = 0x0501,
     Hqc1 = 0x1001,
     Hqc3 = 0x1002,
     Hqc5 = 0x1003,
@@ -133,7 +132,7 @@ pub enum Alg {
 }
 
 /// Every algorithm, ordered by identifier.
-pub static ALGS: [AlgInfo; 123] = [
+pub static ALGS: [AlgInfo; 122] = [
     AlgInfo { alg: Alg::Mlkem512, name: "mlkem_512", std_name: Some("ML-KEM-512"), kind: Kind::Kem, sk_format: SkFormat::SeedChoice,
         oid: Some(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x01]), oid_text: Some("2.16.840.1.101.3.4.4.1"), pk_len: 800, sk_len: 1632, seed_len: 64 },
     AlgInfo { alg: Alg::Mlkem768, name: "mlkem_768", std_name: Some("ML-KEM-768"), kind: Kind::Kem, sk_format: SkFormat::SeedChoice,
@@ -172,8 +171,6 @@ pub static ALGS: [AlgInfo; 123] = [
         oid: Some(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1f]), oid_text: Some("2.16.840.1.101.3.4.3.31"), pk_len: 64, sk_len: 128, seed_len: 0 },
     AlgInfo { alg: Alg::X25519, name: "x25519", std_name: Some("X25519"), kind: Kind::Dh, sk_format: SkFormat::Curve,
         oid: Some(&[0x2b, 0x65, 0x6e]), oid_text: Some("1.3.101.110"), pk_len: 32, sk_len: 32, seed_len: 0 },
-    AlgInfo { alg: Alg::Ed25519, name: "ed25519", std_name: Some("Ed25519"), kind: Kind::Sig, sk_format: SkFormat::Curve,
-        oid: Some(&[0x2b, 0x65, 0x70]), oid_text: Some("1.3.101.112"), pk_len: 32, sk_len: 32, seed_len: 0 },
     AlgInfo { alg: Alg::Hqc1, name: "hqc_1", std_name: None, kind: Kind::Kem, sk_format: SkFormat::None,
         oid: None, oid_text: None, pk_len: 2241, sk_len: 32, seed_len: 0 },
     AlgInfo { alg: Alg::Hqc3, name: "hqc_3", std_name: None, kind: Kind::Kem, sk_format: SkFormat::None,

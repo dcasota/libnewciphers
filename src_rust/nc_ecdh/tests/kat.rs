@@ -4,7 +4,7 @@
 //!   KeyPair.rsp                     NIST CAVP key pairs d -> Q, 10 per curve
 //!   PKV.rsp                         NIST CAVP public-key validation, 12 per curve
 //!   rfc5903_sec8.txt                RFC 5903 Section 8
-//!   wycheproof_ecdh_ecpoint.txt     Project Wycheproof ecdh_secp*r1_ecpoint_test (355 + 790 + 661)
+//!   wycheproof_ecdh_ecpoint.txt     Project Wycheproof ecdh_secp*r1_ecpoint_test (355 + 790)
 //!   own_public_keys.txt             SELF-MADE keys for the validation tests (not a standard)
 //! Every test runs over the default field code of the target and over the 32-bit field code
 //! (`nc_ecdh::fe32`).
@@ -21,7 +21,6 @@ struct Curve {
     name: &'static str,
     label: &'static str,
     flen: usize,
-    bits: usize,
     n_hex: &'static str,
     keypair: fn() -> R<(Vec<u8>, Vec<u8>)>,
     public_from_private: fn(&[u8]) -> R<Vec<u8>>,
@@ -32,15 +31,13 @@ struct Curve {
 const N256: &str = "FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551";
 const N384: &str =
     "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973";
-const N521: &str = "01FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFA51868783BF2F966B7FCC0148F709A5D03BB5C9B8899C47AEBB6FB71E91386409";
 
 macro_rules! curve {
-    ($name:expr, $label:expr, $bits:expr, $n:expr, $($m:ident)::+) => {
+    ($name:expr, $label:expr, $n:expr, $($m:ident)::+) => {
         Curve {
             name: $name,
             label: $label,
             flen: $($m)::+::BYTES,
-            bits: $bits,
             n_hex: $n,
             keypair: $($m)::+::keypair,
             public_from_private: $($m)::+::public_from_private,
@@ -52,12 +49,10 @@ macro_rules! curve {
 
 fn curves() -> Vec<Curve> {
     vec![
-        curve!("P-256", "P-256", 256, N256, nc_ecdh::p256),
-        curve!("P-384", "P-384", 384, N384, nc_ecdh::p384),
-        curve!("P-521", "P-521", 521, N521, nc_ecdh::p521),
-        curve!("P-256", "P-256/fe32", 256, N256, nc_ecdh::fe32::p256),
-        curve!("P-384", "P-384/fe32", 384, N384, nc_ecdh::fe32::p384),
-        curve!("P-521", "P-521/fe32", 521, N521, nc_ecdh::fe32::p521),
+        curve!("P-256", "P-256", N256, nc_ecdh::p256),
+        curve!("P-384", "P-384", N384, nc_ecdh::p384),
+        curve!("P-256", "P-256/fe32", N256, nc_ecdh::fe32::p256),
+        curve!("P-384", "P-384/fe32", N384, nc_ecdh::fe32::p384),
     ]
 }
 
@@ -134,7 +129,7 @@ fn read_sections(name: &str) -> HashMap<String, Vec<Record>> {
         }
         if line.starts_with('[') && line.ends_with(']') {
             let s = &line[1..line.len() - 1];
-            if ["P-256", "P-384", "P-521"].contains(&s) {
+            if ["P-256", "P-384"].contains(&s) {
                 cur = Some(s.to_string());
             }
             continue;
@@ -157,10 +152,9 @@ fn read_sections(name: &str) -> HashMap<String, Vec<Record>> {
 
 #[test]
 fn sizes() {
-    use nc_ecdh::{p256, p384, p521};
+    use nc_ecdh::{p256, p384};
     assert_eq!((p256::PUBLICKEYBYTES, p256::SECRETKEYBYTES, p256::BYTES), (65, 32, 32));
     assert_eq!((p384::PUBLICKEYBYTES, p384::SECRETKEYBYTES, p384::BYTES), (97, 48, 48));
-    assert_eq!((p521::PUBLICKEYBYTES, p521::SECRETKEYBYTES, p521::BYTES), (133, 66, 66));
     assert_eq!(nc_ecdh::KEYPAIR_MAX_TRIES, 64);
 }
 
@@ -273,7 +267,7 @@ fn rfc5903() {
 #[test]
 fn wycheproof() {
     let data = read_sections("wycheproof_ecdh_ecpoint.txt");
-    let want = [("P-256", [330, 24, 1]), ("P-384", [771, 18, 1]), ("P-521", [632, 28, 1])];
+    let want = [("P-256", [330, 24, 1]), ("P-384", [771, 18, 1])];
     for c in curves() {
         let mut counts = [0usize; 3];
         for t in &data[c.name] {
@@ -321,7 +315,7 @@ fn own_public_keys() {
             }
         }
     }
-    assert_eq!((valid, invalid), (2 * 48, 2 * 218));
+    assert_eq!((valid, invalid), (2 * 32, 2 * 132));
 }
 
 #[test]
@@ -400,9 +394,6 @@ fn round_trip() {
             let ss = (c.shared_secret)(&sk_a, &pk_b).unwrap();
             assert_eq!(ss.len(), c.flen);
             assert_eq!(ss, (c.shared_secret)(&sk_b, &pk_a).unwrap(), "{}", c.label);
-            if c.bits == 521 {
-                assert!(sk_a[0] <= 1 && ss[0] <= 1 && pk_a[1] <= 1);
-            }
         }
     }
 }
@@ -432,14 +423,6 @@ fn keypair_rejection_sampling_and_rng_failure() {
         assert_eq!(sk, c.scalar(42), "{}", c.label);
         assert_eq!(pk, (c.public_from_private)(&sk).unwrap());
         assert_eq!(calls(&k), 4);
-        if c.bits == 521 {
-            // the 7 surplus bits of the first byte are cleared, not rejected
-            let mut cand = c.scalar(7);
-            cand[0] = 0xFE;
-            let k = queue_rng(vec![cand]);
-            assert_eq!((c.keypair)().unwrap().1, c.scalar(8));
-            assert_eq!(calls(&k), 1);
-        }
         // RNG failure at the first call, and at the second call after one rejection
         let k = queue_rng(vec![]);
         assert_eq!((c.keypair)(), Err(NcError::Rng));

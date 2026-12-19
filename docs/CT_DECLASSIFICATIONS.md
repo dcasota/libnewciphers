@@ -39,10 +39,10 @@ excluded. "Active" = compiled into the default build with `NC_CT_TESTING`.
 | – | ML-DSA | 18 | `poly.c:1003`, `poly_kl.c:242/250/259/266`, `sign.c` 13 |
 | – | SLH-DSA | 7 | `nc_slhdsa_api.c:107`, `upstream/slh_dsa.c:323/531/566/630/675/727` |
 | new | `nc_aead` | 5 | `nc_aead.c:368/719/832/920/928` |
-| new | `nc_ecdh` | 6 | `ecdh_curve.inc:304/308/344/379/421/434` (one template, compiled once per curve: 18 in the object code) |
-| new | `nc_hpke` | 1 | `nc_hpke.c:454` |
+| new | `nc_ecdh` | 6 | `ecdh_curve.inc:304/308/344/379/421/434` (one template, compiled once per curve, P-256 and P-384: 12 in the object code) |
+| new | `nc_hpke` | 1 | `nc_hpke.c:450` |
 | new | `nc_keys` | 4 | `nc_keys_pem.c:63/243`, `nc_keys_check_util.h:19`, `nc_keys_envelope.c:49` |
-| new | `nc_hash`, `nc_kdf`, `nc_x25519`, `nc_ed25519`, `nc_hybrid` | 0 | no markings |
+| new | `nc_hash`, `nc_kdf`, `nc_x25519`, `nc_hybrid` | 0 | no markings |
 
 **Group A + B: 134 active sites** (A 93, B 41). **With the three FIPS schemes: 165.**
 **With the 16 sites of the libraries added after the audit: 181.**
@@ -55,8 +55,9 @@ The numbers of the sixteen schemes were counted on 2026-12-18. The search was re
 2026-12-19 on the tree with the new libraries: the same counts (after the inactive sites listed
 below) and, where spot-checked (Ascon, wGCM, HQC, ML-KEM, ML-DSA), the same lines. The sites of the new libraries were counted on
 2026-12-19 with the same search over `src/aead`, `src/ecdh`, `src/hpke`, `src/keys`, `src/hash`,
-`src/kdf`, `src/x25519` and `src/hybrid`. `src/ed25519`, added after them, was searched the same
-way on 2026-12-19: it contains no marking.
+`src/kdf`, `src/x25519` and `src/hybrid`. After P-521 was removed from `src/ecdh` and `src/hpke`
+the search was repeated on these two directories: the same six lines in `ecdh_curve.inc`,
+and the one site of `nc_hpke.c` four lines higher, at line 450.
 
 Not active in the default build: QR-UOV `linsys.c:118` (the rank; only with
 `-DNC_QRUOV_SPEC_COMPAT=ON`, where it replaces `qruov_common.c:131`), UOV `ov.c:247`,
@@ -100,8 +101,8 @@ exercised by the `mldsa<nn>_ext` targets of `ct_check` and by `ct_audit mldsa_65
 
 ## Markings of the libraries added after the audit
 
-Sixteen sites in `nc_aead`, `nc_ecdh`, `nc_hpke` and `nc_keys`. `nc_hash`, `nc_kdf`, `nc_x25519`,
-`nc_ed25519` and `nc_hybrid` have none: they handle their verdicts without a branch and leave the marking of
+Sixteen sites in `nc_aead`, `nc_ecdh`, `nc_hpke` and `nc_keys`. `nc_hash`, `nc_kdf`, `nc_x25519`
+and `nc_hybrid` have none: they handle their verdicts without a branch and leave the marking of
 return values to the caller or the test harness.
 
 Status of these sites: each has a written argument in a comment at the site, repeated below, and
@@ -124,7 +125,7 @@ containment, key independence) was not run on them.
 
 | Site | Value | Why it is public |
 |---|---|---|
-| `:379` (`keypair`) | `accept`: 1 bit, "the candidate c is at most n - 2" | The comparison is constant-time; only its result is revealed. A rejected candidate is discarded and wiped and never becomes part of a key, so the bit describes a value that is not used. For the accepted candidate the bit says c <= n - 2, which holds for every private key by definition of the key space. Candidates are independent draws, so the number of rejections says nothing about the accepted one. It is the rejection flag that FIPS 186-5 A.4.2 and SP 800-56A 5.6.1.2.2 make visible anyway. Rejection probability: below 2^-32 (P-256), 2^-190 (P-384), 2^-260 (P-521). |
+| `:379` (`keypair`) | `accept`: 1 bit, "the candidate c is at most n - 2" | The comparison is constant-time; only its result is revealed. A rejected candidate is discarded and wiped and never becomes part of a key, so the bit describes a value that is not used. For the accepted candidate the bit says c <= n - 2, which holds for every private key by definition of the key space. Candidates are independent draws, so the number of rejections says nothing about the accepted one. It is the rejection flag that FIPS 186-5 A.4.2 and SP 800-56A 5.6.1.2.2 make visible anyway. Rejection probability: below 2^-32 (P-256), 2^-190 (P-384). |
 | `:344` (`public_from_private`), `:421` (`shared_secret`) | `valid`: 1 bit, "the private key is in [1, n - 1]" | Constant-time comparison. The bit is 1 for every key that `keypair` produces. A 0 says only that the caller passed a value that is not a private key (0 or at least n); the function then stops with an error, which the caller sees in any case. |
 | `:308` (`ec_base_mult`), `:434` (`shared_secret`) | `finite`: 1 bit, "the result is not the point at infinity" | For d in [1, n - 1] and a point of prime order n (the base point, or a peer key that passed the full validation) d·Q is never the point at infinity, so the bit is the constant 1 for all valid inputs. It implements the error exit of SP 800-56A 5.7.1.2 step 2 and is kept as a defence against a fault or a bug. |
 | `:304` (`ec_base_mult`) | `out`: the public key 0x04 ‖ X ‖ Y | It is the public output of `keypair` and `public_from_private`. |
@@ -133,7 +134,7 @@ containment, key independence) was not run on them.
 
 | Site | Value | Why it is public |
 |---|---|---|
-| `:454` (`grp_dh`, X25519 with the all-zero check) | `r`: the return code of `nc_x25519_shared_secret`, that is the verdict "the X25519 result is all zero" | The verdict is a function of the peer's public value alone. `nc_x25519` clamps the scalar to k = 8·m with 2^251 <= m < 2^252. The result is zero exactly when [k]P is the neutral element. The curve has order 8·l and its twist 4·l' with primes l, l' > 2^252 > m, so neither divides k: [k]P is neutral exactly when the order of P divides 8, for every clamped scalar. The verdict therefore says "the peer's value is one of the low-order points" and nothing about the private key. RFC 9180 section 7.1.4 requires this check and an error, which the caller sees in any case. The bytes of the shared secret stay secret: `nc_x25519` computes the verdict and masks the output without a branch; only the return code is marked, at the place where it is first branched on. |
+| `:450` (`grp_dh`, X25519 with the all-zero check) | `r`: the return code of `nc_x25519_shared_secret`, that is the verdict "the X25519 result is all zero" | The verdict is a function of the peer's public value alone. `nc_x25519` clamps the scalar to k = 8·m with 2^251 <= m < 2^252. The result is zero exactly when [k]P is the neutral element. The curve has order 8·l and its twist 4·l' with primes l, l' > 2^252 > m, so neither divides k: [k]P is neutral exactly when the order of P divides 8, for every clamped scalar. The verdict therefore says "the peer's value is one of the low-order points" and nothing about the private key. RFC 9180 section 7.1.4 requires this check and an error, which the caller sees in any case. The bytes of the shared secret stay secret: `nc_x25519` computes the verdict and masks the output without a branch; only the return code is marked, at the place where it is first branched on. |
 
 This marking was added as a result of the Valgrind check, which reported the branch on that
 return code (`dhkem_encap`; an earlier stand-alone run of the wrapped-key target had shown it in

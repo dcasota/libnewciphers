@@ -60,8 +60,8 @@ exe="$dir/$name/zig"
 if [ ! -x "$exe" ]; then
   mkdir -p "$dir"
   curl -fsSL --retry 3 --max-time 900 -o "$dir/$name.$ext" "$url"
-  if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$dir/$name.$ext" | cut -d' ' -f1)"
-  else got="$(shasum -a 256 "$dir/$name.$ext" | cut -d' ' -f1)"; fi
+  if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum < "$dir/$name.$ext" | cut -d' ' -f1)"
+  else got="$(shasum -a 256 < "$dir/$name.$ext" | cut -d' ' -f1)"; fi
   if [ "$got" != "$sum" ]; then
     echo "fetch-zig.sh: SHA-256 of $name.$ext is $got, expected $sum" >&2
     rm -f "$dir/$name.$ext"

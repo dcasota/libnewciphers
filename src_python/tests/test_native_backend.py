@@ -398,14 +398,16 @@ class Shapes(unittest.TestCase):
                 nh.hash_digest(bad, b"abc")
             with self.assertRaises(NcError):
                 kdf.kdf_hmac(bad, b"k", b"m")
-        for kem in (0x10, 0x12, 0x20, 0x42, 0x51, 0x647A):
+        for kem in (0x10, 0x11, 0x20, 0x42, 0x51, 0x647A):
             pk, sk = hpke.hpke_generate_key_pair(kem)
             self.assertEqual((len(pk), len(sk)), (hpke.hpke_kem_npk(kem), hpke.hpke_kem_nsk(kem)))
             self.assertIs(type(hpke.hpke_kem_has_auth(kem)), bool)
         self.assertEqual((hpke.hpke_kem_npk(0x21), hpke.hpke_kem_npk("x"), hpke.hpke_kem_has_auth(0x21)), (0, 0, False))
-        with self.assertRaises(hpke.HpkeError) as cm:
-            hpke.hpke_generate_key_pair(0x21)
-        self.assertEqual(cm.exception.code, hpke.ERR_UNSUPPORTED)
+        for missing in (0x21, 0x12):                                 # DHKEM(X448), DHKEM(P-521): not in the library
+            with self.assertRaises(hpke.HpkeError) as cm:
+                hpke.hpke_generate_key_pair(missing)
+            self.assertEqual(cm.exception.code, hpke.ERR_UNSUPPORTED)
+        self.assertEqual((hpke.hpke_kem_npk(0x12), hpke.hpke_kem_has_auth(0x12)), (0, False))
 
     def test_structures_hold_keys_and_are_not_copied(self):
         import copy

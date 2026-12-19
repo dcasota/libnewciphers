@@ -17,9 +17,11 @@ implemented see `../../../src/keys/README.md`; this file lists what differs.
 | `check.mlkem_import`, `check.mldsa_import`, `check.slhdsa_import` | `nc_keys_<scheme>_import` |
 
 Standards: SubjectPublicKeyInfo (RFC 5280), PKCS#8 / OneAsymmetricKey (RFC 5958), PEM (RFC 7468),
-ML-KEM (RFC 9935), ML-DSA (RFC 9881), SLH-DSA (RFC 9909), X25519 and Ed25519 (RFC 8410). HQC and the
+ML-KEM (RFC 9935), ML-DSA (RFC 9881), SLH-DSA (RFC 9909), X25519 (RFC 8410). HQC and the
 round-3 candidates have no standard object identifier: `spki_encode` / `pkcs8_encode` raise
-`KeysError("unsupported")` for them; only the raw container exists.
+`KeysError("unsupported")` for them; only the raw container exists. Ed25519 is not an algorithm
+of the library: an Ed25519 key of RFC 8410 passes `spki_parse` / `pkcs8_parse` and is refused by
+`spki_decode` / `pkcs8_decode` with `KeysError("unsupported")`.
 
     from newciphers import keys
     from newciphers.keys import pem, check
@@ -56,7 +58,7 @@ this package runs only with `NEWCIPHERS_BACKEND=pure`.
 
 ## Tests
 
-`tests/test_keys.py` reads the same vectors as the C test (`../tests/kat/keys/`, 174 files): RFC
+`tests/test_keys.py` reads the same vectors as the C test (`../tests/kat/keys/`, 172 files): RFC
 example keys, OpenSSL 3.5.8 samples reproduced byte for byte, malformed inputs with the expected
 error code; all 57 ML-KEM / ML-DSA / SLH-DSA private keys go through the import checks. Plus
 unit tests, round trips for every algorithm, the raw container and a mutation fuzzer (about

@@ -111,7 +111,8 @@ the constant-time evidence was gathered with, see `LIMITATIONS.md` and
 ## Status of this procedure
 
 **The results in this section describe the source tree of 2026-12-19, 15:38 CET,
-with 24 libraries.** `nc_ed25519`, the new default suite of `nc_keys` (MLKEM1024-P384) and
+with 24 libraries.** That tree still contained ECDH on P-521 and DHKEM(P-521) in HPKE, which
+were removed afterwards; the new default suite of `nc_keys` (MLKEM1024-P384) and
 the later changes to the tests were not part of it. The complete re-run on the final tree
 had not been done when this was written.
 
@@ -120,7 +121,7 @@ follows was done on 2026-12-19 on one x86_64 machine (Windows 11 with WSL 2, Cor
 with the script the workflow calls and zig 0.17.1, on the source tree as it was at 15:38 CET
 that day: the sixteen original schemes and the eight libraries added since (`nc_hash`,
 `nc_kdf`, `nc_aead`, `nc_x25519`, `nc_ecdh`, `nc_hybrid`, `nc_hpke`, `nc_keys`). Anything
-added or changed later, `nc_ed25519` included, has not been through any of it.
+added, changed or removed later (the removal of P-521 included) has not been through any of it.
 
 | Platform | Built and packaged | Executed |
 |---|---|---|

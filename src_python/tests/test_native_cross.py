@@ -9,12 +9,12 @@
                       by default; ``NC_FULL_KAT=1`` runs every set that has a pure port.
 4. ``Symmetric``      Ascon, wGCM, accordion modes and Rijndael-256 on random inputs, both
                       backends, including the stateful interfaces.
-5. ``Classical``      hash functions, HMAC / HKDF, AES-GCM / ChaCha20-Poly1305 / key wrap, X25519, Ed25519,
+5. ``Classical``      hash functions, HMAC / HKDF, AES-GCM / ChaCha20-Poly1305 / key wrap, X25519,
                       ECDH on the NIST curves and the hybrid groups: both backends bit for bit
                       (random inputs, derandomised interfaces, the same DRBG bytes), the stateful
                       classes ``Hash``, ``Hmac``, ``AeadNoncegen``, and the error cases.
 6. ``Hpke``           every HPKE function in both backends from the same randomness (four suites
-                      by default, 70 with ``NC_FULL_KAT=1``), the context rules (no copies) and the
+                      by default, 63 with ``NC_FULL_KAT=1``), the context rules (no copies) and the
                       error codes.
 7. ``Keys``           the algorithm table of the C library against the Python one, DER, PEM,
                       SubjectPublicKeyInfo, PKCS#8, the raw container, the import checks, wrapped
@@ -618,7 +618,7 @@ class Symmetric(unittest.TestCase):
 
 
 class Classical(unittest.TestCase):
-    """Hash, HMAC / HKDF, AEAD, X25519, Ed25519, ECDH and the hybrid groups: both backends, bit for bit,
+    """Hash, HMAC / HKDF, AEAD, X25519, ECDH and the hybrid groups: both backends, bit for bit,
     on random and derandomised inputs, including the stateful classes and the error cases."""
 
     def tearDown(self):
@@ -917,71 +917,6 @@ class Classical(unittest.TestCase):
         pk, sk = self.both_rng(x.x25519_keypair)
         self.assertEqual(self.both(lambda: x.x25519_public_from_private(sk)), pk)
 
-    def test_ed25519(self):
-        from newciphers import ed25519 as e
-        rnd = random.Random(15)
-        ctx255 = rnd.randbytes(255)
-        for i in range(8):
-            sk, msg, ctx = rnd.randbytes(32), rnd.randbytes(i * 23), rnd.randbytes(1 + i * 36)
-            pk = self.both(lambda: e.ed25519_public_from_private(sk))
-            self.assertEqual(self.both(lambda: e.ed25519_keypair_derand(bytearray(sk))), (pk, sk))
-            sig = self.both(lambda: e.ed25519_sign(msg, sk))
-            sig_ctx = self.both(lambda: e.ed25519_sign_ctx(msg, ctx, sk))
-            sig_ph = self.both(lambda: e.ed25519_sign_ph(memoryview(msg), ctx[:-1], sk))
-            self.assertEqual(len({sig, sig_ctx, sig_ph}), 3)
-            self.assertIs(self.both(lambda: e.ed25519_verify(sig, msg, pk)), True)
-            self.assertIs(self.both(lambda: e.ed25519_verify_ctx(sig_ctx, msg, ctx, pk)), True)
-            self.assertIs(self.both(lambda: e.ed25519_verify_ph(sig_ph, msg, ctx[:-1], pk)), True)
-            # the wrong variant, message, context, key or signature: False in both backends
-            for fn in (lambda: e.ed25519_verify(sig_ctx, msg, pk), lambda: e.ed25519_verify(sig_ph, msg, pk),
-                       lambda: e.ed25519_verify_ctx(sig, msg, ctx, pk), lambda: e.ed25519_verify_ctx(sig_ph, msg, ctx, pk),
-                       lambda: e.ed25519_verify_ph(sig, msg, b"", pk), lambda: e.ed25519_verify_ph(sig_ctx, msg, ctx, pk),
-                       lambda: e.ed25519_verify(sig, msg + b"x", pk), lambda: e.ed25519_verify_ctx(sig_ctx, msg, ctx + b"x", pk),
-                       lambda: e.ed25519_verify_ph(sig_ph, msg, ctx, pk), lambda: e.ed25519_verify(sig, msg, sk),
-                       lambda: e.ed25519_verify(sig[:63], msg, pk), lambda: e.ed25519_verify(sig + b"\x00", msg, pk),
-                       lambda: e.ed25519_verify(b"", msg, pk), lambda: e.ed25519_verify_ctx(sig_ctx[:10], msg, ctx, pk),
-                       lambda: e.ed25519_verify_ph(sig_ph + sig_ph, msg, ctx[:-1], pk)):
-                self.assertIs(self.both(fn), False)
-            for bit in (0, 255, 256, 511):
-                bad = bytearray(sig)
-                bad[bit >> 3] ^= 1 << (bit & 7)
-                self.assertIs(self.both(lambda: e.ed25519_verify(bytes(bad), msg, pk)), False)
-        sk, msg = bytes(range(32)), b"ed25519"
-        pk = self.both(lambda: e.ed25519_public_from_private(sk))
-        sig = self.both(lambda: e.ed25519_sign(msg, sk))
-        self.assertEqual(self.both(lambda: e.ed25519_sign(b"", sk)), self.both(lambda: e.ed25519_sign(bytearray(), sk)))
-        s255 = self.both(lambda: e.ed25519_sign_ctx(msg, ctx255, sk))
-        self.assertIs(self.both(lambda: e.ed25519_verify_ctx(s255, msg, ctx255, pk)), True)
-        p255 = self.both(lambda: e.ed25519_sign_ph(msg, ctx255, sk))
-        self.assertIs(self.both(lambda: e.ed25519_verify_ph(p255, msg, ctx255, pk)), True)
-        # the verification rules on points every implementation must treat alike: S = L, a
-        # small-order public key, a non-canonical public key, a key that is no point
-        order = (1 << 252) + 27742317777372353535851937790883648493
-        ident = b"\x01" + bytes(31)
-        for fn in (lambda: e.ed25519_verify(sig[:32] + order.to_bytes(32, "little"), msg, pk),
-                   lambda: e.ed25519_verify(ident + bytes(32), msg, ident),
-                   lambda: e.ed25519_verify(sig, msg, ((1 << 255) - 19 + 3).to_bytes(32, "little")),
-                   lambda: e.ed25519_verify(sig, msg, b"\x02" + bytes(31)),
-                   lambda: e.ed25519_verify(ident + sig[32:], msg, pk)):
-            self.assertIs(self.both(fn), False)
-        bad = [lambda: e.ed25519_public_from_private(bytes(31)), lambda: e.ed25519_public_from_private(None),
-               lambda: e.ed25519_keypair_derand(bytes(33)), lambda: e.ed25519_keypair_derand("seed"),
-               lambda: e.ed25519_sign(msg, bytes(31)), lambda: e.ed25519_sign(msg, bytes(64)), lambda: e.ed25519_sign(None, sk),
-               lambda: e.ed25519_sign_ctx(msg, b"", sk), lambda: e.ed25519_sign_ctx(msg, bytes(256), sk),
-               lambda: e.ed25519_sign_ctx(msg, b"c", bytes(33)), lambda: e.ed25519_sign_ctx(msg, None, sk),
-               lambda: e.ed25519_sign_ph(msg, bytes(256), sk), lambda: e.ed25519_sign_ph(msg, b"", bytes(1)),
-               lambda: e.ed25519_verify(sig, msg, bytes(31)), lambda: e.ed25519_verify(sig, msg, None),
-               lambda: e.ed25519_verify(None, msg, pk), lambda: e.ed25519_verify(sig, None, pk),
-               lambda: e.ed25519_verify_ctx(sig, msg, b"", pk), lambda: e.ed25519_verify_ctx(sig, msg, bytes(256), pk),
-               lambda: e.ed25519_verify_ctx(sig, msg, b"c", bytes(33)), lambda: e.ed25519_verify_ctx(sig[:5], msg, b"", pk),
-               lambda: e.ed25519_verify_ph(sig, msg, bytes(256), pk), lambda: e.ed25519_verify_ph(sig, msg, b"", bytes(31)),
-               lambda: e.ed25519_verify_ph(sig[:5], msg, bytes(300), pk)]
-        for i, fn in enumerate(bad):
-            with self.subTest(case=i):
-                self.assertEqual(self.same_outcome(fn)[0], "NcError")
-        pk, sk = self.both_rng(e.ed25519_keypair)
-        self.assertEqual(self.both(lambda: e.ed25519_public_from_private(sk)), pk)
-
     def test_ecdh(self):
         from newciphers import ecdh
         for name, curve in sorted(ecdh.PARAMETER_SETS.items()):
@@ -1066,7 +1001,7 @@ class Hpke(unittest.TestCase):
     def suites(self):
         if not FULL:
             return self.SUITES_FAST
-        return tuple((kem, kdf, aead) for kem in (0x10, 0x11, 0x12, 0x20, 0x40, 0x41, 0x42, 0x50, 0x51, 0x647A)
+        return tuple((kem, kdf, aead) for kem in (0x10, 0x11, 0x20, 0x40, 0x41, 0x42, 0x50, 0x51, 0x647A)
                      for kdf, aead in ((1, 1), (2, 2), (3, 3), (0x10, 1), (0x11, 2), (0x12, 3), (0x13, 0xFFFF)))
 
     def both(self, fn, seed=b"newciphers hpke"):
@@ -1407,7 +1342,7 @@ class Keys(unittest.TestCase):
 
     def keypairs(self):
         """(algorithm, public key, private key in the library's format, seed or None)."""
-        from newciphers import ed25519, keys, mldsa, mlkem, slhdsa, x25519
+        from newciphers import keys, mldsa, mlkem, slhdsa, x25519
         seed64, seed32 = bytes(range(64)), bytes(range(100, 132))
         with backend.use("native"):
             out = []
@@ -1422,7 +1357,6 @@ class Keys(unittest.TestCase):
                 out.append((keys.alg_from_name("slhdsa_" + name), pk, sk, None))
             xsk = bytes(range(32))
             out.append((keys.Alg.X25519, x25519.x25519_public_from_private(xsk), xsk, None))
-            out.append((keys.Alg.ED25519, ed25519.ed25519_public_from_private(xsk), xsk, None))
         return out
 
     def test_encodings(self):
@@ -1664,7 +1598,7 @@ class ErrorParity(unittest.TestCase):
                                      (i, -1 if p[0] == "size" else 1.5, "type")]
                 if policy == "bool" and any(p[1] == "sig" for p in inputs):
                     i = [p[1] for p in inputs].index("sig")
-                    # a scheme without parameter sets (ed25519) has NC_<SCHEME>_BYTES
+                    # a scheme without parameter sets has NC_<SCHEME>_BYTES
                     macro = "NC_%s_BYTES" % scheme.upper() if ps is None else "NC_%s_%s_BYTES" % (scheme.upper(), ps.upper())
                     big = lib.constant(macro) + 1
                     variants += [(i, b"", "signature"), (i, bytes(big), "signature"), (i, bytes(big - 2), "signature")]
@@ -1712,7 +1646,7 @@ class ZzCoverage(unittest.TestCase):
         self.assertEqual(sorted(named - set(_spec.FUNCTIONS)), [])      # and nothing that does not exist
         # helpers that stay pure Python in every mode are listed by name, with the reason in _schemes.py
         self.assertEqual(sorted(_schemes.NEUTRAL), ["accordion", "aead"])
-        self.assertEqual(len(_spec.SCHEMES), 25)
+        self.assertEqual(len(_spec.SCHEMES), 24)
 
     def test_every_c_function_was_called(self):
         never = sorted(set(_spec.FUNCTIONS) - _trace)
