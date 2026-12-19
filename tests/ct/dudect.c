@@ -42,6 +42,7 @@
 #include "nc_wgcm.h"
 #include "nc_aead.h"
 #include "nc_x25519.h"
+#include "nc_ed25519.h"
 #include "nc_ecdh.h"
 #include "nc_hybrid.h"
 #include "nc_hash.h"
@@ -349,6 +350,33 @@ static void prep_mlkem_reject(int i) {
     memcpy(mlkem_wsk, mlr_sk, sizeof mlkem_wsk);
     memcpy(mlv_wct, mlr_ct[i], sizeof mlv_wct);
 }
+/* (d) only PUBLIC material differs - the control experiment for (c). One fixed decapsulation key
+ * and one fixed ciphertext; class 1 replaces only rho (the 32 bytes of ek behind t-hat, offset
+ * 1152 + 1152) by random octets, and H(ek) (offset 2336) by the hash of the changed ek, so that
+ * the FIPS 203 section 7.3 check still passes. s, z and the ciphertext are identical in both
+ * classes: NO secret differs between the classes, only the matrix A that decapsulation expands
+ * from rho for the re-encryption. A difference reported here is therefore an effect of public
+ * data. (Class 0 accepts, class 1 takes the implicit rejection, exactly as in (c).) */
+#define MLKEM768_OFF_RHO 2304
+#define MLKEM768_OFF_H   2336
+#define MLKEM768_OFF_Z   2368
+static uint8_t mlp_sk[POOL + 1][NC_MLKEM_768_SECRETKEYBYTES];
+static int setup_mlkem_public(void) {
+    uint8_t pk[NC_MLKEM_768_PUBLICKEYBYTES];
+    if (nc_mlkem_768_keypair(pk, mlp_sk[0]) != 0 || nc_mlkem_768_encaps(mls_ct, mlkem_ss, pk) != 0) return -1;
+    if (memcmp(mlp_sk[0] + 1152, pk, sizeof pk) != 0) return -1;   /* the layout assumed here */
+    for (int i = 1; i <= POOL; i++) {
+        memcpy(mlp_sk[i], mlp_sk[0], NC_MLKEM_768_SECRETKEYBYTES);
+        rnd_fill(mlp_sk[i] + MLKEM768_OFF_RHO, 32);
+        if (nc_hash_sha3_256(mlp_sk[i] + MLKEM768_OFF_H, mlp_sk[i] + 1152, NC_MLKEM_768_PUBLICKEYBYTES) != 0 ||
+            nc_mlkem_768_check_sk(mlp_sk[i]) != 0) return -1;
+    }
+    return 0;
+}
+static void prep_mlkem_public(int i) {
+    memcpy(mlkem_wsk, mlp_sk[i], sizeof mlkem_wsk);
+    memcpy(mlv_wct, mls_ct, sizeof mlv_wct);
+}
 
 /* ---- X25519: secret = private key (class 0: one fixed key, class 1: random keys); the peer
  * public key is one fixed valid public value. Reuses the key pool of the symmetric targets. */
@@ -360,6 +388,13 @@ static int setup_x25519(void) {
 }
 static void op_x25519_shared(void) { nc_x25519_shared_secret(sout, wkey, x25519_peer); }
 static void op_x25519_public(void) { nc_x25519_public_from_private(sout, wkey); }
+
+/* ---- Ed25519: secret = the seed (class 0: one fixed seed, class 1: random seeds); the message
+ * is fixed and public. ed25519_sign: the whole signing operation (SHA-512 of the seed, two
+ * fixed-base scalar multiplications, arithmetic modulo L). ed25519_public_from_private: key
+ * derivation alone. Reuses the key pool of the symmetric targets. */
+static void op_ed25519_sign(void) { size_t l; nc_ed25519_sign(sout, &l, MSG, sizeof MSG, wkey); }
+static void op_ed25519_public(void) { nc_ed25519_public_from_private(sout, wkey); }
 
 /* ---- nc_ecdh (P-256 / P-384 / P-521): secret = private scalar (class 0: one fixed valid key,
  * class 1: random valid keys from keypair()); the peer public key is one fixed valid point. */
@@ -400,8 +435,8 @@ static void op_ecdh_public(void) { ecdh_cur->public_from_private(ecdh_out, ecdh_
 #define HPKE_DD_PT 32
 typedef struct {
     nc_hpke_suite su;
-    uint8_t sk[POOL + 1][NC_HPKE_MAX_NSK], enc[POOL + 1][1088], ct[POOL + 1][HPKE_DD_PT + NC_HPKE_NT];
-    uint8_t wsk[NC_HPKE_MAX_NSK], wenc[1088], wct[HPKE_DD_PT + NC_HPKE_NT], pt[HPKE_DD_PT];
+    uint8_t sk[POOL + 1][NC_HPKE_MAX_NSK], enc[POOL + 1][NC_HPKE_MAX_NENC], ct[POOL + 1][HPKE_DD_PT + NC_HPKE_NT];
+    uint8_t wsk[NC_HPKE_MAX_NSK], wenc[NC_HPKE_MAX_NENC], wct[HPKE_DD_PT + NC_HPKE_NT], pt[HPKE_DD_PT];
 } hpke_dd_t;
 static hpke_dd_t hpke_dd_x = {{NC_HPKE_KEM_DHKEM_X25519_HKDF_SHA256, NC_HPKE_KDF_HKDF_SHA256, NC_HPKE_AEAD_CHACHA20_POLY1305}, {{0}}, {{0}}, {{0}}, {0}, {0}, {0}, {0}};
 static hpke_dd_t hpke_dd_m = {{NC_HPKE_KEM_MLKEM_768, NC_HPKE_KDF_HKDF_SHA256, NC_HPKE_AEAD_AES_256_GCM}, {{0}}, {{0}}, {{0}}, {0}, {0}, {0}, {0}};
@@ -470,6 +505,272 @@ static void prep_hybrid_tls(int i) {
     memcpy(hyt_wct, hyt_ct[i], sizeof hyt_wct);
 }
 static void op_hybrid_tls(void) { nc_hybrid_x25519mlkem768_decaps(hyx_ss, hyt_wct, hyt_wsk); }
+
+/* ---- "_secret" variants of the hybrid and HPKE targets above, and hpke_mlkem1024_p384_open.
+ *
+ * Why. In the targets above every pool entry is a fresh key PAIR, so the public half of the key
+ * differs between the classes together with the secret half: for ML-KEM the seed rho, hence the
+ * matrix A and the rejection sampling that expands it (FIPS 203 Alg. 7, variable time on public
+ * data by design), the public key and the ciphertext made for it. dudect reports a difference
+ * for them. The variants below hold ALL public material identical in both classes and vary only
+ * secret material, as mlkem_768_decaps_secret does; mlkem_768_decaps_public is the opposite
+ * control (only rho varies). If the "_secret" variant is clean while the mixed target is
+ * flagged, the difference is not caused by the secret material that the variant varies.
+ *
+ * What can be isolated depends on the format of the private key:
+ *
+ * hybrid_x25519mlkem768_decaps_valid_secret - FULLY achievable, through the library function
+ *   itself. The client's private state is the expanded ML-KEM decapsulation key followed by the
+ *   X25519 key: dk = s || ek || H(ek) || z, then sk_X.
+ *   Fixed: ek (t-hat and rho, so A and its expansion), H(ek), the server share (ML-KEM
+ *   ciphertext and the server's X25519 public value).
+ *   Varies: s (random coefficients < q), z (32 random bytes), sk_X (32 random bytes).
+ *   Class 0 is the genuine key (ML-KEM accepts), class 1 takes the implicit rejection, as in
+ *   mlkem_768_decaps_secret; the two paths are compared on their own by mlkem_768_decaps_reject.
+ *
+ * hybrid_xwing_decaps_secret, hybrid_xwing_decaps_valid_secret - NOT achievable through
+ *   nc_hybrid_xwing_decaps: the X-Wing private key is a 32-byte seed, and rho, s, z and sk_X are
+ *   all SHAKE256 output of that one seed. No bit of the key can change without rho changing.
+ *   These two targets therefore time the steps that nc_hybrid_xwing_decaps performs AFTER
+ *   expanding the seed, with the same public library functions and in the same order:
+ *   nc_mlkem_768_decaps, nc_x25519_shared_secret_raw, SHA3-256 over ss_M || ss_X || ct_X || pk_X ||
+ *   label. setup() checks that this sequence gives the shared secret of nc_hybrid_xwing_decaps
+ *   for the genuine key. NOT measured by them: the expansion itself (SHAKE256 of the seed,
+ *   ML-KEM-768 KeyGen_internal, X25519 of the base point), which cannot run with rho fixed and
+ *   the rest varying.
+ *   Fixed: ek_M (t-hat, rho), H(ek_M), pk_X (hashed only), the ciphertext (ct_M || ct_X).
+ *   Varies, "_secret": s, z, sk_X (class 1 takes the implicit rejection, like the pool keys of
+ *   hybrid_xwing_decaps). "_valid_secret": z and sk_X only; s is the genuine one in both
+ *   classes, so ML-KEM accepts in both, like hybrid_xwing_decaps_valid.
+ *
+ * hpke_mlkem_768_open_secret_z - through nc_hpke_open itself. The HPKE private key of ML-KEM is
+ *   the 64-byte seed d || z; rho and s both come from d, so only z can vary with rho fixed.
+ *   Fixed: d (so rho, A, s, e, ek), enc, the AEAD ciphertext. Varies: z. Both classes accept.
+ *
+ * hpke_mlkem_768_open_secret, hpke_mlkem1024_p384_open_secret - the steps of nc_hpke_open after
+ *   the expansion of the private key, with the public building blocks of nc_hpke: the KEM
+ *   decapsulation (nc_mlkem_*_decaps; for the hybrid also nc_ecdh_p384_shared_secret and the
+ *   SHA3-256 combiner), nc_hpke_key_schedule, nc_hpke_context_open. setup() checks with the
+ *   genuine key that this sequence gives the shared secret of nc_hpke_kem_decap and opens the
+ *   message. NOT measured: the expansion of the seed (as for X-Wing; for MLKEM1024-P384 the
+ *   private key is a 32-byte seed and nothing in it can vary with rho fixed).
+ *   Fixed: ek_PQ (t-hat, rho), H(ek_PQ), ek_T (hashed only), enc, the AEAD ciphertext.
+ *   Varies: s, z, and for the hybrid the P-384 scalar (random valid scalars) - in BOTH classes
+ *   a changed secret: class 0 is one fixed changed secret, class 1 random ones. A changed secret
+ *   gives another shared secret, so every open is rejected by the AEAD tag; with the genuine key
+ *   in class 0 the classes would differ in the public verdict (accepting decrypts, rejecting
+ *   does not). The accepting path is the business of hpke_mlkem_768_open_secret_z and of the
+ *   aead_*_decrypt targets.
+ *
+ * hpke_mlkem1024_p384_open - the mixed target for the KEM of the default suite of nc_keys
+ *   (MLKEM1024-P384, HKDF-SHA384, AES-256-GCM; PROVISIONAL), same shape as hpke_mlkem_768_open:
+ *   fresh key pairs, so public material varies with the secret. */
+static void mlkem_random_s_n(uint8_t *s_enc, size_t nbytes) {
+    for (size_t j = 0; j < nbytes; j += 3) {            /* 2 coefficients per 3 bytes */
+        uint32_t a, b;
+        do { a = (uint32_t)(rnd64() & 0xFFF); } while (a >= 3329);
+        do { b = (uint32_t)(rnd64() & 0xFFF); } while (b >= 3329);
+        s_enc[j] = (uint8_t)a;
+        s_enc[j + 1] = (uint8_t)((a >> 8) | (b << 4));
+        s_enc[j + 2] = (uint8_t)(b >> 4);
+    }
+}
+
+/* X25519MLKEM768: the library function, secret-only variation */
+static uint8_t hys_sk[POOL + 1][NC_HYBRID_X25519MLKEM768_SECRETKEYBYTES];
+static int setup_hybrid_tls_secret(void) {
+    static uint8_t pk[NC_HYBRID_X25519MLKEM768_PUBLICKEYBYTES];
+    if (NC_HYBRID_X25519MLKEM768_SECRETKEYBYTES != NC_MLKEM_768_SECRETKEYBYTES + NC_X25519_SECRETKEYBYTES) return -1;
+    if (nc_hybrid_x25519mlkem768_keypair(pk, hys_sk[0]) != 0 ||
+        nc_hybrid_x25519mlkem768_encaps(hyt_ct[0], hyx_ss, pk) != 0) return -1;
+    if (nc_mlkem_768_check_sk(hys_sk[0]) != 0) return -1;          /* dk comes first: the layout assumed here */
+    for (int i = 1; i <= POOL; i++) {
+        memcpy(hys_sk[i], hys_sk[0], sizeof hys_sk[i]);
+        mlkem_random_s_n(hys_sk[i], 1152);
+        rnd_fill(hys_sk[i] + MLKEM768_OFF_Z, 32);
+        rnd_fill(hys_sk[i] + NC_MLKEM_768_SECRETKEYBYTES, NC_X25519_SECRETKEYBYTES);
+        /* ek and H(ek) untouched: the key still passes the FIPS 203 section 7.3 check */
+        if (nc_mlkem_768_check_sk(hys_sk[i]) != 0 ||
+            memcmp(hys_sk[i] + 1152, hys_sk[0] + 1152, NC_MLKEM_768_PUBLICKEYBYTES + 32) != 0) return -1;
+    }
+    return 0;
+}
+static void prep_hybrid_tls_secret(int i) {
+    memcpy(hyt_wsk, hys_sk[i], sizeof hyt_wsk);
+    memcpy(hyt_wct, hyt_ct[0], sizeof hyt_wct);
+}
+
+/* X-Wing: the steps of nc_hybrid_xwing_decaps behind the expansion of the seed */
+static uint8_t xws_dk[POOL + 1][NC_MLKEM_768_SECRETKEYBYTES], xws_skx[POOL + 1][32];
+static uint8_t xws_wdk[NC_MLKEM_768_SECRETKEYBYTES], xws_wskx[32], xws_pkx[32];
+static void prep_hybrid_xwing_steps(int i) {
+    memcpy(xws_wdk, xws_dk[i], sizeof xws_wdk);
+    memcpy(xws_wskx, xws_skx[i], sizeof xws_wskx);
+    memcpy(hyx_wct, hyx_ct[0], sizeof hyx_wct);
+}
+static void op_hybrid_xwing_steps(void) {
+    static const uint8_t label[6] = {0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c};
+    uint8_t ss_m[32], ss_x[32], buf[32 * 4 + sizeof label];
+    const uint8_t *ct_x = hyx_wct + NC_MLKEM_768_CIPHERTEXTBYTES;
+    nc_mlkem_768_decaps(ss_m, hyx_wct, xws_wdk);
+    nc_x25519_shared_secret_raw(ss_x, xws_wskx, ct_x);
+    memcpy(buf, ss_m, 32);
+    memcpy(buf + 32, ss_x, 32);
+    memcpy(buf + 64, ct_x, 32);
+    memcpy(buf + 96, xws_pkx, 32);
+    memcpy(buf + 128, label, sizeof label);
+    nc_hash_sha3_256(hyx_ss, buf, sizeof buf);
+}
+static int setup_hybrid_xwing_steps(int vary_s) {
+    static uint8_t pk[NC_HYBRID_XWING_PUBLICKEYBYTES], pk_m[NC_MLKEM_768_PUBLICKEYBYTES];
+    uint8_t seed[NC_HYBRID_XWING_SECRETKEYBYTES], expanded[96], want[NC_HYBRID_XWING_BYTES], got[NC_HYBRID_XWING_BYTES];
+    if (nc_hybrid_xwing_keypair(pk, seed) != 0 || nc_hybrid_xwing_encaps(hyx_ct[0], want, pk) != 0) return -1;
+    /* expandDecapsulationKey, as in nc_hybrid.c */
+    if (nc_hash_shake256(expanded, sizeof expanded, seed, sizeof seed) != 0 ||
+        nc_mlkem_768_keypair_derand(pk_m, xws_dk[0], expanded) != 0) return -1;
+    memcpy(xws_skx[0], expanded + 64, 32);
+    memcpy(xws_pkx, pk + NC_MLKEM_768_PUBLICKEYBYTES, 32);
+    /* the timed sequence is what the library function computes: same shared secret */
+    prep_hybrid_xwing_steps(0);
+    op_hybrid_xwing_steps();
+    if (nc_hybrid_xwing_decaps(got, hyx_ct[0], seed) != 0 || memcmp(got, want, sizeof want) != 0 ||
+        memcmp(hyx_ss, want, sizeof want) != 0) return -1;
+    for (int i = 1; i <= POOL; i++) {
+        memcpy(xws_dk[i], xws_dk[0], sizeof xws_dk[i]);
+        if (vary_s) mlkem_random_s_n(xws_dk[i], 1152);
+        rnd_fill(xws_dk[i] + MLKEM768_OFF_Z, 32);
+        rnd_fill(xws_skx[i], 32);
+        if (nc_mlkem_768_check_sk(xws_dk[i]) != 0) return -1;
+    }
+    return 0;
+}
+static int setup_hybrid_xwing_secret(void) { return setup_hybrid_xwing_steps(1); }
+static int setup_hybrid_xwing_valid_secret(void) { return setup_hybrid_xwing_steps(0); }
+
+/* HPKE open with MLKEM1024-P384 (mixed), and ML-KEM-768 with only z varying (library function) */
+static hpke_dd_t hpke_dd_p = {{NC_HPKE_KEM_MLKEM1024_P384, NC_HPKE_KDF_HKDF_SHA384, NC_HPKE_AEAD_AES_256_GCM}, {{0}}, {{0}}, {{0}}, {0}, {0}, {0}, {0}};
+static hpke_dd_t hpke_dd_z = {{NC_HPKE_KEM_MLKEM_768, NC_HPKE_KDF_HKDF_SHA256, NC_HPKE_AEAD_AES_256_GCM}, {{0}}, {{0}}, {{0}}, {0}, {0}, {0}, {0}};
+static int setup_hpke_p(void) { return hpke_dd_setup(&hpke_dd_p); }
+static void prep_hpke_p(int i) { hpke_dd_prep(&hpke_dd_p, i); }
+static void op_hpke_p(void) { hpke_dd_op(&hpke_dd_p); }
+static int setup_hpke_z(void) {
+    hpke_dd_t *d = &hpke_dd_z;
+    static uint8_t pk[NC_HPKE_MAX_NPK], pk2[NC_HPKE_MAX_NPK];
+    static const uint8_t msg[HPKE_DD_PT] = "dudect message for nc_hpke_open";
+    size_t npk = nc_hpke_kem_npk(d->su.kem), nenc = nc_hpke_kem_nenc(d->su.kem);
+    if (nc_hpke_kem_nsk(d->su.kem) != 64) return -1;               /* d || z */
+    if (nc_hpke_generate_key_pair(d->su.kem, pk, d->sk[0]) != 0 ||
+        nc_hpke_seal(&d->su, d->enc[0], d->ct[0], pk, npk, NULL, 0, NULL, 0, msg, sizeof msg) != 0) return -1;
+    for (int i = 1; i <= POOL; i++) {
+        memcpy(d->sk[i], d->sk[0], sizeof d->sk[i]);
+        rnd_fill(d->sk[i] + 32, 32);                               /* z */
+        memcpy(d->enc[i], d->enc[0], sizeof d->enc[i]);
+        memcpy(d->ct[i], d->ct[0], sizeof d->ct[i]);
+        /* same public key, and the message still opens */
+        if (nc_hpke_public_from_private(d->su.kem, pk2, d->sk[i], 64) != 0 || memcmp(pk, pk2, npk) != 0 ||
+            nc_hpke_open(&d->su, d->pt, d->enc[i], nenc, d->sk[i], 64, NULL, 0, NULL, 0, d->ct[i], sizeof d->ct[i]) != 0 ||
+            memcmp(d->pt, msg, sizeof msg) != 0) return -1;
+    }
+    return 0;
+}
+static void prep_hpke_z(int i) { hpke_dd_prep(&hpke_dd_z, i); }
+static void op_hpke_z(void) { hpke_dd_op(&hpke_dd_z); }
+
+/* HPKE open behind the expansion of the private key: KEM decapsulation, key schedule, open */
+#define HPKE_DS_DK NC_MLKEM_1024_SECRETKEYBYTES
+typedef struct {
+    nc_hpke_suite su;
+    int hybrid;                         /* 1: ML-KEM-1024 + P-384, 0: ML-KEM-768 alone */
+    uint8_t dk[POOL + 1][HPKE_DS_DK], skt[POOL + 1][NC_ECDH_P384_SECRETKEYBYTES];
+    uint8_t wdk[HPKE_DS_DK], wskt[NC_ECDH_P384_SECRETKEYBYTES];
+    uint8_t enc[NC_HPKE_MAX_NENC], ek_t[NC_ECDH_P384_PUBLICKEYBYTES], ct[HPKE_DD_PT + NC_HPKE_NT];
+    uint8_t ss[32], pt[HPKE_DD_PT];
+    int rc;
+} hpke_ds_t;
+static hpke_ds_t hpke_ds_m = {{NC_HPKE_KEM_MLKEM_768, NC_HPKE_KDF_HKDF_SHA256, NC_HPKE_AEAD_AES_256_GCM}, 0, {{0}}, {{0}}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, 0};
+static hpke_ds_t hpke_ds_p = {{NC_HPKE_KEM_MLKEM1024_P384, NC_HPKE_KDF_HKDF_SHA384, NC_HPKE_AEAD_AES_256_GCM}, 1, {{0}}, {{0}}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, 0};
+static void hpke_ds_prep(hpke_ds_t *d, int i) {
+    memcpy(d->wdk, d->dk[i], sizeof d->wdk);
+    memcpy(d->wskt, d->skt[i], sizeof d->wskt);
+}
+static void hpke_ds_op(hpke_ds_t *d) {
+    nc_hpke_ctx ctx;
+    int r;
+    if (!d->hybrid) {
+        r = nc_mlkem_768_decaps(d->ss, d->enc, d->wdk);            /* the HPKE shared secret itself */
+    } else {                                                       /* hyb_decap of nc_hpke.c behind hyb_expand */
+        static const char label[] = "MLKEM1024-P384";
+        const uint8_t *ct_t = d->enc + NC_MLKEM_1024_CIPHERTEXTBYTES;
+        uint8_t ss_pq[32], ss_t[NC_ECDH_P384_BYTES];
+        nc_hash_ctx h;
+        r = nc_mlkem_1024_decaps(ss_pq, d->enc, d->wdk);
+        r |= nc_ecdh_p384_shared_secret(ss_t, d->wskt, ct_t);
+        r |= nc_hash_init(&h, NC_HASH_SHA3_256);
+        r |= nc_hash_update(&h, ss_pq, sizeof ss_pq);
+        r |= nc_hash_update(&h, ss_t, sizeof ss_t);
+        r |= nc_hash_update(&h, ct_t, NC_ECDH_P384_PUBLICKEYBYTES);
+        r |= nc_hash_update(&h, d->ek_t, NC_ECDH_P384_PUBLICKEYBYTES);
+        r |= nc_hash_update(&h, (const uint8_t *)label, sizeof label - 1);
+        r |= nc_hash_final(&h, d->ss);
+        nc_hash_clear(&h);
+    }
+    r |= nc_hpke_key_schedule(&ctx, &d->su, NC_HPKE_ROLE_RECEIVER, NC_HPKE_MODE_BASE, d->ss, sizeof d->ss,
+                              NULL, 0, NULL, 0, NULL, 0, NULL);
+    d->rc = r ? -1000 : nc_hpke_context_open(&ctx, NULL, 0, d->ct, sizeof d->ct, d->pt);
+    nc_hpke_context_clear(&ctx);
+}
+static int hpke_ds_setup(hpke_ds_t *d) {
+    static uint8_t pk[NC_HPKE_MAX_NPK], ek[NC_MLKEM_1024_PUBLICKEYBYTES], pk_t[NC_ECDH_P384_PUBLICKEYBYTES];
+    static const uint8_t msg[HPKE_DD_PT] = "dudect message for nc_hpke_open";
+    uint8_t seed[NC_HPKE_MAX_NSK], full[64 + 48], want[32];
+    const uint16_t kem = d->su.kem;
+    const size_t npk = nc_hpke_kem_npk(kem), nenc = nc_hpke_kem_nenc(kem), nsk = nc_hpke_kem_nsk(kem);
+    const size_t s_bytes = d->hybrid ? 1536 : 1152, dk_bytes = d->hybrid ? NC_MLKEM_1024_SECRETKEYBYTES : NC_MLKEM_768_SECRETKEYBYTES;
+    const size_t ek_bytes = d->hybrid ? NC_MLKEM_1024_PUBLICKEYBYTES : NC_MLKEM_768_PUBLICKEYBYTES;
+    if (nc_hpke_kem_nsecret(kem) != sizeof d->ss) return -1;
+    if (nc_hpke_generate_key_pair(kem, pk, seed) != 0 ||
+        nc_hpke_seal(&d->su, d->enc, d->ct, pk, npk, NULL, 0, NULL, 0, msg, sizeof msg) != 0 ||
+        nc_hpke_kem_decap(kem, want, d->enc, nenc, seed, nsk, NULL, 0) != 0) return -1;
+    /* the expansion of the private key, as in nc_hpke.c: the genuine dk (and P-384 scalar) */
+    memset(d->dk, 0, sizeof d->dk);
+    memset(d->skt, 0, sizeof d->skt);
+    if (!d->hybrid) {
+        if (nsk != 64 || nc_mlkem_768_keypair_derand(ek, d->dk[0], seed) != 0) return -1;
+    } else {
+        if (nsk != 32 || npk != NC_MLKEM_1024_PUBLICKEYBYTES + NC_ECDH_P384_PUBLICKEYBYTES ||
+            nc_hash_shake256(full, sizeof full, seed, 32) != 0 ||
+            nc_mlkem_1024_keypair_derand(ek, d->dk[0], full) != 0) return -1;
+        memcpy(d->skt[0], full + 64, NC_ECDH_P384_SECRETKEYBYTES);   /* RandomScalar: the first candidate */
+        memcpy(d->ek_t, pk + NC_MLKEM_1024_PUBLICKEYBYTES, sizeof d->ek_t);
+        if (nc_ecdh_p384_public_from_private(pk_t, d->skt[0]) != 0 || memcmp(pk_t, d->ek_t, sizeof pk_t) != 0)
+            return -1;                                               /* (first candidate rejected: 2^-190) */
+    }
+    if (memcmp(ek, pk, ek_bytes) != 0) return -1;
+    /* the timed sequence is what nc_hpke_open computes: same shared secret, message opens */
+    hpke_ds_prep(d, 0);
+    hpke_ds_op(d);
+    if (d->rc != 0 || memcmp(d->ss, want, sizeof want) != 0 || memcmp(d->pt, msg, sizeof msg) != 0) return -1;
+    /* the pool: s, z and the scalar replaced in EVERY entry (0 = the fixed one of class 0) */
+    for (int i = POOL; i >= 0; i--) {
+        uint8_t z[32];
+        if (i != 0) memcpy(d->dk[i], d->dk[0], dk_bytes);   /* entry 0 is changed last */
+        mlkem_random_s_n(d->dk[i], s_bytes);
+        rnd_fill(z, sizeof z);
+        memcpy(d->dk[i] + dk_bytes - 32, z, 32);
+        if (d->hybrid && nc_ecdh_p384_keypair(pk_t, d->skt[i]) != 0) return -1;
+        if ((d->hybrid ? nc_mlkem_1024_check_sk(d->dk[i]) : nc_mlkem_768_check_sk(d->dk[i])) != 0) return -1;
+        hpke_ds_prep(d, i);
+        hpke_ds_op(d);
+        if (d->rc != NC_HPKE_ERR_OPEN) return -1;                    /* rejected by the tag, in both classes */
+    }
+    return 0;
+}
+static int setup_hpke_ds_m(void) { return hpke_ds_setup(&hpke_ds_m); }
+static void prep_hpke_ds_m(int i) { hpke_ds_prep(&hpke_ds_m, i); }
+static void op_hpke_ds_m(void) { hpke_ds_op(&hpke_ds_m); }
+static int setup_hpke_ds_p(void) { return hpke_ds_setup(&hpke_ds_p); }
+static void prep_hpke_ds_p(int i) { hpke_ds_prep(&hpke_ds_p, i); }
+static void op_hpke_ds_p(void) { hpke_ds_op(&hpke_ds_p); }
 
 /* ---- nc_kdf: secret = HMAC key / HKDF input keying material (class 0: one fixed secret,
  * class 1: random secrets) and the message (wpt, same classes); lengths, salt and info are
@@ -590,6 +891,8 @@ static const target_t TARGETS[] = {
     {"mldsa_65_sign_ctx_det", setup_nc_mldsa_65, prep_sign, op_mldsa_ctxdet, 10},
     {"x25519_shared_secret", setup_x25519, prep_sym, op_x25519_shared, 10},
     {"x25519_public_from_private", setup_x25519, prep_sym, op_x25519_public, 10},
+    {"ed25519_sign", sym_setup, prep_sym, op_ed25519_sign, 10},
+    {"ed25519_public_from_private", sym_setup, prep_sym, op_ed25519_public, 10},
     {"ecdh_p256_shared_secret", setup_ecdh_p256, prep_ecdh, op_ecdh_shared, 20},
     {"ecdh_p256_public_from_private", setup_ecdh_p256, prep_ecdh, op_ecdh_public, 20},
     {"ecdh_p384_shared_secret", setup_ecdh_p384, prep_ecdh, op_ecdh_shared, 50},
@@ -601,6 +904,16 @@ static const target_t TARGETS[] = {
     {"hybrid_xwing_decaps", setup_hybrid_xwing, prep_hybrid_xwing, op_hybrid_xwing, 20},
     {"hybrid_xwing_decaps_valid", setup_hybrid_xwing, prep_hybrid_xwing_valid, op_hybrid_xwing, 20},
     {"hybrid_x25519mlkem768_decaps_valid", setup_hybrid_tls, prep_hybrid_tls, op_hybrid_tls, 20},
+    /* only public material varies (control), only secret material varies ("_secret"), and the
+     * KEM of the default suite of nc_keys; see the comment above mlkem_random_s_n */
+    {"mlkem_768_decaps_public", setup_mlkem_public, prep_mlkem_public, op_mlkem_valid, 2},
+    {"hpke_mlkem_768_open_secret", setup_hpke_ds_m, prep_hpke_ds_m, op_hpke_ds_m, 20},
+    {"hpke_mlkem_768_open_secret_z", setup_hpke_z, prep_hpke_z, op_hpke_z, 20},
+    {"hybrid_xwing_decaps_secret", setup_hybrid_xwing_secret, prep_hybrid_xwing_steps, op_hybrid_xwing_steps, 20},
+    {"hybrid_xwing_decaps_valid_secret", setup_hybrid_xwing_valid_secret, prep_hybrid_xwing_steps, op_hybrid_xwing_steps, 20},
+    {"hybrid_x25519mlkem768_decaps_valid_secret", setup_hybrid_tls_secret, prep_hybrid_tls_secret, op_hybrid_tls, 20},
+    {"hpke_mlkem1024_p384_open", setup_hpke_p, prep_hpke_p, op_hpke_p, 20},
+    {"hpke_mlkem1024_p384_open_secret", setup_hpke_ds_p, prep_hpke_ds_p, op_hpke_ds_p, 20},
 };
 
 /* Sample-count presets: the command line only selects one of these compile-time constants, so

@@ -19,10 +19,10 @@ its own `Cargo.lock`.
 
 | Item | Content |
 |---|---|
-| `nc_rustls::kx::X25519MLKEM768`, `SECP256R1MLKEM768`, `SECP384R1MLKEM1024` | the post-quantum hybrid key-exchange groups of RFC 10024 (code points 0x11EC, 0x11EB, 0x11ED) as `&'static dyn SupportedKxGroup`, on `nc_hybrid`; usable inside any rustls provider; with rustls' hybrid-component mechanism |
-| `nc_rustls::kx::X25519`, `SECP256R1`, `SECP384R1` | the classical groups, on `nc_x25519` and `nc_ecdh` |
-| `nc_rustls::provider()` | a complete **TLS 1.3** `CryptoProvider` |
-| `nc_rustls::cipher_suite::*` | TLS13_AES_256_GCM_SHA384, TLS13_AES_128_GCM_SHA256, TLS13_CHACHA20_POLY1305_SHA256: record protection on `nc_aead`, transcript hash on `nc_hash`, key schedule (HKDF, Finished MAC) on `nc_kdf` |
+| `nc_rustls::kx::SECP384R1MLKEM1024`, `X25519MLKEM768`, `SECP256R1MLKEM768` | the post-quantum hybrid key-exchange groups of RFC 10024 (code points 0x11ED, 0x11EC, 0x11EB) as `&'static dyn SupportedKxGroup`, on `nc_hybrid`; usable inside any rustls provider; with rustls' hybrid-component mechanism. These three, in this order, are the default (`DEFAULT_KX_GROUPS`) |
+| `nc_rustls::kx::SECP384R1`, `X25519`, `SECP256R1` | the classical groups, on `nc_ecdh` and `nc_x25519`. **Opt-in**: not in the default provider (`ALL_KX_GROUPS` has all six) |
+| `nc_rustls::provider()` | a complete **TLS 1.3** `CryptoProvider` with the strongest choices only, see "Defaults" |
+| `nc_rustls::cipher_suite::*` | TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256 (the default, `DEFAULT_CIPHER_SUITES`) and TLS13_AES_128_GCM_SHA256 (**opt-in**, `ALL_CIPHER_SUITES` has all three): record protection on `nc_aead`, transcript hash on `nc_hash`, key schedule (HKDF, Finished MAC) on `nc_kdf` |
 | `nc_rustls::verify::ML_DSA_44/65/87`, `SUPPORTED_SIG_ALGS` | verification of ML-DSA signatures (FIPS 204) on certificates (RFC 9881) and in the handshake (CertificateVerify), on `nc_mldsa` |
 | `nc_rustls::verify::SLH_DSA_*` (12 parameter sets) | verification of SLH-DSA signatures (FIPS 205) **on certificates only** (RFC 9909), on `nc_slhdsa` |
 | `nc_rustls::verify::extend(..)` | adds the algorithms above to another provider's verification table |
@@ -38,12 +38,77 @@ the handshake (rustls 0.23.49 has no `SignatureScheme` for it), the pure ML-KEM 
 
 ### What the provider can authenticate
 
-The Rust port of libnewciphers has **no RSA, no ECDSA and no Ed25519** (Ed25519 is not
-implemented in any of the three languages). A configuration built
+`nc_rustls` offers **no RSA, no ECDSA and no Ed25519**: the Rust port of libnewciphers has no RSA
+and no ECDSA, and its Ed25519 (`nc_ed25519`) is not wired into this provider. A configuration built
 from `nc_rustls::provider()` alone verifies only certificate chains signed with ML-DSA or
 SLH-DSA whose end-entity key is an ML-DSA key, and signs the handshake only with an ML-DSA key.
 It cannot talk to a server with an RSA or ECDSA certificate. For today's servers use the
 second usage style below.
+
+## Defaults
+
+`nc_rustls::provider()` offers the strongest choices only and **fails closed**: a peer that
+cannot meet them gets no connection, not a weaker one.
+
+| | Default | Not offered (explicit opt-in) |
+|---|---|---|
+| Key exchange | **hybrids only, strongest first**: SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768 (`DEFAULT_KX_GROUPS`) | **no classical-only key exchange**: secp384r1, X25519, secp256r1 (`ALL_KX_GROUPS`) |
+| Cipher suites | TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256 (`DEFAULT_CIPHER_SUITES`) | **no 128-bit suite**: TLS13_AES_128_GCM_SHA256 (`ALL_CIPHER_SUITES`) |
+| Protocol | **TLS 1.3 only** | TLS 1.2 does not exist in this crate |
+| Authentication | **post-quantum only**: ML-DSA-44/-65/-87 (SLH-DSA on certificates) | RSA / ECDSA / Ed25519 only through another provider (style 2 below) |
+
+RFC 8446 section 9.1 makes TLS_AES_128_GCM_SHA256 mandatory to implement. It **is implemented
+and exported** (`cipher_suite::TLS13_AES_128_GCM_SHA256`, tested against the RFC 8448 traces,
+ring and OpenSSL); it is only **not offered by default**.
+
+What follows from this (all of it tested, see "Tests"):
+
+* Two default configurations negotiate **SecP384r1MLKEM1024 (0x11ED) with
+  TLS13_AES_256_GCM_SHA384** in one round trip.
+* A default client against a server that has only X25519MLKEM768: that group, one round trip
+  (a key share for it is in the first ClientHello). Only SecP256r1MLKEM768: that group, after
+  a HelloRetryRequest.
+* A peer with **classical groups only** (either role): the handshake fails, alert
+  `handshake_failure`; a rustls server reports `PeerIncompatible::NoKxGroupsInCommon`.
+* A peer with **only TLS_AES_128_GCM_SHA256** (either role): the handshake fails, alert
+  `handshake_failure` (`PeerIncompatible::NoCipherSuitesInCommon`).
+* A peer with a classical certificate: refused (the certificate cannot be verified), unless
+  another provider supplies the verification (style 2).
+* OpenSSL 3.5 without any option lists X25519MLKEM768 first and does not offer
+  SecP384r1MLKEM1024: OpenSSL's defaults against these defaults give X25519MLKEM768 in one
+  round trip, in both directions. With `-groups SecP384r1MLKEM1024:X25519MLKEM768` (or
+  `Groups =` in `openssl.cnf`) on the OpenSSL side it is SecP384r1MLKEM1024.
+
+The price of the default against the former one (X25519MLKEM768 first), from the tables under
+"Performance": a full handshake with SecP384r1MLKEM1024 costs 7.5 to 11.9 ms of computation
+(client + server) instead of 3.6 to 4.4 ms with X25519MLKEM768, and the key shares are
+1665 / 1665 bytes (client / server) instead of 1216 / 1120. The first ClientHello of a default
+client carries two key shares and is 3055 bytes long, see "Key-exchange groups: what rustls
+does with the list".
+
+### Opting in to weaker choices
+
+Every weaker choice is one explicit line; nothing else in the provider changes.
+
+```rust
+let provider = rustls::crypto::CryptoProvider {
+    // adds secp384r1, X25519, secp256r1 behind the hybrids: a peer without a hybrid group
+    // is then reached with a classical-only key exchange (no post-quantum protection)
+    kx_groups: nc_rustls::ALL_KX_GROUPS.to_vec(),
+    // adds TLS13_AES_128_GCM_SHA256 behind the two 256-bit suites
+    cipher_suites: nc_rustls::ALL_CIPHER_SUITES.to_vec(),
+    ..nc_rustls::provider()
+};
+```
+
+Opting in does not weaken connections to peers that have the strong choices: the hybrids and
+the 256-bit suites stay in front (tested in both roles against a default peer). A client with
+`ALL_KX_GROUPS` sends the same two hybrid key shares as a default client and no classical one,
+so a classical-only server answers with a HelloRetryRequest (one more round trip).
+
+X25519MLKEM768 as the preferred group (smaller and faster, ML-KEM-768 instead of ML-KEM-1024)
+is also an explicit choice: `kx_groups: vec![nc_rustls::kx::X25519MLKEM768,
+nc_rustls::kx::SECP384R1MLKEM1024, nc_rustls::kx::SECP256R1MLKEM768]`.
 
 ## How to use it
 
@@ -60,20 +125,18 @@ rustls = { version = "=0.23.49", default-features = false, features = ["std"] }
 
 ### Style 1: the hybrid groups inside another provider
 
-Exactly as `rustls-post-quantum` is used. The classical group of the hybrid should be the
-first classical group in the list: rustls then sends its key share as a by-product of the
-hybrid one (no second key generation, no HelloRetryRequest against servers without hybrids).
+Exactly as `rustls-post-quantum` is used. Hybrids only, strongest first, is the list that
+fails closed:
 
 ```rust
 // rustls = { version = "=0.23.49", default-features = false, features = ["std", "ring"] }
-use rustls::crypto::ring::kx_group;
 let mut provider = rustls::crypto::ring::default_provider(); // or aws_lc_rs
-provider.kx_groups = vec![
-    nc_rustls::kx::X25519MLKEM768,
-    kx_group::X25519,
-    kx_group::SECP256R1,
-    kx_group::SECP384R1,
-];
+provider.kx_groups = nc_rustls::DEFAULT_KX_GROUPS.to_vec();
+// Interoperability variant, weaker: keep the other provider's classical groups behind the
+// hybrids. Peers without a hybrid group are then reached with a classical-only key
+// exchange, after a HelloRetryRequest:
+//   use rustls::crypto::ring::kx_group;
+//   provider.kx_groups.extend([kx_group::SECP384R1, kx_group::X25519, kx_group::SECP256R1]);
 let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(provider))
     .with_safe_default_protocol_versions()?
     .with_root_certificates(roots)
@@ -82,6 +145,13 @@ let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(pro
 
 (rustls 0.23.49 marks `ring::default_provider()` as deprecated because ring has no
 post-quantum algorithms; adding them is the point here.)
+
+Where classical servers are the common case and the extra round trip matters, the order
+`[X25519MLKEM768, kx_group::X25519, ...]` makes rustls send the X25519 share as a by-product of
+the hybrid one (the hybrid-component mechanism: no second key generation, no
+HelloRetryRequest against X25519 servers). That is a deliberate step down from the default:
+X25519MLKEM768 instead of SecP384r1MLKEM1024 as the preferred group. Both orders are tested
+(`tests/mixed_provider.rs`).
 
 ### Style 2: the whole provider
 
@@ -112,27 +182,68 @@ let provider = rustls::crypto::CryptoProvider {
     // private keys: RSA / ECDSA / Ed25519 from the other provider
     // (leave this line out to load ML-DSA keys with nc_rustls instead)
     key_provider: classical.key_provider,
-    // cipher suites, key-exchange groups, random numbers: libnewciphers
+    // cipher suites, key-exchange groups, random numbers: libnewciphers, with its defaults
+    // (hybrid groups only, 256-bit suites only)
     ..nc_rustls::provider()
 };
 ```
+
+This takes classical *certificates* from the other provider, not classical key exchange: such
+a client still does not connect to a server without a hybrid group (tested against the
+unmodified ring provider in both roles). Add `kx_groups: nc_rustls::ALL_KX_GROUPS.to_vec()`
+to allow that.
 
 `verify::extend` allocates the two combined tables once and never frees them (they must be
 `'static`): call it once at start-up. Both styles are tested (`tests/mixed_provider.rs`,
 `tests/openssl_interop.rs`).
 
-### Order of the key-exchange groups
+### Key-exchange groups: what rustls does with the list
 
-`provider().kx_groups` is X25519MLKEM768, SecP256r1MLKEM768, X25519, SecP384r1MLKEM1024,
-secp256r1, secp384r1 (`kx::DEFAULT_KX_GROUPS`). X25519 stands before SecP384r1MLKEM1024 on
-purpose: a rustls 0.23.49 client sends key shares for the first group that
-`NamedGroup::post_quantum_secure()` knows and for the first group it does not know, and that
-function does not list SecP384r1MLKEM1024. With all hybrids first (`kx::ALL_KX_GROUPS`) a
-client would send two hybrid shares (about 2.9 kB) and no classical share, and every server
-without a hybrid group would need a HelloRetryRequest. With the default order the ClientHello
-carries X25519MLKEM768 and, at no extra cost, X25519. A different choice is possible through
-`ClientConfig::kx_selector`. A rustls server ignores the order and prefers groups with a
-post-quantum part by its own ranking.
+`provider().kx_groups` is SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768
+(`kx::DEFAULT_KX_GROUPS`). How rustls 0.23.49 uses a list (read in its source: `src/client/
+client_conn.rs` `PostQuantumAndClassical`, `src/client/tls13.rs` `KeyShares::initial`,
+`src/server/hs.rs` `choose_suite_and_kx_group`, `src/msgs/enums.rs` `NamedGroup::rank` and
+`post_quantum_secure`; and measured by `tests/handshake.rs`):
+
+**Client: which key shares are sent.** All groups of the list are offered in
+`supported_groups`, in list order. The default `ClientConfig::kx_selector`
+(`PostQuantumAndClassical`) sends a key share for the first group for which
+`NamedGroup::post_quantum_secure()` is true and for the first group for which it is false.
+That function lists X25519MLKEM768 and SecP256r1MLKEM768 but not SecP384r1MLKEM1024 (an
+omission in rustls 0.23.49). With the default list the result is two hybrid shares:
+
+| First ClientHello of a client with `provider()` (server name `localhost`) | Key shares | Bytes on the wire |
+|---|---|---|
+| default `kx_selector`, first connection | SecP384r1MLKEM1024 (1665) + X25519MLKEM768 (1216) | 3055 |
+| default `kx_selector`, the session store remembers the server's group | SecP384r1MLKEM1024 (1665), with a resumption offer | 1930 |
+| a `kx_selector` that selects position 0 only | SecP384r1MLKEM1024 (1665) | 1835 |
+
+So a default client reaches servers with SecP384r1MLKEM1024 or X25519MLKEM768 in one round
+trip, generates both key pairs for it, and sends a ClientHello of three TCP segments at the
+usual 1460-byte segment size (two with one share). To send one share, set `ClientConfig::kx_selector` to a selector that returns
+`KeyShareSelection::new().with(hint.unwrap_or(0))`; servers without SecP384r1MLKEM1024 then
+need a HelloRetryRequest. After a connection, the client's session store remembers the group
+the server chose for that server name and the next ClientHello carries that share only.
+
+**Server: which group is chosen.** A rustls server does **not** use the order of its own
+list. It ranks the groups the client offers that it has as well: groups with a post-quantum
+part first (the three hybrids are equal), then secp384r1, then X25519 and secp256r1; among
+equals **the order of the client's `supported_groups` decides**. Whether the client sent a
+key share for the chosen group plays no role: if not, the server sends a HelloRetryRequest.
+`ServerConfig::ignore_client_order` is about cipher suites only (with it the server's suite
+order decides, without it the client's). Consequently:
+
+* a client with the default list gets SecP384r1MLKEM1024 from every rustls server that has it;
+* a server with the default list gives a client that lists X25519MLKEM768 first
+  X25519MLKEM768, although the server lists SecP384r1MLKEM1024 first. This is not a fallback
+  to something classical: a default server has hybrid groups only;
+* a server that must never negotiate less than SecP384r1MLKEM1024 lists that group alone
+  (`kx_groups: vec![nc_rustls::kx::SECP384R1MLKEM1024]`); clients without it are refused;
+* a server that wants SecP384r1MLKEM1024 whenever the client offers it, and still serves the
+  others, chooses its `ServerConfig` per ClientHello: `rustls::server::Acceptor`, then
+  `accepted.client_hello().named_groups()`, then `into_connection` with a configuration
+  whose provider has that group alone (tested in `default_server_group_choice`). There is
+  no hook in `SupportedKxGroup` that changes the ranking.
 
 ## Standards
 
@@ -195,12 +306,12 @@ non-ASCII characters; `codegen-units = 1` in `Cargo.toml` is there for the same 
 
 | Test | What it covers |
 |---|---|
-| `tests/kx.rs` (8) | code points and share sizes; agreement in both roles; the hybrid groups against the functions of `nc_hybrid`; the hybrid-component mechanism; wrong share lengths; invalid curve points, low-order X25519 points, ML-KEM keys that fail the FIPS 203 check (all `InvalidKeyShare`); a changed ML-KEM ciphertext (different secret, no error); RNG failure at every request |
+| `tests/kx.rs` (8) | code points and share sizes; the three lists (`DEFAULT_KX_GROUPS` and `HYBRID_KX_GROUPS`: the hybrids, strongest first; `ALL_KX_GROUPS`); agreement in both roles; the hybrid groups against the functions of `nc_hybrid`; the hybrid-component mechanism; wrong share lengths; invalid curve points, low-order X25519 points, ML-KEM keys that fail the FIPS 203 check (all `InvalidKeyShare`); a changed ML-KEM ciphertext (different secret, no error); RNG failure at every request |
 | `tests/rfc8448.rs` (5) | RFC 8448 section 3, values parsed from the RFC text: X25519 key pairs and shared secret, transcript hashes, every step of the key schedule, traffic keys and IVs, both Finished MACs, the resumption secret, all seven protected records byte for byte in both directions; changed bytes, truncation and wrong sequence numbers are rejected |
-| `tests/handshake.rs` (17) | in-process client/server handshakes over memory: every group x every cipher suite (18) with application data in both directions (including 40 kB messages) and KeyUpdate from both sides; ML-DSA-44/-65/-87 chains; the three private-key forms; client authentication; SLH-DSA roots; resumption for every suite; hybrid client against classical server with and without HelloRetryRequest; negative tests: unknown issuer (`unknown_ca`), wrong name (`bad_certificate`), key that does not match the certificate (`decrypt_error`), classical certificate or key refused, corrupted record in both directions (`bad_record_mac`), damaged key shares in both directions for all six groups (`illegal_parameter`), nothing in common (`handshake_failure`); RNG failure at every request of a whole connection |
-| `tests/mixed_provider.rs` (3) | style 2 with ring for an ECDSA chain; interoperability with the unmodified ring provider in both roles for the three classical groups x three suites, full and resumed (36 handshakes); style 1 (hybrids inside the ring provider) |
+| `tests/handshake.rs` (22) | in-process client/server handshakes over memory: **the defaults** (provider content; default against default gives SecP384r1MLKEM1024 and AES-256-GCM, `Full`; the default ClientHello parsed from the wire: suites 0x1302 0x1303, groups 0x11ED 0x11EC 0x11EB, TLS 1.3 only, ML-DSA only, key shares and lengths; single-hybrid servers with and without HelloRetryRequest; classical-only peers and AES-128-only peers refused in both roles and reached with the opt-in lists; the server's group choice, `ignore_client_order`, the `Acceptor` recipe); every group x every cipher suite (18, each chosen explicitly) with application data in both directions (including 40 kB messages) and KeyUpdate from both sides; ML-DSA-44/-65/-87 chains; the three private-key forms; client authentication; SLH-DSA roots; resumption for every suite; a client with an explicit hybrid-and-classical list against classical servers with and without HelloRetryRequest; negative tests: unknown issuer (`unknown_ca`), wrong name (`bad_certificate`), key that does not match the certificate (`decrypt_error`), classical certificate or key refused, corrupted record in both directions (`bad_record_mac`), damaged key shares in both directions for all six groups (`illegal_parameter`), nothing in common (`handshake_failure`); RNG failure at every request of a whole connection |
+| `tests/mixed_provider.rs` (4) | style 2 with ring for an ECDSA chain (SecP384r1MLKEM1024 negotiated); style 2 against the unmodified ring provider: refused in both roles, connected with `ALL_KX_GROUPS`; interoperability with the unmodified ring provider in both roles for the three classical groups x three suites, each chosen explicitly, full and resumed (36 handshakes); style 1 (hybrids inside the ring provider) in the strongest-first order and in the X25519-component order |
 | `src/tests.rs` (5) | algorithm identifiers against `nc_keys`; ML-DSA and SLH-DSA verification including wrong lengths; `verify::extend`; record keys of the wrong length; the random source |
-| `tests/openssl_interop.rs` (5, opt-in) | see below |
+| `tests/openssl_interop.rs` (6, opt-in) | see below |
 
 RFC 8448 has traces for TLS_AES_128_GCM_SHA256 only. The SHA-384 key schedule, AES-256-GCM
 and ChaCha20-Poly1305 are covered by the interoperability tests (ring, OpenSSL) and by the
@@ -225,8 +336,16 @@ natively), on the PATH or named by `NC_RUSTLS_OPENSSL`; TCP on 127.0.0.1. Result
   OpenSSL for the three hybrid groups, both directions.
 * `resumption_by_s_client`: `s_client -sess_out` / `-sess_in` against our server: resumed
   handshakes for the three hybrid groups x three suites.
-* `defaults`: `openssl s_client` without any option against the default provider negotiates
-  X25519MLKEM768 in one round trip.
+* `defaults`: OpenSSL without any group or cipher-suite option against the default provider,
+  `s_client` against our server and our client against `s_server`: X25519MLKEM768 with
+  TLS_AES_256_GCM_SHA384 in one round trip both times (OpenSSL lists X25519MLKEM768 first
+  and does not offer SecP384r1MLKEM1024 by default). With
+  `-groups SecP384r1MLKEM1024:X25519MLKEM768` on the OpenSSL side and ML-DSA-87
+  certificates: SecP384r1MLKEM1024 in one round trip, both directions.
+* `defaults_fail_closed`: the default client against `s_server -groups X25519`,
+  `-groups P-384` and `-ciphersuites TLS_AES_128_GCM_SHA256` is refused each time
+  (`handshake_failure`); a client with `ALL_KX_GROUPS` and `ALL_CIPHER_SUITES` connects to
+  the same servers (the classical ones after a HelloRetryRequest).
 
 ### Not tested
 
@@ -251,22 +370,46 @@ figures:
 | X25519MLKEM768, ML-DSA-44 chain / ML-DSA-87 chain | 2.2 to 3.8 / 4.9 to 6.0 ms |
 | X25519MLKEM768, resumed | 1.3 to 1.8 ms |
 
+The rows above name the group that was configured alone on both sides. The provider as it
+comes negotiates SecP384r1MLKEM1024, and in a full handshake its client also generates and
+sends an X25519MLKEM768 key share. Measured later the same day (two runs, the machine again
+busy; in these runs the SecP384r1MLKEM1024 row above came out at 9.5 and 10.5 ms and the
+X25519MLKEM768 row at 4.4 and 4.7 ms):
+
+| `nc_rustls::provider()` on both sides, TLS13_AES_256_GCM_SHA384 | client + server |
+|---|---|
+| full handshake, ML-DSA-65 chain / ML-DSA-87 chain | 10.4 to 11.5 / 10.8 to 12.0 ms |
+| resumed (PSK with a SecP384r1MLKEM1024 key exchange) | 8.1 to 8.5 ms |
+
+**Cost of the default.** SecP384r1MLKEM1024 instead of X25519MLKEM768: 7.5 to 11.9 ms instead
+of 3.6 to 4.4 ms per full handshake (client + server), key shares of 1665 / 1665 bytes
+instead of 1216 / 1120 bytes (client / server), and a first ClientHello of 3055 bytes. A
+resumed handshake repeats the key exchange and is therefore about as expensive as the key
+exchange itself. Judging by the secp384r1 row, most of the time is the P-384 arithmetic of
+`nc_ecdh`, not ML-KEM-1024. Where this is too much, X25519MLKEM768 is one explicit line away, see
+"Opting in to weaker choices".
+
 | Record protection, 16384-byte records | send | receive |
 |---|---|---|
 | TLS13_AES_256_GCM_SHA384 | 30 to 38 MB/s | 28 to 37 MB/s |
-| TLS13_AES_128_GCM_SHA256 | 19 to 67 MB/s | 19 to 67 MB/s |
 | TLS13_CHACHA20_POLY1305_SHA256 | 110 to 180 MB/s | 100 to 175 MB/s |
+| TLS13_AES_128_GCM_SHA256 (opt-in, not in the default provider) | 19 to 67 MB/s | 19 to 67 MB/s |
 
 AES-GCM here is the portable, table-free (bitsliced) implementation of `nc_aead` without
 AES-NI / PCLMULQDQ; providers that use those instructions are far faster (not measured here).
 Where bulk
-throughput matters, prefer TLS13_CHACHA20_POLY1305_SHA256 (put it first in `cipher_suites`),
+throughput matters, prefer TLS13_CHACHA20_POLY1305_SHA256 (put it first in `cipher_suites`;
+it is one of the two default suites and has a 256-bit key),
 or use style 1 (another provider's record protection with the hybrid groups of this crate).
 `nc_aead` has no keyed context in its public API, so the AES key schedule and the GHASH key
 are recomputed for every record; this matters for small records.
 
 ## Security notes
 
+* **Defaults fail closed.** `provider()` has hybrid key-exchange groups only, 256-bit cipher
+  suites only, TLS 1.3 only and post-quantum signatures only; see "Defaults". What a rustls
+  *server* negotiates among the hybrid groups follows the client's order, not the server's
+  (see "Key-exchange groups: what rustls does with the list"); it is never a classical group.
 * **Constant time not measured.** The Rust port keeps the constant-time structure of the C
   library (no secret-dependent branches or table indices, constant-time tag comparison), but
   it has NOT been measured with Valgrind or dudect. This crate adds no secret-dependent

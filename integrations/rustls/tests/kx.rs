@@ -79,11 +79,25 @@ fn code_points_and_names() {
         assert_eq!(g.group.usable_for_version(ProtocolVersion::TLSv1_2), g.component.is_none());
         assert!(format!("{:?}", g.group).contains("nc_rustls::kx::"));
     }
-    assert_eq!(kx::ALL_KX_GROUPS.len(), 6);
-    assert_eq!(kx::HYBRID_KX_GROUPS.len(), 3);
-    for (a, b) in kx::ALL_KX_GROUPS.iter().zip(groups()) {
-        assert_eq!(a.name(), b.group.name());
-    }
+    // The lists: the default is the three hybrids, strongest first, and nothing else; the
+    // opt-in list adds the classical groups behind them, strongest first.
+    let codes = |list: &[&'static dyn SupportedKxGroup]| list.iter().map(|g| u16::from(g.name())).collect::<Vec<_>>();
+    assert_eq!(codes(kx::DEFAULT_KX_GROUPS), [0x11ed, 0x11ec, 0x11eb]);
+    assert_eq!(codes(kx::HYBRID_KX_GROUPS), [0x11ed, 0x11ec, 0x11eb]);
+    assert_eq!(codes(kx::ALL_KX_GROUPS), [0x11ed, 0x11ec, 0x11eb, 0x0018, 0x001d, 0x0017]);
+    assert_eq!(codes(&nc_rustls::provider().kx_groups), codes(kx::DEFAULT_KX_GROUPS));
+    // every group of the table above is in the opt-in list, and the default list holds
+    // exactly the groups with an ML-KEM part
+    let mut all = codes(kx::ALL_KX_GROUPS);
+    all.sort();
+    let mut table: Vec<u16> = groups().iter().map(|g| g.code).collect();
+    table.sort();
+    assert_eq!(all, table);
+    let mut hybrids: Vec<u16> = groups().iter().filter(|g| g.component.is_some()).map(|g| g.code).collect();
+    hybrids.sort();
+    let mut default = codes(kx::DEFAULT_KX_GROUPS);
+    default.sort();
+    assert_eq!(default, hybrids);
 }
 
 #[test]

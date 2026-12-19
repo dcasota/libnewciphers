@@ -124,16 +124,30 @@ fn read_line(r: &mut impl Read) -> String {
     String::from_utf8(line).unwrap()
 }
 
-/// Our client against `openssl s_server -rev` (which answers every line reversed).
-fn client_vs_s_server(provider: Arc<CryptoProvider>, group: &str, suite: &str, ca: &str, leaf: &str) {
+/// Our client against `openssl s_server -rev` (which answers every line reversed). An empty
+/// `group` or `suite` leaves the choice to OpenSSL's defaults. Returns what was negotiated.
+fn client_vs_s_server(
+    provider: Arc<CryptoProvider>,
+    group: &str,
+    suite: &str,
+    ca: &str,
+    leaf: &str,
+) -> (rustls::NamedGroup, rustls::CipherSuite, rustls::HandshakeKind) {
     let port = {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap().port()
     };
-    let child = openssl()
+    let mut command = openssl();
+    command
         .args(["s_server", "-accept", &format!("127.0.0.1:{port}"), "-tls1_3", "-rev", "-naccept", "1"])
-        .args(["-cert", &tmp(&format!("{leaf}.pem")), "-key", &tmp(&format!("{leaf}.key"))])
-        .args(["-groups", group, "-ciphersuites", suite])
+        .args(["-cert", &tmp(&format!("{leaf}.pem")), "-key", &tmp(&format!("{leaf}.key"))]);
+    if !group.is_empty() {
+        command.args(["-groups", group]);
+    }
+    if !suite.is_empty() {
+        command.args(["-ciphersuites", suite]);
+    }
+    let child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -171,9 +185,11 @@ fn client_vs_s_server(provider: Arc<CryptoProvider>, group: &str, suite: &str, c
     assert_eq!(conn.protocol_version(), Some(rustls::ProtocolVersion::TLSv1_3));
     let negotiated = conn.negotiated_key_exchange_group().unwrap().name();
     let suite_seen = conn.negotiated_cipher_suite().unwrap().suite();
+    let kind = conn.handshake_kind().unwrap();
     conn.send_close_notify();
     let _ = conn.complete_io(&mut sock);
-    println!("  client vs s_server: {group:<19} {suite:<29} {leaf:<18} ok ({negotiated:?}, {suite_seen:?})");
+    println!("  client vs s_server: {group:<19} {suite:<29} {leaf:<18} ok ({negotiated:?}, {suite_seen:?}, {kind:?})");
+    (negotiated, suite_seen, kind)
 }
 
 /// Our server against `openssl s_client`. Returns what s_client printed.
@@ -276,8 +292,10 @@ fn server_config_vs_s_client(
     (text, kind)
 }
 
-fn expected_group(openssl_name: &str) -> rustls::NamedGroup {
-    GROUPS.iter().find(|(n, _)| *n == openssl_name).unwrap().1().name()
+/// The group a list given to `openssl -groups` puts first.
+fn expected_group(openssl_names: &str) -> rustls::NamedGroup {
+    let first = openssl_names.split(':').next().unwrap();
+    GROUPS.iter().find(|(n, _)| *n == first).unwrap().1().name()
 }
 
 /// The three hybrid groups (and the three classical ones) with every cipher suite, ML-DSA-65
@@ -359,8 +377,14 @@ fn resumption_by_s_client() {
     }
 }
 
-/// OpenSSL's default group list against the default provider of this crate: the two sides
-/// agree on X25519MLKEM768 without being told to.
+/// The default provider of this crate against OpenSSL without any group or cipher-suite
+/// option, and against OpenSSL told to prefer SecP384r1MLKEM1024.
+///
+/// OpenSSL 3.5 lists X25519MLKEM768 first and does not offer SecP384r1MLKEM1024 unless it
+/// is configured to (`Groups` / `-groups`), so OpenSSL's defaults against this crate's
+/// defaults give X25519MLKEM768, in one round trip in both directions (our client sends a
+/// share for it besides the SecP384r1MLKEM1024 one). SecP384r1MLKEM1024 needs the option on
+/// the OpenSSL side.
 #[test]
 #[ignore = "needs the openssl program (>= 3.5); run with -- --ignored"]
 fn defaults() {
@@ -392,6 +416,96 @@ fn defaults() {
         conn.handshake_kind().unwrap()
     );
     assert_eq!(conn.negotiated_key_exchange_group().unwrap().name(), rustls::NamedGroup::X25519MLKEM768);
+    assert_eq!(conn.negotiated_cipher_suite().unwrap().suite(), rustls::CipherSuite::TLS13_AES_256_GCM_SHA384);
+    assert_eq!(conn.handshake_kind(), Some(rustls::HandshakeKind::Full));
     conn.send_close_notify();
     let _ = conn.complete_io(&mut sock);
+
+    // our default client, s_server with its own defaults
+    let seen = client_vs_s_server(p.clone(), "", "", "ca-mldsa65.pem", "server-mldsa65");
+    assert_eq!(
+        seen,
+        (rustls::NamedGroup::X25519MLKEM768, rustls::CipherSuite::TLS13_AES_256_GCM_SHA384, rustls::HandshakeKind::Full)
+    );
+
+    // OpenSSL told to prefer the strongest group (the primary example of
+    // integrations/openssl-provider/README.md, here with OpenSSL's own implementation of
+    // the groups): SecP384r1MLKEM1024 in one round trip, both directions
+    let groups = "SecP384r1MLKEM1024:X25519MLKEM768";
+    let seen = client_vs_s_server(p.clone(), groups, "", "ca-mldsa87.pem", "server-mldsa87");
+    assert_eq!(
+        seen,
+        (rustls::NamedGroup::secp384r1MLKEM1024, rustls::CipherSuite::TLS13_AES_256_GCM_SHA384, rustls::HandshakeKind::Full)
+    );
+    let config = Arc::new(common::server_config(p, "server-mldsa87.pem", "server-mldsa87.key"));
+    let (text, kind) =
+        server_config_vs_s_client(config, groups, "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256", "ca-mldsa87.pem", "server-mldsa87", &[]);
+    assert_eq!(kind, rustls::HandshakeKind::Full);
+    assert!(text.contains("TLS_AES_256_GCM_SHA384"), "{text}");
+}
+
+/// Fail-closed against OpenSSL: the default provider of this crate does not connect to an
+/// OpenSSL server that has only a classical group or only TLS_AES_128_GCM_SHA256; providers
+/// that opt in explicitly do.
+#[test]
+#[ignore = "needs the openssl program (>= 3.5); run with -- --ignored"]
+fn defaults_fail_closed() {
+    println!("{}", openssl_version());
+    for (group, suite) in [("X25519", ""), ("P-384", ""), ("", "TLS_AES_128_GCM_SHA256")] {
+        let port = {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let mut command = openssl();
+        command
+            .args(["s_server", "-accept", &format!("127.0.0.1:{port}"), "-tls1_3", "-rev", "-naccept", "1"])
+            .args(["-cert", &tmp("server-mldsa65.pem"), "-key", &tmp("server-mldsa65.key")]);
+        if !group.is_empty() {
+            command.args(["-groups", group]);
+        }
+        if !suite.is_empty() {
+            command.args(["-ciphersuites", suite]);
+        }
+        let _child = Kill(command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("start openssl s_server"));
+        let start = Instant::now();
+        let mut sock = loop {
+            match TcpStream::connect(("127.0.0.1", port)) {
+                Ok(s) => break s,
+                Err(e) => {
+                    assert!(start.elapsed() < TIMEOUT, "openssl s_server does not accept connections: {e}");
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        };
+        sock.set_read_timeout(Some(TIMEOUT)).unwrap();
+        sock.set_write_timeout(Some(TIMEOUT)).unwrap();
+        let config = Arc::new(common::client_config(Arc::new(nc_rustls::provider()), "ca-mldsa65.pem"));
+        let mut conn = ClientConnection::new(config, "localhost".try_into().unwrap()).unwrap();
+        let mut result = Ok(());
+        while conn.is_handshaking() {
+            if let Err(e) = conn.complete_io(&mut sock) {
+                result = Err(e);
+                break;
+            }
+        }
+        let e = result.expect_err("the default client must not connect");
+        let alert = e.get_ref().and_then(|inner| inner.downcast_ref::<rustls::Error>()).cloned();
+        println!("  default client vs s_server -groups '{group}' -ciphersuites '{suite}': refused ({alert:?})");
+        assert_eq!(alert, Some(rustls::Error::AlertReceived(rustls::AlertDescription::HandshakeFailure)), "{e}");
+        assert!(conn.negotiated_key_exchange_group().is_none() && conn.negotiated_cipher_suite().is_none());
+
+        // the explicit opt-in connects to the same kind of server
+        let opt_in = Arc::new(CryptoProvider {
+            kx_groups: nc_rustls::ALL_KX_GROUPS.to_vec(),
+            cipher_suites: nc_rustls::ALL_CIPHER_SUITES.to_vec(),
+            ..nc_rustls::provider()
+        });
+        let (group_seen, suite_seen, _) = client_vs_s_server(opt_in, group, suite, "ca-mldsa65.pem", "server-mldsa65");
+        if !group.is_empty() {
+            assert_eq!(group_seen, expected_group(group));
+        }
+        if !suite.is_empty() {
+            assert_eq!(suite_seen, rustls::CipherSuite::TLS13_AES_128_GCM_SHA256);
+        }
+    }
 }

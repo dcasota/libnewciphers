@@ -6,7 +6,9 @@ place for these facts; the README and the scheme pages give the details and link
 Status as of 2026-12-19. The sixteen schemes were last audited at commit `42ab79c` (the
 production-readiness audit). Eight libraries (`nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`,
 `nc_ecdh`, `nc_hybrid`, `nc_hpke`, `nc_keys`) and two TLS integrations were added after that
-commit; for them this page describes the source tree of 2026-12-19.
+commit; for them this page describes the source tree of 2026-12-19. `nc_ed25519` (Ed25519,
+RFC 8032) was added after those, on the same day; what was run for it is the last row of the
+first table below and the entries that name it.
 
 ## Contents
 
@@ -28,18 +30,22 @@ commit; for them this page describes the source tree of 2026-12-19.
 The runs in the first table were made on 2026-12-19 on the source tree that contains the
 eight new libraries, on Windows 11 with MinGW-w64 GCC 13.2 unless stated otherwise.
 
+The whole-tree rows were repeated on 2026-12-19 after `nc_ed25519` and the new default suite
+of `nc_keys` (MLKEM1024-P384) had been added; they describe the tree with 25 libraries.
+
 | Run | Result |
 |---|---|
-| C, whole tree in one build with `-DNC_BUILD_SHARED=ON` (Ninja, 1683 build steps), `ctest` | 0 compiler warnings, 37 of 37 tests passed (including `all_link` and, against the shared library alone, `all_link_shared`) |
-| Rust, whole workspace, `cargo test --workspace --release` | all 77 test binaries and doc-test groups ok, 0 failed, 0 compiler warnings |
-| Rust, `integrations/rustls`, `cargo test --release` | all ok: 40 passed, 6 ignored (the five opt-in OpenSSL interoperability tests and one documentation example that is not compiled, see [TLS integrations](#tls-integrations)) |
-| Python native library, built from this tree | 0 build warnings; `gen_bindings.py --check`: up to date, 761 functions, API hash `7cb9da4de3308ae0` |
+| C, whole tree in one build with `-DNC_BUILD_SHARED=ON` (Ninja, 1690 build steps), `ctest` | 0 compiler warnings, 39 of 39 tests passed (including `all_link` and, against the shared library alone, `all_link_shared`) |
+| Rust, whole workspace, `cargo test --workspace --release` | all 80 test binaries and doc-test groups ok: 726 tests passed, 0 failed, 12 ignored, 0 compiler warnings. `cargo +1.83 check --workspace` succeeds |
+| Rust, `integrations/rustls`, `cargo test --release`, with the fail-closed defaults | all ok: 49 passed, 7 ignored (the six opt-in OpenSSL interoperability tests and one documentation example that is not compiled, see [TLS integrations](#tls-integrations)) |
+| Python native library, built from this tree | 0 build warnings; `gen_bindings.py --check`: up to date, 770 functions, API hash `6c677c0d7b1f5528` |
 | Python, `tests.test_native_backend` in the strict mode `native` | 34 tests passed |
-| Python through the C library, whole suite, `NEWCIPHERS_BACKEND=native+reference` | 594 tests passed, 8 skipped |
-| Python, pure port, whole suite, `NEWCIPHERS_BACKEND=pure` | 594 tests passed, 8 skipped |
-| Python native backend: functions of `include/nc_*.h` reached through the Python API | 761 of 761 |
+| Python through the C library, whole suite, `NEWCIPHERS_BACKEND=native+reference` | 613 tests passed, 8 skipped |
+| Python, pure port, whole suite, `NEWCIPHERS_BACKEND=pure` | 613 tests passed, 8 skipped |
+| Python native backend: functions of `include/nc_*.h` reached through the Python API | 770 of 770 |
 | Valgrind timing check of the 22 targets of the new libraries, Linux, Valgrind 3.20, GCC 12.5 and clang 22.1, `-O2 -g`, normal mode | 0 reports on every target with both compilers, after two fixes (see [Timing side channels](#timing-side-channels-what-the-evidence-covers)) |
 | Snyk Code on the whole repository; `cargo audit` on both lock files | 1 note left; clean (see [Static analysis](#static-analysis)) |
+| `nc_ed25519`, added after the runs above: C with `-DNC_ONLY="ed25519;keys"`; C whole tree again (`-DNC_BUILD_SHARED=ON`, 1690 build steps) with the nine tests `all_link`, `all_link_shared`, `common_shared`, `ed25519`, `ed25519_fe32`, `x25519`, `keys`, `keys_env`, `hpke`; Rust `cargo test -p nc_ed25519 -p nc_keys --release` and `cargo +1.83 check --workspace`; Python `tests.test_ed25519`, `tests.test_keys`, `tests.test_keys_env` in both backends, `tests.test_native_backend`, `tests.test_native_cross`; Valgrind targets `ed25519` and `keys` with GCC 12.5 and clang 22.1 | `NC_ONLY` build: 16 of 16 tests passed. Whole tree: 0 compiler warnings, the 9 selected tests passed. Rust: ok. Python: the three modules 48 tests OK in both modes, `test_native_backend` 34, `test_native_cross` 34. 0 Valgrind reports. **Not run again:** the other C tests, the Rust workspace tests, the other Python test modules, the other Valgrind targets, the TLS integrations. The numbers in the rows above (37 tests, 77 test binaries, 594 tests, 761 functions) describe the tree before `nc_ed25519`; the binding now has 770 functions, API hash `6c677c0d7b1f5528` |
 
 Carried over from the audit of the sixteen schemes (commit `42ab79c`), not repeated on the
 tree with the new libraries:
@@ -87,6 +93,8 @@ is therefore a measurement of the tree before these changes, not of the present 
   provisional. Symmetric wrapping with AES-256-KWP is final.
 - **X25519 and ECDH on P-256, P-384 and P-521 are not post-quantum.** They are in the library
   as the classical half of the hybrids.
+- **Ed25519 is not post-quantum** and not part of CNSA 2.0. It is in the library for what is
+  deployed today.
 - **The raw key container and the wrapped-key container of `nc_keys` are formats of this
   library.** No independent implementation reads them. HQC and the round-3 candidates have
   no standard key encoding at all; the library invents none.
@@ -113,9 +121,32 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 - **Parameter sets:** Valgrind covers one or two parameter sets per scheme, not all of them.
   Not covered: FAEST 192 and 256, SDitH categories 3 and 5, SQIsign levels 3 and 5, SLH-DSA
   beyond the 128f sets, and most of the multivariate variants.
-- **dudect** (statistical timing measurement) was repeated after the audit for 14 of the 27
-  targets only, with small sample sizes and on a machine that was running other jobs. The
-  other 13 targets were measured before the audit.
+- **dudect** (statistical timing measurement) with MinGW GCC was repeated after the audit for
+  14 of the then 27 targets only, with small sample sizes and on a machine that was running
+  other jobs. The other 13 targets were measured before the audit. All 56 targets of the
+  harness of 2026-12-19, 15:38 CET were run once at the level `normal` on binaries of the
+  release compiler, also on a busy machine: 50 show nothing, six are flagged (see
+  [Release binaries](#release-binaries)). No run was made on a quiet machine or at the
+  level `thorough`.
+- **Flagged dudect targets with ML-KEM: the public-data explanation is now measured, with one
+  gap.** On 2026-12-19 (MinGW GCC 13.2, one pinned performance core, 50,000 measurements per
+  target, two runs, Windows background services running) `hpke_mlkem_768_open`,
+  `hybrid_xwing_decaps`, `hybrid_xwing_decaps_valid`, `hybrid_x25519mlkem768_decaps_valid` and
+  the new `hpke_mlkem1024_p384_open` were flagged again (max|t| 19 to 132), while their
+  variants that hold all public values fixed and vary only secret values show nothing
+  (max|t| 1.1 to 3.0). A control that varies only the public seed ρ of an ML-KEM-768 key,
+  with no secret differing, is flagged as strongly as the mixed target (max|t| 415 and 426).
+  The gap: X-Wing, HPKE ML-KEM and HPKE MLKEM1024-P384 private keys are seeds from which ρ
+  and the secrets are derived together, so the expansion of the seed cannot be measured with
+  ρ fixed. For X-Wing and MLKEM1024-P384 the secret-only targets time the steps after that
+  expansion, rebuilt from the library's public functions, not the library function itself.
+  Only `hybrid_x25519mlkem768_decaps_valid` is isolated on the library function with all its
+  secrets varying (`docs/CT_EVIDENCE.md`, section 5a).
+- **The dudect loop was changed on 2026-12-19.** It selected the secret of a sample with a
+  branch on the class; it now uses a mask. The branch made Ascon-AEAD128 encryption look
+  class-dependent on one compiler and one kind of processor core, with identical inputs in
+  both classes. The mechanism was not isolated. All older dudect numbers were measured with
+  the old loop.
 - **Review:** 104 marking sites were checked by independent reviewers. Eight values added
   since then carry a written argument and the mechanical checks only.
 - **SQIsign:** about 14,200 Valgrind reports with GCC and 9,550 with clang. The secret-key
@@ -130,11 +161,22 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   `hybrid_xwing`, `hybrid_x25519mlkem768`, `hybrid_secp256r1mlkem768`,
   `hybrid_secp384r1mlkem1024`, `hpke_x25519`, `hpke_p256`, `hpke_mlkem_768`, `hpke_xwing`,
   `keys`, `keys_env`) show 0 reports with GCC 12.5 and with clang 22.1 (Valgrind 3.20,
-  `-O2 -g`). Not done for them: the strict mode, the marking audit (`ct_audit`), dudect in
-  the full harness, any other compiler, and the independent review of their 16 marking
-  sites, which carry a written argument in the source only. Two short dudect runs made
+  `-O2 -g`). Not done for them: the strict mode, the marking audit (`ct_audit`), dudect
+  with GCC or clang (one run at the level `normal` exists for the zig-built binaries, see
+  above), and the independent review of their 16 marking
+  sites, which carry a written argument in the source only. Valgrind was also run once with
+  zig 0.17.1 (normal mode, 0 reports on these targets). Two short dudect runs made
   during development (ECDH, hybrid decapsulation) are described in `src/ecdh/README.md` and
   `src/hybrid/README.md`; they are indications, not measurements.
+- **Ed25519 (`nc_ed25519`): Valgrind in normal mode only.** Target `ed25519` (keypair,
+  keypair_derand, public_from_private, sign, sign_ctx, sign_ph with secret seeds): 0 reports
+  with GCC 12.5 and with clang 22.1 (Valgrind 3.20, `-O2 -g`, 2026-12-19). The scheme has no
+  marking, so there is nothing for the strict mode or the marking audit to add; they were not
+  run. A negative control (verification of a signature marked secret) is reported with 11
+  (GCC) and 7 (clang) places. dudect: one short run of `ed25519_sign` and
+  `ed25519_public_from_private` on a loaded machine (2,000 measurements each, max |t| 0.73 and
+  0.42), an indication, not a measurement. Verification is variable time by design and must
+  only see public data. The Rust port was not measured.
 - **Two findings of that run, both fixed.** HPKE with DHKEM(X25519) branched on the verdict
   of the all-zero check. The verdict depends only on the peer's public value being a
   low-order point, so it is now marked public in `src/hpke/nc_hpke.c` with that argument;
@@ -147,15 +189,32 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   X-Wing, ML-KEM-1024, P-384 and X25519. The import checks of `nc_keys` have no target of
   their own. The hardware backend was measured on x86-64 only; there is no timing
   measurement on any ARM processor.
-- **The multiplier is assumed to be constant-time.** GHASH (portable), Poly1305, X25519 and
-  ECDH multiply secret values with the processor's multiply instruction. Valgrind does not
+- **MLKEM1024-P384 inside HPKE (KEM 0x0051) got a Valgrind target of its own only now.** It
+  is the KEM of the default wrapping suite of `nc_keys`; until it became the default, no
+  timing target ran it inside HPKE (the TLS group built from the same two components has the
+  target `hybrid_secp384r1mlkem1024`). The new target is `hpke_mlkem1024_p384`. Result:
+  0 contexts and exit code 0 under Valgrind 3.20 with GCC 12.5 and with clang 22.1 (normal
+  mode, `-O2 -g`), as are `keys_env` (now with MLKEM1024-P384, X-Wing, ML-KEM-1024, P-384 and
+  X25519), `keys` and `hpke_xwing` on the same tree. Only these four targets were repeated
+  after the change of the default; `ct_check` now has 79 targets.
+- **Wrapping with the default suite to an X-Wing recipient key is an error.** A caller that
+  relied on the former default gets an error instead of a container (C `NC_KEYS_ERR_ARG`,
+  Rust `InvalidInput`, Python `KeysError` code `"arg"`; tested in all three languages) and
+  must name `NC_KEYS_SUITE_XWING`. The container records the three suite identifiers but not
+  the draft revision they were implemented from: if a later draft changes how KEM 0x0051 is
+  computed without changing the code point, a container of this revision fails to unwrap in
+  a later library, as for a wrong key. The wrapped-key test vectors for this suite are
+  generated by the Python port and cross-checked by C and Rust; only the HPKE layer below
+  has a vector from the draft itself.
+- **The multiplier is assumed to be constant-time.** GHASH (portable), Poly1305, X25519,
+  Ed25519 and ECDH multiply secret values with the processor's multiply instruction. Valgrind does not
   model its latency. The assumption holds for the x86-64 and ARMv8-A processors whose vendors
   list the instruction as data-independent; the library does not set the DOITM or DIT control
   bits itself. It does not hold on some small or old cores (for example with the 32-bit
   field code on a core with an early-terminating multiplier). For GHASH,
   `-DNC_AEAD_GHASH_BITWISE=ON` avoids multiplications; for the others there is no workaround.
 - **Optimisation barriers need GCC or clang.** The masks of `nc_aead`, `nc_x25519`,
-  `nc_ecdh` and `nc_hybrid` pass through an empty `asm` statement; with another compiler the
+  `nc_ed25519`, `nc_ecdh` and `nc_hybrid` pass through an empty `asm` statement; with another compiler the
   barrier is empty.
 - The checks are evidence, not a formal proof.
 
@@ -186,14 +245,26 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 - **Nonce uniqueness and per-key data limits** of wGCM and Ascon cannot be enforced by a
   stateless interface. The caller is responsible, or uses the wGCM IV generator.
 - **HashML-DSA takes the digest, not the message.** The caller hashes first.
-- **No fault countermeasures** beyond SQIsign's verification of its own signatures.
+- **No fault countermeasures** beyond SQIsign's verification of its own signatures. The
+  pairwise consistency test after key generation is off by default
+  (`NC_MLKEM_KEYGEN_PCT`, `NC_MLDSA_KEYGEN_PCT`): it draws extra random bytes and the Rust
+  and Python ports have none, so with it "same random bytes, same keys in three languages"
+  would no longer hold. Turn it on for deployments that are exposed to faults.
+- **No hardening compiler flags are forced** (stack protector, `_FORTIFY_SOURCE` and the
+  like). The timing evidence was measured without them; they can be passed through
+  `CMAKE_C_FLAGS`.
+- **The random-generator hook exists in default builds.** Hardware generators and the
+  known-answer tests need it. Whoever can call it already runs code in the process.
+- **`NC_AEAD_GHASH_BITWISE` is off by default,** see the multiplier assumption under
+  [Timing side channels](#timing-side-channels-what-the-evidence-covers): the option covers
+  GHASH only, and Poly1305, X25519, Ed25519 and ECDH have no such switch.
 - **Platforms:** Windows with MinGW-w64 and Linux were built and tested. The macOS and BSD
   random-number paths were compiled and run on Linux only. MSVC is not supported.
 - **The shared library** (`-DNC_BUILD_SHARED=ON`) exports every symbol of every scheme.
 
 ## Classical primitives, hybrids, HPKE and key management
 
-The limits of the eight libraries added after the audit. Each page `src/<name>/README.md`
+The limits of the nine libraries added after the audit (`nc_ed25519` last). Each page `src/<name>/README.md`
 has the details and the sources.
 
 **Hashes and key derivation (`nc_hash`, `nc_kdf`)**
@@ -249,9 +320,9 @@ has the details and the sources.
 - `nc_x25519_shared_secret_raw` and `nc_x25519_scalarmult` do not check for the all-zero
   result, so a peer can force the secret with a low-order point. Use
   `nc_x25519_shared_secret` unless a specification defines the bare function.
-- Not implemented: Ed25519, ECDSA and any other signature, X448, compressed points, other
-  curves, a key-derivation step, fixed-base precomputation, scalar blinding. Ed25519
-  (RFC 8032) is planned as the next addition, in all three languages.
+- Not implemented in these two libraries: ECDSA, X448, compressed points, other curves, a
+  key-derivation step, fixed-base precomputation, scalar blinding. Ed25519 is a library of
+  its own, see below.
 - ECDH public-key validation is not constant-time; it works on public data. The local
   variables inside the fiat-crypto functions are not wiped (the generated code is kept
   unchanged).
@@ -261,6 +332,37 @@ has the details and the sources.
   paper, which was not fetched for this work; they are checked against textbook affine
   arithmetic and by all vectors.
 - The 1,000,000-iteration test of RFC 7748 runs only with `NC_FULL_KAT=1`.
+
+**Ed25519 (`nc_ed25519`)**
+
+- Not post-quantum, and not part of CNSA 2.0.
+- **Verification is strict and cofactorless.** Rejected: `S >= L`, non-canonical encodings of
+  `A` and `R`, points not on the curve, `A` or `R` of small order, and every signature for
+  which only the cofactored equation `[8][S]B = [8]R + [8][k]A` holds. RFC 8032 permits the
+  cofactorless equation; rejecting small-order points is stricter than the RFC. A verifier
+  that follows the cofactored equation (FIPS 186-5, ZIP 215-style rules) or accepts
+  small-order points (OpenSSL, BoringSSL, Go) accepts some signatures that this library
+  rejects. Do not mix them where all parties must agree on validity. Signatures made by this
+  library with honestly generated keys are accepted by all of them.
+- The verdicts on the edge cases are those of libsodium (PyNaCl 1.6.2 and the libsodium it
+  bundles), which the test files record; the three implementations agree on all of them. That
+  is agreement with one other library on the 319 verification inputs of the test files, not
+  a proof of the rule set.
+- The private key is the 32-byte seed only. Every signature recomputes the public key, so
+  signing costs two scalar multiplications. No expanded-key or key-pair form exists.
+- Not implemented: Ed448, batch verification, a digest-input form of Ed25519ph (the message
+  must be in one buffer), Ed25519ctx with an empty context (refused), conversion to X25519
+  keys. The OpenSSL provider and the rustls provider do not offer Ed25519.
+- Not optimised: no precomputed base-point table. About 0.1 ms per scalar multiplication on
+  the development machine; optimised libraries are roughly ten times faster.
+- Signing is deterministic (RFC 8032). A fault injected while signing the same message twice
+  can expose the key; fault attacks are out of scope.
+- Only the field arithmetic is covered by the fiat-crypto proof. Group law, scalar
+  multiplication, arithmetic modulo the group order, encodings and EdDSA are hand-written and
+  covered by tests. `src/ed25519` compiles the fiat-crypto files of `src/x25519/fiat/` and
+  cannot be built without that directory.
+- `nc_keys` does not check that the `publicKey` field of an Ed25519 private key belongs to
+  the seed.
 
 **Hybrid key establishment (`nc_hybrid`)**
 
@@ -311,13 +413,28 @@ has the details and the sources.
 
 - The decoder accepts DER only. BER is rejected, although RFC 5958 asks acceptors to take
   it. Not implemented: X.509 certificates, CMS, JOSE and COSE, encrypted PKCS#8, PKCS#12,
-  password-based key derivation, identifiers for the hybrid KEMs, Ed25519, X448. Of RFC 8410
-  only the X25519 encodings are implemented; Ed25519 itself is not implemented.
+  password-based key derivation, identifiers for the hybrid KEMs, X448, Ed448. Of RFC 8410
+  the X25519 and the Ed25519 encodings are implemented.
 - **The core decoder checks the encoding only.** Whether seed, expanded key and public key
   belong together is checked by the optional import functions (`nc_keys_mlkem_import`,
-  `nc_keys_mldsa_import`, `nc_keys_slhdsa_import`). Nothing checks an X25519 key, or the
+  `nc_keys_mldsa_import`, `nc_keys_slhdsa_import`). Nothing checks an X25519 or Ed25519 key
+  (the `publicKey` field of an Ed25519 private key is returned as it is, not compared with the
+  key derived from the seed), or the
   modulus check of an ML-KEM public key from a SubjectPublicKeyInfo.
 - **The raw container is not encrypted and not authenticated.** It is a labelled byte string.
+- **The default suite for wrapping to a public key is provisional.** `NC_KEYS_SUITE_DEFAULT`
+  is MLKEM1024-P384 (HPKE KEM 0x0051) with HKDF-SHA384 and AES-256-GCM, the highest
+  security category among the suites; it follows Internet-Drafts. It replaced X-Wing
+  (X25519 with ML-KEM-768), which stays available by explicit name. Containers written with
+  the former default still unwrap, because the suite is stored and authenticated in the
+  header. A container is 545 bytes larger than with X-Wing (encapsulated key 1665 instead
+  of 1120 bytes; public key 1665 instead of 1216 bytes). For keys that must stay readable
+  for decades the fail-safe choice is AES-256-KWP, a final standard and quantum-safe.
+- **Unwrapping accepts every supported suite with a real AEAD,** not only the default one;
+  see the policy note below.
+- **The hash of the key hierarchy is not recorded anywhere.** The default is SHA-384. Pass
+  the hash explicitly if the derived keys protect stored data: a later change of the
+  default would derive different keys.
 - **The wrapped-key container:** no other implementation reads it, and its vectors are
   self-generated (the three languages agree; that is not outside proof). Wrapping with
   AES-256-KWP is deterministic, so wrapping the same key with the same header under the
@@ -356,10 +473,11 @@ What this does not solve:
 - **The native backend is exactly as constant-time as the C library.** SQIsign key
   generation and signing are not.
 - **Developed and tested on Windows with MinGW-w64 GCC 13.2.** The release tooling built
-  `newciphers_native` for linux-x86_64 and ran both native test suites there, on the
-  snapshot with the sixteen original schemes, and cross-built it for the other five
-  platforms (see [Release binaries](#release-binaries)); the windows-arm64 and the two macOS
-  libraries were never executed.
+  `newciphers_native` for linux-x86_64 and ran both native test suites there, ran them on
+  Windows with the cross-built DLL as well, and cross-built the library for the other four
+  platforms, all on the tree of 2026-12-19, 15:38 CET, before `nc_ed25519` (see
+  [Release binaries](#release-binaries)). The linux-arm64 library was not run from Python;
+  the windows-arm64 and the two macOS libraries were never executed.
 - **No Valgrind run through the binding.** The timing evidence was gathered on the static C
   library. Through Python, timing was measured for two operations only (ML-KEM-768
   decapsulation and ML-DSA-44 signing); nothing was detected.
@@ -394,9 +512,9 @@ What this does not solve:
 - **Some functions panic on misuse** instead of returning an error, for example block
   functions called with a length that is not a multiple of the block size. They are
   documented, and variants that return an error exist.
-- **Minimum Rust version: 1.83, declared by three crates only.**
+- **Minimum Rust version: 1.83, declared by four crates only.**
   `cargo +1.83 check --workspace --all-targets` in `src_rust` succeeds; Rust 1.78 is refused,
-  because `nc_ecdh`, `nc_hybrid` and `nc_x25519` declare `rust-version = "1.83"` (the
+  because `nc_ecdh`, `nc_ed25519`, `nc_hybrid` and `nc_x25519` declare `rust-version = "1.83"` (the
   fiat-crypto field code uses `const fn` with `&mut` parameters). The workspace and the other
   crates declare no minimum. `integrations/rustls` does not build with 1.83, because one of
   its dependencies needs edition 2024; it builds with 1.85, and its `Cargo.toml` declares
@@ -437,6 +555,10 @@ and the certificate validation. Details and the exact versions tested:
   buffers the message in memory (limit 1 GiB).
 - Not exposed: the round-3 signature candidates, the pre-hash variants, X-Wing and HQC as
   TLS groups, SLH-DSA as a TLS signature algorithm. HQC keys exist only as raw bytes.
+- **The provider sets no group list.** Which groups a connection offers is decided by
+  OpenSSL and the application. The examples of its page use
+  `SecP384r1MLKEM1024:X25519MLKEM768` and ML-DSA-87; a list of hybrid groups only fails
+  closed against peers without one.
 - **The provider itself was not put through the Valgrind harness.** That it has no branch on
   secret values is by inspection. It is not a FIPS 140 module.
 
@@ -444,9 +566,22 @@ and the certificate validation. Details and the exact versions tested:
 
 - **Pinned to rustls 0.23.49 exactly.** The provider traits change between rustls versions;
   another version means reading them again and re-running the tests.
+- **The defaults fail closed.** `nc_rustls::provider()` offers hybrid key-exchange groups
+  only, strongest first (SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768), and the
+  cipher suites TLS_AES_256_GCM_SHA384 and TLS_CHACHA20_POLY1305_SHA256. A peer with
+  classical groups only, or with TLS_AES_128_GCM_SHA256 only, gets no connection. The
+  classical groups and TLS_AES_128_GCM_SHA256 are implemented and exported for explicit
+  opt-in. The price: the first ClientHello of a default client carries two hybrid key shares
+  and is 3055 bytes long, and a full handshake costs about 7.5 to 11.9 ms against 3.6 to
+  4.4 ms with X25519MLKEM768.
+- **A rustls server does not enforce its own group order.** Among the hybrid groups the
+  order of the client decides (rustls 0.23.49). A default server therefore negotiates
+  X25519MLKEM768 with a client that lists it first, which OpenSSL 3.5 does by default. To
+  force SecP384r1MLKEM1024, list it alone, or choose the configuration per ClientHello with
+  `rustls::server::Acceptor`.
 - **TLS 1.3 only.** No TLS 1.2, no QUIC, no session-ticket encrypter, no HPKE provider for
   ECH, no pure ML-KEM groups, no SLH-DSA in the handshake.
-- **No RSA, ECDSA or Ed25519** (none of them is implemented in this library). The provider alone authenticates only with ML-DSA and
+- **No RSA, ECDSA or Ed25519** (RSA and ECDSA are not implemented in this library; Ed25519 is, as `nc_ed25519`, but the provider does not offer it). The provider alone authenticates only with ML-DSA and
   SLH-DSA certificates and cannot talk to a server with a classical certificate; for that it
   is combined with another provider.
 - **ML-DSA in the TLS 1.3 handshake follows an Internet-Draft** (draft-ietf-tls-mldsa-06) and
@@ -460,7 +595,7 @@ and the certificate validation. Details and the exact versions tested:
 - **Tested on one platform:** x86_64-pc-windows-gnu with Rust 1.97, against rustls with ring
   and against OpenSSL 3.5.8. Not tested: early data, stateless tickets, ECH, certificate
   revocation, memory exhaustion, the combination with aws-lc-rs.
-- The five OpenSSL interoperability tests are opt-in and are not part of the 40 tests of the
+- The six OpenSSL interoperability tests are opt-in and are not part of the 49 tests of the
   default run; they passed with OpenSSL 3.5.8 on 2026-12-19 as recorded in the page of the
   integration.
 - It is not a member of the `src_rust` workspace and has its own lock file with 41 packages,
@@ -468,36 +603,49 @@ and the certificate validation. Details and the exact versions tested:
 
 ## Release binaries
 
-**These measurements are from the morning snapshot of 2026-12-19 with the sixteen original
-schemes. The re-build and the complete re-verification with all libraries is in progress; it
-was not finished when this was written.**
+**These statements describe the source tree of 2026-12-19, 15:38 CET, with 24
+libraries** (the sixteen original schemes and `nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`,
+`nc_ecdh`, `nc_hybrid`, `nc_hpke`, `nc_keys`). `nc_ed25519`, the new default suite of
+`nc_keys` (MLKEM1024-P384) and the later changes to the tests were not part of the build or
+of any check below. The complete re-run on the final tree had not been done when this was
+written.
 
 - **The release compiler is not the compiler of the timing evidence.** The downloadable
   binaries of all six platforms are built with zig 0.17.1 (clang 22.1.8, optimisation level
   `-O2`). The constant-time evidence in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md) was
-  gathered with GCC 12.5 and clang 22.1 on Linux and with MinGW GCC 13.2 on Windows, not
-  with this compiler. A compiler can turn constant-time source code into machine code that
-  is not constant-time.
-- **Valgrind on a zig-built library.** On 2026-12-19 the Valgrind check was repeated on a
-  zig-built x86_64 Linux library (all 55 targets of that day, normal mode): no finding on 54
-  targets, and 9,491 contexts for SQIsign, the known residual leak. This was an instrumented
-  `-O2 -g` build, not the shipped files.
-- **dudect on the zig-built Windows binary: Ascon is unexplained.** dudect on the zig-built
-  Windows x86_64 binary (level `normal`, on a busy machine) showed no evidence for 24 of 27
-  targets and the documented public-data effect for two ML-KEM targets. For Ascon-AEAD128
-  encryption it gave results between "no evidence" and "strong evidence" in repeated runs
-  (|t| from 1.6 to 12.5 over nine runs of 100,000 samples; 6.05 at 1,000,000), while the
-  MinGW GCC binary (0.43 to 2.46) and the zig-built Linux binary (1.04 to 1.99) showed
-  nothing. This is unexplained and under investigation. Until it is settled, the Windows
-  release binary has weaker timing evidence for Ascon than a build with MinGW GCC.
+  gathered with GCC 12.5 and clang 22.1 on Linux and with MinGW GCC 13.2 on Windows. A
+  compiler can turn constant-time source code into machine code that is not constant-time.
+- **Valgrind on a zig-built library.** The Valgrind check was repeated on a zig-built x86_64
+  Linux library (all 77 targets, normal mode): no finding on 76 targets, and 9,491 contexts
+  for SQIsign, the known residual leak. This was an instrumented `-O2 -g` build, not the
+  shipped files. Strict mode and the marking audit were not run with this compiler.
+- **dudect on the zig-built binaries.** All 56 targets at level `normal` on the Windows and
+  the Linux x86_64 binary, on a machine that was running other jobs: no evidence for 50
+  targets. Flagged: the two ML-KEM targets with the documented public-data effect, and four
+  HPKE and hybrid targets that contain an ML-KEM-768 decapsulation with a fresh key pair per
+  sample. For these four the same explanation is likely but was not isolated in that run. The
+  sample sizes are small (200 to 20,000). Details: `docs/CT_EVIDENCE.md`, section 5.
+- **The earlier Ascon finding was a defect of the test.** The flag on Ascon-AEAD128
+  encryption on the Windows binary came from a jump on the class bit in the measurement loop;
+  it appeared with identical inputs in both classes and disappeared when the jump was
+  removed. The loop is fixed; the release binary shows nothing at 1,000,000 samples.
 - **No timing measurement on arm64 or on macOS.** There is no timing measurement of any kind
   for the arm64 binaries (Linux, Windows, macOS) and none for the macOS x86_64 binary.
 - **Three platforms were never executed.** The windows-arm64, macos-x86_64 and macos-arm64
-  binaries were cross-built and had never been executed. The build record next to each
-  download says which tests ran on it.
-- **FAEST without hardware AES.** FAEST has no hardware AES on arm64 Linux and arm64 macOS
-  and uses a bit-level portable AES there: its test needs hours instead of about a minute,
-  and one signature takes tens of seconds to minutes.
+  binaries were cross-built and passed the static checks only. linux-arm64 ran under
+  emulation: 36 of 37 tests passed, the FAEST test was not run to its end. The build record
+  next to each download says which tests ran on it.
+- **FAEST without hardware AES.** The FAEST code has AES-NI code for x86 and no accelerated
+  AES for ARM. On arm64 Linux and arm64 macOS it runs a bit-level generic AES: by a
+  measurement of the same code on x86_64, one signature or verification takes 0.75 s
+  (FAEST-128f) to 47 s (FAEST-256s) instead of 0.04 s to 0.27 s. On arm64 Windows it uses the
+  AES of the operating system. The release workflow therefore keeps the test `faest` out of
+  the blocking test run on linux-arm64 and macos-arm64 and runs it in a separate job that
+  does not block the release; the binaries of these two platforms can be published without a
+  completed FAEST test.
+- **`nc_aead` on arm64 processors without AES instructions** falls back to the portable code;
+  that selection was not executed (the portable code itself is tested on every platform that
+  was run).
 - **The release workflow** (`.github/workflows/release.yml`) has never run. The procedure and
   what was tried by hand are in [`docs/RELEASING.md`](docs/RELEASING.md).
 
@@ -540,9 +688,11 @@ was not finished when this was written.**
   before the eight packages were added and not repeated since.
 - **`nc_aead`:** no message at the exact upper length limits; no run on real ARM hardware; no
   run on a processor without the AES instructions with the hardware backend enabled.
-- **Valgrind on the tree with the new libraries:** only the 22 new targets were run. The 55
-  targets of the sixteen schemes were not run again, and neither the strict mode nor the
-  marking audit nor dudect was run on the new targets.
+- **Valgrind on the tree with the new libraries:** with GCC 12.5 and clang 22.1 only the 22
+  new targets were run; the 55 targets of the sixteen schemes were not run again with these
+  compilers. All 77 targets were run once with zig 0.17.1 in normal mode (see
+  [Release binaries](#release-binaries)). Neither the strict mode nor the marking audit was
+  run on the new targets, and dudect only at the level `normal` on the zig-built binaries.
 
 ## Open decisions
 

@@ -9,7 +9,7 @@ hybrid key exchanges (`nc_hybrid`: X-Wing and the TLS group X25519MLKEM768), whe
 post-quantum KEM covers that risk and X25519 covers the risk that the post-quantum scheme
 breaks. Do not use it alone where post-quantum security is the goal.
 
-**Not implemented:** Ed25519 and any other signature, X448 / Curve448, the NIST curves
+**Not implemented:** signatures (Ed25519 is a library of its own, `nc_ed25519`), X448 / Curve448, the NIST curves
 (P-256, P-384, P-521), Edwards or Weierstrass forms of Curve25519, point validation beyond
 what RFC 7748 prescribes, fixed-base precomputation.
 

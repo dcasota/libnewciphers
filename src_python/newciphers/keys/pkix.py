@@ -1,5 +1,5 @@
 """SubjectPublicKeyInfo (RFC 5280), PKCS#8 / OneAsymmetricKey (RFC 5958) with the key formats of
-RFC 9935 (ML-KEM), RFC 9881 (ML-DSA), RFC 9909 (SLH-DSA) and RFC 8410 (X25519), and the
+RFC 9935 (ML-KEM), RFC 9881 (ML-DSA), RFC 9909 (SLH-DSA) and RFC 8410 (X25519, Ed25519), and the
 library's own raw container."""
 
 from collections import namedtuple
@@ -23,7 +23,7 @@ of the attributes field or None, the public key octets or None."""
 
 class PrivateKey(namedtuple("PrivateKey", "alg form seed key public has_attributes")):
     """A private key: algorithm, form (``SEED``, ``EXPANDED``, ``BOTH`` for ML-KEM and ML-DSA,
-    ``RAW`` for SLH-DSA and X25519), the seed and/or the key in the library's format, and the
+    ``RAW`` for SLH-DSA, X25519 and Ed25519), the seed and/or the key in the library's format, and the
     optional public key of OneAsymmetricKey v2. Neither the encoder nor the decoder checks that
     seed, key and public key belong together: see ``newciphers.keys.check``."""
 

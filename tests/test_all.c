@@ -24,6 +24,7 @@
 #include "nc_kdf.h"
 #include "nc_aead.h"
 #include "nc_x25519.h"
+#include "nc_ed25519.h"
 #include "nc_ecdh.h"
 #include "nc_hybrid.h"
 #include "nc_hpke.h"
@@ -365,6 +366,7 @@ int main(void) {
         failures += !ok;
     }
     DH_TEST("X25519", nc_x25519, NC_X25519);
+    SIG_TEST("Ed25519", nc_ed25519, NC_ED25519);
     DH_TEST("ECDH P-256", nc_ecdh_p256, NC_ECDH_P256);
     DH_TEST("ECDH P-384", nc_ecdh_p384, NC_ECDH_P384);
     KEM_TEST("X-Wing", nc_hybrid_xwing, NC_HYBRID_XWING);
@@ -429,6 +431,7 @@ int main(void) {
         RNG_FAIL_KEYPAIR("SDitH cat1 short", nc_sdith_cat1_short, NC_SDITH_CAT1_SHORT);
         RNG_FAIL_KEYPAIR("SQIsign lvl1", nc_sqisign_lvl1, NC_SQISIGN_LVL1);
         RNG_FAIL_KEYPAIR("X25519", nc_x25519, NC_X25519);
+        RNG_FAIL_KEYPAIR("Ed25519", nc_ed25519, NC_ED25519);
         RNG_FAIL_KEYPAIR("ECDH P-256", nc_ecdh_p256, NC_ECDH_P256);
         RNG_FAIL_KEYPAIR("ECDH P-384", nc_ecdh_p384, NC_ECDH_P384);
         RNG_FAIL_KEYPAIR("ECDH P-521", nc_ecdh_p521, NC_ECDH_P521);

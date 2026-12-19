@@ -5,7 +5,7 @@ No FFI, `#![forbid(unsafe_code)]`, depends only on `nc_common`. Needs Rust 1.83 
 fiat-crypto files use `const fn` with `&mut` parameters).
 
 **X25519 is not post-quantum**: Shor's algorithm breaks it. It is here as the classical half
-of the hybrid key exchanges (X-Wing, X25519MLKEM768). **Not implemented:** Ed25519, X448, the
+of the hybrid key exchanges (X-Wing, X25519MLKEM768). **Not implemented:** Ed25519 (see `nc_ed25519`), X448, the
 NIST curves.
 
 ## API (everything in `include/nc_x25519.h`)

@@ -42,7 +42,7 @@ excluded. "Active" = compiled into the default build with `NC_CT_TESTING`.
 | new | `nc_ecdh` | 6 | `ecdh_curve.inc:304/308/344/379/421/434` (one template, compiled once per curve: 18 in the object code) |
 | new | `nc_hpke` | 1 | `nc_hpke.c:454` |
 | new | `nc_keys` | 4 | `nc_keys_pem.c:63/243`, `nc_keys_check_util.h:19`, `nc_keys_envelope.c:49` |
-| new | `nc_hash`, `nc_kdf`, `nc_x25519`, `nc_hybrid` | 0 | no markings |
+| new | `nc_hash`, `nc_kdf`, `nc_x25519`, `nc_ed25519`, `nc_hybrid` | 0 | no markings |
 
 **Group A + B: 134 active sites** (A 93, B 41). **With the three FIPS schemes: 165.**
 **With the 16 sites of the libraries added after the audit: 181.**
@@ -55,7 +55,8 @@ The numbers of the sixteen schemes were counted on 2026-12-18. The search was re
 2026-12-19 on the tree with the new libraries: the same counts (after the inactive sites listed
 below) and, where spot-checked (Ascon, wGCM, HQC, ML-KEM, ML-DSA), the same lines. The sites of the new libraries were counted on
 2026-12-19 with the same search over `src/aead`, `src/ecdh`, `src/hpke`, `src/keys`, `src/hash`,
-`src/kdf`, `src/x25519` and `src/hybrid`.
+`src/kdf`, `src/x25519` and `src/hybrid`. `src/ed25519`, added after them, was searched the same
+way on 2026-12-19: it contains no marking.
 
 Not active in the default build: QR-UOV `linsys.c:118` (the rank; only with
 `-DNC_QRUOV_SPEC_COMPAT=ON`, where it replaces `qruov_common.c:131`), UOV `ov.c:247`,
@@ -99,8 +100,8 @@ exercised by the `mldsa<nn>_ext` targets of `ct_check` and by `ct_audit mldsa_65
 
 ## Markings of the libraries added after the audit
 
-Sixteen sites in `nc_aead`, `nc_ecdh`, `nc_hpke` and `nc_keys`. `nc_hash`, `nc_kdf`, `nc_x25519`
-and `nc_hybrid` have none: they handle their verdicts without a branch and leave the marking of
+Sixteen sites in `nc_aead`, `nc_ecdh`, `nc_hpke` and `nc_keys`. `nc_hash`, `nc_kdf`, `nc_x25519`,
+`nc_ed25519` and `nc_hybrid` have none: they handle their verdicts without a branch and leave the marking of
 return values to the caller or the test harness.
 
 Status of these sites: each has a written argument in a comment at the site, repeated below, and

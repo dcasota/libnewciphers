@@ -23,7 +23,7 @@ AlgInfo.__doc__ = """One row of the algorithm table.
 name       library name = C function prefix without ``nc_`` (``"mlkem_768"``)
 std_name   name used by the standard (``"ML-KEM-768"``) or None
 kind       "KEM", "SIG" or "DH"
-sk_format  "NONE" (no standard encoding), "SEED_CHOICE" (ML-KEM, ML-DSA), "RAW" (SLH-DSA), "CURVE" (X25519)
+sk_format  "NONE" (no standard encoding), "SEED_CHOICE" (ML-KEM, ML-DSA), "RAW" (SLH-DSA), "CURVE" (X25519, Ed25519)
 oid_text   dotted decimal or None;  oid: DER content octets or None
 pk_len, sk_len  key lengths (sk_len: the library's format; ML-KEM / ML-DSA: the expanded key)
 seed_len   length of the seed form of the private key, 0 if there is none

@@ -202,7 +202,7 @@ fn vector_file() {
             other => panic!("{other}"),
         }
     }
-    assert_eq!((n_wrap, n_neg, n_der), (17, 52, 11));
+    assert_eq!((n_wrap, n_neg, n_der), (22, 67, 11));
 }
 
 #[test]
@@ -218,7 +218,11 @@ fn construction() {
     pt.extend_from_slice(&key);
     assert_eq!(&c[29..], &nc_aead::aead_aes_kwp_wrap(&kek, &pt).unwrap()[..]);
     // HPKE containers: the same octets as the HPKE context API with the same randomness
-    for suite in [env::SUITE_DEFAULT, env::SUITE_MLKEM1024, env::SUITE_CLASSICAL_P384, env::SUITE_CLASSICAL_X25519,
+    // the named suites: the default is MLKEM1024-P384, and X-Wing keeps a name of its own
+    assert_eq!(env::SUITE_DEFAULT, Suite { kem: 0x0051, kdf: 0x0002, aead: 0x0002 });
+    assert_eq!(env::SUITE_MLKEM1024_P384, env::SUITE_DEFAULT);
+    assert_eq!(env::SUITE_XWING, Suite { kem: 0x647a, kdf: 0x0002, aead: 0x0002 });
+    for suite in [env::SUITE_DEFAULT, env::SUITE_XWING, env::SUITE_MLKEM1024, env::SUITE_CLASSICAL_P384, env::SUITE_CLASSICAL_X25519,
                   Suite { kem: 0x0041, kdf: 0x0011, aead: 0x0003 }, Suite { kem: 0x0051, kdf: 0x0003, aead: 0x0002 }] {
         for psk_mode in [false, true] {
             let hs = nc_hpke::Suite::new(suite.kem, suite.kdf, suite.aead);
@@ -257,6 +261,40 @@ fn construction() {
         assert_eq!(hierarchy::derive(h, &key, b"aead", b"k1", 7, 32).unwrap().as_bytes(), &nc_kdf::kdf_hkdf(id, 32, &[], &key, &info).unwrap()[..]);
     }
     assert_eq!(DeriveHash::default(), DeriveHash::Sha384);
+}
+
+/// Compatibility across the change of the default suite (X-Wing -> MLKEM1024-P384).
+#[test]
+fn default_suite_change() {
+    let mut rng = Rng(51);
+    let key = rng.bytes(48);
+    let (d, xw) = (env::SUITE_DEFAULT, env::SUITE_XWING);
+    assert_ne!(d.kem, xw.kem);
+    let (xpk, xsk) = nc_hpke::generate_key_pair(xw.kem).unwrap();
+    let (dpk, dsk) = nc_hpke::generate_key_pair(d.kem).unwrap();
+    assert_ne!(xpk.len(), dpk.len());
+    let meta = Meta { key_alg: 0, key_form: env::FORM_OPAQUE, key_id: b"key-7" };
+    let with_x = UnwrapWith { sk: Some(&xsk), ..Default::default() };
+    let with_d = UnwrapWith { sk: Some(&dsk), ..Default::default() };
+    // a caller that relied on the default and holds an X-Wing recipient key: an error
+    let e = env::wrap(&WrapTo::Recipient { suite: env::SUITE_DEFAULT, pk: &xpk, psk: None, kek_id: b"" }, &meta, &key);
+    assert_eq!(e.err(), Some(NcError::InvalidInput));
+    // naming X-Wing explicitly works as before
+    let c = env::wrap(&WrapTo::Recipient { suite: env::SUITE_XWING, pk: &xpk, psk: None, kek_id: b"" }, &meta, &key).unwrap();
+    assert_eq!(env::wrapped_parse(&c).unwrap().suite, Some(xw));
+    // a container of the former default still unwraps: the suite comes from the header ...
+    let (k, info) = env::unwrap(&with_x, &c).unwrap();
+    assert_eq!((k.as_bytes(), info.suite), (&key[..], Some(xw)));
+    // ... and it cannot be relabelled as the present default, nor opened with a key of it
+    let mut m = c.clone();
+    m[6] = 0x00;
+    m[7] = 0x51;
+    assert!(env::unwrap(&with_x, &m).is_err());
+    assert!(env::unwrap(&with_d, &c).is_err());
+    // re-wrapping moves it to the present default
+    let c2 = env::rewrap(&with_x, &WrapTo::Recipient { suite: d, pk: &dpk, psk: None, kek_id: b"" }, &c).unwrap();
+    assert_eq!(env::wrapped_parse(&c2).unwrap().suite, Some(env::SUITE_MLKEM1024_P384));
+    assert_eq!(env::unwrap(&with_d, &c2).unwrap().0.as_bytes(), &key[..]);
 }
 
 #[test]

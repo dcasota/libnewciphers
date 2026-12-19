@@ -223,6 +223,10 @@ static TLS13_CHACHA20_POLY1305_SHA256_SUITE: Tls13CipherSuite = Tls13CipherSuite
 pub static TLS13_AES_256_GCM_SHA384: SupportedCipherSuite = SupportedCipherSuite::Tls13(&TLS13_AES_256_GCM_SHA384_SUITE);
 
 /// TLS_AES_128_GCM_SHA256 (0x1301): AES-128-GCM from `nc_aead`, SHA-256 / HKDF-SHA-256.
+///
+/// **Not offered by [`crate::provider`]** (128-bit key). RFC 8446 section 9.1 makes this
+/// suite mandatory to implement: it is implemented and exported here, and an application
+/// that needs it adds it explicitly ([`ALL_CIPHER_SUITES`]).
 pub static TLS13_AES_128_GCM_SHA256: SupportedCipherSuite = SupportedCipherSuite::Tls13(&TLS13_AES_128_GCM_SHA256_SUITE);
 
 /// TLS_CHACHA20_POLY1305_SHA256 (0x1303): ChaCha20-Poly1305 from `nc_aead`, SHA-256 /
@@ -230,6 +234,22 @@ pub static TLS13_AES_128_GCM_SHA256: SupportedCipherSuite = SupportedCipherSuite
 pub static TLS13_CHACHA20_POLY1305_SHA256: SupportedCipherSuite =
     SupportedCipherSuite::Tls13(&TLS13_CHACHA20_POLY1305_SHA256_SUITE);
 
-/// The three TLS 1.3 cipher suites in the order of preference of [`crate::provider`].
+/// The `cipher_suites` of [`crate::provider`]: the two suites with 256-bit keys,
+/// TLS_AES_256_GCM_SHA384 first, then TLS_CHACHA20_POLY1305_SHA256. TLS_AES_128_GCM_SHA256 is
+/// not offered: a peer that has only that suite cannot be reached (`handshake_failure`).
+///
+/// A rustls server takes the first suite of the *client's* list that it has, unless
+/// `ServerConfig::ignore_client_order` is set.
+pub static DEFAULT_CIPHER_SUITES: &[SupportedCipherSuite] = &[TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256];
+
+/// All three TLS 1.3 cipher suites, **opt-in**: [`DEFAULT_CIPHER_SUITES`] followed by
+/// TLS_AES_128_GCM_SHA256, for peers that offer nothing else:
+///
+/// ```
+/// let provider = rustls::crypto::CryptoProvider {
+///     cipher_suites: nc_rustls::ALL_CIPHER_SUITES.to_vec(),
+///     ..nc_rustls::provider()
+/// };
+/// ```
 pub static ALL_CIPHER_SUITES: &[SupportedCipherSuite] =
-    &[TLS13_AES_256_GCM_SHA384, TLS13_AES_128_GCM_SHA256, TLS13_CHACHA20_POLY1305_SHA256];
+    &[TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256, TLS13_AES_128_GCM_SHA256];

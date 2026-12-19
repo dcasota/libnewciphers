@@ -174,15 +174,33 @@ Command line (no configuration file; `NCPROVIDER_OVERLAP` is only needed with Op
 P="-provider-path build -provider default -provider ncprovider"
 openssl list -providers $P
 export NCPROVIDER_OVERLAP=on
-openssl genpkey $P -propquery '?provider=ncprovider' -algorithm ML-DSA-65 -out key.pem
+openssl genpkey $P -propquery '?provider=ncprovider' -algorithm ML-DSA-87 -out key.pem
 openssl req -x509 -new $P -propquery '?provider=ncprovider' -key key.pem -subj /CN=localhost -days 30 -out cert.pem
-openssl s_server $P -propquery '?provider=ncprovider' -tls1_3 -groups X25519MLKEM768 -cert cert.pem -key key.pem -accept 4433
-openssl s_client $P -propquery '?provider=ncprovider' -tls1_3 -groups X25519MLKEM768 -CAfile cert.pem -connect localhost:4433
+openssl s_server $P -propquery '?provider=ncprovider' -tls1_3 -groups SecP384r1MLKEM1024:X25519MLKEM768 -cert cert.pem -key key.pem -accept 4433
+openssl s_client $P -propquery '?provider=ncprovider' -tls1_3 -groups SecP384r1MLKEM1024:X25519MLKEM768 -CAfile cert.pem -connect localhost:4433
 ```
 
 With the configuration file above none of the `-provider` / `-propquery` options are needed.
 
-C, TLS with this library's X25519MLKEM768:
+The examples use the strongest choices: the group list holds hybrid groups only, the strongest
+first (`SecP384r1MLKEM1024`, then `X25519MLKEM768`), and the certificate key is `ML-DSA-87`.
+Such a list **fails closed**: against a peer that has no RFC 10024 hybrid group the handshake
+ends with `handshake_failure` instead of falling back to a classical key exchange. Between
+the two commands above `s_client` reports `Negotiated TLS1.3 group: SecP384r1MLKEM1024` and
+`Peer signature type: mldsa87`; if one side has only `X25519MLKEM768`, that group is used.
+(ML-DSA certificates in a TLS handshake need OpenSSL >= 3.2, see "What is exposed"; the
+command-line examples of this section were run with OpenSSL 3.5.9 only.)
+
+**Interoperability variant, weaker:** only where peers without a hybrid group must be reached,
+append a classical group as the last entry. A connection to such a peer then has no
+post-quantum protection of the key exchange:
+
+```sh
+# classical fallback (X25519 comes from OpenSSL's default provider): NOT the recommended setting
+openssl s_client $P -propquery '?provider=ncprovider' -tls1_3 -groups SecP384r1MLKEM1024:X25519MLKEM768:X25519 -CAfile cert.pem -connect localhost:4433
+```
+
+C, TLS with this library's hybrid groups, SecP384r1MLKEM1024 preferred:
 
 ```c
 OSSL_LIB_CTX *libctx = OSSL_LIB_CTX_new();
@@ -191,7 +209,9 @@ OSSL_PROVIDER_load(libctx, "default");
 OSSL_PROVIDER_load_ex(libctx, "ncprovider", on);          /* OpenSSL >= 3.2; before: OSSL_PROVIDER_load */
 SSL_CTX *ctx = SSL_CTX_new_ex(libctx, "?provider=ncprovider", TLS_client_method());
 SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION);
-SSL_CTX_set1_groups_list(ctx, "X25519MLKEM768:X25519");
+SSL_CTX_set1_groups_list(ctx, "SecP384r1MLKEM1024:X25519MLKEM768");   /* hybrids only: fails closed */
+/* Interoperability variant, weaker (classical fallback for peers without a hybrid group):
+ * SSL_CTX_set1_groups_list(ctx, "SecP384r1MLKEM1024:X25519MLKEM768:X25519"); */
 ```
 
 C, a KEM that OpenSSL does not have:
@@ -260,8 +280,16 @@ in `DLLs\`; WSL / Photon OS 5: CPython 3.14.10 on the system OpenSSL; both repor
   [ssl_sect]
   system_default = system_default_sect
   [system_default_sect]
-  Groups = X25519MLKEM768:X25519
+  # hybrid groups only, strongest first: no connection to peers without a hybrid group
+  Groups = SecP384r1MLKEM1024:X25519MLKEM768
+  # Interoperability variant, weaker (classical fallback as the last entry):
+  # Groups = SecP384r1MLKEM1024:X25519MLKEM768:X25519
   ```
+
+  (The Python test described below ran with X25519MLKEM768 as the only group. The list
+  shown here was tried separately with OpenSSL 3.5.9: `openssl s_server` / `s_client` and a
+  default Python 3.14 `SSLContext` client, each configured only through such a file,
+  negotiate SecP384r1MLKEM1024.)
 
 - The provider works in Python **when Python uses the same OpenSSL the module was built for**
   (a distribution Python and the distribution's OpenSSL). Tested on WSL: server and client

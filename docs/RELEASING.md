@@ -31,6 +31,12 @@ Rules the workflow enforces:
   platform before its files are kept. The workflow sets `NC_TESTS=run`: a job fails if the
   tests cannot be executed on its runner. The build record of each platform says what ran, and
   the release notes repeat it per platform.
+- **One exception, FAEST on `linux-arm64` and `macos-arm64`:** the test `faest` is excluded
+  from this blocking test run on the two platforms and runs in a separate job that does not
+  block the release. FAEST has no hardware AES there and its test takes hours (see "Status
+  of this procedure"). All other tests must pass on these platforms as on the others. The
+  build record and the release notes of the two platforms say that the blocking run was not
+  the complete suite; whether FAEST passed is in the result of the separate job.
 - **Static checks:** `tools/release/check_dist.py` must pass on every archive (layout,
   licences, relocatable CMake package, file format and architecture of every object).
 - **Compiler:** zig 0.17.1, downloaded by `tools/release/fetch-zig.sh` with a pinned SHA-256.
@@ -58,7 +64,8 @@ Rules the workflow enforces:
    This builds, tests and packages on all six platforms and publishes nothing. The archives
    and the per-test logs are attached to the run as artifacts for inspection. Read the six
    `*.buildinfo.txt` files: each must say that the complete C suite and the Python suites
-   passed natively.
+   passed natively; for `linux-arm64` and `macos-arm64` it is the suite without `faest`, and
+   the result of the separate FAEST job has to be read as well.
 5. **Tag and push.**
 
    ```sh
@@ -103,21 +110,23 @@ the constant-time evidence was gathered with, see `LIMITATIONS.md` and
 
 ## Status of this procedure
 
-**The measurements in this section are from the morning snapshot of 2026-12-19 with the
-sixteen original schemes. The re-build and the complete re-verification with all libraries is
-in progress; it was not finished when this was written.**
+**The results in this section describe the source tree of 2026-12-19, 15:38 CET,
+with 24 libraries.** `nc_ed25519`, the new default suite of `nc_keys` (MLKEM1024-P384) and
+the later changes to the tests were not part of it. The complete re-run on the final tree
+had not been done when this was written.
 
 **The workflow itself has not run yet.** It cannot be started from a developer machine. What
-follows was done on 2026-12-19 on one x86_64 machine (Windows 11 with WSL 2), with the script
-the workflow calls, zig 0.17.1, on the sixteen schemes that existed that day (ML-KEM, ML-DSA,
-SLH-DSA, Rijndael-256, Accordion, wGCM, Ascon, HQC, FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM,
-SDitH, SQIsign). Schemes added later have not been through any of it.
+follows was done on 2026-12-19 on one x86_64 machine (Windows 11 with WSL 2, Core i9-13905H),
+with the script the workflow calls and zig 0.17.1, on the source tree as it was at 15:38 CET
+that day: the sixteen original schemes and the eight libraries added since (`nc_hash`,
+`nc_kdf`, `nc_aead`, `nc_x25519`, `nc_ecdh`, `nc_hybrid`, `nc_hpke`, `nc_keys`). Anything
+added or changed later, `nc_ed25519` included, has not been through any of it.
 
 | Platform | Built and packaged | Executed |
 |---|---|---|
-| `linux-x86_64` | yes | Complete C suite (25 tests) natively: passed. Python native-backend suites: passed. Five programs also against glibc 2.28. A consumer project with `find_package(newciphers)` against the unpacked archive, compiled with GCC and with clang: built and ran |
-| `linux-arm64` | yes | Under qemu-user with glibc 2.28: 24 of the 25 tests passed. The 25th, FAEST, was not completed (see below); on an earlier build of the same sources its first two parameter sets passed in 80 minutes before the run was stopped. Python suites: not run (no arm64 Python here). Emulation shows nothing about timing |
-| `windows-x86_64` | yes (on Linux) | The cross-built test programs, copied to Windows: complete C suite (25 tests) passed. Python native-backend suites with the cross-built DLL: passed |
+| `linux-x86_64` | yes | Complete C suite (37 tests) natively: passed. Python native-backend suites (34 and 33 tests, none skipped): passed. Twelve test programs also against glibc 2.28. A consumer project with `find_package(newciphers)` against the unpacked archive, compiled with GCC and with clang, static and shared: built and ran |
+| `linux-arm64` | yes | Under qemu-user with glibc 2.28: 36 of the 37 tests passed. The 37th, FAEST, was stopped after 70 minutes with four of its twelve parameter sets passed (see below). Python suites: not run (no arm64 Python here). Emulation shows nothing about timing |
+| `windows-x86_64` | yes (on Linux) | The cross-built test programs, copied to Windows: complete C suite (37 tests) passed. Python native-backend suites with the cross-built DLL (34 and 33 tests, none skipped): passed |
 | `windows-arm64` | yes (on Linux) | **Never executed.** Static checks only |
 | `macos-x86_64` | yes (on Linux) | **Never executed.** Static checks only |
 | `macos-arm64` | yes (on Linux) | **Never executed.** Static checks only |
@@ -125,9 +134,13 @@ SDitH, SQIsign). Schemes added later have not been through any of it.
 "Static checks" is `tools/release/check_dist.py`: archive layout, licences, relocatable CMake
 package, file format and CPU architecture of every object, exported symbols, dependencies,
 and for macOS install name, library versions, deployment target and the presence of the
-code signature on arm64. A library that passes them can still fail on its first call.
-`check_dist.py --work <directory>` removes only its own subdirectories `tgz`, `zip` and
-`native` of that directory.
+code signature on arm64. All six platforms pass. A library that passes them can still fail on
+its first call. `check_dist.py --work <directory>` removes only its own subdirectories `tgz`,
+`zip` and `native` of that directory.
+
+The hardware AES code of `nc_aead` was selected at run time in every build that was executed
+(AES-NI and PCLMULQDQ on both x86_64 platforms, AES and PMULL for the arm64 library under
+qemu). The path an arm64 processor without these instructions takes was not executed.
 
 Only a run of the workflow can show:
 
@@ -135,42 +148,53 @@ Only a run of the workflow can show:
 - that zig, CMake, Ninja and Python behave on the Windows and macOS runners as they do on
   Linux: `build.sh` has only ever run on Linux. On Windows it runs in Git Bash and depends on
   `cygpath` and on CMake starting `zig.exe` with an argument (`zig cc`);
-- whether the FAEST test can pass at all on `linux-arm64` and `macos-arm64`. FAEST has no
-  hardware AES there and runs a bit-level portable AES. On x86_64 with AES-NI the whole test
-  takes one minute; with AES-NI switched off, the first six of its twelve parameter sets took
-  2 hours 39 minutes (busy machine). The workflow multiplies the time limits by 10 for these
-  two platforms and allows the job 350 minutes, which is probably not enough: expect these two
-  jobs to fail on `faest` in the first dry run. This needs a decision: an AES for arm64 in
-  FAEST, or `NC_TEST_FILTER: '!faest'` for the two platforms, which publishes them with
-  "NOT the complete suite" in the build record and the release notes. (`NC_TEST_FILTER` and
+- how long the FAEST test takes on `linux-arm64` and `macos-arm64`, and whether it passes
+  there. FAEST has no hardware AES on these two platforms: the upstream code has AES-NI code
+  for x86 and nothing for ARM, and runs a bit-level generic AES. With AES-NI the whole test
+  takes half a minute. On the generic code one signature takes from 0.75 s (128f) to 47 s
+  (256s) on an x86_64 core instead of 0.04 s to 0.27 s, and the test, which makes about
+  fourteen signatures and verifications per parameter set, was not run to its end: under qemu
+  four of twelve sets passed in 50 minutes; the whole test is estimated (not measured) at one
+  to two and a half hours on a native core. This is why the workflow keeps `faest` out of the
+  blocking test run of these two platforms and runs it in a separate job that does not block
+  the release, see "Rules the workflow enforces". (`NC_TEST_FILTER` and
   `run_tests.py --filter` take shell-style patterns for test names, separated by commas, with
-  a leading `!` to exclude; it is not a regular expression.) The slowness is not
-  only a test problem: by this measurement one FAEST signature or verification without
-  hardware AES takes from tens of seconds (128s) to minutes (256s);
+  a leading `!` to exclude; it is not a regular expression.) The slowness is not only a test
+  problem: a user of FAEST on these platforms waits that long for every signature;
 - that the runner labels still exist and that the release job assembles notes and checksums
   from the six artifacts (its shell steps were tried locally with made-up build records).
 
 Expect to fix the workflow in the first dry run. Do the dry run before the first tag.
 
-The constant-time checks were repeated on zig-built binaries the same day, with the commands
-of `tools/release/README.md`. Valgrind on `linux-x86_64`, all 55 targets of `ct_check`, normal
-mode: 0 findings on 54 targets, SQIsign lvl1 9,491 contexts (the known residual; 9,550 with
-clang 22.1 of the distribution), every target finished with exit code 0. dudect on
-`windows-x86_64`, level `normal`, on a machine that was running other jobs: no evidence on 24
-of 27 targets; the two ML-KEM targets that vary public key material were flagged, as
-`docs/CT_EVIDENCE.md` explains; **the 27th target, `ascon_aead128` (Ascon-AEAD128
-encryption), was flagged and is not explained.** In repeated runs it gave results between "no
-evidence" and "strong evidence": |t| from 1.6 to 12.5 over nine runs of 100,000 samples, and
-6.05 at 1,000,000. The MinGW GCC binary, measured in turn with it, showed nothing (0.43 to
-2.46), and neither did the zig-built Linux binary (1.04 to 1.99) nor `ascon_aead128_ex_enc`
-of the same Windows binary (below 2.3 in two runs). Valgrind finds nothing in Ascon. Whether
-this is the measurement (the shortest target, 1,900 cycles) or the machine code that zig's
-clang produces for Windows is under investigation and has to be settled on a quiet machine
-before a Windows binary is released; until then the Windows release binary has weaker timing
-evidence for Ascon than a build with MinGW GCC. There is no timing measurement of any kind
-for the arm64 binaries (Linux, Windows, macOS) and none for the macOS x86_64 binary. The
-instrumented Valgrind build is `-O2 -g`; zig compiles the release (`-O3` from CMake) with
-clang's `-O2` as well, but the instrumented build is not the shipped object code.
+The constant-time checks were repeated on zig-built binaries of the same tree, with the
+commands of `tools/release/README.md`. Valgrind on `linux-x86_64`, all 77 targets of
+`ct_check`, normal mode: 0 findings on 76 targets, SQIsign lvl1 9,491 contexts (the known
+residual), every target finished with exit code 0. Strict mode and the marking audit were not
+run with this compiler. dudect, level `normal`, all 56 targets, on the `windows-x86_64` binary
+(pinned to one performance core, and unpinned) and on the `linux-x86_64` binary, on a machine
+that was running other jobs: no evidence on 50 targets (largest |t| 3.2). Six targets were
+flagged in all three runs: the two ML-KEM targets that vary public key material, as
+`docs/CT_EVIDENCE.md` explains, and the four targets that contain an ML-KEM-768
+decapsulation with a fresh key pair per sample (`hpke_mlkem_768_open`,
+`hybrid_xwing_decaps`, `hybrid_xwing_decaps_valid`, `hybrid_x25519mlkem768_decaps_valid`,
+|t| between 4.9 and 30). In that run no target varied their secret alone. Secret-only
+variants were added afterwards and measured with MinGW GCC: with all public values fixed
+they show nothing, and a control that varies only public key data is flagged. The numbers
+and the one remaining gap are in `docs/CT_EVIDENCE.md`, section 5.
+
+The flag on `ascon_aead128` reported earlier was a defect of the measurement loop, not of the
+library. The loop chose the key of a sample with a jump on the class bit, just before the
+timed call. On a performance core of this processor the zig Windows binary then showed |t|
+from 8.6 to 16.6 at 100,000 samples (23.5 at 1,000,000), and it showed the same (4.5 to 10.3)
+when both classes were given the identical key and plaintext; with the jump removed it showed
+0.8 to 1.5. `tests/ct/dudect.c` now selects without a jump; the release binary gives 0.96 to
+2.24 at 100,000 samples and 0.95 at 1,000,000. MinGW GCC compiles the old line to the same
+jump; there the effect did not appear (1.5 to 3.7), and it did not appear on efficiency cores.
+
+There is no timing measurement of any kind for the arm64 binaries (Linux, Windows, macOS) and
+none for the macOS x86_64 binary. The instrumented Valgrind build is `-O2 -g`; zig compiles
+the release (`-O3` from CMake) with clang's `-O2` as well, but the instrumented build is not
+the shipped object code.
 
 A release is public only as far as the repository is: while the repository is private, the
 release and its files are visible only to people with access. Private repositories also have

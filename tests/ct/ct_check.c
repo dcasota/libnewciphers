@@ -30,6 +30,12 @@
  *                         aead_aes_kw_hw run the hardware backend where there is one)
  *   x25519                X25519 keypair, public_from_private, shared_secret (accept and reject),
  *                         shared_secret_raw, scalarmult, check_nonzero; private keys secret
+ *   ed25519               Ed25519 keypair, keypair_derand, public_from_private, sign, sign_ctx,
+ *                         sign_ph (seed secret; message, context, public key and signature
+ *                         public), and verify on the now public values
+ *   ed25519_negative_control   NOT in the list of targets and EXPECTED TO FAIL: the variable-time
+ *                         nc_ed25519_verify on a signature marked secret. It shows that the
+ *                         harness reports secret-dependent branches in this code.
  *   ecdh_p256, ecdh_p384, ecdh_p521   nc_ecdh keypair (with a rejected candidate),
  *                         public_from_private, shared_secret (accept and reject); private keys
  *                         and shared secrets secret, peer keys and verdicts public
@@ -41,18 +47,20 @@
  *   kdf_hmac              nc_kdf HMAC for every hash: secret key (short, block-sized, longer than
  *                         a block) and secret message; verify with a right and a wrong tag
  *   kdf_hkdf              nc_kdf HKDF extract / expand / one call: secret IKM and PRK
- *   hpke_x25519, hpke_p256, hpke_mlkem_768, hpke_xwing
- *                         nc_hpke with DHKEM(X25519), DHKEM(P-256), ML-KEM-768 and MLKEM768-X25519:
+ *   hpke_x25519, hpke_p256, hpke_mlkem_768, hpke_xwing, hpke_mlkem1024_p384
+ *                         nc_hpke with DHKEM(X25519), DHKEM(P-256), ML-KEM-768, MLKEM768-X25519
+ *                         (X-Wing) and MLKEM1024-P384 (the KEM of the default suite of nc_keys):
  *                         key generation, sender setup + seal, receiver setup + open (accept and
  *                         reject), export, PSK mode, Auth mode for the DHKEMs; private keys, PSK,
  *                         encapsulation randomness, plaintext and exported values secret; public
  *                         keys, enc, info, aad, ciphertext and verdicts public
  *   keys                  nc_keys: PKCS#8 encode / decode, PEM encode / decode and the raw container
- *                         for ML-KEM, ML-DSA (seed, expanded, both), SLH-DSA and X25519 private
- *                         keys; key octets secret, structure, lengths and PEM layout public
+ *                         for ML-KEM, ML-DSA (seed, expanded, both), SLH-DSA, X25519 and Ed25519
+ *                         private keys; key octets secret, structure, lengths and PEM layout public
  *   keys_env              nc_keys key management: wrap / unwrap / re-wrap of a secret key under a
- *                         KEK (AES-256-KWP) and to HPKE recipients (X-Wing, ML-KEM-1024, P-384;
- *                         Base and PSK), rejected containers, key hierarchy; container public
+ *                         KEK (AES-256-KWP) and to HPKE recipients (the default suite
+ *                         MLKEM1024-P384, X-Wing, ML-KEM-1024, P-384, X25519; Base and PSK),
+ *                         rejected containers, key hierarchy; container public
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,6 +86,7 @@
 #include "nc_keys.h"
 #include "nc_aead.h"
 #include "nc_x25519.h"
+#include "nc_ed25519.h"
 #include "nc_ecdh.h"
 #include "nc_hybrid.h"
 #include "nc_hash.h"
@@ -1006,7 +1015,7 @@ static int run_keys(void) {
     static const nc_keys_alg CHOICE[] = {NC_KEYS_ALG_MLKEM_512, NC_KEYS_ALG_MLKEM_768, NC_KEYS_ALG_MLKEM_1024,
                                          NC_KEYS_ALG_MLDSA_44, NC_KEYS_ALG_MLDSA_65, NC_KEYS_ALG_MLDSA_87};
     static const nc_keys_alg RAWS[] = {NC_KEYS_ALG_SLHDSA_SHA2_128S, NC_KEYS_ALG_SLHDSA_SHAKE_192F,
-                                       NC_KEYS_ALG_SLHDSA_SHA2_256S, NC_KEYS_ALG_X25519};
+                                       NC_KEYS_ALG_SLHDSA_SHA2_256S, NC_KEYS_ALG_X25519, NC_KEYS_ALG_ED25519};
     int r = 0;
     for (size_t i = 0; i < sizeof CHOICE / sizeof *CHOICE && !r; i++)
         for (int form = NC_KEYS_FORM_SEED; form <= NC_KEYS_FORM_BOTH && !r; form++)
@@ -1016,7 +1025,72 @@ static int run_keys(void) {
     return r;
 }
 
-/* nc_hpke, targets "hpke_x25519", "hpke_p256", "hpke_mlkem_768", "hpke_xwing".
+/* Ed25519 (RFC 8032), target "ed25519". Secret: the seed (RNG output for keypair, an explicitly
+ * poisoned buffer for keypair_derand), and with it SHA-512(seed), the scalar, the prefix, the
+ * nonce r and every intermediate value of key generation and signing. Public: the message, the
+ * context, and the two outputs - public key and signature - which the harness marks public
+ * after the call that produced them (the library itself contains no declassification for
+ * Ed25519). Steps: keypair, keypair_derand, public_from_private, sign (empty, short and
+ * multi-block message), sign_ctx, sign_ph; then verify of every signature on the now public
+ * values (verification is variable time by design and only sees public data).
+ * negative != 0 is the control "ed25519_negative_control": the same valid signature is marked
+ * secret again and given to nc_ed25519_verify; memcheck must then report errors. */
+static int run_ed25519(int negative) {
+    uint8_t pk[NC_ED25519_PUBLICKEYBYTES], sk[NC_ED25519_SECRETKEYBYTES];
+    uint8_t pk2[NC_ED25519_PUBLICKEYBYTES], sk2[NC_ED25519_SECRETKEYBYTES], seed[NC_ED25519_SEEDBYTES];
+    uint8_t t[NC_ED25519_PUBLICKEYBYTES], sig[5][NC_ED25519_BYTES], longmsg[300];
+    static const uint8_t CTX[] = "ct_check context";
+    static const size_t MLEN[3] = {0, sizeof MSG, sizeof longmsg};
+    size_t sl = 0;
+    int r;
+    memset(longmsg, 0x61, sizeof longmsg);
+    fprintf(stderr, "[ct] ed25519 keypair\n");
+    r = nc_ed25519_keypair(pk, sk);                   /* sk stays secret (poisoned RNG output) */
+    PUBLIC(pk, sizeof pk); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "keypair failed\n"); return 2; }
+    fprintf(stderr, "[ct] ed25519 keypair_derand\n");
+    poisoned_rng(seed, sizeof seed);
+    r = nc_ed25519_keypair_derand(pk2, sk2, seed);
+    PUBLIC(pk2, sizeof pk2); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "keypair_derand failed\n"); return 2; }
+    fprintf(stderr, "[ct] ed25519 public_from_private\n");
+    r = nc_ed25519_public_from_private(t, sk);
+    PUBLIC(t, sizeof t); PUBLIC(&r, sizeof r);
+    if (r || memcmp(t, pk, sizeof t)) { fprintf(stderr, "public_from_private failed\n"); return 2; }
+    for (int i = 0; i < 3; i++) {
+        fprintf(stderr, "[ct] ed25519 sign (%u-byte message)\n", (unsigned)MLEN[i]);
+        r = nc_ed25519_sign(sig[i], &sl, i == 2 ? longmsg : MSG, MLEN[i], sk);
+        PUBLIC(sig[i], sizeof sig[i]); PUBLIC(&sl, sizeof sl); PUBLIC(&r, sizeof r);
+        if (r || sl != NC_ED25519_BYTES) { fprintf(stderr, "sign failed\n"); return 2; }
+    }
+    fprintf(stderr, "[ct] ed25519 sign_ctx, sign_ph\n");
+    r = nc_ed25519_sign_ctx(sig[3], &sl, MSG, sizeof MSG, CTX, sizeof CTX - 1, sk2);
+    PUBLIC(sig[3], sizeof sig[3]); PUBLIC(&sl, sizeof sl); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "sign_ctx failed\n"); return 2; }
+    r = nc_ed25519_sign_ph(sig[4], &sl, longmsg, sizeof longmsg, CTX, sizeof CTX - 1, sk2);
+    PUBLIC(sig[4], sizeof sig[4]); PUBLIC(&sl, sizeof sl); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "sign_ph failed\n"); return 2; }
+    if (negative) {
+        fprintf(stderr, "[ct] ed25519 NEGATIVE CONTROL: verify on a secret signature (errors expected)\n");
+        SECRET(sig[1], sizeof sig[1]);
+        r = nc_ed25519_verify(sig[1], NC_ED25519_BYTES, MSG, sizeof MSG, pk);
+        PUBLIC(&r, sizeof r); PUBLIC(sig[1], sizeof sig[1]);
+        return r ? 2 : 0;
+    }
+    fprintf(stderr, "[ct] ed25519 verify (public values)\n");
+    for (int i = 0; i < 3; i++) {
+        r = nc_ed25519_verify(sig[i], NC_ED25519_BYTES, i == 2 ? longmsg : MSG, MLEN[i], pk);
+        if (r) { fprintf(stderr, "verify failed\n"); return 2; }
+    }
+    r = nc_ed25519_verify_ctx(sig[3], NC_ED25519_BYTES, MSG, sizeof MSG, CTX, sizeof CTX - 1, pk2);
+    r |= nc_ed25519_verify_ph(sig[4], NC_ED25519_BYTES, longmsg, sizeof longmsg, CTX, sizeof CTX - 1, pk2);
+    if (r) { fprintf(stderr, "verify_ctx / verify_ph failed\n"); return 2; }
+    PUBLIC(sk, sizeof sk); PUBLIC(sk2, sizeof sk2); PUBLIC(seed, sizeof seed); /* end of the secret-handling part */
+    return 0;
+}
+
+/* nc_hpke, targets "hpke_x25519", "hpke_p256", "hpke_mlkem_768", "hpke_xwing",
+ * "hpke_mlkem1024_p384".
  * Secret: the private keys and the encapsulation randomness (poisoned RNG output), the PSK, the
  * plaintext, the exported values, and everything derived inside (shared secret, key, base
  * nonce, exporter secret: the context). Public: the suite, public keys, enc, info, psk_id, aad,
@@ -1199,11 +1273,17 @@ static int run_keys_env_suite(const nc_keys_suite *suite, int psk_mode) {
 static int run_keys_env(void) {
     /* NC_KEYS_SUITE_CLASSICAL_X25519: the verdict of the X25519 all-zero check, on which
      * nc_hpke branches, is marked public in nc_hpke.c (grp_dh); see the targets "hpke_x25519". */
-    static const nc_keys_suite SUITES[] = {NC_KEYS_SUITE_DEFAULT, NC_KEYS_SUITE_MLKEM1024,
+    /* The default suite by its own name (MLKEM1024-P384) and X-Wing, the former default, by
+     * its own name: both stay measured whatever NC_KEYS_SUITE_DEFAULT names. */
+    static const nc_keys_suite SUITES[] = {NC_KEYS_SUITE_MLKEM1024_P384, NC_KEYS_SUITE_XWING, NC_KEYS_SUITE_MLKEM1024,
                                            NC_KEYS_SUITE_CLASSICAL_P384, NC_KEYS_SUITE_CLASSICAL_X25519};
+    static const nc_keys_suite DEF = NC_KEYS_SUITE_DEFAULT;
     static const int HASHES[] = {NC_KEYS_DERIVE_SHA256, NC_KEYS_DERIVE_SHA384, NC_KEYS_DERIVE_SHA512};
     uint8_t master[48], sub[96];
-    int r = run_keys_env_suite(NULL, 0);
+    int r = run_keys_env_suite(NULL, 0), def_seen = 0;
+    for (size_t i = 0; i < sizeof SUITES / sizeof *SUITES; i++)
+        def_seen |= SUITES[i].kem == DEF.kem && SUITES[i].kdf == DEF.kdf && SUITES[i].aead == DEF.aead;
+    if (!def_seen) { fprintf(stderr, "the default suite is not in the list of keys_env\n"); return 2; }
     for (size_t i = 0; i < sizeof SUITES / sizeof *SUITES && !r; i++)
         for (int p = 0; p < 2 && !r; p++) r = run_keys_env_suite(&SUITES[i], p);
     if (r) return r;
@@ -1233,7 +1313,8 @@ int main(int argc, char **argv) {
         printf("keys_env\n");
         printf("aead_aes_gcm\naead_chacha20_poly1305\naead_aes_kw\naead_aes_gcm_hw\naead_aes_kw_hw\n");
         printf("x25519\n");
-        printf("hpke_x25519\nhpke_p256\nhpke_mlkem_768\nhpke_xwing\n");
+        printf("ed25519\n");
+        printf("hpke_x25519\nhpke_p256\nhpke_mlkem_768\nhpke_xwing\nhpke_mlkem1024_p384\n");
         for (size_t i = 0; i < sizeof ECDHS / sizeof *ECDHS; i++) printf("%s\n", ECDHS[i].name);
         for (size_t i = 0; i < sizeof HYBRIDS / sizeof *HYBRIDS; i++) printf("%s\n", HYBRIDS[i].name);
         printf("hash\nkdf_hmac\nkdf_hkdf\n");
@@ -1256,10 +1337,13 @@ int main(int argc, char **argv) {
         if (ae >= 0) return ae;
     }
     if (!strcmp(argv[1], "x25519")) return run_x25519();
+    if (!strcmp(argv[1], "ed25519")) return run_ed25519(0);
+    if (!strcmp(argv[1], "ed25519_negative_control")) return run_ed25519(1);
     if (!strcmp(argv[1], "hpke_x25519")) return run_hpke(NC_HPKE_KEM_DHKEM_X25519_HKDF_SHA256, NC_HPKE_AEAD_CHACHA20_POLY1305);
     if (!strcmp(argv[1], "hpke_p256")) return run_hpke(NC_HPKE_KEM_DHKEM_P256_HKDF_SHA256, NC_HPKE_AEAD_AES_128_GCM);
     if (!strcmp(argv[1], "hpke_mlkem_768")) return run_hpke(NC_HPKE_KEM_MLKEM_768, NC_HPKE_AEAD_AES_256_GCM);
     if (!strcmp(argv[1], "hpke_xwing")) return run_hpke(NC_HPKE_KEM_MLKEM768_X25519, NC_HPKE_AEAD_CHACHA20_POLY1305);
+    if (!strcmp(argv[1], "hpke_mlkem1024_p384")) return run_hpke(NC_HPKE_KEM_MLKEM1024_P384, NC_HPKE_AEAD_AES_256_GCM);
     for (size_t i = 0; i < sizeof ECDHS / sizeof *ECDHS; i++)
         if (!strcmp(argv[1], ECDHS[i].name)) return run_ecdh(&ECDHS[i]);
     for (size_t i = 0; i < sizeof HYBRIDS / sizeof *HYBRIDS; i++)

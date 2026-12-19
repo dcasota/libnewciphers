@@ -63,6 +63,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nc_ed25519"
+version = "0.1.0"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
 name = "nc_faest"
 version = "0.1.0"
 dependencies = [

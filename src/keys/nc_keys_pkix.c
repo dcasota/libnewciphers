@@ -1,6 +1,6 @@
 /* libnewciphers - nc_keys: SubjectPublicKeyInfo (RFC 5280), PKCS#8 / OneAsymmetricKey
  * (RFC 5958) with the key formats of RFC 9935 (ML-KEM), RFC 9881 (ML-DSA), RFC 9909 (SLH-DSA)
- * and RFC 8410 (X25519), and the library's own raw container.
+ * and RFC 8410 (X25519, Ed25519), and the library's own raw container.
  *
  * Private-key octets are only ever copied (nc_keys_der_put_bytes) or pointed at; all
  * decisions are taken on tags, lengths and object identifiers.

@@ -5,7 +5,8 @@
 > **Ascon** (SP 800-232). The other schemes of that kind are candidates or follow pre-drafts,
 > and can still change or be broken.
 > The classical primitives (SHA-2, SHA-3, HMAC, HKDF, AES-GCM, ChaCha20-Poly1305, AES key
-> wrap, X25519, ECDH) follow final standards and RFCs; X25519 and ECDH are not post-quantum.
+> wrap, X25519, Ed25519, ECDH) follow final standards and RFCs; X25519, Ed25519 and ECDH are
+> not post-quantum.
 > X-Wing and HPKE with post-quantum KEMs follow Internet-Drafts and are provisional.
 > The code has had no independent external security audit.
 >
@@ -20,8 +21,8 @@
 | Selected by NIST, standard not published | HQC |
 | Round-3 signature candidates | FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH, SQIsign |
 | Pre-drafts and experiments | Rijndael-256, wGCM, Accordion (HCTR2, CHCTR2, HCTR2 over Rijndael-256) |
-| Classical primitives, final standards and RFCs | SHA-2 and SHA-3 with SHAKE (FIPS 180-4, FIPS 202), HMAC (FIPS 198-1), HKDF (RFC 5869), AES-GCM (SP 800-38D), ChaCha20-Poly1305 (RFC 8439), AES key wrap KW and KWP (SP 800-38F), X25519 (RFC 7748), ECDH on P-256, P-384 and P-521 (SP 800-56A Rev. 3). X25519 and ECDH are **not post-quantum** |
-| Published RFCs built on the above | HPKE in its base form with the DHKEMs (RFC 9180; not post-quantum); the hybrid TLS 1.3 groups X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 (RFC 10024; building blocks for a TLS stack, not general KEMs); key encodings for ML-KEM, ML-DSA, SLH-DSA and X25519 (RFC 9935, RFC 9881, RFC 9909, RFC 8410) |
+| Classical primitives, final standards and RFCs | SHA-2 and SHA-3 with SHAKE (FIPS 180-4, FIPS 202), HMAC (FIPS 198-1), HKDF (RFC 5869), AES-GCM (SP 800-38D), ChaCha20-Poly1305 (RFC 8439), AES key wrap KW and KWP (SP 800-38F), X25519 (RFC 7748), Ed25519 with Ed25519ctx and Ed25519ph (RFC 8032), ECDH on P-256, P-384 and P-521 (SP 800-56A Rev. 3). X25519, Ed25519 and ECDH are **not post-quantum** |
+| Published RFCs built on the above | HPKE in its base form with the DHKEMs (RFC 9180; not post-quantum); the hybrid TLS 1.3 groups X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 (RFC 10024; building blocks for a TLS stack, not general KEMs); key encodings for ML-KEM, ML-DSA, SLH-DSA, X25519 and Ed25519 (RFC 9935, RFC 9881, RFC 9909, RFC 8410) |
 | Follows an Internet-Draft (**provisional**) | X-Wing (draft-connolly-cfrg-xwing-kem-11); HPKE with ML-KEM, with the hybrid KEMs and with the one-stage KDFs (draft-ietf-hpke-pq-05 and the drafts it builds on); ML-DSA in the TLS 1.3 handshake as used by the rustls integration (draft-ietf-tls-mldsa-06) |
 | Formats of this library, no standard | The raw key container and the wrapped-key container of `nc_keys`, the key hierarchy labels. No other software reads them |
 

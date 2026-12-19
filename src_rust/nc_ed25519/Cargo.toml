@@ -1,0 +1,11 @@
+[package]
+name = "nc_ed25519"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.83"
+description = "Native Rust port of libnewciphers Ed25519 (RFC 8032): Ed25519, Ed25519ctx, Ed25519ph. Classical signatures; field arithmetic from fiat-crypto."
+license = "MIT"
+publish = false
+
+[dependencies]
+nc_common = { path = "../nc_common" }

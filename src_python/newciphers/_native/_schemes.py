@@ -215,7 +215,36 @@ def _context_and_prehash_adapter(module, c_name, native):
     return call
 
 
-_ADAPTERS = {"accordion": _accordion_chain, "faest": _faest_adapter, "ascon": _none_is_empty_adapter,
+def _ed25519_adapter(module, c_name, native):
+    """Ed25519ctx / Ed25519ph: a bad context is NcError also for the verify functions.
+
+    The C verify functions return one "non-zero" for a bad argument and for a bad signature. The
+    Python API separates the two (PORTING.md): a context of more than 255 bytes, and an empty
+    context for Ed25519ctx, raise NcError; only a signature that does not verify is False. The
+    length of the context is public, so it is checked here.
+    """
+    names = _input_names(c_name)
+    if "ctx" not in names:
+        return native
+    i_ctx = names.index("ctx")
+    needs_ctx = c_name.endswith("_ctx")
+
+    def call(*args):
+        if len(args) == len(names):
+            ctx = args[i_ctx]
+            if isinstance(ctx, _BUFFERS):
+                n = memoryview(ctx).nbytes
+                if n > 255:
+                    raise NcError("ed25519: the context must be at most 255 bytes, got %d" % n)
+                if needs_ctx and n == 0:
+                    raise NcError("ed25519: Ed25519ctx needs a context of 1 to 255 bytes")
+        return native(*args)
+
+    call.c_name = c_name
+    return call
+
+
+_ADAPTERS = {"accordion": _accordion_chain, "ed25519": _ed25519_adapter, "faest": _faest_adapter, "ascon": _none_is_empty_adapter,
              "wgcm": _none_is_empty_adapter, "mldsa": _context_and_prehash_adapter,
              "slhdsa": _context_and_prehash_adapter, "aead": _none_is_empty_adapter}
 

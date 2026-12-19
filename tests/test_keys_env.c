@@ -281,11 +281,18 @@ static void t_construction(void)
 
     /* HPKE containers: the same octets as the HPKE context API with the same randomness */
     {
-        static const nc_keys_suite SUITES[] = {NC_KEYS_SUITE_DEFAULT, NC_KEYS_SUITE_MLKEM1024,
+        static const nc_keys_suite SUITES[] = {NC_KEYS_SUITE_DEFAULT, NC_KEYS_SUITE_MLKEM1024_P384, NC_KEYS_SUITE_XWING,
+                                               NC_KEYS_SUITE_MLKEM1024,
                                                NC_KEYS_SUITE_CLASSICAL_P384, NC_KEYS_SUITE_CLASSICAL_X25519,
                                                {0x0041, 0x0011, 0x0003}, {0x0051, 0x0003, 0x0002}};
+        static const nc_keys_suite DEF = NC_KEYS_SUITE_DEFAULT, H = NC_KEYS_SUITE_MLKEM1024_P384, XW = NC_KEYS_SUITE_XWING;
         size_t s;
         int psk_mode;
+        /* the named suites: the default is MLKEM1024-P384 + HKDF-SHA384 + AES-256-GCM, and
+         * X-Wing keeps a name of its own */
+        CHECK(DEF.kem == NC_HPKE_KEM_MLKEM1024_P384 && DEF.kdf == NC_HPKE_KDF_HKDF_SHA384 && DEF.aead == NC_HPKE_AEAD_AES_256_GCM);
+        CHECK(H.kem == DEF.kem && H.kdf == DEF.kdf && H.aead == DEF.aead);
+        CHECK(XW.kem == NC_HPKE_KEM_MLKEM768_X25519 && XW.kdf == NC_HPKE_KDF_HKDF_SHA384 && XW.aead == NC_HPKE_AEAD_AES_256_GCM);
         for (s = 0; s < sizeof SUITES / sizeof SUITES[0]; s++) for (psk_mode = 0; psk_mode < 2; psk_mode++) {
             nc_hpke_suite hs;
             nc_hpke_ctx ctx;
@@ -508,14 +515,14 @@ static void t_vectors(void)
     }
     fclose(f);
     printf("  envelope/vectors.txt: %d containers, %d negative, %d derivations\n", n_wrap, n_neg, n_der);
-    CHECK(n_wrap == 17 && n_neg == 52 && n_der == 11);
+    CHECK(n_wrap == 22 && n_neg == 67 && n_der == 11);
 }
 
 /* ---------------------------------------------------------------- 4. keys, methods, tampering */
 
 static void t_tamper(void)
 {
-    static const nc_keys_suite X = NC_KEYS_SUITE_CLASSICAL_X25519, D = NC_KEYS_SUITE_DEFAULT;
+    static const nc_keys_suite X = NC_KEYS_SUITE_CLASSICAL_X25519, DEF = NC_KEYS_SUITE_DEFAULT;
     uint8_t kek[32], kek2[32], key[48], pk[NC_HPKE_MAX_NPK], sk[NC_HPKE_MAX_NSK], pk2[NC_HPKE_MAX_NPK], sk2[NC_HPKE_MAX_NSK];
     uint8_t psk[32], psk2[32], back[256];
     static uint8_t c[3][2048], m[2048];
@@ -695,8 +702,11 @@ static void t_tamper(void)
         CHECK(nc_keys_wrapped_parse(NULL, 10, (nc_keys_wrapped_info *)back) == NC_KEYS_ERR_ARG);
         CHECK(nc_keys_wrapped_parse(c[0], cl[0], NULL) == NC_KEYS_ERR_ARG);
     }
-    /* the default suite end to end, with a few octets of each region modified */
-    {
+    /* the default suite and X-Wing (the former default, now under its own name) end to end,
+     * with a few octets of each region modified */
+    for (v = 0; v < 2; v++) {
+        static const nc_keys_suite XW = NC_KEYS_SUITE_XWING;
+        const nc_keys_suite D = v ? XW : DEF;
         static uint8_t dc[2048], dm[2048];
         uint8_t dpk[NC_HPKE_MAX_NPK], dsk[NC_HPKE_MAX_NSK];
         nc_keys_wrap_to t;
@@ -714,6 +724,49 @@ static void t_tamper(void)
             dm[step] ^= 0x10;
             CHECK(nc_keys_unwrap(&dw, dm, dl, back, sizeof back, &n, NULL) != 0 && n == 0);
         }
+    }
+    /* compatibility across the change of the default suite (X-Wing -> MLKEM1024-P384) */
+    {
+        static const nc_keys_suite XW = NC_KEYS_SUITE_XWING;
+        static uint8_t xc[2048], xm[8192];
+        uint8_t xpk[NC_HPKE_MAX_NPK], xsk[NC_HPKE_MAX_NSK], dpk[NC_HPKE_MAX_NPK], dsk[NC_HPKE_MAX_NSK];
+        nc_keys_wrap_to t;
+        nc_keys_unwrap_with xw, dw;
+        nc_keys_wrapped_info info;
+        size_t xl, need, npk_x = nc_hpke_kem_npk(XW.kem);
+        CHECK(DEF.kem != XW.kem && npk_x != nc_hpke_kem_npk(DEF.kem));
+        CHECK(nc_hpke_generate_key_pair(XW.kem, xpk, xsk) == 0 && nc_hpke_generate_key_pair(DEF.kem, dpk, dsk) == 0);
+        memset(&t, 0, sizeof t);
+        memset(&xw, 0, sizeof xw);
+        memset(&dw, 0, sizeof dw);
+        xw.sk = xsk; xw.sk_len = nc_hpke_kem_nsk(XW.kem);
+        dw.sk = dsk; dw.sk_len = nc_hpke_kem_nsk(DEF.kem);
+        /* a caller that relied on the default and holds an X-Wing recipient key: an error,
+         * nothing written, and no container length reported */
+        t.method = NC_KEYS_WRAP_HPKE_BASE; t.suite = DEF; t.pk = xpk; t.pk_len = npk_x;
+        memset(xc, 0xaa, sizeof xc);
+        xl = 99;
+        CHECK(nc_keys_wrap(&t, &meta, key, 48, xc, sizeof xc, &xl) == NC_KEYS_ERR_ARG && xl == 0);
+        for (i = 0; i < sizeof xc; i++) if (xc[i] != 0xaa && xc[i] != 0) break;
+        CHECK(i == sizeof xc);
+        /* naming X-Wing explicitly works as before */
+        t.suite = XW;
+        CHECK(nc_keys_wrap(&t, &meta, key, 48, xc, sizeof xc, &xl) == 0);
+        CHECK(nc_keys_wrapped_parse(xc, xl, &info) == 0 && info.suite.kem == NC_HPKE_KEM_MLKEM768_X25519);
+        /* a container of the former default still unwraps: the suite comes from the header,
+         * not from what "default" means now ... */
+        CHECK(nc_keys_unwrap(&xw, xc, xl, back, sizeof back, &n, NULL) == 0 && n == 48 && !memcmp(back, key, 48));
+        /* ... and it cannot be relabelled as the present default, nor opened with a key of it */
+        memcpy(xm, xc, xl); xm[6] = 0x00; xm[7] = 0x51;
+        CHECK(nc_keys_unwrap(&xw, xm, xl, back, sizeof back, &n, NULL) != 0 && n == 0);
+        CHECK(nc_keys_unwrap(&dw, xc, xl, back, sizeof back, &n, NULL) != 0 && n == 0);
+        /* re-wrapping moves it to the present default */
+        t.suite = DEF; t.pk = dpk; t.pk_len = nc_hpke_kem_npk(DEF.kem);
+        need = nc_keys_rewrap_bufsize(&t, xc, xl);
+        CHECK(need != 0 && need <= sizeof xm);
+        CHECK(nc_keys_rewrap(&xw, &t, xc, xl, xm, need, &xl) == 0);
+        CHECK(nc_keys_wrapped_parse(xm, xl, &info) == 0 && info.suite.kem == NC_HPKE_KEM_MLKEM1024_P384);
+        CHECK(nc_keys_unwrap(&dw, xm, xl, back, sizeof back, &n, NULL) == 0 && n == 48 && !memcmp(back, key, 48));
     }
 }
 

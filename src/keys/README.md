@@ -19,6 +19,7 @@ and the key hierarchy are built on it and are described in part 2 of this file.
 | ML-DSA-44/65/87 identifiers and key formats | RFC 9881 |
 | SLH-DSA (all 12 parameter sets) identifiers and key formats | RFC 9909 |
 | X25519 identifier and key formats | RFC 8410 |
+| Ed25519 identifier and key formats | RFC 8410 |
 | algorithm identifier `nc_keys_alg` with name, OID, key lengths | library-specific |
 | raw container for keys without a standard encoding | library-specific, **not a standard** |
 
@@ -35,6 +36,7 @@ by OpenSSL 3.5.
 | SLH-DSA-SHA2-128s, -128f, -192s, -192f, -256s, -256f | 2.16.840.1.101.3.4.3.20 ... .25 | RFC 9909 section 3 |
 | SLH-DSA-SHAKE-128s, -128f, -192s, -192f, -256s, -256f | 2.16.840.1.101.3.4.3.26 ... .31 | RFC 9909 section 3 |
 | X25519 | 1.3.101.110 | RFC 8410 section 3 |
+| Ed25519 | 1.3.101.112 | RFC 8410 section 3 |
 
 For all of them the AlgorithmIdentifier parameters MUST be absent; the encoder writes none and
 the decoder rejects any (also NULL).
@@ -78,6 +80,10 @@ attributes [0] OPTIONAL, publicKey [1] OPTIONAL }`. The content of `privateKey` 
   directly, no further wrapping.
 - **X25519** (RFC 8410 section 7): `CurvePrivateKey ::= OCTET STRING`, i.e. a nested OCTET
   STRING with the 32 octets.
+- **Ed25519** (RFC 8410 section 7): the same `CurvePrivateKey`; its 32 octets are the seed of
+  RFC 8032 section 5.1.5, which is exactly the private key of `nc_ed25519`. The public key in
+  a SubjectPublicKeyInfo is the 32-octet point encoding. RFC 8410 has one identifier for an
+  Ed25519 key; whether it is used for Ed25519, Ed25519ctx or Ed25519ph is not in the key.
 
 Version and public key: the encoder writes version 0 without `publicKey` and version 1 with it.
 The decoder accepts version 0 or 1 and enforces "version 1 if and only if publicKey is present"
@@ -105,7 +111,11 @@ a pairwise test can catch. The pairwise test draws 32 random bytes; an RNG failu
 as `NC_KEYS_ERR_RNG`.
 
 Not checked anywhere: X25519 keys (this layer does no arithmetic; RFC 8410's clamping is done
-by the X25519 function itself), and the FIPS 203 section 7.2 modulus check of an ML-KEM
+by the X25519 function itself), Ed25519 keys (there is no `nc_keys_ed25519_import`: the
+`publicKey` field of a OneAsymmetricKey is returned as it is and is **not** compared with the
+key that `nc_ed25519_public_from_private` derives from the seed; `nc_ed25519` never uses a
+stored public key for signing, so a wrong one cannot leak the private key, but a caller who
+publishes it should derive it instead), and the FIPS 203 section 7.2 modulus check of an ML-KEM
 *public* key from a SubjectPublicKeyInfo (call `nc_mlkem_*_check_pk`; encapsulation runs it
 anyway).
 
@@ -191,8 +201,8 @@ verdict in `nc_keys_pem.c`, and the verdict of the consistency comparison in
 `nc_keys_check_util.h`.
 
 Verification: target `keys` in `tests/ct/ct_check.c` (PKCS#8 encode / decode, PEM encode /
-decode and raw container for ML-KEM and ML-DSA in all three forms, SLH-DSA and X25519, with and
-without public key; key octets marked secret). During development the body of that target was
+decode and raw container for ML-KEM and ML-DSA in all three forms, SLH-DSA, X25519 and Ed25519,
+with and without public key; key octets marked secret). During development the body of that target was
 run under Valgrind memcheck in a stand-alone harness on Linux (WSL), gcc 12 and clang at -O2,
 -O3 and -Os: no finding; with `NC_CT_STRICT` (declassifications ignored) the only findings are
 at the two documented sites in `nc_keys_pem.c`. The complete `ct_check` program was run on
@@ -210,8 +220,9 @@ targets. No dudect target (timing of a byte copy and of branch-free character ma
 - encrypted PKCS#8: EncryptedPrivateKeyInfo with PBES2 and the label `ENCRYPTED PRIVATE KEY`
   (the key management layer of part 2 has the library's own wrapped-key format instead)
 - BER input; legacy PEM with RFC 1421 headers; several blocks in one file
-- X448, Ed25519, Ed448 (not algorithms of this library); HashML-DSA / HashSLH-DSA identifiers
+- X448, Ed448 (not algorithms of this library); HashML-DSA / HashSLH-DSA identifiers
   (signature algorithm identifiers, not needed for keys of the pure schemes)
+- an import check for Ed25519 and X25519 keys (public key recomputed from the private key)
 - identifiers for the hybrid KEMs (X-Wing, X25519MLKEM768): identifier range reserved, no entry
 
 ## Tests and vectors
@@ -222,7 +233,7 @@ made them: `tests/kat/keys/README.md`):
 - 41 files extracted from RFC 9935, RFC 9881, RFC 9909 and RFC 8410: seed / expanded / both
   private keys and public keys, the inconsistent keys of the appendices, the invalid encodings
   of RFC 8410 appendix A;
-- 34 interoperability samples written by OpenSSL 3.5.8: accepted, and reproduced byte for byte
+- 36 interoperability samples written by OpenSSL 3.5.8: accepted, and reproduced byte for byte
   (DER and PEM text);
 - 97 self-made files: malformed DER and PEM that must be rejected with the stated error,
   unusual PEM layouts that must be accepted;
@@ -275,22 +286,62 @@ key of any algorithm of the table in the raw container of part 1 (the only form 
 round-3 candidates); `NC_KEYS_KEYFORM_OPAQUE` - any octets, i.e. a symmetric data key. Wrap and
 unwrap check (on tags and lengths only) that the octets are what the header says.
 
-## HPKE suites
+## Which wrapping method: KWP first, then the HPKE suites
 
-Any suite of `nc_hpke` with a real AEAD is accepted and recorded in the container. Named choices:
+**For data that must stay secret for a long time, wrap with AES-256-KWP** (`NC_KEYS_WRAP_KWP`,
+a 256-bit key-encryption key) wherever both sides can hold a shared key. It is the only
+wrapping method here that is **both a final standard** (NIST SP 800-38F, RFC 5649) **and
+quantum-safe** (a 256-bit symmetric key; no public-key assumption at all). Every public-key
+choice below gives up one of the two: the post-quantum and hybrid suites follow
+Internet-Drafts, and the suites that are final standards are not post-quantum.
+
+Public-key wrapping (a recipient key pair instead of a shared KEK) uses HPKE. Any suite of
+`nc_hpke` with a real AEAD is accepted and recorded in the container. Named choices, strongest
+first:
 
 | Constant | Suite | Status | Why |
 |---|---|---|---|
-| `NC_KEYS_SUITE_DEFAULT` | MLKEM768-X25519 (X-Wing, 0x647a) + HKDF-SHA384 (0x0002) + AES-256-GCM (0x0002) | **PROVISIONAL** | hybrid: stays secure if either ML-KEM-768 or X25519 holds, which is the prudent choice while ML-KEM is young and its HPKE binding is a draft; 256-bit AEAD and a 384-bit KDF so that the symmetric part is not the weakest link |
+| `NC_KEYS_SUITE_DEFAULT` | at present the same as `NC_KEYS_SUITE_MLKEM1024_P384` | **PROVISIONAL** | the strongest named suite, whatever that is in this revision of the library. "Default" may name another suite later: a stored configuration that must not move with it names its suite |
+| `NC_KEYS_SUITE_MLKEM1024_P384` | MLKEM1024-P384 (0x0051) + HKDF-SHA384 (0x0002) + AES-256-GCM (0x0002) | **PROVISIONAL** | hybrid at the highest level offered: stays secure if either ML-KEM-1024 (FIPS 203, security category 5) or ECDH over P-384 holds; 256-bit AEAD and a 384-bit KDF so that the symmetric part is not the weakest link. Costs 1665 octets of `enc` per container and a 1665-octet public key |
+| `NC_KEYS_SUITE_XWING` | MLKEM768-X25519 (X-Wing, 0x647a) + HKDF-SHA384 + AES-256-GCM | **PROVISIONAL** | hybrid of ML-KEM-768 (category 3) and X25519; smaller (1120 octets of `enc`, 1216-octet public key) and faster. The default of earlier revisions of this library |
 | `NC_KEYS_SUITE_MLKEM1024` | ML-KEM-1024 (0x0042) + HKDF-SHA384 + AES-256-GCM | **PROVISIONAL** | highest security category of FIPS 203, pure post-quantum (relies on ML-KEM alone) |
 | `NC_KEYS_SUITE_CLASSICAL_P384` | DHKEM(P-384, HKDF-SHA384) (0x0011) + HKDF-SHA384 + AES-256-GCM | RFC 9180, **not post-quantum** | final standards only |
 | `NC_KEYS_SUITE_CLASSICAL_X25519` | DHKEM(X25519, HKDF-SHA256) (0x0020) + HKDF-SHA256 (0x0001) + AES-256-GCM | RFC 9180, **not post-quantum** | final standards only, the widely deployed KEM |
 
-There is no choice that is both final and post-quantum: none exists yet. A key that must stay
-secret against a future quantum computer and must also be readable for decades should be
-wrapped symmetrically (KWP under a KEK that is itself protected), or wrapped with the default
-suite by a system that can re-wrap (`nc_keys_rewrap`) when the drafts are final. No claim about
-CNSA 2.0 or any other profile is made (see `src/hpke/README.md`).
+Among the public-key suites there is no choice that is both final and post-quantum: none
+exists yet. A key that must stay secret against a future quantum computer and must also be
+readable for decades should be wrapped symmetrically (KWP under a KEK that is itself
+protected), or wrapped with the default suite by a system that can re-wrap (`nc_keys_rewrap`)
+when the drafts are final. No claim about CNSA 2.0 or any other profile is made (see
+`src/hpke/README.md`).
+
+**What the default suite follows.** KEM 0x0051 is not in an RFC. It is the HPKE KEM
+"MLKEM1024-P384" of draft-ietf-hpke-pq-05 (code point, `DeriveKeyPair`, use inside HPKE), built
+with the hybrid framework of draft-irtf-cfrg-hybrid-kems-12 from the concrete instance of
+draft-irtf-cfrg-concrete-hybrid-kems-04 (ML-KEM-1024 with P-384: group, RandomScalar, label,
+sizes); `src/hpke/README.md` lists the documents and what each is used for. HKDF-SHA384 and
+AES-256-GCM are RFC 9180 identifiers. **The container records the three suite identifiers but
+not the draft revision** they were implemented from: if a later draft changes how 0x0051 is
+computed without changing the code point, a container written by this revision carries no
+mark that tells the two apart, and a later library would fail to unwrap it (with
+`NC_KEYS_ERR_AUTH`, as for a wrong key) rather than read it wrongly. Keep the library revision
+with data that must be read later, or re-wrap when the drafts are final. The same holds for
+`NC_KEYS_SUITE_XWING` and `NC_KEYS_SUITE_MLKEM1024`.
+
+**Compatibility: the default changed from X-Wing to MLKEM1024-P384.**
+
+- Containers written with the former default still unwrap. The suite is read from the
+  container header, where it is stored and authenticated; unwrapping never consults
+  `NC_KEYS_SUITE_DEFAULT`. The three X-Wing containers of `tests/kat/keys/envelope/vectors.txt`
+  are octet for octet the ones generated when X-Wing was the default.
+- A caller that wraps with `NC_KEYS_SUITE_DEFAULT` to an **X-Wing recipient key** now gets an
+  error, not a container: the public key (1216 octets) is not a public key of the default KEM
+  (1665 octets). C: `NC_KEYS_ERR_ARG`, nothing written, length 0; Rust: `InvalidInput`;
+  Python: `KeysError` with code `"arg"`. Such a caller names `NC_KEYS_SUITE_XWING`
+  (`SUITE_XWING`; `--suite xwing` in the key tool), or creates a recipient key pair for the new
+  default and moves existing containers to it with `nc_keys_rewrap`.
+- Nothing is converted silently, and an X-Wing container cannot be relabelled as a container
+  of the default suite: the header is authenticated.
 
 HPKE key formats are those of `nc_hpke.h`: an ML-KEM private key is the 64-byte seed `d || z`
 (exactly the seed of an RFC 9935 PKCS#8 key in seed form, `nc_keys_private.seed`), a hybrid KEM
@@ -429,9 +480,16 @@ destroyed (or the wrapped key itself is replaced).
 starts no other program): `inspect` (header only, no key needed, no secrets shown), `wrap`,
 `unwrap`, `rewrap`, `derive`. Files are confined to one directory tree (`--base-dir`, default
 the working directory; resolved paths are checked), outputs are never overwritten without
-`--force`, key files are created with mode 0600 where the system honours it. It is a
-convenience for tests, migrations and inspection: keys pass through process memory and files,
-and in the pure backend nothing is constant time.
+`--force`, key files are created with mode 0600 where the system honours it. With `--force`
+an existing file is truncated and would keep its old mode; a file that receives a secret
+(`unwrap`, `derive`) is therefore set to 0600 on the open descriptor before anything is
+written (`os.fchmod`; tested on Linux). On Windows the mode has no effect: the file gets the
+access control list its directory hands down. `--suite` / `--to-suite` take `default` (follows
+`SUITE_DEFAULT`, at present `mlkem1024-p384`), `mlkem1024-p384`, `xwing` (a suite of its own,
+not a synonym of `default`), `mlkem1024`, `p384`, `x25519`, or three hexadecimal identifiers;
+scripts that must keep working when the default moves name the suite. It is a convenience for
+tests, migrations and inspection: keys pass through process memory and files, and in the pure
+backend nothing is constant time.
 
 ## Storage back ends: where the KEK lives
 
@@ -466,18 +524,32 @@ For a PKCS#8 or raw-container payload the tag and length octets are read after a
 they are public by design (fixed by algorithm and form).
 
 Target `keys_env` in `tests/ct/ct_check.c`: wrap, unwrap, re-wrap in both directions and
-rejected containers for KWP and for the HPKE suites X-Wing, ML-KEM-1024, P-384 and X25519 in
-Base and PSK mode, and the key hierarchy for the three hashes. The complete `ct_check` program
-was run on 2026-12-19 under Valgrind 3.20 on Linux (`-O2 -g`, `NC_CT_TESTING`, normal mode):
-target `keys_env` shows 0 contexts with GCC 12.5 and with clang 22.1. Strict and audit modes
-were not run.
+rejected containers for KWP and for the HPKE suites MLKEM1024-P384 (the default), X-Wing,
+ML-KEM-1024, P-384 and X25519 in Base and PSK mode, and the key hierarchy for the three
+hashes. The target names the suites itself and refuses to run if `NC_KEYS_SUITE_DEFAULT` is
+not among them. Run on 2026-12-19, after the change of the default suite, under Valgrind 3.20
+on Linux (`-O2 -g`, `NC_CT_TESTING`, normal mode): `keys_env` (12 steps) shows 0 contexts and
+exit code 0 with GCC 12.5 and with clang 22.1, and so do `keys` and the two HPKE targets with
+the KEMs of the default and of the former default, `hpke_mlkem1024_p384` (new) and
+`hpke_xwing`. Only these four targets were repeated then, not the whole program. Strict and
+audit modes were not run.
 
 `NC_KEYS_SUITE_CLASSICAL_X25519` was left out of the target during development: with it memcheck
 reported a secret-dependent branch inside `nc_hpke` (`dhkem_encap`, `nc_hpke_kem_decap`: the
 verdict of the X25519 all-zero check), which is not code of this layer. That verdict depends only
 on the peer's public value and is now marked public in `nc_hpke.c` (`grp_dh`, with the argument
-in the comment there), and the suite is part of the target. No dudect target. The Rust and
-Python ports are unmeasured.
+in the comment there), and the suite is part of the target.
+
+dudect (`tests/ct/dudect.c`) has no target for this layer itself. For the KEM of the default
+suite inside HPKE it has `hpke_mlkem1024_p384_open` (receiver side with fresh key pairs) and
+`hpke_mlkem1024_p384_open_secret` (the same steps behind the expansion of the private key,
+with every public value fixed and only s, z and the P-384 scalar varying). MinGW GCC 13.2,
+one pinned performance core, 50,000 measurements, two runs on 2026-12-19: max|t| 19.0 and
+30.7 for the first, 2.0 and 1.1 for the second. The first is flagged because every key pair
+has its own public seed and the expansion of the ML-KEM matrix from it takes a time that
+depends on that public seed; with the public values fixed nothing is measured. What dudect
+cannot measure here: the expansion of the 32-byte private seed with fixed public values (all
+of it comes out of the one seed). The Rust and Python ports are unmeasured.
 
 ## Not implemented (part 2)
 
@@ -500,13 +572,21 @@ Python ports are unmeasured.
 - plain AES-256-KWP against NIST CAVP (`tests/kat/aead/KWP_AE_256.txt`, `KWP_AD_256.txt`: 180
   valid, 20 invalid vectors);
 - by construction: a KWP container against `nc_aead_aes_kwp_wrap` on a header written out by
-  hand; HPKE containers (six suites, Base and PSK) against `nc_hpke_setup_sender_derand` +
+  hand; HPKE containers (eight entries: the default, MLKEM1024-P384 and X-Wing by name,
+  ML-KEM-1024, P-384, X25519 and two more; Base and PSK) against `nc_hpke_setup_sender_derand` +
   `nc_hpke_context_seal` with the same randomness; the hierarchy against `nc_kdf_hkdf` with a
   hand-written `info`. The primitives have their own standard vectors in their own tests;
 - `tests/kat/keys/envelope/vectors.txt`, **self-generated** by the Python port
-  (`tools/gen_envelope_vectors.py`, fixed seed): 17 containers (each unwrapped, and reproduced
-  octet for octet from the recorded RNG output, in C, Rust and Python), 52 negative containers
-  with the expected error, 11 derivations;
+  (`tools/gen_envelope_vectors.py`, fixed seeds): 22 containers (each unwrapped, and reproduced
+  octet for octet from the recorded RNG output, in C, Rust and Python), 67 negative containers
+  with the expected error, 11 derivations. Three containers and the negative ones derived from
+  them use the default suite (MLKEM1024-P384), two more pin that suite by name, and three
+  containers and twelve negative ones are X-Wing under its own name;
+- the change of the default suite: wrapping with the default to an X-Wing recipient key is
+  refused, the same call with the X-Wing suite named works, that container unwraps, cannot be
+  relabelled as the default suite, and re-wraps to it (C `t_tamper`, Rust
+  `default_suite_change`, Python `test_default_suite_change`; the key tool in
+  `test_suite_names`);
 - every octet of a container modified, every truncation, wrong keys, method mismatches,
   substitution under the same key, wrong payload labels, buffer sizes, wiping on failure, RNG
   failure; re-wrap between all pairs of four destinations, with a search of the working buffer

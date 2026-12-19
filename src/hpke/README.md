@@ -114,15 +114,26 @@ application).
 
 ## Which suite to choose
 
-- **Data that must stay confidential for years** ("harvest now, decrypt later"): a hybrid or
-  post-quantum KEM with a 256-bit AEAD and a KDF of matching strength, for example
-  `MLKEM768-X25519 + HKDF-SHA384 + AES-256-GCM` or `... + ChaCha20Poly1305`, or
-  `MLKEM1024-P384 + HKDF-SHA384 + AES-256-GCM`. A hybrid stays secure if either ML-KEM or the
-  elliptic curve holds; pure ML-KEM relies on ML-KEM alone. All of these are PROVISIONAL (see
-  above): fine for new systems that can re-encrypt, risky for archives.
+- **First choice: `MLKEM1024-P384 + HKDF-SHA384 + AES-256-GCM`** (KEM 0x0051, KDF 0x0002,
+  AEAD 0x0002). It is the highest security category among the suites: ML-KEM-1024 together
+  with P-384, a 384-bit KDF and a 256-bit AEAD, and as a hybrid it stays secure if either
+  ML-KEM or the elliptic curve holds. It is the default suite of `nc_keys`
+  (`NC_KEYS_SUITE_DEFAULT`). The price is size: `enc` and the public key have 1665 bytes
+  each. Expect it to be slower than the X25519 hybrid; the speed of the HPKE suites was not
+  measured (for the corresponding TLS groups see `integrations/rustls/README.md`).
+- **Smaller and faster, still hybrid:** `MLKEM768-X25519 + HKDF-SHA384 + AES-256-GCM` (X-Wing;
+  `enc` 1120 bytes, public key 1216 bytes) or the same with `ChaCha20Poly1305`, and
+  `MLKEM768-P256` where a NIST curve is wanted. One category lower in the ML-KEM part
+  (ML-KEM-768).
+- **Pure post-quantum:** `ML-KEM-1024 + HKDF-SHA384 + AES-256-GCM` relies on ML-KEM alone. It
+  is the suite built only from algorithms of CNSA 2.0, see the last item.
+- All of the above are PROVISIONAL (see above): fine for new systems that can re-encrypt, risky
+  for archives. For data at rest that must stay readable for decades, HPKE is not the
+  fail-safe tool; wrap the data key symmetrically with AES-256-KWP (`nc_aead`, `nc_keys`),
+  which is a final standard and quantum-safe.
 - **Interoperability today with RFC 9180 peers:** `DHKEM(X25519, HKDF-SHA256) + HKDF-SHA256 +
   AES-128-GCM` or `ChaCha20Poly1305` are the commonly deployed suites. They are not
-  post-quantum.
+  post-quantum, and they are for reaching such peers, not a recommendation.
 - ML-KEM-512 is defined for completeness; the draft itself recommends ML-KEM-768 or -1024 or a
   hybrid.
 - **CNSA 2.0:** no conformance is claimed. The NSA document on CNSA 2.0 ("Commercial National

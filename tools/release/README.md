@@ -87,6 +87,41 @@ library headers and start-up code of every target). No SDK, sysroot or cross-bin
    run that did not happen.
 7. `SHA256SUMS.txt` over everything in the output directory.
 
+With `NC_TEST_FILTER` set, step 2 runs only the selected tests and step 6 writes
+"only the tests matching '...' passed, NOT the complete suite of N tests" instead of "complete C
+test suite passed": a filtered run is never recorded as a complete one.
+
+`build.sh build-test <platform>` does steps 1 and 2 only (with `NC_TEST_FILTER` if it is set).
+It packages nothing and writes no build record and no checksums: what such a run finds is not
+part of what a release states.
+
+## The release workflow and FAEST on arm64
+
+`.github/workflows/release.yml` runs `build.sh <platform>` on a runner of each of the six
+platforms; that job (`build`) gates publishing. For four platforms it runs the complete C suite.
+For `linux-arm64` and `macos-arm64` it runs the suite **without the test `faest`**
+(`NC_TEST_FILTER: '!faest'`, from the `filter` field of the job matrix; the quotes are needed,
+a bare `!` starts a YAML tag):
+
+- Why: FAEST has no hardware AES on these two platforms (see "FAEST without hardware AES" under
+  "Toolchain notes"); one signature takes 0.75 s to 47 s, and the test is estimated at 1 to 2.5
+  hours there. That is an estimate from x86_64 with AES-NI switched off; nobody has measured it
+  on an arm64 runner yet.
+- What the release says: the build records of these two platforms, and therefore the table in
+  the release notes, read "only the tests matching '!faest' passed, NOT the complete suite of N
+  tests; natively on ...". The archives of these platforms do contain FAEST.
+- Where FAEST is tested: the job `faest-arm64` runs `build.sh build-test <platform>` with
+  `NC_TEST_FILTER: 'faest'` on the same two runners, with the same factor on the time limit
+  (`NC_TEST_TIMEOUT_SCALE: 10`: 1800 s times 10, five hours, inside the 350 minutes of the job).
+  It has `continue-on-error: true` and the job `release` does not depend on it: a failure or a
+  timeout there neither fails the run nor holds up a release, and its result appears in **no**
+  build record and not in the release notes. Read it on the page of the workflow run (job
+  `faest only, does not block (...)`, artifact `test-logs-faest-<platform>`) before stating
+  that FAEST passed on arm64.
+
+The workflow has not been run yet with these two jobs; `docs/RELEASING.md` has the state of the
+procedure.
+
 ## Which platform can be executed where
 
 | Build machine | Runs natively | Runs under emulation | Built, not run |

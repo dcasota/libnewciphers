@@ -29,11 +29,11 @@ Structure fields: (name, type, array length or 0, role). Pointer fields have the
 """
 
 GENERATOR_VERSION = 2
-API_HASH = "7cb9da4de3308ae0d348b7c86bc02ec8fc192408c9ab65fcfe7ee4cd94448136"
+API_HASH = "6c677c0d7b1f55287067a29c268541a3b9bd69e097dba39da925bc9d103efc9b"
 
 SCHEMES = ('mlkem', 'mldsa', 'slhdsa', 'hqc', 'faest', 'mayo', 'uov', 'qruov', 'snova', 'mqom', 'sdith', 'sqisign',
- 'ascon', 'rijndael256', 'wgcm', 'accordion', 'hash', 'kdf', 'aead', 'x25519', 'ecdh', 'hybrid', 'hpke',
- 'keys')
+ 'ascon', 'rijndael256', 'wgcm', 'accordion', 'hash', 'kdf', 'aead', 'x25519', 'ed25519', 'ecdh', 'hybrid',
+ 'hpke', 'keys')
 
 MACROS = ('NC_OK', 'NC_ERR', 'NC_MLKEM_ERR_FAIL', 'NC_MLKEM_ERR_RNG_FAIL', 'NC_MLKEM_ERR_INVALID_PK',
  'NC_MLKEM_ERR_INVALID_SK', 'NC_MLKEM_ERR_PCT_FAIL', 'NC_MLKEM_KEYPAIR_SEEDBYTES',
@@ -215,14 +215,15 @@ MACROS = ('NC_OK', 'NC_ERR', 'NC_MLKEM_ERR_FAIL', 'NC_MLKEM_ERR_RNG_FAIL', 'NC_M
  'NC_AEAD_AES_KW_MIN_PT_BYTES', 'NC_AEAD_AES_KW_MAX_PT_BYTES', 'NC_AEAD_AES_KWP_MAX_PT_BYTES',
  'NC_AEAD_NONCEBYTES', 'NC_AEAD_NONCE_FIXEDBYTES', 'NC_AEAD_NONCE_COUNTERBYTES',
  'NC_AEAD_NONCE_MAX_DETERMINISTIC', 'NC_AEAD_NONCE_MAX_RANDOM', 'NC_X25519_PUBLICKEYBYTES',
- 'NC_X25519_SECRETKEYBYTES', 'NC_X25519_BYTES', 'NC_X25519_SCALARBYTES', 'NC_ECDH_P256_PUBLICKEYBYTES',
- 'NC_ECDH_P256_SECRETKEYBYTES', 'NC_ECDH_P256_BYTES', 'NC_ECDH_P384_PUBLICKEYBYTES',
- 'NC_ECDH_P384_SECRETKEYBYTES', 'NC_ECDH_P384_BYTES', 'NC_ECDH_P521_PUBLICKEYBYTES',
- 'NC_ECDH_P521_SECRETKEYBYTES', 'NC_ECDH_P521_BYTES', 'NC_HYBRID_ERR_FAIL', 'NC_HYBRID_ERR_PEER',
- 'NC_HYBRID_ERR_RNG', 'NC_HYBRID_XWING_PUBLICKEYBYTES', 'NC_HYBRID_XWING_SECRETKEYBYTES',
- 'NC_HYBRID_XWING_CIPHERTEXTBYTES', 'NC_HYBRID_XWING_BYTES', 'NC_HYBRID_XWING_KEYPAIR_SEEDBYTES',
- 'NC_HYBRID_XWING_ENCAPS_SEEDBYTES', 'NC_HYBRID_XWING_HPKE_KEM_ID', 'NC_HYBRID_XWING_TLS_GROUP',
- 'NC_HYBRID_X25519MLKEM768_GROUP', 'NC_HYBRID_X25519MLKEM768_PUBLICKEYBYTES',
+ 'NC_X25519_SECRETKEYBYTES', 'NC_X25519_BYTES', 'NC_X25519_SCALARBYTES', 'NC_ED25519_PUBLICKEYBYTES',
+ 'NC_ED25519_SECRETKEYBYTES', 'NC_ED25519_SEEDBYTES', 'NC_ED25519_BYTES', 'NC_ED25519_CTX_MAXBYTES',
+ 'NC_ECDH_P256_PUBLICKEYBYTES', 'NC_ECDH_P256_SECRETKEYBYTES', 'NC_ECDH_P256_BYTES',
+ 'NC_ECDH_P384_PUBLICKEYBYTES', 'NC_ECDH_P384_SECRETKEYBYTES', 'NC_ECDH_P384_BYTES',
+ 'NC_ECDH_P521_PUBLICKEYBYTES', 'NC_ECDH_P521_SECRETKEYBYTES', 'NC_ECDH_P521_BYTES', 'NC_HYBRID_ERR_FAIL',
+ 'NC_HYBRID_ERR_PEER', 'NC_HYBRID_ERR_RNG', 'NC_HYBRID_XWING_PUBLICKEYBYTES',
+ 'NC_HYBRID_XWING_SECRETKEYBYTES', 'NC_HYBRID_XWING_CIPHERTEXTBYTES', 'NC_HYBRID_XWING_BYTES',
+ 'NC_HYBRID_XWING_KEYPAIR_SEEDBYTES', 'NC_HYBRID_XWING_ENCAPS_SEEDBYTES', 'NC_HYBRID_XWING_HPKE_KEM_ID',
+ 'NC_HYBRID_XWING_TLS_GROUP', 'NC_HYBRID_X25519MLKEM768_GROUP', 'NC_HYBRID_X25519MLKEM768_PUBLICKEYBYTES',
  'NC_HYBRID_X25519MLKEM768_SECRETKEYBYTES', 'NC_HYBRID_X25519MLKEM768_CIPHERTEXTBYTES',
  'NC_HYBRID_X25519MLKEM768_BYTES', 'NC_HYBRID_X25519MLKEM768_CLIENTSHAREBYTES',
  'NC_HYBRID_X25519MLKEM768_SERVERSHAREBYTES', 'NC_HYBRID_X25519MLKEM768_KEYPAIR_SEEDBYTES',
@@ -274,8 +275,8 @@ ENUMS = {'nc_hash_id': [('NC_HASH_SHA224', 1), ('NC_HASH_SHA256', 2), ('NC_HASH_
                  ('NC_KEYS_ALG_SLHDSA_SHAKE_128S', 775), ('NC_KEYS_ALG_SLHDSA_SHAKE_128F', 776),
                  ('NC_KEYS_ALG_SLHDSA_SHAKE_192S', 777), ('NC_KEYS_ALG_SLHDSA_SHAKE_192F', 778),
                  ('NC_KEYS_ALG_SLHDSA_SHAKE_256S', 779), ('NC_KEYS_ALG_SLHDSA_SHAKE_256F', 780),
-                 ('NC_KEYS_ALG_X25519', 1025), ('NC_KEYS_ALG_HQC_1', 4097), ('NC_KEYS_ALG_HQC_3', 4098),
-                 ('NC_KEYS_ALG_HQC_5', 4099), ('NC_KEYS_ALG_FAEST_128S', 4353),
+                 ('NC_KEYS_ALG_X25519', 1025), ('NC_KEYS_ALG_ED25519', 1281), ('NC_KEYS_ALG_HQC_1', 4097),
+                 ('NC_KEYS_ALG_HQC_3', 4098), ('NC_KEYS_ALG_HQC_5', 4099), ('NC_KEYS_ALG_FAEST_128S', 4353),
                  ('NC_KEYS_ALG_FAEST_128F', 4354), ('NC_KEYS_ALG_FAEST_192S', 4355),
                  ('NC_KEYS_ALG_FAEST_192F', 4356), ('NC_KEYS_ALG_FAEST_256S', 4357),
                  ('NC_KEYS_ALG_FAEST_256F', 4358), ('NC_KEYS_ALG_FAEST_EM_128S', 4359),
@@ -465,6 +466,15 @@ FUNCTIONS = {
     'nc_ecdh_p521_public_from_private': ('ecdh', 'p521', 'public_from_private', 'raise', (('out', 'pk', 133, None), ('in', 'sk', 66, False))),
     'nc_ecdh_p521_shared_secret': ('ecdh', 'p521', 'shared_secret', 'raise', (('out', 'ss', 66, None), ('in', 'sk', 66, False), ('in', 'peer_pk', 133, False))),
     'nc_ecdh_p521_validate_public': ('ecdh', 'p521', 'validate_public', 'bool', (('in', 'pk', 133, False),)),
+    'nc_ed25519_keypair': ('ed25519', None, 'keypair', 'raise', (('out', 'pk', 32, None), ('out', 'sk', 32, None))),
+    'nc_ed25519_keypair_derand': ('ed25519', None, 'keypair_derand', 'raise', (('out', 'pk', 32, None), ('out', 'sk', 32, None), ('in', 'seed', 32, False))),
+    'nc_ed25519_public_from_private': ('ed25519', None, 'public_from_private', 'raise', (('out', 'pk', 32, None), ('in', 'sk', 32, False))),
+    'nc_ed25519_sign': ('ed25519', None, 'sign', 'raise', (('out', 'sig', 'NC_ED25519_BYTES', 'siglen'), ('outlen', 'siglen', 'sig'), ('in', 'm', None, False), ('len', 'mlen', 'm'), ('in', 'sk', 'NC_ED25519_SECRETKEYBYTES', False))),
+    'nc_ed25519_sign_ctx': ('ed25519', None, 'sign_ctx', 'raise', (('out', 'sig', 'NC_ED25519_BYTES', 'siglen'), ('outlen', 'siglen', 'sig'), ('in', 'm', None, False), ('len', 'mlen', 'm'), ('in', 'ctx', None, False), ('len', 'ctxlen', 'ctx'), ('in', 'sk', 'NC_ED25519_SECRETKEYBYTES', False))),
+    'nc_ed25519_sign_ph': ('ed25519', None, 'sign_ph', 'raise', (('out', 'sig', 'NC_ED25519_BYTES', 'siglen'), ('outlen', 'siglen', 'sig'), ('in', 'm', None, False), ('len', 'mlen', 'm'), ('in', 'ctx', None, False), ('len', 'ctxlen', 'ctx'), ('in', 'sk', 'NC_ED25519_SECRETKEYBYTES', False))),
+    'nc_ed25519_verify': ('ed25519', None, 'verify', 'bool', (('in', 'sig', None, False), ('len', 'siglen', 'sig'), ('in', 'm', None, False), ('len', 'mlen', 'm'), ('in', 'pk', 'NC_ED25519_PUBLICKEYBYTES', False))),
+    'nc_ed25519_verify_ctx': ('ed25519', None, 'verify_ctx', 'bool', (('in', 'sig', None, False), ('len', 'siglen', 'sig'), ('in', 'm', None, False), ('len', 'mlen', 'm'), ('in', 'ctx', None, False), ('len', 'ctxlen', 'ctx'), ('in', 'pk', 'NC_ED25519_PUBLICKEYBYTES', False))),
+    'nc_ed25519_verify_ph': ('ed25519', None, 'verify_ph', 'bool', (('in', 'sig', None, False), ('len', 'siglen', 'sig'), ('in', 'm', None, False), ('len', 'mlen', 'm'), ('in', 'ctx', None, False), ('len', 'ctxlen', 'ctx'), ('in', 'pk', 'NC_ED25519_PUBLICKEYBYTES', False))),
     'nc_faest_128f_keypair': ('faest', '128f', 'keypair', 'raise', (('out', 'pk', 'NC_FAEST_128F_PUBLICKEYBYTES', None), ('out', 'sk', 'NC_FAEST_128F_SECRETKEYBYTES', None))),
     'nc_faest_128f_sign': ('faest', '128f', 'sign', 'raise', (('out', 'sig', 'NC_FAEST_128F_BYTES', 'siglen'), ('outlen', 'siglen', 'sig'), ('in', 'm', None, False), ('len', 'mlen', 'm'), ('in', 'sk', 'NC_FAEST_128F_SECRETKEYBYTES', False))),
     'nc_faest_128f_sign_with_randomness': ('faest', '128f', 'sign_with_randomness', 'raise', (('out', 'sig', 'NC_FAEST_128F_BYTES', 'siglen'), ('outlen', 'siglen', 'sig'), ('in', 'm', None, False), ('len', 'mlen', 'm'), ('in', 'sk', 'NC_FAEST_128F_SECRETKEYBYTES', False), ('in', 'rho', None, False), ('len', 'rholen', 'rho'))),

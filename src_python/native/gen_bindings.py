@@ -32,7 +32,7 @@ import rules  # noqa: E402
 GENERATOR_VERSION = 2
 SCHEMES = ("mlkem", "mldsa", "slhdsa", "hqc", "faest", "mayo", "uov", "qruov", "snova", "mqom",
            "sdith", "sqisign", "ascon", "rijndael256", "wgcm", "accordion",
-           "hash", "kdf", "aead", "x25519", "ecdh", "hybrid", "hpke", "keys")
+           "hash", "kdf", "aead", "x25519", "ed25519", "ecdh", "hybrid", "hpke", "keys")
 
 # C types the binding understands. Anything else stops the generator.
 PRIMITIVES = ("uint8_t", "uint16_t", "uint32_t", "uint64_t", "int", "unsigned", "size_t")

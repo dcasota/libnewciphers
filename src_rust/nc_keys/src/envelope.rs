@@ -70,10 +70,25 @@ pub struct Suite {
     pub aead: u16,
 }
 
-/// Default: hybrid MLKEM768-X25519 (X-Wing) + HKDF-SHA384 + AES-256-GCM. PROVISIONAL.
-pub const SUITE_DEFAULT: Suite = Suite { kem: 0x647a, kdf: 0x0002, aead: 0x0002 };
-/// Highest level: ML-KEM-1024 + HKDF-SHA384 + AES-256-GCM. PROVISIONAL.
+/// Strongest hybrid: MLKEM1024-P384 (0x0051) + HKDF-SHA384 + AES-256-GCM. Secure if either
+/// ML-KEM-1024 or ECDH over P-384 holds. PROVISIONAL: the KEM follows Internet-Drafts; the
+/// container records the suite identifiers but not the draft revision.
+///
+/// For long-lived data where both sides can hold a shared 256-bit key, prefer the KWP method
+/// ([`Kek`]): it is the only wrapping method here that is both a final standard and
+/// quantum-safe.
+pub const SUITE_MLKEM1024_P384: Suite = Suite { kem: 0x0051, kdf: 0x0002, aead: 0x0002 };
+/// Hybrid MLKEM768-X25519 (X-Wing, 0x647a) + HKDF-SHA384 + AES-256-GCM. PROVISIONAL. The
+/// default of earlier revisions of this library.
+pub const SUITE_XWING: Suite = Suite { kem: 0x647a, kdf: 0x0002, aead: 0x0002 };
+/// Pure post-quantum: ML-KEM-1024 (0x0042) + HKDF-SHA384 + AES-256-GCM. PROVISIONAL.
 pub const SUITE_MLKEM1024: Suite = Suite { kem: 0x0042, kdf: 0x0002, aead: 0x0002 };
+/// The default: the strongest suite, at present [`SUITE_MLKEM1024_P384`]. It may name another
+/// suite in a later revision; a stored configuration that must not move with it names its
+/// suite explicitly. Earlier revisions used [`SUITE_XWING`]: containers written then still
+/// unwrap (the suite is stored and authenticated in the header), but wrapping with the default
+/// to an X-Wing recipient key is now an error (wrong public key length); name `SUITE_XWING`.
+pub const SUITE_DEFAULT: Suite = SUITE_MLKEM1024_P384;
 /// Final standards only (RFC 9180), NOT post-quantum: DHKEM(P-384) + HKDF-SHA384 + AES-256-GCM.
 pub const SUITE_CLASSICAL_P384: Suite = Suite { kem: 0x0011, kdf: 0x0002, aead: 0x0002 };
 /// Final standards only (RFC 9180), NOT post-quantum: DHKEM(X25519) + HKDF-SHA256 + AES-256-GCM.

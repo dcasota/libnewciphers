@@ -80,7 +80,7 @@ endif()
 set(NC_ONLY "" CACHE STRING "Build only these scheme directories (semicolon list; empty = all)")
 # Order matters only for readability: a directory pulls in the ones it depends on itself
 # (if(NOT TARGET nc_x) add_subdirectory(...)), as wgcm does with rijndael256.
-set(NC_SCHEMES hash kdf aead x25519 ecdh mlkem mldsa slhdsa rijndael256 accordion wgcm ascon hqc faest mayo uov qruov snova mqom sdith sqisign hybrid hpke keys)
+set(NC_SCHEMES hash kdf aead x25519 ed25519 ecdh mlkem mldsa slhdsa rijndael256 accordion wgcm ascon hqc faest mayo uov qruov snova mqom sdith sqisign hybrid hpke keys)
 set(NC_EXCLUDE "" CACHE STRING "Semicolon list of schemes to skip")
 if(NC_EXCLUDE)
   list(REMOVE_ITEM NC_SCHEMES ${NC_EXCLUDE})
@@ -282,7 +282,7 @@ endif()
 
 # All-in-one link test: only when every scheme it references is being built
 set(NC_ALL_TEST_NEEDS nc_mlkem nc_mldsa nc_slhdsa nc_rijndael256 nc_accordion nc_wgcm nc_ascon nc_hqc nc_faest nc_mayo nc_uov nc_qruov nc_snova nc_mqom nc_sdith nc_sqisign
-    nc_hash nc_kdf nc_aead nc_x25519 nc_ecdh nc_hybrid nc_hpke nc_keys nc_keys_envelope nc_keys_mlkem)
+    nc_hash nc_kdf nc_aead nc_x25519 nc_ed25519 nc_ecdh nc_hybrid nc_hpke nc_keys nc_keys_envelope nc_keys_mlkem)
 set(NC_ALL_TEST_OK ON)
 foreach(t ${NC_ALL_TEST_NEEDS})
   if(NOT TARGET ${t})

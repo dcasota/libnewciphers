@@ -4,6 +4,12 @@
 #
 #   bash tools/release/build.sh <platform>... | all           build, test, package, check
 #
+# Building and testing only (nothing is packaged, no build record is written):
+#   bash tools/release/build.sh build-test <platform>         configure, build, run the C tests;
+#                                                             with NC_TEST_FILTER a part of them
+#                                                             (the release workflow runs FAEST
+#                                                             alone on arm64 this way)
+#
 # Re-running a check on the build tree a platform already has (nothing is rebuilt):
 #   bash tools/release/build.sh test <platform>               complete C suite; one log per test in
 #                                                             $NC_WORK/<platform>/c/release-tests
@@ -274,13 +280,8 @@ run_check_dist() {
       --work "$(npath "$WORK/$p/check")" ${NC_REQUIRE_TOOLS:+--require-tools}
 }
 
-build_platform() {
-  local ext wrapper d p target system host b pyb tc lib can_run how
-  platform_vars "$1"
-  mkdir -p "$WORK/$p" "$DIST"
-  echo "not run" > "$WORK/$p/status-c.txt"
-  echo "not run" > "$WORK/$p/status-python.txt"
-
+# Configures and builds the C tree of the platform that platform_vars has set (a fresh tree).
+configure_and_build() {
   say "$p: configure (zig $ZIG_VERSION, target $target)"
   remove_tree "$b"
   local cfg=(-S "$(npath "$SRC")" -B "$(npath "$b")" -G Ninja
@@ -291,6 +292,28 @@ build_platform() {
 
   say "$p: build"
   cmake --build "$(npath "$b")" --parallel "$JOBS"
+}
+
+# "build-test": the tree of build_platform and its C tests, and nothing else. No archive, no
+# build record, no checksums: what this run finds is NOT part of what a release states.
+build_and_test_only() {
+  local p target system host b pyb tc lib can_run how
+  platform_vars "$1"
+  [ "$can_run" != 0 ] || die "$how"
+  mkdir -p "$WORK/$p"
+  configure_and_build
+  stage_test_c
+  say "$p: $(cat "$WORK/$p/status-c.txt")"
+}
+
+build_platform() {
+  local ext wrapper d p target system host b pyb tc lib can_run how
+  platform_vars "$1"
+  mkdir -p "$WORK/$p" "$DIST"
+  echo "not run" > "$WORK/$p/status-c.txt"
+  echo "not run" > "$WORK/$p/status-python.txt"
+
+  configure_and_build
 
   if [ "${NC_TESTS_LATER:-0}" = 1 ]; then
     say "$p: C tests postponed (NC_TESTS_LATER=1): run 'build.sh test $p' afterwards"
@@ -348,7 +371,7 @@ stage_ct() {  # <platform> <workdir> [target...]
   bash "$SRC/tools/ct/ct_run.sh" "$w" "$@"
 }
 
-[ $# -ge 1 ] || { sed -n '2,53p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,59p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 case "$1" in
   checksums)
@@ -358,6 +381,14 @@ case "$1" in
     [ $# -eq 3 ] || die "usage: build.sh cc-wrapper <platform> <dir>"
     find_zig
     write_cc_wrapper "$2" "$3"
+    exit 0 ;;
+  build-test)
+    [ $# -eq 2 ] || die "usage: build.sh build-test <platform>"
+    case "$TESTS" in auto|run|skip) ;; *) die "NC_TESTS must be auto, run or skip" ;; esac
+    command -v cmake >/dev/null 2>&1 || die "cmake not found"
+    command -v ninja >/dev/null 2>&1 || die "ninja not found"
+    find_zig; read_version
+    build_and_test_only "$2"
     exit 0 ;;
   test|test-python|export-tests|ct|check)
     cmd="$1"; [ $# -ge 2 ] || die "usage: build.sh $cmd <platform> ..."

@@ -7,14 +7,19 @@
 //! ```
 //! # fn other_provider() -> rustls::crypto::CryptoProvider { nc_rustls::provider() }
 //! let mut provider = other_provider(); // e.g. rustls::crypto::ring::default_provider()
-//! provider.kx_groups.insert(0, nc_rustls::kx::X25519MLKEM768);
+//! // strongest first; the other provider's classical groups stay behind them
+//! provider.kx_groups.insert(0, nc_rustls::kx::SECP384R1MLKEM1024);
+//! provider.kx_groups.insert(1, nc_rustls::kx::X25519MLKEM768);
 //! ```
+//!
+//! [`crate::provider`] offers the three hybrid groups only ([`DEFAULT_KX_GROUPS`]); the
+//! classical groups below are exported for explicit opt-in ([`ALL_KX_GROUPS`]).
 //!
 //! | Static | Code point | Client share | Server share | Secret | Specification |
 //! |---|---|---|---|---|---|
+//! | [`SECP384R1MLKEM1024`] | 0x11ED | 1665 | 1665 | 80 | RFC 10024 |
 //! | [`X25519MLKEM768`] | 0x11EC | 1216 | 1120 | 64 | RFC 10024 |
 //! | [`SECP256R1MLKEM768`] | 0x11EB | 1249 | 1153 | 64 | RFC 10024 |
-//! | [`SECP384R1MLKEM1024`] | 0x11ED | 1665 | 1665 | 80 | RFC 10024 |
 //! | [`X25519`] | 0x001D | 32 | 32 | 32 | RFC 7748, RFC 8446 |
 //! | [`SECP256R1`] | 0x0017 | 65 | 65 | 32 | SP 800-56A, RFC 8446 |
 //! | [`SECP384R1`] | 0x0018 | 97 | 97 | 48 | SP 800-56A, RFC 8446 |
@@ -33,8 +38,10 @@
 //!   classical groups compute the plain ECDH x-coordinate / X25519 output, which is also what
 //!   TLS 1.2 ECDHE uses, so another provider that implements TLS 1.2 can use them there too.
 //! * The hybrid groups implement rustls' `hybrid_component` mechanism: when the classical
-//!   group of the hybrid is also configured, rustls sends both shares in one ClientHello while
-//!   the classical key pair is generated only once.
+//!   group of the hybrid is also configured **and the key-share selector selects both**,
+//!   rustls sends both shares in one ClientHello while the classical key pair is generated
+//!   only once. Nothing of this happens with [`DEFAULT_KX_GROUPS`], which has no classical
+//!   group.
 
 use std::fmt;
 
@@ -338,27 +345,58 @@ pub static SECP256R1MLKEM768: &dyn SupportedKxGroup = &SECP256R1MLKEM768_GROUP;
 /// secret in the order `ECDH || ML-KEM`.
 pub static SECP384R1MLKEM1024: &dyn SupportedKxGroup = &SECP384R1MLKEM1024_GROUP;
 
-/// The three hybrid groups.
-pub static HYBRID_KX_GROUPS: &[&dyn SupportedKxGroup] = &[X25519MLKEM768, SECP256R1MLKEM768, SECP384R1MLKEM1024];
+/// The three hybrid groups, strongest first (the same list as [`DEFAULT_KX_GROUPS`]).
+pub static HYBRID_KX_GROUPS: &[&dyn SupportedKxGroup] = &[SECP384R1MLKEM1024, X25519MLKEM768, SECP256R1MLKEM768];
 
-/// The `kx_groups` of [`crate::provider`], in this order of preference: X25519MLKEM768,
-/// SecP256r1MLKEM768, X25519, SecP384r1MLKEM1024, secp256r1, secp384r1.
+/// The `kx_groups` of [`crate::provider`]: **the hybrid groups only, strongest first**:
+/// SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768. There is no classical-only key
+/// exchange in the default: a peer without one of the RFC 10024 hybrid groups cannot be
+/// reached (the handshake fails with `handshake_failure`). The classical groups stay
+/// available for explicit opt-in ([`ALL_KX_GROUPS`], or a list of your own).
 ///
-/// Why X25519 stands before SecP384r1MLKEM1024: a rustls 0.23.49 client sends key shares for
-/// the first group that `NamedGroup::post_quantum_secure()` knows and for the first group it
-/// does not know (`rustls::client::PostQuantumAndClassical`, the default
-/// `ClientConfig::kx_selector`), and that function does not list SecP384r1MLKEM1024. With all
-/// hybrids first ([`ALL_KX_GROUPS`]) a client would send two hybrid shares (2.9 kB) and no
-/// classical one, and every server without a hybrid group would answer with a
-/// HelloRetryRequest. In this order the client sends X25519MLKEM768 and, at no extra cost
-/// (the hybrid-component mechanism), X25519. A rustls server chooses by its own ranking
-/// (groups with a post-quantum part first), not by this order.
-pub static DEFAULT_KX_GROUPS: &[&dyn SupportedKxGroup] =
-    &[X25519MLKEM768, SECP256R1MLKEM768, X25519, SECP384R1MLKEM1024, SECP256R1, SECP384R1];
+/// What rustls 0.23.49 does with this list (read in its source, measured by
+/// `tests/handshake.rs`, `default_*`):
+///
+/// * **Client, key shares.** The default `ClientConfig::kx_selector`
+///   (`rustls::client::PostQuantumAndClassical`) sends a share for the first group for which
+///   `NamedGroup::post_quantum_secure()` is true and for the first group for which it is
+///   false. That function does not list SecP384r1MLKEM1024 (an omission in rustls 0.23.49),
+///   so with this list the first ClientHello carries **two** shares: SecP384r1MLKEM1024
+///   (1665 bytes) and X25519MLKEM768 (1216 bytes), 2881 bytes of key material; the whole
+///   first flight is 3055 bytes (measured for the server name `localhost`) and both key
+///   pairs are generated. A server with either group answers in one round trip; a server
+///   with only SecP256r1MLKEM768 needs a HelloRetryRequest. When the session store
+///   remembers the group a server chose before, only that share is sent (1930 bytes with
+///   the resumption offer). A `kx_selector` that selects position 0 alone sends the
+///   SecP384r1MLKEM1024 share only (1835 bytes); servers without that group then need a
+///   HelloRetryRequest.
+/// * **Server, choice of the group.** A rustls server does not use the order of its own
+///   list. It ranks the groups the client offers (`supported_groups`): groups with a
+///   post-quantum part first, all three hybrids equal; among equals **the client's order
+///   decides**. Whether the client sent a share for the group plays no role (if it did not,
+///   the server sends a HelloRetryRequest). A client with this list therefore gets
+///   SecP384r1MLKEM1024 from every rustls server that has it. A server with this list gives a
+///   client that lists X25519MLKEM768 first (OpenSSL 3.5 by default) X25519MLKEM768.
+///   `ServerConfig::ignore_client_order` is about cipher suites only. A server that must
+///   never negotiate less than SecP384r1MLKEM1024 lists that group alone; a server that
+///   wants it whenever the client offers it can choose its `ServerConfig` per ClientHello
+///   with `rustls::server::Acceptor` (tested in `default_server_group_choice`).
+pub static DEFAULT_KX_GROUPS: &[&dyn SupportedKxGroup] = &[SECP384R1MLKEM1024, X25519MLKEM768, SECP256R1MLKEM768];
 
-/// All six groups, the hybrid groups first, then the classical ones. Read the note at
-/// [`DEFAULT_KX_GROUPS`] before using this list for a client: with the default
-/// `ClientConfig::kx_selector` of rustls 0.23.49 it leads to two hybrid key shares per
-/// ClientHello and no classical share.
+/// All six groups, **opt-in**: the hybrid groups as in [`DEFAULT_KX_GROUPS`], then the
+/// classical ones, strongest first (secp384r1, X25519, secp256r1). Using this list allows a
+/// key exchange without any post-quantum part when the peer has no hybrid group:
+///
+/// ```
+/// let provider = rustls::crypto::CryptoProvider {
+///     kx_groups: nc_rustls::ALL_KX_GROUPS.to_vec(),
+///     ..nc_rustls::provider()
+/// };
+/// ```
+///
+/// With the default `ClientConfig::kx_selector` of rustls 0.23.49 a client with this list
+/// sends the same two hybrid key shares as with the default list and no classical share, so
+/// a classical-only server answers with a HelloRetryRequest (one more round trip). A rustls
+/// server never prefers a classical group while the client offers a hybrid one it has.
 pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] =
-    &[X25519MLKEM768, SECP256R1MLKEM768, SECP384R1MLKEM1024, X25519, SECP256R1, SECP384R1];
+    &[SECP384R1MLKEM1024, X25519MLKEM768, SECP256R1MLKEM768, SECP384R1, X25519, SECP256R1];

@@ -157,7 +157,7 @@ class VectorFile(Base):
                     args = (hx(r, "Purpose"), hx(r, "KeyId"), int(r["Epoch"]), int(r["OutLen"]))
                     self.assertEqual(hierarchy.derive_info(*args), hx(r, "Info"))
                     self.assertEqual(hierarchy.derive(hx(r, "Master"), *args, hash=int(r["Hash"])), hx(r, "Out"))
-        self.assertEqual(n, {"wrap": 17, "negative": 52, "derive": 11})
+        self.assertEqual(n, {"wrap": 22, "negative": 67, "derive": 11})
 
 
 class Construction(Base):
@@ -172,7 +172,12 @@ class Construction(Base):
     def test_hpke_containers(self):
         rng = random.Random(3)
         key = bytes(rng.randrange(256) for _ in range(32))
-        suites = [env.SUITE_DEFAULT, env.SUITE_MLKEM1024, env.SUITE_CLASSICAL_X25519, Suite(0x0041, 0x0011, 0x0003)]
+        # the named suites: the default is MLKEM1024-P384, and X-Wing keeps a name of its own
+        self.assertEqual(env.SUITE_DEFAULT, Suite(0x0051, 0x0002, 0x0002))
+        self.assertEqual(env.SUITE_MLKEM1024_P384, env.SUITE_DEFAULT)
+        self.assertEqual(env.SUITE_XWING, Suite(0x647A, 0x0002, 0x0002))
+        suites = [env.SUITE_DEFAULT, env.SUITE_XWING, env.SUITE_MLKEM1024, env.SUITE_CLASSICAL_X25519,
+                  Suite(0x0041, 0x0011, 0x0003)]
         if FULL:
             suites += [env.SUITE_CLASSICAL_P384, Suite(0x0051, 0x0003, 0x0002)]
         for suite in suites:
@@ -196,6 +201,37 @@ class Construction(Base):
                     self.assertEqual(c[29 + nenc:], bytes(ctx.seal(hdr, key)))
                     k, info = env.unwrap(UnwrapWith(sk=sk, psk=psk, psk_id=psk_id), c)
                     self.assertEqual((k, info.suite), (key, suite))
+
+    def test_default_suite_change(self):
+        """Compatibility across the change of the default suite (X-Wing -> MLKEM1024-P384)."""
+        key = bytes(range(48))
+        d, xw = env.SUITE_DEFAULT, env.SUITE_XWING
+        self.assertNotEqual(d.kem, xw.kem)
+        xpk, xsk = hpke.hpke_generate_key_pair(xw.kem)
+        dpk, dsk = hpke.hpke_generate_key_pair(d.kem)
+        self.assertNotEqual(len(xpk), len(dpk))
+        # a caller that relied on the default and holds an X-Wing recipient key: an error
+        for to in (lambda: WrapTo.recipient(xpk), lambda: WrapTo.recipient(xpk, env.SUITE_DEFAULT)):
+            with self.assertRaises(KeysError) as cm:
+                env.wrap(to(), key, key_id=b"key-7")
+            self.assertEqual(cm.exception.code, "arg")
+        # naming X-Wing explicitly works as before
+        c = env.wrap(WrapTo.recipient(xpk, env.SUITE_XWING), key, key_id=b"key-7")
+        self.assertEqual(env.wrapped_parse(c).suite, xw)
+        # a container of the former default still unwraps: the suite comes from the header ...
+        k, info = env.unwrap(UnwrapWith(sk=xsk), c)
+        self.assertEqual((k, info.suite), (key, xw))
+        # ... and it cannot be relabelled as the present default, nor opened with a key of it
+        m = bytearray(c)
+        m[6:8] = bytes([0x00, 0x51])
+        with self.assertRaises(KeysError):
+            env.unwrap(UnwrapWith(sk=xsk), bytes(m))
+        with self.assertRaises(KeysError):
+            env.unwrap(UnwrapWith(sk=dsk), c)
+        # re-wrapping moves it to the present default (the default argument of recipient())
+        c2 = env.rewrap(UnwrapWith(sk=xsk), WrapTo.recipient(dpk), c)
+        self.assertEqual(env.wrapped_parse(c2).suite, env.SUITE_MLKEM1024_P384)
+        self.assertEqual(env.unwrap(UnwrapWith(sk=dsk), c2)[0], key)
 
     def test_hierarchy(self):
         master = bytes(range(32))
@@ -463,11 +499,12 @@ class KeyTool(unittest.TestCase):
             run("rewrap", "--in", "c1.bin", "--out", "c2.pem", "--kek", "kek.bin", "--to-recipient", "pk.bin", "--pem")
             self.assertTrue(get("c2.pem").startswith(b"-----BEGIN NEWCIPHERS WRAPPED KEY-----"))
             text = run("inspect", "c2.pem")
-            self.assertIn("X-Wing", text)
+            self.assertIn("MLKEM1024-P384 (0x0051) + HKDF-SHA384 (0x0002) + AES-256-GCM (0x0002)", text)   # the default suite
+            self.assertNotIn("X-Wing", text)
             self.assertIn("PROVISIONAL", text)
             self.assertIn('"data-key"', text)                                                    # key id kept
             run("rewrap", "--in", "c2.pem", "--out", "c3.bin", "--private", "sk.bin", "--to-recipient", "pk.bin",
-                "--to-psk", "psk.bin", "--to-psk-id", "psk-1", "--to-suite", "647a,0002,0003")
+                "--to-psk", "psk.bin", "--to-psk-id", "psk-1", "--to-suite", "0051,0002,0003")
             run("unwrap", "--in", "c3.bin", "--out", "k3x.bin", "--private", "sk.bin", rc=1)     # PSK container, no PSK
             run("rewrap", "--in", "c3.bin", "--out", "c4.bin", "--private", "sk.bin", "--psk", "psk.bin",
                 "--psk-id", "psk-1", "--to-kek", "kek2.bin")
@@ -498,6 +535,127 @@ class KeyTool(unittest.TestCase):
             run("wrap", "--in", "key.bin", "--out", "c6.bin", rc=2)                              # neither KEK nor recipient
             run("wrap", "--in", "key.bin", "--out", "c6.bin", "--kek", "kek.bin", "--recipient", "pk.bin", rc=2)
             run("wrap", "--in", "key.bin", "--out", "c6.bin", "--recipient", "pk.bin", "--suite", "nonsense", rc=2)
+
+    def test_suite_names(self):
+        """--suite / --to-suite: "default" follows the library, "xwing" is a suite of its own."""
+        t = self.tool
+        self.assertEqual(t.SUITES["default"], env.SUITE_DEFAULT)
+        self.assertEqual(t.SUITES["default"], Suite(0x0051, 0x0002, 0x0002))
+        self.assertEqual(t.SUITES["mlkem1024-p384"], Suite(0x0051, 0x0002, 0x0002))
+        self.assertEqual(t.SUITES["xwing"], Suite(0x647A, 0x0002, 0x0002))
+        self.assertEqual(t.SUITES["mlkem1024"], Suite(0x0042, 0x0002, 0x0002))
+        self.assertNotEqual(t.SUITES["xwing"], t.SUITES["default"])
+        self.assertEqual(t.suite_of("0051,0002,0002"), t.SUITES["mlkem1024-p384"])
+        self.assertEqual(sorted(t.SUITES), ["default", "mlkem1024", "mlkem1024-p384", "p384", "x25519", "xwing"])
+        for name in t.SUITES:
+            self.assertIn(name, t.SUITE_HELP)
+            self.assertIn(name, t.__doc__)
+        with tempfile.TemporaryDirectory() as d:
+            def put(name, data):
+                with open(os.path.join(d, name), "wb") as f:
+                    f.write(data)
+
+            def get(name):
+                with open(os.path.join(d, name), "rb") as f:
+                    return f.read()
+
+            run = lambda *a, **k: self.run_tool(d, *a, **k)  # noqa: E731
+            key = bytes(range(7, 39))
+            xpk, xsk = hpke.hpke_generate_key_pair(env.SUITE_XWING.kem)
+            dpk, dsk = hpke.hpke_generate_key_pair(env.SUITE_DEFAULT.kem)
+            mpk, msk = hpke.hpke_generate_key_pair(env.SUITE_MLKEM1024.kem)
+            for name, data in (("key.bin", key), ("xpk.bin", xpk), ("xsk.bin", xsk), ("dpk.bin", dpk), ("dsk.bin", dsk),
+                               ("mpk.bin", mpk), ("msk.bin", msk)):
+                put(name, data)
+            # an X-Wing recipient key with the default suite (given or implied): refused, nothing written
+            for extra in ((), ("--suite", "default"), ("--suite", "mlkem1024-p384")):
+                run("wrap", "--in", "key.bin", "--out", "no.bin", "--recipient", "xpk.bin", *extra, rc=1)
+                self.assertFalse(os.path.exists(os.path.join(d, "no.bin")))
+            # ... and the other way round
+            run("wrap", "--in", "key.bin", "--out", "no.bin", "--recipient", "dpk.bin", "--suite", "xwing", rc=1)
+            self.assertFalse(os.path.exists(os.path.join(d, "no.bin")))
+            # X-Wing named explicitly
+            run("wrap", "--in", "key.bin", "--out", "x.bin", "--recipient", "xpk.bin", "--suite", "xwing", "--key-id", "k")
+            text = run("inspect", "x.bin")
+            self.assertIn("MLKEM768-X25519 (X-Wing) (0x647a) + HKDF-SHA384 (0x0002) + AES-256-GCM (0x0002)", text)
+            run("unwrap", "--in", "x.bin", "--out", "kx.bin", "--private", "xsk.bin")            # no suite needed to unwrap
+            self.assertEqual(get("kx.bin"), key)
+            run("unwrap", "--in", "x.bin", "--out", "kxd.bin", "--private", "dsk.bin", rc=1)     # a key of the present default
+            # move an X-Wing container to the present default: --to-suite default, implied, and by name
+            for i, extra in enumerate(((), ("--to-suite", "default"), ("--to-suite", "mlkem1024-p384"))):
+                out = "d%d.bin" % i
+                run("rewrap", "--in", "x.bin", "--out", out, "--private", "xsk.bin", "--to-recipient", "dpk.bin", *extra)
+                self.assertIn("MLKEM1024-P384 (0x0051) + HKDF-SHA384 (0x0002) + AES-256-GCM (0x0002)", run("inspect", out))
+                self.assertIn('"k"', run("inspect", out))
+            run("unwrap", "--in", "d2.bin", "--out", "kd.bin", "--private", "dsk.bin")
+            self.assertEqual(get("kd.bin"), key)
+            # --to-suite default does not mean X-Wing any more
+            run("rewrap", "--in", "d0.bin", "--out", "no.bin", "--private", "dsk.bin", "--to-recipient", "xpk.bin", rc=1)
+            run("rewrap", "--in", "d0.bin", "--out", "x2.bin", "--private", "dsk.bin", "--to-recipient", "xpk.bin",
+                "--to-suite", "xwing")
+            run("unwrap", "--in", "x2.bin", "--out", "kx2.bin", "--private", "xsk.bin")
+            self.assertEqual(get("kx2.bin"), key)
+            # mlkem1024 by name
+            run("wrap", "--in", "key.bin", "--out", "m.bin", "--recipient", "mpk.bin", "--suite", "mlkem1024")
+            self.assertIn("ML-KEM-1024 (0x0042)", run("inspect", "m.bin"))
+            run("unwrap", "--in", "m.bin", "--out", "km.bin", "--private", "msk.bin")
+            self.assertEqual(get("km.bin"), key)
+
+    def test_secret_output_mode(self):
+        """A secret written over an existing file with --force must not keep a wider mode."""
+        posix = os.name == "posix" and hasattr(os, "fchmod")
+
+        def mode(path):
+            return os.stat(path).st_mode & 0o777
+
+        with tempfile.TemporaryDirectory() as d:
+            def path(name):
+                return os.path.join(d, name)
+
+            def put(name, data, m=None):
+                with open(path(name), "wb") as f:
+                    f.write(data)
+                if m is not None:
+                    os.chmod(path(name), m)
+
+            def get(name):
+                with open(path(name), "rb") as f:
+                    return f.read()
+
+            run = lambda *a, **k: self.run_tool(d, *a, **k)  # noqa: E731
+            key, kek = bytes(range(32)), bytes(range(50, 82))
+            put("key.bin", key)
+            put("kek.bin", kek)
+            run("wrap", "--in", "key.bin", "--out", "c.bin", "--kek", "kek.bin")
+            # a new secret file
+            run("unwrap", "--in", "c.bin", "--out", "new.bin", "--kek", "kek.bin")
+            self.assertEqual(get("new.bin"), key)
+            if posix:
+                self.assertEqual(mode(path("new.bin")), 0o600)
+            # an existing, widely readable file: refused without --force and left alone ...
+            put("old.bin", b"x" * 100, 0o644)
+            run("unwrap", "--in", "c.bin", "--out", "old.bin", "--kek", "kek.bin", rc=2)
+            self.assertEqual(get("old.bin"), b"x" * 100)
+            # ... replaced with --force, and then no longer readable by group and others
+            run("--force", "unwrap", "--in", "c.bin", "--out", "old.bin", "--kek", "kek.bin")
+            self.assertEqual(get("old.bin"), key)                    # truncated: nothing of the old content is left
+            if posix:
+                self.assertEqual(mode(path("old.bin")), 0o600)
+            # the same for a derived key
+            put("sub.bin", b"y" * 100, 0o666)
+            run("--force", "derive", "--master", "kek.bin", "--purpose", "p", "--out", "sub.bin")
+            self.assertEqual(get("sub.bin"), hierarchy.derive(kek, b"p", b"", 0, 32))
+            if posix:
+                self.assertEqual(mode(path("sub.bin")), 0o600)
+            # a container is not a secret: an existing file keeps its mode, a new one is not restricted to the owner
+            put("c2.bin", b"z", 0o644)
+            run("--force", "wrap", "--in", "key.bin", "--out", "c2.bin", "--kek", "kek.bin")
+            self.assertEqual(get("c2.bin"), get("c.bin"))
+            if posix:
+                self.assertEqual(mode(path("c2.bin")), 0o644)
+            # the tool says what it does about the mode, and that Windows ignores it
+            self.assertIn("0600", self.tool.__doc__)
+            self.assertIn("On Windows the mode has no effect", self.tool.__doc__)
 
 
 if __name__ == "__main__":

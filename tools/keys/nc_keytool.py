@@ -19,9 +19,26 @@ octets (HPKE formats of ``newciphers.hpke``: for ML-KEM the private key is the 6
 A container is read as binary or as PEM (``-----BEGIN NEWCIPHERS WRAPPED KEY-----``).
 ``--form pkcs8`` takes a PKCS#8 private key as DER or as PEM (``PRIVATE KEY``).
 
+Suites (``--suite`` / ``--to-suite``, for ``--recipient`` / ``--to-recipient``):
+    default          the strongest suite of ``newciphers.keys.envelope``; at present mlkem1024-p384.
+                     "default" may name another suite in a later revision: name the suite in
+                     anything that is stored or scripted.
+    mlkem1024-p384   MLKEM1024-P384 (0x0051) + HKDF-SHA384 + AES-256-GCM   hybrid, PROVISIONAL
+    xwing            MLKEM768-X25519 (X-Wing, 0x647a) + HKDF-SHA384 + AES-256-GCM   hybrid,
+                     PROVISIONAL; the default of earlier revisions. It is a suite of its own, not
+                     a synonym of "default": a recipient key made for X-Wing needs ``--suite xwing``.
+    mlkem1024        ML-KEM-1024 (0x0042) + HKDF-SHA384 + AES-256-GCM   post-quantum only, PROVISIONAL
+    p384, x25519     RFC 9180, final standards, NOT post-quantum
+    KEM,KDF,AEAD     three hexadecimal identifiers, for example 0051,0002,0002
+Unwrapping needs no suite: the container records it. For keys that must stay secret for a long
+time, ``--kek`` (AES-256-KWP) is the only method here that is a final standard and quantum-safe.
+
 Every path must lie inside the working directory (or the directory given with ``--base-dir``);
 output files are created with mode 0600 where the system supports it and are never overwritten
-unless ``--force`` is given. ``inspect`` needs no key and prints no secret; nothing it prints is
+unless ``--force`` is given. With ``--force`` an existing file is truncated; a file that receives
+a secret (``unwrap``, ``derive``) is then set to mode 0600 before anything is written to it,
+whatever mode it had. On Windows the mode has no effect: the file gets the access control list
+its directory hands down. ``inspect`` needs no key and prints no secret; nothing it prints is
 authenticated. The post-quantum and hybrid HPKE suites are PROVISIONAL (Internet-Drafts).
 
 This tool runs the pure-Python or the native backend of ``newciphers`` in an ordinary process:
@@ -43,8 +60,9 @@ from newciphers.keys import hierarchy, pem  # noqa: E402
 MAX_FILEBYTES = 64 * 1024 * 1024  # larger than any container (16 MiB key) in PEM form
 
 SUITES = {
-    "default": env.SUITE_DEFAULT,
-    "xwing": env.SUITE_DEFAULT,
+    "default": env.SUITE_DEFAULT,                  # follows the library; at present mlkem1024-p384
+    "mlkem1024-p384": env.SUITE_MLKEM1024_P384,
+    "xwing": env.SUITE_XWING,                      # a suite of its own, not a synonym of "default"
     "mlkem1024": env.SUITE_MLKEM1024,
     "p384": env.SUITE_CLASSICAL_P384,
     "x25519": env.SUITE_CLASSICAL_X25519,
@@ -58,6 +76,9 @@ KDF_NAMES = {1: "HKDF-SHA256", 2: "HKDF-SHA384", 3: "HKDF-SHA512", 0x10: "SHAKE1
 AEAD_NAMES = {1: "AES-128-GCM", 2: "AES-256-GCM", 3: "ChaCha20Poly1305"}
 METHODS = {env.METHOD_KWP: "AES-256-KWP (SP 800-38F), header bound with SHA-384",
            env.METHOD_HPKE_BASE: "HPKE Base mode", env.METHOD_HPKE_PSK: "HPKE PSK mode"}
+SUITE_HELP = ("HPKE suite for a recipient key: default (at present mlkem1024-p384), mlkem1024-p384, xwing "
+              "(X-Wing; not a synonym of default), mlkem1024 (these are PROVISIONAL), p384, x25519 "
+              "(RFC 9180, not post-quantum), or KEM,KDF,AEAD in hex")
 FORMS = {"opaque": env.FORM_OPAQUE, "pkcs8": env.FORM_PKCS8, "raw": env.FORM_RAW}
 HASHES = {"sha256": hierarchy.SHA256, "sha384": hierarchy.SHA384, "sha512": hierarchy.SHA512}
 
@@ -105,6 +126,14 @@ class Files:
         except OSError as e:
             raise ToolError("cannot write %s: %s" % (name, e.strerror)) from None
         with os.fdopen(fd, "wb") as f:
+            if secret and hasattr(os, "fchmod"):
+                # --force on an existing file: O_CREAT does not touch its mode, so a secret could
+                # land in a file that others may read. Restrict it before the first octet is
+                # written. (No os.fchmod on Windows, where the mode means nothing anyway.)
+                try:
+                    os.fchmod(fd, 0o600)
+                except OSError as e:
+                    raise ToolError("cannot restrict the mode of %s: %s" % (name, e.strerror)) from None
             f.write(data)
 
 
@@ -141,7 +170,7 @@ def suite_of(name):
             raise ValueError
         return env.Suite(*(int(p, 16) for p in parts))
     except ValueError:
-        raise ToolError("suite: one of %s, or KEM,KDF,AEAD as hex (647a,0002,0002)" % ", ".join(sorted(SUITES))) from None
+        raise ToolError("suite: one of %s, or KEM,KDF,AEAD as hex (0051,0002,0002)" % ", ".join(sorted(SUITES))) from None
 
 
 def unwrap_with(files, a):
@@ -265,8 +294,7 @@ def parser():
     s.add_argument("--recipient", help="file with the recipient's HPKE public key")
     s.add_argument("--psk")
     s.add_argument("--psk-id")
-    s.add_argument("--suite", default="default", help="default (X-Wing, PROVISIONAL), mlkem1024 (PROVISIONAL), "
-                   "p384, x25519 (RFC 9180, not post-quantum), or KEM,KDF,AEAD in hex")
+    s.add_argument("--suite", default="default", help=SUITE_HELP)
     s.add_argument("--form", choices=sorted(FORMS), default="opaque")
     s.add_argument("--alg", help="expected algorithm of a pkcs8 / raw key (checked against the file)")
     s.add_argument("--key-id", default="")
@@ -288,7 +316,7 @@ def parser():
     s.add_argument("--to-recipient")
     s.add_argument("--to-psk")
     s.add_argument("--to-psk-id")
-    s.add_argument("--to-suite", default="default")
+    s.add_argument("--to-suite", default="default", help=SUITE_HELP)
     s.add_argument("--to-kek-id", default="")
     s.add_argument("--pem", action="store_true")
     s.set_defaults(fn=cmd_rewrap)

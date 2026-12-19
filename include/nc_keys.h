@@ -14,6 +14,8 @@
  *   ML-DSA-44/65/87          RFC 9881   private key: CHOICE { seed [0], expandedKey, both }
  *   SLH-DSA (12 sets)        RFC 9909   private key: the 4n-byte key, no further wrapping
  *   X25519                   RFC 8410   private key: CurvePrivateKey ::= OCTET STRING (32 bytes)
+ *   Ed25519                  RFC 8410   private key: CurvePrivateKey ::= OCTET STRING (the
+ *                                       32-byte seed of RFC 8032, the key of nc_ed25519)
  * HQC and the round-3 signature candidates (FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH,
  * SQIsign) have NO standard object identifier. This library does not invent any: the SPKI and
  * PKCS#8 functions return NC_KEYS_ERR_UNSUPPORTED for them. For these keys there is only the
@@ -30,8 +32,9 @@
  *
  * NOT implemented: BER (indefinite lengths, non-minimal lengths; RFC 5958 asks acceptors to
  * take BER, this decoder takes DER only), X.509 certificates, CMS, JOSE/COSE, encrypted
- * PKCS#8 (EncryptedPrivateKeyInfo, PBES2), the "ENCRYPTED PRIVATE KEY" label, X448/Ed25519/
- * Ed448, HashML-DSA / HashSLH-DSA identifiers.
+ * PKCS#8 (EncryptedPrivateKeyInfo, PBES2), the "ENCRYPTED PRIVATE KEY" label, X448 / Ed448,
+ * HashML-DSA / HashSLH-DSA identifiers, the Ed25519ph / Ed25519ctx distinction (RFC 8410 has
+ * one identifier for an Ed25519 key, whatever it is used for).
  *
  * Decoders return pointers INTO the caller's input buffer (no copy, no allocation); the
  * result is valid as long as that buffer is. The library keeps no state and never allocates.
@@ -89,6 +92,7 @@ typedef enum nc_keys_alg {
     NC_KEYS_ALG_SLHDSA_SHAKE_256S = 0x030b,  /* SLH-DSA-SHAKE-256s */
     NC_KEYS_ALG_SLHDSA_SHAKE_256F = 0x030c,  /* SLH-DSA-SHAKE-256f */
     NC_KEYS_ALG_X25519 = 0x0401,  /* X25519 */
+    NC_KEYS_ALG_ED25519 = 0x0501,  /* Ed25519 */
     NC_KEYS_ALG_HQC_1 = 0x1001,
     NC_KEYS_ALG_HQC_3 = 0x1002,
     NC_KEYS_ALG_HQC_5 = 0x1003,
@@ -193,7 +197,7 @@ typedef enum nc_keys_alg {
     NC_KEYS_ALG_SQISIGN_LVL3 = 0x1802,
     NC_KEYS_ALG_SQISIGN_LVL5 = 0x1803
 } nc_keys_alg;
-#define NC_KEYS_ALG_COUNT 122 /* number of algorithms in the table */
+#define NC_KEYS_ALG_COUNT 123 /* number of algorithms in the table */
 /* END GENERATED ALGORITHM IDENTIFIERS */
 
 #define NC_KEYS_KIND_KEM 1 /* key-encapsulation mechanism */
@@ -204,7 +208,7 @@ typedef enum nc_keys_alg {
 #define NC_KEYS_SKFMT_NONE        0 /* no standard encoding (raw container only) */
 #define NC_KEYS_SKFMT_SEED_CHOICE 1 /* CHOICE { seed [0], expandedKey, both } (ML-KEM, ML-DSA) */
 #define NC_KEYS_SKFMT_RAW         2 /* the key bytes themselves (SLH-DSA) */
-#define NC_KEYS_SKFMT_CURVE       3 /* CurvePrivateKey: a nested OCTET STRING (X25519) */
+#define NC_KEYS_SKFMT_CURVE       3 /* CurvePrivateKey: a nested OCTET STRING (X25519, Ed25519) */
 
 typedef struct nc_keys_alg_info {
     nc_keys_alg id;
@@ -331,7 +335,7 @@ int nc_keys_pkcs8_parse(const uint8_t *der, size_t derlen, nc_keys_pkcs8_raw *ou
 #define NC_KEYS_FORM_SEED     1 /* seed only           (ML-KEM, ML-DSA: CHOICE seed [0]) */
 #define NC_KEYS_FORM_EXPANDED 2 /* expanded key only   (ML-KEM, ML-DSA: CHOICE expandedKey) */
 #define NC_KEYS_FORM_BOTH     3 /* seed and expanded   (ML-KEM, ML-DSA: CHOICE both) */
-#define NC_KEYS_FORM_RAW      4 /* the algorithm has a single private-key format (SLH-DSA, X25519) */
+#define NC_KEYS_FORM_RAW      4 /* the algorithm has a single private-key format (SLH-DSA, X25519, Ed25519) */
 
 /* A private key as a view onto byte strings (nothing is copied).
  *   SEED:      seed (seed_len of the algorithm);                 key = NULL
@@ -495,11 +499,27 @@ int nc_keys_slhdsa_import(const nc_keys_private *key, uint8_t *pk, uint8_t *sk);
 typedef struct nc_keys_suite {
     uint16_t kem, kdf, aead;
 } nc_keys_suite;
-/* Default: hybrid MLKEM768-X25519 (X-Wing, 0x647a) + HKDF-SHA384 + AES-256-GCM. Secure if
- * either ML-KEM-768 or X25519 holds; 256-bit AEAD. PROVISIONAL (draft KEM binding). */
-#define NC_KEYS_SUITE_DEFAULT          {0x647a, 0x0002, 0x0002}
-/* Highest level: ML-KEM-1024 + HKDF-SHA384 + AES-256-GCM. PROVISIONAL. */
+/* Named suites. For keys that must stay secret for a long time and where both sides can hold
+ * a shared 256-bit key, prefer the KWP method (NC_KEYS_WRAP_KWP) over every suite below: it is
+ * the only wrapping method here that is both a final standard and quantum-safe.
+ *
+ * Strongest hybrid: MLKEM1024-P384 (0x0051) + HKDF-SHA384 + AES-256-GCM. Secure if either
+ * ML-KEM-1024 (FIPS 203, security category 5) or ECDH over P-384 holds; 256-bit AEAD.
+ * PROVISIONAL: the KEM follows Internet-Drafts (see nc_hpke.h for the pinned revisions); the
+ * container records the suite identifiers but NOT the draft revision. */
+#define NC_KEYS_SUITE_MLKEM1024_P384   {0x0051, 0x0002, 0x0002}
+/* Hybrid MLKEM768-X25519 (X-Wing, 0x647a) + HKDF-SHA384 + AES-256-GCM. Secure if either
+ * ML-KEM-768 or X25519 holds. PROVISIONAL. The default of earlier revisions of this library. */
+#define NC_KEYS_SUITE_XWING            {0x647a, 0x0002, 0x0002}
+/* Pure post-quantum: ML-KEM-1024 (0x0042) + HKDF-SHA384 + AES-256-GCM. PROVISIONAL. */
 #define NC_KEYS_SUITE_MLKEM1024        {0x0042, 0x0002, 0x0002}
+/* The default: the strongest suite above, at present NC_KEYS_SUITE_MLKEM1024_P384. "Default"
+ * may name another suite in a later revision; a stored configuration that must not move with
+ * it names its suite explicitly. Earlier revisions used NC_KEYS_SUITE_XWING here: containers
+ * written then still unwrap (the suite is stored and authenticated in the header), but a
+ * caller that wraps with the default to an X-Wing recipient key now gets NC_KEYS_ERR_ARG (the
+ * public key has the wrong length) and has to name NC_KEYS_SUITE_XWING. */
+#define NC_KEYS_SUITE_DEFAULT          {0x0051, 0x0002, 0x0002}
 /* Final standards only (RFC 9180), NOT post-quantum: DHKEM(P-384) + HKDF-SHA384 + AES-256-GCM
  * and DHKEM(X25519) + HKDF-SHA256 + AES-256-GCM. */
 #define NC_KEYS_SUITE_CLASSICAL_P384   {0x0011, 0x0002, 0x0002}

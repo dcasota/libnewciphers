@@ -40,10 +40,13 @@ fn configs(client: CryptoProvider, server: CryptoProvider, ca: &str, leaf: &str)
 #[test]
 fn our_kx_and_records_with_classical_certificates() {
     let p = mixed();
-    // everything but signatures is from this crate
-    assert_eq!(p.cipher_suites.len(), 3);
-    assert_eq!(p.kx_groups[0].name(), NamedGroup::X25519MLKEM768);
-    assert!(format!("{:?}", p.kx_groups[0]).contains("nc_rustls"));
+    // everything but signatures is from this crate, with its defaults: the three hybrid
+    // groups, strongest first, and the two 256-bit cipher suites
+    let suites: Vec<u16> = p.cipher_suites.iter().map(|s| u16::from(s.suite())).collect();
+    assert_eq!(suites, [0x1302, 0x1303]);
+    let groups: Vec<u16> = p.kx_groups.iter().map(|g| u16::from(g.name())).collect();
+    assert_eq!(groups, [0x11ed, 0x11ec, 0x11eb]);
+    assert!(p.kx_groups.iter().all(|g| format!("{g:?}").contains("nc_rustls")));
     let schemes = p.signature_verification_algorithms.supported_schemes();
     assert!(schemes.contains(&SignatureScheme::ECDSA_NISTP256_SHA256));
     assert!(schemes.contains(&SignatureScheme::RSA_PSS_SHA256));
@@ -54,7 +57,7 @@ fn our_kx_and_records_with_classical_certificates() {
         let (mut c, mut s) = connect(&cc, &sc);
         handshake(&mut c, &mut s).unwrap();
         assert_eq!(c.handshake_kind(), Some(kind));
-        assert_eq!(c.negotiated_key_exchange_group().unwrap().name(), NamedGroup::X25519MLKEM768);
+        assert_eq!(c.negotiated_key_exchange_group().unwrap().name(), NamedGroup::secp384r1MLKEM1024);
         assert!(format!("{:?}", c.negotiated_key_exchange_group().unwrap()).contains("nc_rustls"));
         assert_eq!(c.negotiated_cipher_suite().unwrap().suite(), rustls::CipherSuite::TLS13_AES_256_GCM_SHA384);
         exchange(&mut c, &mut s);
@@ -72,10 +75,43 @@ fn our_kx_and_records_with_classical_certificates() {
     exchange(&mut c, &mut s);
 }
 
+/// Fail-closed: the mixed recipe takes classical *certificates* from ring, not classical key
+/// exchange. Against the unmodified ring provider (no hybrid group) the handshake fails in
+/// both roles; with the classical groups opted in explicitly it succeeds.
+#[test]
+fn mixed_recipe_keeps_hybrid_only_key_exchange() {
+    use rustls::{AlertDescription, Error, PeerIncompatible};
+    let ring = rustls::crypto::ring::default_provider;
+    for (client, server) in [(mixed(), ring()), (ring(), mixed())] {
+        let (cc, sc) = configs(client, server, "ca-ecdsa-p256.pem", "server-ecdsa-p256");
+        let (mut c, mut s) = connect(&cc, &sc);
+        let (side, e) = handshake(&mut c, &mut s).unwrap_err();
+        assert_eq!((side, e), (Side::Server, Error::PeerIncompatible(PeerIncompatible::NoKxGroupsInCommon)));
+        assert_eq!(deliver_alert(&mut s, &mut c), Error::AlertReceived(AlertDescription::HandshakeFailure));
+    }
+
+    let opt_in = || CryptoProvider { kx_groups: nc_rustls::ALL_KX_GROUPS.to_vec(), ..mixed() };
+    // our client: no classical key share in the first ClientHello, and a rustls server ranks
+    // secp384r1 above X25519 and secp256r1
+    let (cc, sc) = configs(opt_in(), ring(), "ca-ecdsa-p256.pem", "server-ecdsa-p256");
+    let (mut c, mut s) = connect(&cc, &sc);
+    handshake(&mut c, &mut s).unwrap();
+    assert_eq!(c.negotiated_key_exchange_group().unwrap().name(), NamedGroup::secp384r1);
+    assert_eq!(c.handshake_kind(), Some(HandshakeKind::FullWithHelloRetryRequest));
+    exchange(&mut c, &mut s);
+    // our server with the opt-in list, ring's client (rustls' ranking again: secp384r1)
+    let (cc, sc) = configs(ring(), opt_in(), "ca-ecdsa-p256.pem", "server-ecdsa-p256");
+    let (mut c, mut s) = connect(&cc, &sc);
+    handshake(&mut c, &mut s).unwrap();
+    assert_eq!(s.negotiated_key_exchange_group().unwrap().name(), NamedGroup::secp384r1);
+    assert_eq!(s.handshake_kind(), Some(HandshakeKind::Full));
+    exchange(&mut c, &mut s);
+}
+
 /// Interoperability of the two providers: a pure ring peer against the mixed provider, in
 /// both roles and for every cipher suite, over the groups both sides have (X25519, P-256,
-/// P-384). This checks our key schedule, record protection and classical groups against an
-/// independent implementation.
+/// P-384), each opted in explicitly. This checks our key schedule, record protection and
+/// classical groups against an independent implementation.
 #[test]
 fn against_ring() {
     let groups = [
@@ -121,12 +157,60 @@ fn against_ring() {
 /// `rustls-post-quantum` is used.
 #[test]
 fn hybrid_groups_inside_the_ring_provider() {
+    use rustls::crypto::ring::kx_group;
+    // The recipe of the README: this crate's default list inside the ring provider. Hybrids
+    // only: SecP384r1MLKEM1024 between two such providers, no connection to plain ring.
+    let hybrids_only = || CryptoProvider { kx_groups: nc_rustls::DEFAULT_KX_GROUPS.to_vec(), ..rustls::crypto::ring::default_provider() };
+    let (cc, sc) = configs(hybrids_only(), hybrids_only(), "ca-ecdsa-p256.pem", "server-ecdsa-p256");
+    let (mut c, mut s) = connect(&cc, &sc);
+    handshake(&mut c, &mut s).unwrap();
+    assert_eq!(c.negotiated_key_exchange_group().unwrap().name(), NamedGroup::secp384r1MLKEM1024);
+    assert_eq!(c.handshake_kind(), Some(HandshakeKind::Full));
+    exchange(&mut c, &mut s);
+    for (client, server) in
+        [(hybrids_only(), rustls::crypto::ring::default_provider()), (rustls::crypto::ring::default_provider(), hybrids_only())]
+    {
+        let (cc, sc) = configs(client, server, "ca-ecdsa-p256.pem", "server-ecdsa-p256");
+        let (mut c, mut s) = connect(&cc, &sc);
+        let (side, e) = handshake(&mut c, &mut s).unwrap_err();
+        assert_eq!((side, e), (Side::Server, rustls::Error::PeerIncompatible(rustls::PeerIncompatible::NoKxGroupsInCommon)));
+    }
+
+    // The interoperability variant of the README: the hybrids strongest first, then ring's
+    // classical groups (an explicit choice of the application: classical-only key exchange
+    // stays possible).
     let ring_with_hybrids = || {
-        use rustls::crypto::ring::kx_group;
         let mut p = rustls::crypto::ring::default_provider();
-        // X25519MLKEM768 first; ring's X25519 as the first classical group, so that rustls
-        // offers it as the hybrid component at no extra cost (ring's own default order
-        // starts with secp384r1)
+        p.kx_groups = vec![
+            nc_rustls::kx::SECP384R1MLKEM1024,
+            nc_rustls::kx::X25519MLKEM768,
+            nc_rustls::kx::SECP256R1MLKEM768,
+            kx_group::SECP384R1,
+            kx_group::X25519,
+            kx_group::SECP256R1,
+        ];
+        p
+    };
+    let (cc, sc) = configs(ring_with_hybrids(), ring_with_hybrids(), "ca-ecdsa-p256.pem", "server-ecdsa-p256");
+    let (mut c, mut s) = connect(&cc, &sc);
+    handshake(&mut c, &mut s).unwrap();
+    assert_eq!(c.negotiated_key_exchange_group().unwrap().name(), NamedGroup::secp384r1MLKEM1024);
+    assert_eq!(c.handshake_kind(), Some(HandshakeKind::Full));
+    exchange(&mut c, &mut s);
+    // against the unmodified ring provider: classical, after a HelloRetryRequest (the first
+    // ClientHello carries two hybrid shares and no classical one)
+    let (cc, sc) = configs(ring_with_hybrids(), rustls::crypto::ring::default_provider(), "ca-ecdsa-p256.pem", "server-ecdsa-p256");
+    let (mut c, mut s) = connect(&cc, &sc);
+    handshake(&mut c, &mut s).unwrap();
+    assert_eq!(c.negotiated_key_exchange_group().unwrap().name(), NamedGroup::secp384r1);
+    assert_eq!(c.handshake_kind(), Some(HandshakeKind::FullWithHelloRetryRequest));
+    exchange(&mut c, &mut s);
+
+    // The interoperability order: X25519MLKEM768 first and ring's X25519 as the first
+    // classical group, so that rustls offers it as the hybrid component at no extra cost
+    // (ring's own default order starts with secp384r1).
+    let x25519_component = || {
+        let mut p = rustls::crypto::ring::default_provider();
         p.kx_groups = vec![
             nc_rustls::kx::X25519MLKEM768,
             kx_group::X25519,
@@ -137,7 +221,7 @@ fn hybrid_groups_inside_the_ring_provider() {
         ];
         p
     };
-    let (cc, sc) = configs(ring_with_hybrids(), ring_with_hybrids(), "ca-ecdsa-p256.pem", "server-ecdsa-p256");
+    let (cc, sc) = configs(x25519_component(), x25519_component(), "ca-ecdsa-p256.pem", "server-ecdsa-p256");
     let (mut c, mut s) = connect(&cc, &sc);
     handshake(&mut c, &mut s).unwrap();
     assert_eq!(c.negotiated_key_exchange_group().unwrap().name(), NamedGroup::X25519MLKEM768);
@@ -149,13 +233,13 @@ fn hybrid_groups_inside_the_ring_provider() {
     // also has secp384r1 prefers that group by its own ranking and asks for it.)
     let x25519_only =
         CryptoProvider { kx_groups: vec![rustls::crypto::ring::kx_group::X25519], ..rustls::crypto::ring::default_provider() };
-    let (cc, sc) = configs(ring_with_hybrids(), x25519_only, "ca-ecdsa-p256.pem", "server-ecdsa-p256");
+    let (cc, sc) = configs(x25519_component(), x25519_only, "ca-ecdsa-p256.pem", "server-ecdsa-p256");
     let (mut c, mut s) = connect(&cc, &sc);
     handshake(&mut c, &mut s).unwrap();
     assert_eq!(c.negotiated_key_exchange_group().unwrap().name(), NamedGroup::X25519);
     assert_eq!(c.handshake_kind(), Some(HandshakeKind::Full));
     exchange(&mut c, &mut s);
-    let (cc, sc) = configs(ring_with_hybrids(), rustls::crypto::ring::default_provider(), "ca-ecdsa-p256.pem", "server-ecdsa-p256");
+    let (cc, sc) = configs(x25519_component(), rustls::crypto::ring::default_provider(), "ca-ecdsa-p256.pem", "server-ecdsa-p256");
     let (mut c, mut s) = connect(&cc, &sc);
     handshake(&mut c, &mut s).unwrap();
     assert_eq!(c.negotiated_key_exchange_group().unwrap().name(), NamedGroup::secp384r1);

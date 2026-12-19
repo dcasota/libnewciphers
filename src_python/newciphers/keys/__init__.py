@@ -5,7 +5,7 @@
   enforced) for exactly the structures needed here.
 - ``spki_encode`` / ``spki_decode``: SubjectPublicKeyInfo (RFC 5280).
 - ``pkcs8_encode`` / ``pkcs8_decode``: PKCS#8 PrivateKeyInfo / OneAsymmetricKey (RFC 5958) with
-  the key formats of RFC 9935 (ML-KEM), RFC 9881 (ML-DSA), RFC 9909 (SLH-DSA), RFC 8410 (X25519).
+  the key formats of RFC 9935 (ML-KEM), RFC 9881 (ML-DSA), RFC 9909 (SLH-DSA), RFC 8410 (X25519, Ed25519).
 - ``pem``: the textual encoding of RFC 7468 (labels ``PUBLIC KEY`` and ``PRIVATE KEY``).
 - ``Alg``, ``alg_info``: a stable identifier for every KEM and signature parameter set of the
   library, with name, object identifier and key lengths.

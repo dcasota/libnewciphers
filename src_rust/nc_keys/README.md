@@ -18,7 +18,7 @@ this file lists what differs.
 | `check::mlkem_import`, `check::mldsa_import`, `check::slhdsa_import` (cargo features) | `nc_keys_<scheme>_import` |
 
 Standards: SubjectPublicKeyInfo (RFC 5280), PKCS#8 / OneAsymmetricKey (RFC 5958), PEM (RFC 7468),
-ML-KEM (RFC 9935), ML-DSA (RFC 9881), SLH-DSA (RFC 9909), X25519 (RFC 8410). HQC and the
+ML-KEM (RFC 9935), ML-DSA (RFC 9881), SLH-DSA (RFC 9909), X25519 and Ed25519 (RFC 8410). HQC and the
 round-3 candidates have no standard object identifier: `spki_encode` / `pkcs8_encode` return
 `NcError::Unsupported` for them; only the raw container exists.
 
@@ -55,7 +55,7 @@ caller's to wipe.
 ## Tests
 
 `tests/kat.rs` reads the same vectors as the C test (`../../tests/kat/keys/`, manifests
-`rfc.txt`, `openssl.txt`, `negative.txt`: 172 files): RFC example keys, OpenSSL 3.5.8 samples
+`rfc.txt`, `openssl.txt`, `negative.txt`: 174 files): RFC example keys, OpenSSL 3.5.8 samples
 reproduced byte for byte, malformed inputs with the expected error; unit tests, round trips for
 every algorithm, the raw container and the mutation fuzzer (about 148 000 inputs; nothing may
 panic, and whatever is accepted re-encodes to itself).
@@ -76,11 +76,25 @@ storage back ends and the list of what is not implemented: `../../src/keys/READM
 
 - `envelope::{wrap, unwrap, rewrap, wrapped_parse, kwp_wrap, kwp_unwrap}`, `WrapTo`
   (`Kek` / `Recipient`), `UnwrapWith`, `Meta`, `WrappedInfo`, `Suite`, `SUITE_DEFAULT`,
-  `SUITE_MLKEM1024`, `SUITE_CLASSICAL_P384`, `SUITE_CLASSICAL_X25519`, `PEM_WRAPPED`.
+  `SUITE_MLKEM1024_P384`, `SUITE_XWING`, `SUITE_MLKEM1024`, `SUITE_CLASSICAL_P384`,
+  `SUITE_CLASSICAL_X25519`, `PEM_WRAPPED`.
 - `hierarchy::{derive, derive_info, DeriveHash}`.
 
 The wrapped-key container is **a format of this library; no independent implementation reads
 it**. HPKE suites with ML-KEM or a hybrid KEM are **PROVISIONAL** (Internet-Drafts).
+
+Which method: for data that must stay secret for a long time, `WrapTo::Kek` (AES-256-KWP) is
+the only wrapping method here that is both a final standard and quantum-safe. For a recipient
+key pair, `SUITE_DEFAULT` is the strongest named suite, at present `SUITE_MLKEM1024_P384`
+(MLKEM1024-P384, 0x0051, + HKDF-SHA384 + AES-256-GCM; draft-ietf-hpke-pq-05 with
+draft-irtf-cfrg-hybrid-kems-12 and draft-irtf-cfrg-concrete-hybrid-kems-04). The container
+records the suite but not the draft revision. "Default" may name another suite later; code that
+stores a choice names `SUITE_MLKEM1024_P384` or `SUITE_XWING`.
+
+The default was X-Wing (`SUITE_XWING`) in earlier revisions. Containers written then still
+unwrap (the suite is stored and authenticated in the header). `wrap` with `SUITE_DEFAULT` and an
+X-Wing recipient key now returns `InvalidInput`; name `SUITE_XWING`, or `rewrap` to a key pair
+of the new default.
 
 Errors: `VerificationFailed` = wrong key, modified container, or a container whose method does
 not fit the keys supplied (C: `NC_KEYS_ERR_AUTH`); `InvalidInput` = malformed container or bad

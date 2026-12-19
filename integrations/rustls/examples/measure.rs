@@ -133,12 +133,21 @@ fn main() {
         let (cc, sc) = configs(provider, "65", false);
         time_handshakes(&format!("  {name}, ML-DSA-65 certificate chain"), &cc, &sc, 40);
     }
+    let x25519mlkem768 = || CryptoProvider { kx_groups: vec![nc_rustls::kx::X25519MLKEM768], ..nc_rustls::provider() };
     for level in ["44", "87"] {
-        let (cc, sc) = configs(nc_rustls::provider(), level, false);
+        let (cc, sc) = configs(x25519mlkem768(), level, false);
         time_handshakes(&format!("  X25519MLKEM768, ML-DSA-{level} certificate chain"), &cc, &sc, 40);
     }
-    let (cc, sc) = configs(nc_rustls::provider(), "65", true);
+    let (cc, sc) = configs(x25519mlkem768(), "65", true);
     time_handshakes("  X25519MLKEM768, resumed (PSK with key exchange)", &cc, &sc, 40);
+    // the provider as it comes: SecP384r1MLKEM1024 is negotiated; in a full handshake the
+    // client also generates and sends an X25519MLKEM768 key share (see kx::DEFAULT_KX_GROUPS)
+    for level in ["65", "87"] {
+        let (cc, sc) = configs(nc_rustls::provider(), level, false);
+        time_handshakes(&format!("  default provider, ML-DSA-{level} certificate chain"), &cc, &sc, 40);
+    }
+    let (cc, sc) = configs(nc_rustls::provider(), "65", true);
+    time_handshakes("  default provider, resumed (PSK with key exchange)", &cc, &sc, 40);
 
     println!();
     println!("Record protection, 16384-byte records, 8 MiB per direction:");

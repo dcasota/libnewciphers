@@ -10,6 +10,14 @@ vectors come from the Python port of this library itself (fixed seed, determinis
 that the C, Rust and Python code agree with each other, NOT that the format is right by any
 outside measure. The layers below (AES-KWP, HPKE, HKDF) have their own standard vectors.
 
+Two random streams. The first (seed 20261220) feeds every record that existed before the default
+suite changed from X-Wing (0x647a) to MLKEM1024-P384 (0x0051); its draws were not reordered, so
+those records keep their octets. The three records of the former default are now named
+"hpke-xwing-*" and are byte for byte the former "hpke-default-*" records (the PSK identifier of
+the third one therefore still reads "psk hpke-default-psk-opaque-64"). The second stream (seed
+20261219) feeds the records added with the new default, named "hpke-default-*" (they follow
+env.SUITE_DEFAULT) and "hpke-mlkem1024-p384-*" (pinned to 0x0051 by name).
+
 Records are separated by blank lines; every value is hex unless noted.
   Kind = wrap      a container: all inputs, the octets the RNG returned while wrapping (Rng),
                    and the container. Every language must (a) unwrap it to Key and (b) produce
@@ -30,12 +38,24 @@ from newciphers.common import set_randombytes_hook  # noqa: E402
 from newciphers.keys import envelope as env  # noqa: E402
 from newciphers.keys import hierarchy, pem  # noqa: E402
 
-rng = random.Random(20261220)
+RNG_FIRST = random.Random(20261220)   # the records that existed before the default changed
+RNG_SECOND = random.Random(20261219)  # the records added with the new default
+rng = RNG_FIRST
 OUT = []
 
 
 def rb(n):
     return bytes(rng.randrange(256) for _ in range(n))
+
+
+def second(fn, *args, **kw):
+    """Run fn with the second random stream; the first one is not touched."""
+    global rng
+    rng = RNG_SECOND
+    try:
+        return fn(*args, **kw)
+    finally:
+        rng = RNG_FIRST
 
 
 def rec(**fields):
@@ -56,7 +76,8 @@ def kat_der(name):
 WRAPS = {}
 
 
-def wrap_vector(name, method, suite, key, key_alg=0, key_form=env.FORM_OPAQUE, key_id=b"", kek_id=b"", psk=False):
+def wrap_vector(name, method, suite, key, key_alg=0, key_form=env.FORM_OPAQUE, key_id=b"", kek_id=b"", psk=False,
+                psk_name=None):
     kek = pk = sk = psk_v = psk_id = b""
     if method == env.METHOD_KWP:
         kek = rb(32)
@@ -65,7 +86,7 @@ def wrap_vector(name, method, suite, key, key_alg=0, key_form=env.FORM_OPAQUE, k
     else:
         pk, sk = hpke.hpke_derive_key_pair(suite.kem, rb(64))
         if psk:
-            psk_v, psk_id = rb(32), b"psk " + name.encode()
+            psk_v, psk_id = rb(32), b"psk " + (psk_name or name).encode()
         to = env.WrapTo.recipient(pk, suite, psk_v or None, psk_id or None, kek_id)
         with_ = env.UnwrapWith(sk=sk, psk=psk_v or None, psk_id=psk_id or None)
     drawn = []
@@ -108,6 +129,8 @@ def main():
     raw_hqc = keys.raw_encode(A.HQC_1, True, rb(32))
     K, B, P = env.METHOD_KWP, env.METHOD_HPKE_BASE, env.METHOD_HPKE_PSK
     D, M, P384, X = env.SUITE_DEFAULT, env.SUITE_MLKEM1024, env.SUITE_CLASSICAL_P384, env.SUITE_CLASSICAL_X25519
+    XW, H = env.SUITE_XWING, env.SUITE_MLKEM1024_P384
+    assert XW.kem == 0x647A and H.kem == 0x0051
 
     wrap_vector("kwp-opaque-32", K, None, rb(32), key_id=b"data-key-0001", kek_id=b"kek-2026")
     wrap_vector("kwp-opaque-1", K, None, rb(1))
@@ -116,9 +139,11 @@ def main():
     wrap_vector("kwp-pkcs8-mlkem768", K, None, p8_mlkem, A.MLKEM_768, env.FORM_PKCS8, b"mlkem-key", b"kek-2026")
     wrap_vector("kwp-pkcs8-mldsa65", K, None, p8_mldsa, A.MLDSA_65, env.FORM_PKCS8, b"signing-key")
     wrap_vector("kwp-raw-hqc1", K, None, raw_hqc, A.HQC_1, env.FORM_RAW, b"hqc")
-    wrap_vector("hpke-default-opaque-32", B, D, rb(32), key_id=b"ab", kek_id=b"cd")
-    wrap_vector("hpke-default-pkcs8-mlkem768", B, D, p8_mlkem, A.MLKEM_768, env.FORM_PKCS8, b"mlkem-key", b"recipient-1")
-    wrap_vector("hpke-default-psk-opaque-64", P, D, rb(64), key_id=b"psk-bound", kek_id=b"recipient-1", psk=True)
+    # X-Wing under its own name: the octets of the former "hpke-default-*" records
+    wrap_vector("hpke-xwing-opaque-32", B, XW, rb(32), key_id=b"ab", kek_id=b"cd")
+    wrap_vector("hpke-xwing-pkcs8-mlkem768", B, XW, p8_mlkem, A.MLKEM_768, env.FORM_PKCS8, b"mlkem-key", b"recipient-1")
+    wrap_vector("hpke-xwing-psk-opaque-64", P, XW, rb(64), key_id=b"psk-bound", kek_id=b"recipient-1", psk=True,
+                psk_name="hpke-default-psk-opaque-64")
     wrap_vector("hpke-mlkem1024-opaque-32", B, M, rb(32), key_id=b"top", kek_id=b"recipient-2")
     wrap_vector("hpke-mlkem1024-pkcs8-slhdsa", B, M, p8_slh, A.SLHDSA_SHA2_128S, env.FORM_PKCS8, b"slh")
     wrap_vector("hpke-p384-opaque-32", B, P384, rb(32), key_id=b"classical")
@@ -126,6 +151,17 @@ def main():
     wrap_vector("hpke-x25519-opaque-16", B, X, rb(16))
     wrap_vector("hpke-mlkem768-shake256-chacha-opaque-32", B, env.Suite(0x0041, 0x0011, 0x0003), rb(32), key_id=b"one-stage")
     wrap_vector("hpke-p256-sha256-aes128-opaque-32", B, env.Suite(0x0010, 0x0001, 0x0001), rb(32))
+
+    # the default suite (second random stream), and the same suite pinned by name
+    def new_default():
+        wrap_vector("hpke-default-opaque-32", B, D, rb(32), key_id=b"ab", kek_id=b"cd")
+        wrap_vector("hpke-default-pkcs8-mlkem768", B, D, p8_mlkem, A.MLKEM_768, env.FORM_PKCS8, b"mlkem-key", b"recipient-1")
+        wrap_vector("hpke-default-psk-opaque-64", P, D, rb(64), key_id=b"psk-bound", kek_id=b"recipient-1", psk=True)
+        wrap_vector("hpke-mlkem1024-p384-opaque-48", B, H, rb(48), key_id=b"pinned", kek_id=b"recipient-3")
+        wrap_vector("hpke-mlkem1024-p384-psk-pkcs8-mldsa65", P, H, p8_mldsa, A.MLDSA_65, env.FORM_PKCS8, b"signing-key",
+                    psk=True)
+
+    second(new_default)
 
     def mut(c, off, val=None, xor=None):
         b = bytearray(c)
@@ -146,7 +182,9 @@ def main():
     negative("hpke-aead-aes256-to-aes128", "hpke-default-opaque-32", mut(c, 11, 1), "auth")
     negative("hpke-aead-export-only", "hpke-default-opaque-32", mut(mut(c, 10, 0xFF), 11, 0xFF), "unsupported")
     negative("hpke-kem-unknown", "hpke-default-opaque-32", mut(c, 7, 0x7B), "unsupported")
-    negative("hpke-kem-xwing-to-mlkem768", "hpke-default-opaque-32", mut(mut(c, 6, 0x00), 7, 0x41), "format")
+    negative("hpke-kem-default-to-mlkem1024", "hpke-default-opaque-32", mut(c, 7, 0x42), "format")
+    negative("hpke-kem-default-to-mlkem768-p256", "hpke-default-opaque-32", mut(c, 7, 0x50), "format")
+    negative("hpke-kem-default-to-xwing", "hpke-default-opaque-32", mut(mut(c, 6, 0x64), 7, 0x7A), "format")
     negative("hpke-key-alg-set-for-opaque", "hpke-default-opaque-32", mut(c, 13, 1), "format")
     negative("hpke-form-opaque-to-raw-with-alg", "hpke-default-opaque-32", mut(mut(mut(c, 12, 0x10), 13, 1), 14, 2), "auth")
     negative("hpke-key-id-bit", "hpke-default-opaque-32", mut(c, 24, xor=1), "auth")
@@ -166,8 +204,9 @@ def main():
     negative("hpke-enc-len-plus-1", "hpke-default-opaque-32", mut(c, 19, (c[19] + 1) & 0xFF), "format")
     negative("hpke-empty", "hpke-default-opaque-32", b"", "format")
     # a container made for somebody else / another key under the same header sizes
-    c2 = WRAPS["hpke-mlkem1024-opaque-32"][0]
+    c2 = WRAPS["hpke-mlkem1024-p384-opaque-48"][0]
     negative("hpke-other-recipient-container", "hpke-default-opaque-32", c2, "auth")
+    negative("hpke-other-suite-container", "hpke-default-opaque-32", WRAPS["hpke-mlkem1024-opaque-32"][0], "auth")
     # PSK container read without the PSK and the other way round is covered in the tests;
     # here: a PSK container relabelled as Base
     cp, _, ip = WRAPS["hpke-default-psk-opaque-64"]
@@ -177,6 +216,23 @@ def main():
     cq = WRAPS["hpke-default-pkcs8-mlkem768"][0]
     negative("hpke-pkcs8-alg-768-to-1024", "hpke-default-pkcs8-mlkem768", mut(cq, 13, 3), "auth")
     negative("hpke-pkcs8-form-to-raw", "hpke-default-pkcs8-mlkem768", mut(cq, 14, 2), "auth")
+
+    # X-Wing under its own name: suite substitution, downgrade and tampering
+    x, _, ix = WRAPS["hpke-xwing-opaque-32"]
+    xl = len(ix.header)
+    negative("hpke-kem-xwing-to-mlkem768", "hpke-xwing-opaque-32", mut(mut(x, 6, 0x00), 7, 0x41), "format")
+    negative("hpke-xwing-kem-to-default", "hpke-xwing-opaque-32", mut(mut(x, 6, 0x00), 7, 0x51), "format")
+    negative("hpke-xwing-kdf-sha384-to-sha256", "hpke-xwing-opaque-32", mut(x, 9, 1), "auth")
+    negative("hpke-xwing-aead-aes256-to-aes128", "hpke-xwing-opaque-32", mut(x, 11, 1), "auth")
+    negative("hpke-xwing-method-base-to-psk", "hpke-xwing-opaque-32", mut(x, 5, 3), "auth")
+    negative("hpke-xwing-kek-id-bit", "hpke-xwing-opaque-32", mut(x, 26, xor=0x80), "auth")
+    negative("hpke-xwing-enc-mlkem-bit", "hpke-xwing-opaque-32", mut(x, xl + 5, xor=1), "auth")
+    negative("hpke-xwing-enc-x25519-bit", "hpke-xwing-opaque-32", mut(x, xl + len(ix.enc) - 1, xor=0x40), "auth")
+    negative("hpke-xwing-tag-last-bit", "hpke-xwing-opaque-32", mut(x, len(x) - 1, xor=1), "auth")
+    negative("hpke-xwing-truncated-1", "hpke-xwing-opaque-32", x[:-1], "format")
+    negative("hpke-xwing-default-container", "hpke-xwing-opaque-32", c, "auth")
+    xp = WRAPS["hpke-xwing-psk-opaque-64"][0]
+    negative("hpke-xwing-psk-relabelled-base", "hpke-xwing-psk-opaque-64", mut(xp, 5, 2), "auth")
 
     k, _, ik = WRAPS["kwp-opaque-32"]
     kh = len(ik.header)
@@ -224,9 +280,11 @@ def main():
     dst = os.path.join(ROOT, "tests", "kat", "keys", "envelope")
     os.makedirs(dst, exist_ok=True)
     head = ("# SELF-GENERATED by src/keys/tools/gen_envelope_vectors.py with the Python port of libnewciphers\n"
-            "# (fixed seed). Cross-language agreement vectors of the wrapped-key container (format\n"
+            "# (fixed seeds). Cross-language agreement vectors of the wrapped-key container (format\n"
             "# version 1) and of the key hierarchy. No independent implementation reads this format.\n"
-            "# The HPKE suites with ML-KEM or a hybrid KEM follow Internet-Drafts (PROVISIONAL).\n\n")
+            "# The HPKE suites with ML-KEM or a hybrid KEM follow Internet-Drafts (PROVISIONAL).\n"
+            "# hpke-default-*: the default suite, MLKEM1024-P384 (0x0051) since 2026-12-19. hpke-xwing-*:\n"
+            "# X-Wing (0x647a), octet for octet the hpke-default-* records of the file before that change.\n\n")
     with open(os.path.join(dst, "vectors.txt"), "w", encoding="ascii", newline="\n") as f:
         f.write(head + "\n\n".join(OUT) + "\n")
     print("%d records" % len(OUT))

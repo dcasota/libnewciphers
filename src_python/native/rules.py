@@ -159,6 +159,11 @@ RULES = [
         "ct": ("cap", ("add", ("mul", ("div", ("add", ("len", "pt"), 7), 8), 8), "NC_AEAD_AES_KW_OVERHEAD"))}),
     ("aead", r"aes_kwp_unwrap", {"pt": ("cap", ("sub", ("len", "ct"), "NC_AEAD_AES_KW_OVERHEAD"))}),
 
+    # Ed25519 (nc_ed25519.h): 64-byte signature, 32-byte private key (seed) and public key
+    ("ed25519", r"sign(_ctx|_ph)?", {
+        "sig": ("cap", "NC_ED25519_BYTES"), "sk": ("fix", "NC_ED25519_SECRETKEYBYTES")}),
+    ("ed25519", r"verify(_ctx|_ph)?", {"pk": ("fix", "NC_ED25519_PUBLICKEYBYTES")}),
+
     # TLS hybrid groups: the key shares are named after their TLS role (nc_hybrid.h)
     ("hybrid", r"\w+mlkem\d+_keypair(_derand)?", {"client_share": ("cap", "@PUBLICKEYBYTES")}),
     ("hybrid", r"\w+mlkem\d+_keypair_derand", {"coins": ("fix", "@KEYPAIR_SEEDBYTES")}),
@@ -266,8 +271,8 @@ RESULT_VALUES = [
 SKIP_MACROS = {
     "NC_KEYS_PEM_PUBLIC", "NC_KEYS_PEM_PRIVATE", "NC_KEYS_PEM_RAW_PUBLIC", "NC_KEYS_PEM_RAW_PRIVATE",
     "NC_KEYS_PEM_WRAPPED",
-    "NC_KEYS_SUITE_DEFAULT", "NC_KEYS_SUITE_MLKEM1024", "NC_KEYS_SUITE_CLASSICAL_P384",
-    "NC_KEYS_SUITE_CLASSICAL_X25519",
+    "NC_KEYS_SUITE_DEFAULT", "NC_KEYS_SUITE_MLKEM1024_P384", "NC_KEYS_SUITE_XWING",
+    "NC_KEYS_SUITE_MLKEM1024", "NC_KEYS_SUITE_CLASSICAL_P384", "NC_KEYS_SUITE_CLASSICAL_X25519",
 }
 
 # Functions of nc_common.h: bound by hand in newciphers/_native/_lib.py, not through the table
