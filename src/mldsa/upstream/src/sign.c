@@ -1760,7 +1760,7 @@ int mld_sign_pk_from_sk(uint8_t pk[MLDSA_CRYPTO_PUBLICKEYBYTES],
   check = mld_value_barrier_u8(cmp0 | cmp1 | chk1 | chk2);
 
   /* Declassify the final result of the validity check. */
-  /* libnewciphers: pk_from_sk only (not reachable from the nc_mldsa_* API); Boolean key-validity result. */
+  /* libnewciphers: pk_from_sk only (nc_mldsa_<ps>_pk_from_sk); Boolean key-validity result. */
   MLD_CT_TESTING_DECLASSIFY(&check, sizeof(check));
   ret = (check != 0) ? MLD_ERR_INVALID_KEY : 0;
 

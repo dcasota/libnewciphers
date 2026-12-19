@@ -5,6 +5,8 @@
 #include "printstate.h"
 #include "word.h"
 
+#include "nc_common.h" /* libnewciphers modification: nc_memzero() */
+
 int crypto_hash(unsigned char* out, const unsigned char* in,
                 unsigned long long len) {
   printbytes("m", in, len);
@@ -46,6 +48,9 @@ int crypto_hash(unsigned char* out, const unsigned char* in,
   STOREBYTES(out, s.x[0], len);
   printstate("squeeze output", &s);
   printbytes("h", out + len - CRYPTO_BYTES, CRYPTO_BYTES);
+
+  /* libnewciphers modification: wipe the state (the input may be secret) */
+  nc_memzero(&s, sizeof s);
 
   return 0;
 }

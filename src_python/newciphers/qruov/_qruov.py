@@ -19,15 +19,17 @@ from ..common import NcError, aes, randombytes
 
 SEED_PK_LEN = 16
 SEED_SK_LEN = 32
-SALT_LEN = 16            # all exposed sets are NIST level 1
+SALT_LEN = {1: 16, 3: 24, 5: 32}     # by NIST security category
 MAX_VINEGAR_ATTEMPTS = 64
 
 
 class Qruov:
     """One QR-UOV parameter set: ``keypair()``, ``sign(msg, sk)``, ``verify(sig, msg, pk)``."""
 
-    def __init__(self, name, q, L, v, m, fc, fc0, fe, taus, prg):
+    def __init__(self, name, q, L, v, m, fc, fc0, fe, taus, prg, category=1):
         self.name = name
+        self.category = category
+        self.SALT_LEN = SALT_LEN[category]
         self.q, self.L, self.v, self.m = q, L, v, m
         self.fc, self.fc0, self.fe = fc, fc0, fe
         self.tau_n1, self.tau_n2, self.tau_v, self.tau_m = taus
@@ -47,8 +49,8 @@ class Qruov:
         self.SIG_S_BYTES = (k * self.SIG_S_COEFF + 7) // 8
         self.PUBLICKEYBYTES = SEED_PK_LEN + self.P3_BYTES
         self.SECRETKEYBYTES = SEED_SK_LEN
-        self.BYTES = SALT_LEN + self.SIG_S_BYTES
-        self.ALGNAME = "qruov1q%dl%dv%dm%d%s" % (q, L, v, m, prg)
+        self.BYTES = self.SALT_LEN + self.SIG_S_BYTES
+        self.ALGNAME = "qruov%dq%dl%dv%dm%d%s" % (category, q, L, v, m, prg)
 
         # ---- packed arithmetic layout
         bound = max(self.V, self.M) * L * (q - 1) * (q - 1)     # largest unreduced coefficient
@@ -395,15 +397,16 @@ class Qruov:
         if rank < m:
             cache = self._consistency_cache(eqn, rank, orig)
             crhs = [sum(map(mul, row, u)) % q for row in cache]
-        stream_len = SALT_LEN
+        salt_len = self.SALT_LEN
+        stream_len = salt_len
         pos = 0
         stream = b""
         while True:
-            if pos + SALT_LEN > len(stream):
+            if pos + salt_len > len(stream):
                 stream_len *= 4
                 stream = shake_256(seed_r).digest(stream_len)
-            salt = stream[pos:pos + SALT_LEN]
-            pos += SALT_LEN
+            salt = stream[pos:pos + salt_len]
+            pos += salt_len
             t = self._hash_t(mu, salt)
             if rank == m or all(sum(map(mul, row, t)) % q == r for row, r in zip(cache, crhs)):
                 rhs = [(ti - ui) % q for ti, ui in zip(t, u)]
@@ -489,8 +492,8 @@ class Qruov:
             return False
         q, L, V, M, m, w, perm0 = self.q, self.L, self.V, self.M, self.m, self.w, self.perm0
         seed_pk = pk[:SEED_PK_LEN]
-        salt = sig[:SALT_LEN]
-        s = self._load_fq_checked(sig[SALT_LEN:], self.SIG_S_COEFF)
+        salt = sig[:self.SALT_LEN]
+        s = self._load_fq_checked(sig[self.SALT_LEN:], self.SIG_S_COEFF)
         if s is None or not self._is_canonical(s):
             return False
         t = self._hash_t(shake_256(seed_pk + msg).digest(64), salt)

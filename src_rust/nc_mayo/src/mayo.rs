@@ -239,7 +239,11 @@ fn expand_sk(p: &Params, csk: &[u8]) -> ExpandedSk {
 pub fn keypair(p: &Params) -> Result<(Vec<u8>, Vec<u8>), NcError> {
     let mvl = p.m_vec_limbs;
     let mut csk = vec![0u8; p.csk_bytes];
-    randombytes(&mut csk[..p.sk_seed_bytes])?;
+    if let Err(e) = randombytes(&mut csk[..p.sk_seed_bytes]) {
+        // the buffer content is unspecified after a failure: do not leave it behind
+        memzero(&mut csk);
+        return Err(e);
+    }
 
     let mut s = vec![0u8; p.pk_seed_bytes + p.o_bytes];
     shake256(&csk[..p.sk_seed_bytes], &mut s);

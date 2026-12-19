@@ -18,6 +18,7 @@
 #include "utils_prng.h"
 #include "utils_hash.h"
 #include "utils_malloc.h"
+#include "nc_common.h"   /* libnewciphers: nc_memzero */
 
 #if !defined(PQM4)
 #define _MALLOC_
@@ -41,6 +42,7 @@ int generate_keypair( pk_t *rpk, sk_t *sk, const unsigned char *sk_seed ) {
     hash_update(&hctx, sk_seed, LEN_SKSEED );
     hash_final_digest( buf, sizeof(buf), &hctx );
     memcpy(sk->O, O, sizeof(sk->O));
+    nc_memzero( &hctx, sizeof(hctx) );   /* libnewciphers: absorbed sk_seed */
 
     #if defined(_VALGRIND_)
     // mark pk_seed as public
@@ -59,6 +61,7 @@ int generate_keypair( pk_t *rpk, sk_t *sk, const unsigned char *sk_seed ) {
     unsigned char *rpk_P2 = rpk->pk + sizeof(sk->P1);
     unsigned char *rpk_P3 = rpk->pk + sizeof(sk->P1) + sizeof(sk->S);
     calculate_F2_P3( sk->S, rpk_P3, sk->P1, rpk_P2, sk->O );
+    nc_memzero( buf, sizeof(buf) );   /* libnewciphers: buf holds the secret O */
     return 0;
 }
 
@@ -124,6 +127,7 @@ void derive_sk_from_seed( sk_t *sk, const unsigned char *sk_seed ) {
     hash_update(&hctx, sk_seed, LEN_SKSEED );
     hash_final_digest( buf, sizeof(buf), &hctx );
     memcpy(sk->O, O, sizeof(sk->O));
+    nc_memzero( &hctx, sizeof(hctx) );   /* libnewciphers: absorbed sk_seed */
 
     #if defined(_VALGRIND_)
     // mark pk_seed as public
@@ -139,6 +143,7 @@ void derive_sk_from_seed( sk_t *sk, const unsigned char *sk_seed ) {
     prng_gen_publicinputs(&prng1, sk->S, sizeof(sk->S) );
 
     prng_release_publicinputs(&prng1);
+    nc_memzero( buf, sizeof(buf) );   /* libnewciphers: buf holds the secret O */
 }
 
 
@@ -181,6 +186,7 @@ int generate_keypair_pkc( cpk_t *pk, sk_t *sk, const unsigned char *sk_seed ) {
     hash_update(&hctx, sk_seed, LEN_SKSEED );
     hash_final_digest( buf, sizeof(buf), &hctx );
     memcpy(sk->O, O, sizeof(sk->O));
+    nc_memzero( &hctx, sizeof(hctx) );   /* libnewciphers: absorbed sk_seed */
 
     #if defined(_VALGRIND_)
     // mark pk_seed as public
@@ -204,6 +210,7 @@ int generate_keypair_pkc( cpk_t *pk, sk_t *sk, const unsigned char *sk_seed ) {
     #else
     calculate_F2_P3( sk->S, pk->P3, sk->P1, sk->S, sk->O );
     #endif
+    nc_memzero( buf, sizeof(buf) );   /* libnewciphers: buf holds the secret O */
     return 0;
 }
 

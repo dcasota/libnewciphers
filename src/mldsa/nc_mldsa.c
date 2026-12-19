@@ -6,6 +6,7 @@
  * are the only external symbols of libnc_mldsa.a. */
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "nc_common.h"
 #include "nc_mldsa.h"
 
@@ -147,3 +148,222 @@ static int nc_mldsa_keypair_fail(uint8_t *pk, size_t pkbytes, uint8_t *sk, size_
 NC_MLDSA_WRAP(44)
 NC_MLDSA_WRAP(65)
 NC_MLDSA_WRAP(87)
+
+/* ---- deterministic signing, HashML-DSA, external mu, secret-key validation ---- */
+
+_Static_assert(NC_MLDSA_MUBYTES == MLDSA_CRHBYTES, "mu size");
+_Static_assert(NC_MLDSA_PH_SHA2_224 == MLD_PREHASH_SHA2_224 &&
+               NC_MLDSA_PH_SHA2_256 == MLD_PREHASH_SHA2_256 &&
+               NC_MLDSA_PH_SHA2_384 == MLD_PREHASH_SHA2_384 &&
+               NC_MLDSA_PH_SHA2_512 == MLD_PREHASH_SHA2_512 &&
+               NC_MLDSA_PH_SHA2_512_224 == MLD_PREHASH_SHA2_512_224 &&
+               NC_MLDSA_PH_SHA2_512_256 == MLD_PREHASH_SHA2_512_256 &&
+               NC_MLDSA_PH_SHA3_224 == MLD_PREHASH_SHA3_224 &&
+               NC_MLDSA_PH_SHA3_256 == MLD_PREHASH_SHA3_256 &&
+               NC_MLDSA_PH_SHA3_384 == MLD_PREHASH_SHA3_384 &&
+               NC_MLDSA_PH_SHA3_512 == MLD_PREHASH_SHA3_512 &&
+               NC_MLDSA_PH_SHAKE_128 == MLD_PREHASH_SHAKE_128 &&
+               NC_MLDSA_PH_SHAKE_256 == MLD_PREHASH_SHAKE_256,
+               "pre-hash identifiers");
+
+/* Output length in bytes of a HashML-DSA pre-hash function, 0 for an unknown identifier.
+ * (Upstream checks this again; the explicit check keeps MLD_PREHASH_NONE and unknown
+ * values away from it.) */
+static size_t nc_mldsa_ph_len(int hashalg)
+{
+  switch (hashalg) {
+  case NC_MLDSA_PH_SHA2_224: case NC_MLDSA_PH_SHA2_512_224: case NC_MLDSA_PH_SHA3_224:
+    return 28;
+  case NC_MLDSA_PH_SHA2_256: case NC_MLDSA_PH_SHA2_512_256: case NC_MLDSA_PH_SHA3_256:
+  case NC_MLDSA_PH_SHAKE_128:
+    return 32;
+  case NC_MLDSA_PH_SHA2_384: case NC_MLDSA_PH_SHA3_384:
+    return 48;
+  case NC_MLDSA_PH_SHA2_512: case NC_MLDSA_PH_SHA3_512: case NC_MLDSA_PH_SHAKE_256:
+    return 64;
+  default:
+    return 0;
+  }
+}
+
+/* rnd for a signing call: 0^32 for the deterministic variant (FIPS 204 Algorithm 2 line 7),
+ * otherwise 32 fresh bytes; an RNG failure is reported and rnd is left all-zero but unused. */
+static int nc_mldsa_get_rnd(uint8_t rnd[NC_MLDSA_RNDBYTES], int hedged)
+{
+  nc_memzero(rnd, NC_MLDSA_RNDBYTES);
+  if (!hedged) return NC_OK;
+  if (nc_randombytes(rnd, NC_MLDSA_RNDBYTES) != NC_OK) {
+    nc_memzero(rnd, NC_MLDSA_RNDBYTES);
+    return NC_ERR;
+  }
+  return NC_OK;
+}
+
+/* SHAKE256 of the level-independent upstream code (static, namespace prefix nc_mldsa_up). */
+#define nc_mldsa_shake256ctx mld_shake256ctx
+#define nc_mldsa_shake256_init nc_mldsa_up_shake256_init
+#define nc_mldsa_shake256_absorb nc_mldsa_up_shake256_absorb
+#define nc_mldsa_shake256_finalize nc_mldsa_up_shake256_finalize
+#define nc_mldsa_shake256_squeeze nc_mldsa_up_shake256_squeeze
+#define nc_mldsa_shake256_release nc_mldsa_up_shake256_release
+
+/* mu = H(H(pk, 64) || 0x00 || ctxlen || ctx || M, 64): FIPS 204 Algorithm 7 line 6 with
+ * tr = H(pk, 64) (Algorithm 6 line 9) and the M' of Algorithm 2 line 10. Public data only. */
+static int nc_mldsa_compute_mu(uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *m, size_t mlen,
+                               const uint8_t *ctx, size_t ctxlen, const uint8_t *pk,
+                               size_t pkbytes)
+{
+  nc_mldsa_shake256ctx st;
+  uint8_t tr[64], pre[2];
+  if (mu == NULL) return NC_ERR;
+  if (pk == NULL || (m == NULL && mlen != 0) || (ctx == NULL && ctxlen != 0) ||
+      ctxlen > NC_MLDSA_CTX_MAXBYTES) {
+    nc_memzero(mu, NC_MLDSA_MUBYTES);
+    return NC_ERR;
+  }
+  nc_mldsa_shake256_init(&st);
+  nc_mldsa_shake256_absorb(&st, pk, pkbytes);
+  nc_mldsa_shake256_finalize(&st);
+  nc_mldsa_shake256_squeeze(tr, sizeof tr, &st);
+  nc_mldsa_shake256_release(&st);
+  pre[0] = 0;
+  pre[1] = (uint8_t)ctxlen;
+  nc_mldsa_shake256_init(&st);
+  nc_mldsa_shake256_absorb(&st, tr, sizeof tr);
+  nc_mldsa_shake256_absorb(&st, pre, sizeof pre);
+  if (ctxlen != 0) nc_mldsa_shake256_absorb(&st, ctx, ctxlen);
+  if (mlen != 0) nc_mldsa_shake256_absorb(&st, m, mlen);
+  nc_mldsa_shake256_finalize(&st);
+  nc_mldsa_shake256_squeeze(mu, NC_MLDSA_MUBYTES, &st);
+  nc_mldsa_shake256_release(&st);
+  return NC_OK;
+}
+
+#define NC_MLDSA_WRAP_EXT(PS)                                                                   \
+  int nc_mldsa_##PS##_sign_ctx_deterministic(uint8_t *sig, size_t *siglen, const uint8_t *m,    \
+                                             size_t mlen, const uint8_t *ctx, size_t ctxlen,    \
+                                             const uint8_t *sk)                                 \
+  {                                                                                             \
+    static const uint8_t zero_rnd[NC_MLDSA_RNDBYTES] = {0};                                     \
+    uint8_t pre[2 + NC_MLDSA_CTX_MAXBYTES];                                                     \
+    if (sig == NULL || siglen == NULL || sk == NULL || (m == NULL && mlen != 0) ||              \
+        (ctx == NULL && ctxlen != 0) || ctxlen > NC_MLDSA_CTX_MAXBYTES)                         \
+      return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
+    /* M' = 0x00 || ctxlen || ctx || M, passed as prefix + message */                           \
+    pre[0] = 0;                                                                                 \
+    pre[1] = (uint8_t)ctxlen;                                                                   \
+    if (ctxlen != 0) memcpy(pre + 2, ctx, ctxlen);                                              \
+    if (nc_mldsa_up##PS##_signature_internal(sig, m, mlen, pre, 2 + ctxlen, zero_rnd, sk,       \
+                                             0) != 0)                                           \
+      return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
+    *siglen = NC_MLDSA_##PS##_BYTES;                                                            \
+    return NC_OK;                                                                               \
+  }                                                                                             \
+                                                                                                \
+  static int nc_mldsa_##PS##_hash_sign_any(uint8_t *sig, size_t *siglen, const uint8_t *ph,     \
+                                           size_t phlen, const uint8_t *ctx, size_t ctxlen,     \
+                                           int hashalg, const uint8_t *sk, int hedged)          \
+  {                                                                                             \
+    uint8_t rnd[NC_MLDSA_RNDBYTES];                                                             \
+    int r;                                                                                      \
+    if (sig == NULL || siglen == NULL || sk == NULL || ph == NULL ||                            \
+        (ctx == NULL && ctxlen != 0) || ctxlen > NC_MLDSA_CTX_MAXBYTES ||                       \
+        nc_mldsa_ph_len(hashalg) == 0 || phlen != nc_mldsa_ph_len(hashalg))                     \
+      return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
+    if (nc_mldsa_get_rnd(rnd, hedged) != NC_OK)                                                 \
+      return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
+    /* HashML-DSA.Sign (FIPS 204 Alg. 4): M' = 0x01 || ctxlen || ctx || OID || PH(M) */         \
+    r = nc_mldsa_up##PS##_signature_pre_hash_internal(sig, ph, phlen, ctx, ctxlen, rnd, sk,     \
+                                                      hashalg);                                 \
+    nc_memzero(rnd, sizeof rnd);                                                                \
+    if (r != 0) return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                  \
+    *siglen = NC_MLDSA_##PS##_BYTES;                                                            \
+    return NC_OK;                                                                               \
+  }                                                                                             \
+                                                                                                \
+  int nc_mldsa_##PS##_hash_sign_digest(uint8_t *sig, size_t *siglen, const uint8_t *ph,         \
+                                       size_t phlen, const uint8_t *ctx, size_t ctxlen,         \
+                                       int hashalg, const uint8_t *sk)                          \
+  {                                                                                             \
+    return nc_mldsa_##PS##_hash_sign_any(sig, siglen, ph, phlen, ctx, ctxlen, hashalg, sk, 1);  \
+  }                                                                                             \
+                                                                                                \
+  int nc_mldsa_##PS##_hash_sign_digest_deterministic(uint8_t *sig, size_t *siglen,              \
+                                                     const uint8_t *ph, size_t phlen,           \
+                                                     const uint8_t *ctx, size_t ctxlen,         \
+                                                     int hashalg, const uint8_t *sk)            \
+  {                                                                                             \
+    return nc_mldsa_##PS##_hash_sign_any(sig, siglen, ph, phlen, ctx, ctxlen, hashalg, sk, 0);  \
+  }                                                                                             \
+                                                                                                \
+  int nc_mldsa_##PS##_hash_verify_digest(const uint8_t *sig, size_t siglen, const uint8_t *ph,  \
+                                         size_t phlen, const uint8_t *ctx, size_t ctxlen,       \
+                                         int hashalg, const uint8_t *pk)                        \
+  {                                                                                             \
+    if (sig == NULL || pk == NULL || ph == NULL || siglen != NC_MLDSA_##PS##_BYTES ||           \
+        (ctx == NULL && ctxlen != 0) || ctxlen > NC_MLDSA_CTX_MAXBYTES ||                       \
+        nc_mldsa_ph_len(hashalg) == 0 || phlen != nc_mldsa_ph_len(hashalg))                     \
+      return NC_ERR;                                                                            \
+    return nc_mldsa_up##PS##_verify_pre_hash_internal(sig, ph, phlen, ctx, ctxlen, pk,          \
+                                                      hashalg) == 0                             \
+               ? NC_OK                                                                          \
+               : NC_ERR;                                                                        \
+  }                                                                                             \
+                                                                                                \
+  int nc_mldsa_##PS##_compute_mu(uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *m, size_t mlen,   \
+                                 const uint8_t *ctx, size_t ctxlen, const uint8_t *pk)          \
+  {                                                                                             \
+    return nc_mldsa_compute_mu(mu, m, mlen, ctx, ctxlen, pk, NC_MLDSA_##PS##_PUBLICKEYBYTES);   \
+  }                                                                                             \
+                                                                                                \
+  static int nc_mldsa_##PS##_sign_extmu_any(uint8_t *sig, size_t *siglen, const uint8_t *mu,    \
+                                            const uint8_t *sk, int hedged)                      \
+  {                                                                                             \
+    uint8_t rnd[NC_MLDSA_RNDBYTES];                                                             \
+    int r;                                                                                      \
+    if (sig == NULL || siglen == NULL || sk == NULL || mu == NULL)                              \
+      return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
+    if (nc_mldsa_get_rnd(rnd, hedged) != NC_OK)                                                 \
+      return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
+    /* ML-DSA.Sign_internal with line 6 (mu) done by the caller */                              \
+    r = nc_mldsa_up##PS##_signature_internal(sig, mu, NC_MLDSA_MUBYTES, NULL, 0, rnd, sk, 1);   \
+    nc_memzero(rnd, sizeof rnd);                                                                \
+    if (r != 0) return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                  \
+    *siglen = NC_MLDSA_##PS##_BYTES;                                                            \
+    return NC_OK;                                                                               \
+  }                                                                                             \
+                                                                                                \
+  int nc_mldsa_##PS##_sign_extmu(uint8_t *sig, size_t *siglen,                                  \
+                                 const uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *sk)         \
+  {                                                                                             \
+    return nc_mldsa_##PS##_sign_extmu_any(sig, siglen, mu, sk, 1);                              \
+  }                                                                                             \
+                                                                                                \
+  int nc_mldsa_##PS##_sign_extmu_deterministic(uint8_t *sig, size_t *siglen,                    \
+                                               const uint8_t mu[NC_MLDSA_MUBYTES],              \
+                                               const uint8_t *sk)                               \
+  {                                                                                             \
+    return nc_mldsa_##PS##_sign_extmu_any(sig, siglen, mu, sk, 0);                              \
+  }                                                                                             \
+                                                                                                \
+  int nc_mldsa_##PS##_verify_extmu(const uint8_t *sig, size_t siglen,                           \
+                                   const uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *pk)       \
+  {                                                                                             \
+    if (sig == NULL || pk == NULL || mu == NULL || siglen != NC_MLDSA_##PS##_BYTES)             \
+      return NC_ERR;                                                                            \
+    return nc_mldsa_up##PS##_verify_extmu(sig, mu, pk) == 0 ? NC_OK : NC_ERR;                   \
+  }                                                                                             \
+                                                                                                \
+  int nc_mldsa_##PS##_pk_from_sk(uint8_t *pk, const uint8_t *sk)                                \
+  {                                                                                             \
+    if (pk == NULL) return NC_ERR;                                                              \
+    if (sk == NULL || nc_mldsa_up##PS##_pk_from_sk(pk, sk) != 0) {                              \
+      nc_memzero(pk, NC_MLDSA_##PS##_PUBLICKEYBYTES);                                           \
+      return NC_ERR;                                                                            \
+    }                                                                                           \
+    return NC_OK;                                                                               \
+  }
+
+NC_MLDSA_WRAP_EXT(44)
+NC_MLDSA_WRAP_EXT(65)
+NC_MLDSA_WRAP_EXT(87)

@@ -9,6 +9,23 @@
 #include "rijndael256_ctrle.h"
 #include "sdith_prng_private.h"
 #include "vole_private.h"
+#include "nc_common.h" /* nc_memzero */
+
+/* libnewciphers: the public headers declare the contexts as opaque fixed-size blobs
+ * ("DUMMY[...]") that this file casts to the real structures. Nothing checked that the blobs
+ * are large enough; a mismatch (other Keccak back end, other compiler padding) would be a silent
+ * stack overflow. Check it at compile time. */
+_Static_assert(sizeof(xof_ctx) >= sizeof(Keccak_HashInstance), "xof_ctx too small");
+_Static_assert(sizeof(matrix_rng_t) >= sizeof(struct matrix_rng_aes128_cat1_t), "matrix_rng_t too small");
+_Static_assert(sizeof(matrix_rng_t) >= sizeof(struct matrix_rng_rijndael256_cat3_t), "matrix_rng_t too small");
+_Static_assert(sizeof(matrix_rng_t) >= sizeof(struct matrix_rng_rijndael256_cat5_t), "matrix_rng_t too small");
+_Static_assert(sizeof(keygen_rng_ctx) >= sizeof(struct keygen_rng_aes128_cat1_t), "keygen_rng_ctx too small");
+_Static_assert(sizeof(keygen_rng_ctx) >= sizeof(struct keygen_rng_rijndael256_t), "keygen_rng_ctx too small");
+/* The code reads and writes multi-byte integers through memcpy and unions (counters, kappa-bit
+ * fields, the revealed proof-of-work counter): it is only correct on little-endian targets. */
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && (__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__)
+#error "SDitH (libnewciphers build of the upstream reference code) supports little-endian targets only"
+#endif
 
 #define STATIC_ASSERT(assert_name, condition) \
   uint8_t assert_name[(condition)?1:-1]
@@ -1015,6 +1032,7 @@ EXPORT void keygen_rng_init_rijndael256_cat3_ref(keygen_rng_ctx* rng, const seed
   uint64_t key256[4] = {};  // ZERO
   memcpy(key256, sk_seed, 24);
   rijndael256_key_schedule_x1_ref(s->rk, key256);
+  nc_memzero(key256, sizeof key256); /* libnewciphers: copy of the secret-key seed */
   KEYGEN_RNG_INIT_EMPTY(s);
 }
 

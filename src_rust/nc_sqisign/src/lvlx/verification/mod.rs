@@ -157,6 +157,26 @@ pub fn public_key_from_bytes(pk: &mut PublicKey, enc: &[u8]) -> usize {
     n + 1
 }
 
+/// Strict decoding of a public key (C: `public_key_from_bytes_checked`): like
+/// [`public_key_from_bytes`], but reports whether the encoding is canonical (both coordinates of the
+/// Montgomery coefficient below p). `public_key_from_bytes` ignores the canonicity flag of
+/// `fp2_decode` and silently replaces a non-canonical coordinate by 0.
+pub fn public_key_from_bytes_checked(pk: &mut PublicKey, enc: &[u8]) -> bool {
+    let mut chk = Fp2::default();
+    let canonical = fp2_decode(&mut chk, enc);
+    public_key_from_bytes(pk, enc);
+    canonical == 0xFFFF_FFFF
+}
+
+/// Strict decoding of a signature (C: `signature_from_bytes_checked`): canonical encoding of the
+/// auxiliary curve coefficient. The range of the matrix entries is checked by `protocols_verify`.
+pub fn signature_from_bytes_checked(sig: &mut Signature, enc: &[u8]) -> bool {
+    let mut chk = Fp2::default();
+    let canonical = fp2_decode(&mut chk, enc);
+    signature_from_bytes(sig, enc);
+    canonical == 0xFFFF_FFFF
+}
+
 /// Encodes a signature into `enc[..SIGNATURE_BYTES]`.
 pub fn signature_to_bytes(enc: &mut [u8], sig: &Signature) {
     let mut pos = fp2_to_bytes(enc, &sig.E_aux_A);
@@ -421,8 +441,12 @@ pub fn sqisign_verify(sig: &[u8], msg: &[u8], pk: &[u8]) -> bool {
     let mut pkt = PublicKey::default();
     let mut sigt = Signature::default();
 
-    public_key_from_bytes(&mut pkt, pk);
-    signature_from_bytes(&mut sigt, sig);
+    // Strict decoding: upstream ignored the canonicity flag of fp2_decode, so a public key or signature
+    // with a coordinate >= p was accepted with that coordinate silently replaced by 0. Honest
+    // encodings are always canonical; non-canonical ones are rejected.
+    if !public_key_from_bytes_checked(&mut pkt, pk) || !signature_from_bytes_checked(&mut sigt, sig) {
+        return false;
+    }
 
     protocols_verify(&mut sigt, &pkt, msg) != 0
 }

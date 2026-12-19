@@ -76,10 +76,30 @@ macro_rules! faest_param_set {
                 crate::faest::sign(&PARAMS, msg, sk)
             }
 
+            /// FAEST.Sign with caller-supplied randomness `rho` of any length: for fixed inputs
+            /// the signature is deterministic, and an empty `rho` gives the deterministic
+            /// variant of the specification. Does not use the random number generator.
+            /// [`sign`] is this function with `lambda/8` fresh random bytes. `rho` is
+            /// secret-grade input; if in doubt use [`sign`].
+            ///
+            /// Returns [`NcError::InvalidLength`] if `sk` does not have [`SECRETKEYBYTES`]
+            /// bytes.
+            pub fn sign_with_randomness(msg: &[u8], sk: &[u8], rho: &[u8]) -> Result<Vec<u8>, NcError> {
+                crate::faest::sign_with_randomness_checked(&PARAMS, msg, sk, rho)
+            }
+
             /// Returns `true` if `sig` is a valid signature of `msg` under the public key
             /// `pk`. Wrong lengths give `false`.
             pub fn verify(sig: &[u8], msg: &[u8], pk: &[u8]) -> bool {
                 crate::faest::verify(&PARAMS, sig, msg, pk)
+            }
+
+            /// Returns `true` if `sk` is a well-formed secret key (the key-generation rule on
+            /// the OWF key holds) and `pk` is the public key that belongs to it. Use it for
+            /// keys that come from storage or from another party: [`sign`] does not check
+            /// the secret key. Wrong lengths give `false`.
+            pub fn validate_keypair(pk: &[u8], sk: &[u8]) -> bool {
+                crate::faest::validate_keypair(&PARAMS, pk, sk)
             }
 
             #[cfg(test)]

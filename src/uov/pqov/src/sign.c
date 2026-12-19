@@ -13,6 +13,7 @@
 #include "api.h"
 
 #include "utils_prng.h"
+#include "nc_common.h"   /* libnewciphers: nc_memzero */
 
 #if defined(_UTILS_SUPERCOP_)
 #include "crypto_sign.h"
@@ -26,7 +27,11 @@
 int
 crypto_sign_keypair(unsigned char *pk, unsigned char *sk) {
     unsigned char sk_seed[LEN_SKSEED];
-    randombytes( sk_seed, LEN_SKSEED );
+    /* libnewciphers: RNG failure is an error return, not an abort. */
+    if ( randombytes( sk_seed, LEN_SKSEED ) != 0 ) {
+        nc_memzero( sk_seed, sizeof(sk_seed) );
+        return -1;
+    }
 
     #if defined(_VALGRIND_)
     VALGRIND_MAKE_MEM_UNDEFINED(sk_seed, LEN_SKSEED );  // mark secret data as undefined data
@@ -46,6 +51,7 @@ crypto_sign_keypair(unsigned char *pk, unsigned char *sk) {
     NC_CT_DECLASSIFY(pk, OV_PUBLICKEYBYTES );  // mark return value as public data
     NC_CT_DECLASSIFY(&r, sizeof(int) );  // mark return value as public data
     #endif
+    nc_memzero( sk_seed, sizeof(sk_seed) );   /* libnewciphers: wipe the secret seed */
     return r;
 }
 

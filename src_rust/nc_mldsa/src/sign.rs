@@ -1,7 +1,8 @@
-//! ML-DSA key generation, signing and verification (FIPS 204 Algorithms 1-3 and 6-8).
+//! ML-DSA key generation, signing and verification (FIPS 204 Algorithms 1-8), including
+//! HashML-DSA on a caller-computed digest, external mu and secret-key validation.
 
 use crate::poly::*;
-use nc_common::ct::{ct_eq, memzero, wipe};
+use nc_common::ct::{ct_eq, ct_eq_bit, memzero, wipe};
 use nc_common::keccak::Shake256;
 use nc_common::{randombytes, NcError};
 
@@ -166,7 +167,11 @@ pub(crate) fn keypair_internal(p: &Params, xi: &[u8; 32]) -> Result<(Vec<u8>, Ve
 /// ML-DSA.KeyGen (Algorithm 1): xi is 32 bytes from `randombytes`.
 pub(crate) fn keypair(p: &Params) -> Result<(Vec<u8>, Vec<u8>), NcError> {
     let mut xi = [0u8; 32];
-    randombytes(&mut xi)?;
+    if let Err(e) = randombytes(&mut xi) {
+        // the buffer content is unspecified after a failure: do not leave it behind
+        memzero(&mut xi);
+        return Err(e);
+    }
     let r = keypair_internal(p, &xi);
     memzero(&mut xi);
     r
@@ -183,6 +188,29 @@ pub(crate) fn sign_internal(
     if sk.len() != p.sk_bytes() {
         return Err(NcError::InvalidLength);
     }
+    // mu = H(tr || M') (Algorithm 7 line 6)
+    let tr = &sk[2 * SEEDBYTES..2 * SEEDBYTES + TRBYTES];
+    let mut mu = [0u8; CRHBYTES];
+    {
+        let mut h = Shake256::new();
+        h.absorb(tr);
+        for part in mprime {
+            h.absorb(part);
+        }
+        h.finalize();
+        h.squeeze(&mut mu);
+    }
+    let r = sign_mu(p, &mu, rnd, sk);
+    memzero(&mut mu);
+    r
+}
+
+/// ML-DSA.Sign_internal from line 7 on: signs the 64-byte message representative `mu`
+/// (computed by [`sign_internal`], or supplied by the caller in the external-mu variant).
+pub(crate) fn sign_mu(p: &Params, mu: &[u8; CRHBYTES], rnd: &[u8; 32], sk: &[u8]) -> Result<Vec<u8>, NcError> {
+    if sk.len() != p.sk_bytes() {
+        return Err(NcError::InvalidLength);
+    }
     let (k, l) = (p.k, p.l);
     let eb = p.eta_bytes();
     let (gamma1, gamma2, beta) = (1i32 << p.gamma1_bits, p.gamma2(), p.beta());
@@ -190,7 +218,6 @@ pub(crate) fn sign_internal(
     // skDecode; s1, s2 and t0 are kept in NTT form
     let rho = &sk[..SEEDBYTES];
     let key = &sk[SEEDBYTES..2 * SEEDBYTES];
-    let tr = &sk[2 * SEEDBYTES..2 * SEEDBYTES + TRBYTES];
     let off_s1 = 2 * SEEDBYTES + TRBYTES;
     let off_s2 = off_s1 + l * eb;
     let off_t0 = off_s2 + k * eb;
@@ -209,19 +236,9 @@ pub(crate) fn sign_internal(
         poly_ntt(&mut t0[i]);
     }
 
-    // mu = H(tr || M'), rho'' = H(K || rnd || mu)
-    let mut mu = [0u8; CRHBYTES];
-    {
-        let mut h = Shake256::new();
-        h.absorb(tr);
-        for part in mprime {
-            h.absorb(part);
-        }
-        h.finalize();
-        h.squeeze(&mut mu);
-    }
+    // rho'' = H(K || rnd || mu)
     let mut rhoprime = [0u8; CRHBYTES];
-    shake256(&[key, rnd, &mu], &mut rhoprime);
+    shake256(&[key, rnd, mu], &mut rhoprime);
 
     // public: rho is part of the public key
     let a = expand_a(p, rho);
@@ -266,7 +283,7 @@ pub(crate) fn sign_internal(
         }
 
         // c~ = H(mu || w1Encode(w1)); c = SampleInBall(c~)
-        shake256(&[&mu, &w1_packed], &mut sig[..p.ctilde]);
+        shake256(&[mu, &w1_packed], &mut sig[..p.ctilde]);
         poly_challenge(&mut cp, &sig[..p.ctilde], p.tau);
         poly_ntt(&mut cp);
 
@@ -355,7 +372,6 @@ pub(crate) fn sign_internal(
     wipe_vec(&mut h);
     wipe(&mut cp);
     memzero(&mut rhoprime);
-    memzero(&mut mu);
     memzero(&mut w1_packed);
     match result {
         Ok(()) => Ok(sig),
@@ -366,23 +382,260 @@ pub(crate) fn sign_internal(
     }
 }
 
-/// ML-DSA.Sign (Algorithm 2), hedged: rnd is 32 bytes from `randombytes`.
-pub(crate) fn sign_ctx(p: &Params, msg: &[u8], ctx: &[u8], sk: &[u8]) -> Result<Vec<u8>, NcError> {
+/// `rnd` of a signing call: 32 fresh bytes from `randombytes` (hedged), or `0^32` for the
+/// deterministic variant (FIPS 204 Algorithm 2 line 7), which does not touch the RNG.
+fn draw_rnd(hedged: bool) -> Result<[u8; 32], NcError> {
+    let mut rnd = [0u8; 32];
+    if hedged {
+        if let Err(e) = randombytes(&mut rnd) {
+            memzero(&mut rnd);
+            return Err(e);
+        }
+    }
+    Ok(rnd)
+}
+
+/// ML-DSA.Sign (Algorithm 2). Hedged: rnd is 32 bytes from `randombytes`; otherwise the
+/// deterministic variant.
+pub(crate) fn sign_ctx(p: &Params, msg: &[u8], ctx: &[u8], sk: &[u8], hedged: bool) -> Result<Vec<u8>, NcError> {
     if ctx.len() > 255 {
         return Err(NcError::InvalidInput);
     }
     if sk.len() != p.sk_bytes() {
         return Err(NcError::InvalidLength);
     }
-    let mut rnd = [0u8; 32];
-    randombytes(&mut rnd)?;
+    let mut rnd = draw_rnd(hedged)?;
     let r = sign_internal(p, &[&[0u8, ctx.len() as u8], ctx, msg], &rnd, sk);
     memzero(&mut rnd);
     r
 }
 
+/// Pre-hash functions of HashML-DSA (FIPS 204 section 5.4). The discriminants equal the
+/// `NC_MLDSA_PH_*` values of the C header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(non_camel_case_types)]
+pub enum Prehash {
+    /// SHA-224 (28-byte digest).
+    Sha2_224 = 1,
+    /// SHA-256 (32-byte digest).
+    Sha2_256 = 2,
+    /// SHA-384 (48-byte digest).
+    Sha2_384 = 3,
+    /// SHA-512 (64-byte digest).
+    Sha2_512 = 4,
+    /// SHA-512/224 (28-byte digest).
+    Sha2_512_224 = 5,
+    /// SHA-512/256 (32-byte digest).
+    Sha2_512_256 = 6,
+    /// SHA3-224 (28-byte digest).
+    Sha3_224 = 7,
+    /// SHA3-256 (32-byte digest).
+    Sha3_256 = 8,
+    /// SHA3-384 (48-byte digest).
+    Sha3_384 = 9,
+    /// SHA3-512 (64-byte digest).
+    Sha3_512 = 10,
+    /// SHAKE128 with 256 bits of output (32-byte digest).
+    Shake128 = 11,
+    /// SHAKE256 with 512 bits of output (64-byte digest).
+    Shake256 = 12,
+}
+
+impl Prehash {
+    /// All 12 pre-hash functions, in the order of their identifiers.
+    pub const ALL: [Prehash; 12] = [
+        Prehash::Sha2_224,
+        Prehash::Sha2_256,
+        Prehash::Sha2_384,
+        Prehash::Sha2_512,
+        Prehash::Sha2_512_224,
+        Prehash::Sha2_512_256,
+        Prehash::Sha3_224,
+        Prehash::Sha3_256,
+        Prehash::Sha3_384,
+        Prehash::Sha3_512,
+        Prehash::Shake128,
+        Prehash::Shake256,
+    ];
+
+    /// Length in bytes of the digest the caller must supply for this function.
+    pub const fn digest_len(self) -> usize {
+        match self {
+            Prehash::Sha2_224 | Prehash::Sha2_512_224 | Prehash::Sha3_224 => 28,
+            Prehash::Sha2_256 | Prehash::Sha2_512_256 | Prehash::Sha3_256 | Prehash::Shake128 => 32,
+            Prehash::Sha2_384 | Prehash::Sha3_384 => 48,
+            Prehash::Sha2_512 | Prehash::Sha3_512 | Prehash::Shake256 => 64,
+        }
+    }
+
+    /// The DER-encoded OID `2.16.840.1.101.3.4.2.x` of the hash function.
+    pub(crate) const fn oid(self) -> [u8; 11] {
+        let last = match self {
+            Prehash::Sha2_256 => 1,
+            Prehash::Sha2_384 => 2,
+            Prehash::Sha2_512 => 3,
+            Prehash::Sha2_224 => 4,
+            Prehash::Sha2_512_224 => 5,
+            Prehash::Sha2_512_256 => 6,
+            Prehash::Sha3_224 => 7,
+            Prehash::Sha3_256 => 8,
+            Prehash::Sha3_384 => 9,
+            Prehash::Sha3_512 => 10,
+            Prehash::Shake128 => 11,
+            Prehash::Shake256 => 12,
+        };
+        [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, last]
+    }
+}
+
+/// HashML-DSA.Sign (Algorithm 4) on the caller-computed digest `ph = PH(M)`:
+/// `M' = 0x01 || |ctx| || ctx || OID(PH) || ph`.
+pub(crate) fn hash_sign_digest(
+    p: &Params,
+    ph: &[u8],
+    ctx: &[u8],
+    alg: Prehash,
+    sk: &[u8],
+    hedged: bool,
+) -> Result<Vec<u8>, NcError> {
+    if ctx.len() > 255 {
+        return Err(NcError::InvalidInput);
+    }
+    if ph.len() != alg.digest_len() || sk.len() != p.sk_bytes() {
+        return Err(NcError::InvalidLength);
+    }
+    let mut rnd = draw_rnd(hedged)?;
+    let r = sign_internal(p, &[&[1u8, ctx.len() as u8], ctx, &alg.oid(), ph], &rnd, sk);
+    memzero(&mut rnd);
+    r
+}
+
+/// HashML-DSA.Verify (Algorithm 5) on the caller-computed digest `ph`.
+pub(crate) fn hash_verify_digest(p: &Params, sig: &[u8], ph: &[u8], ctx: &[u8], alg: Prehash, pk: &[u8]) -> bool {
+    if ctx.len() > 255 || ph.len() != alg.digest_len() {
+        return false;
+    }
+    verify_internal(p, sig, &[&[1u8, ctx.len() as u8], ctx, &alg.oid(), ph], pk)
+}
+
+/// `mu = H(H(pk, 64) || 0x00 || |ctx| || ctx || M, 64)` for pure ML-DSA (public data only).
+pub(crate) fn compute_mu(p: &Params, msg: &[u8], ctx: &[u8], pk: &[u8]) -> Result<[u8; CRHBYTES], NcError> {
+    if ctx.len() > 255 {
+        return Err(NcError::InvalidInput);
+    }
+    if pk.len() != p.pk_bytes() {
+        return Err(NcError::InvalidLength);
+    }
+    let mut tr = [0u8; TRBYTES];
+    shake256(&[pk], &mut tr);
+    let mut mu = [0u8; CRHBYTES];
+    shake256(&[&tr, &[0u8, ctx.len() as u8], ctx, msg], &mut mu);
+    Ok(mu)
+}
+
+/// ML-DSA.Sign_internal on a caller-computed `mu` (external mu), hedged or deterministic.
+pub(crate) fn sign_extmu(p: &Params, mu: &[u8; CRHBYTES], sk: &[u8], hedged: bool) -> Result<Vec<u8>, NcError> {
+    if sk.len() != p.sk_bytes() {
+        return Err(NcError::InvalidLength);
+    }
+    let mut rnd = draw_rnd(hedged)?;
+    let r = sign_mu(p, mu, &rnd, sk);
+    memzero(&mut rnd);
+    r
+}
+
+/// Secret-key validation (the counterpart of mldsa-native's `pk_from_sk`): checks that s1 and
+/// s2 are in `[-eta, eta]`, recomputes `t = A*s1 + s2`, compares the stored `t0` and
+/// `tr = H(pk)`, and returns the public key. The comparisons are accumulated without
+/// branching; only the final verdict is revealed.
+pub(crate) fn pk_from_sk(p: &Params, sk: &[u8]) -> Result<Vec<u8>, NcError> {
+    if sk.len() != p.sk_bytes() {
+        return Err(NcError::InvalidLength);
+    }
+    let (k, l) = (p.k, p.l);
+    let eb = p.eta_bytes();
+    let rho = &sk[..SEEDBYTES];
+    let tr = &sk[2 * SEEDBYTES..2 * SEEDBYTES + TRBYTES];
+    let off_s1 = 2 * SEEDBYTES + TRBYTES;
+    let off_s2 = off_s1 + l * eb;
+    let off_t0 = off_s2 + k * eb;
+
+    let mut bad = 0u32;
+    let mut s1hat = vec![ZERO; l];
+    let mut s2 = vec![ZERO; k];
+    for i in 0..l {
+        unpack_eta(&mut s1hat[i], &sk[off_s1 + i * eb..off_s1 + (i + 1) * eb], p.eta);
+        bad |= poly_chknorm(&s1hat[i], p.eta as i32 + 1);
+        poly_ntt(&mut s1hat[i]);
+    }
+    for i in 0..k {
+        unpack_eta(&mut s2[i], &sk[off_s2 + i * eb..off_s2 + (i + 1) * eb], p.eta);
+        bad |= poly_chknorm(&s2[i], p.eta as i32 + 1);
+    }
+
+    // public: rho is the first field of the public key
+    let a = expand_a(p, rho);
+    let mut pk = vec![0u8; p.pk_bytes()];
+    let mut t0_packed = vec![0u8; k * POLYT0_BYTES];
+    let mut t = ZERO;
+    let mut t1 = ZERO;
+    let mut t0 = ZERO;
+    for i in 0..k {
+        pointwise_acc(&mut t, &a[i * l..(i + 1) * l], &s1hat);
+        poly_reduce(&mut t);
+        poly_invntt_tomont(&mut t);
+        poly_add(&mut t, &s2[i]);
+        poly_reduce(&mut t);
+        poly_caddq(&mut t);
+        poly_power2round(&mut t1, &mut t0, &t);
+        let o1 = SEEDBYTES + i * POLYT1_BYTES;
+        pack_bits(&mut pk[o1..o1 + POLYT1_BYTES], &t1, 10, |c| c as u32);
+        pack_bits(&mut t0_packed[i * POLYT0_BYTES..(i + 1) * POLYT0_BYTES], &t0, 13, |c| {
+            ((1 << (D - 1)) - c) as u32
+        });
+    }
+    pk[..SEEDBYTES].copy_from_slice(rho);
+    let mut tr2 = [0u8; TRBYTES];
+    shake256(&[&pk], &mut tr2);
+    let same = ct_eq_bit(&t0_packed, &sk[off_t0..]) & ct_eq_bit(&tr2, tr);
+
+    wipe_vec(&mut s1hat);
+    wipe_vec(&mut s2);
+    wipe(&mut t);
+    wipe(&mut t0);
+    memzero(&mut t0_packed);
+    // public: the Boolean result of the key check
+    if bad != 0 || same != 1 {
+        memzero(&mut pk);
+        return Err(NcError::InvalidInput);
+    }
+    Ok(pk)
+}
+
 /// ML-DSA.Verify_internal (Algorithm 8). All inputs are public.
 pub(crate) fn verify_internal(p: &Params, sig: &[u8], mprime: &[&[u8]], pk: &[u8]) -> bool {
+    if pk.len() != p.pk_bytes() {
+        return false;
+    }
+    // mu = H(H(pk) || M')
+    let mut tr = [0u8; TRBYTES];
+    shake256(&[pk], &mut tr);
+    let mut mu = [0u8; CRHBYTES];
+    {
+        let mut hh = Shake256::new();
+        hh.absorb(&tr);
+        for part in mprime {
+            hh.absorb(part);
+        }
+        hh.finalize();
+        hh.squeeze(&mut mu);
+    }
+    verify_mu(p, sig, &mu, pk)
+}
+
+/// ML-DSA.Verify_internal for a given message representative `mu` (also the external-mu
+/// verification). All inputs are public.
+pub(crate) fn verify_mu(p: &Params, sig: &[u8], mu: &[u8; CRHBYTES], pk: &[u8]) -> bool {
     // FIPS 204 section 3.6.2: reject signatures (and keys) of the wrong length
     if sig.len() != p.sig_bytes() || pk.len() != p.pk_bytes() {
         return false;
@@ -423,20 +676,6 @@ pub(crate) fn verify_internal(p: &Params, sig: &[u8], mprime: &[&[u8]], pk: &[u8
         return false;
     }
 
-    // mu = H(H(pk) || M')
-    let mut tr = [0u8; TRBYTES];
-    shake256(&[pk], &mut tr);
-    let mut mu = [0u8; CRHBYTES];
-    {
-        let mut hh = Shake256::new();
-        hh.absorb(&tr);
-        for part in mprime {
-            hh.absorb(part);
-        }
-        hh.finalize();
-        hh.squeeze(&mut mu);
-    }
-
     let mut cp = ZERO;
     poly_challenge(&mut cp, ctilde, p.tau);
     poly_ntt(&mut cp);
@@ -468,7 +707,7 @@ pub(crate) fn verify_internal(p: &Params, sig: &[u8], mprime: &[&[u8]], pk: &[u8
         pack_w1(&mut w1_packed[i * wb..(i + 1) * wb], &w, p);
     }
     let mut c2 = vec![0u8; p.ctilde];
-    shake256(&[&mu, &w1_packed], &mut c2);
+    shake256(&[mu, &w1_packed], &mut c2);
     ct_eq(ctilde, &c2)
 }
 

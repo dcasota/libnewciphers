@@ -8,6 +8,8 @@
 #include <prng.h>
 #include <ct_testing.h>
 
+#define NC_SQISIGN_KEYGEN_MAX_ATTEMPTS 64 /* libnewciphers */
+
 void
 secret_key_init(secret_key_t *sk)
 {
@@ -28,7 +30,10 @@ protocols_keygen(public_key_t *pk, secret_key_t *sk)
     prng_domain_ctx_t prng_keygen_domain;
     prng_domain_seed(&prng_keygen_domain, DS_KEYGEN_DOMAIN);
     // iterating until a solution has been found
-    while (!found) {
+    // libnewciphers: bounded (upstream: while (!found)). An attempt fails only on negligible events, so honest runs
+    // succeed in the first iteration; after NC_SQISIGN_KEYGEN_MAX_ATTEMPTS failures key generation reports an error
+    // instead of spinning forever (e.g. with a broken randomness source).
+    for (int attempt = 0; !found && attempt < NC_SQISIGN_KEYGEN_MAX_ATTEMPTS; attempt++) {
         found = quat_random_ideal_O0_given_prime_norm(&sk->secret_ideal, &SEC_DEGREE, &prng_keygen_domain);
 
         // replacing the secret key ideal by a shorter equivalent one for efficiency
@@ -37,6 +42,13 @@ protocols_keygen(public_key_t *pk, secret_key_t *sk)
         found = found && dim2id2iso_arbitrary_isogeny_evaluation(&B_0_two, &sk->curve, &sk->secret_ideal);
     }
     prng_domain_clear(&prng_keygen_domain);
+
+    // libnewciphers: stop here on failure (upstream went on to compute hints from an unset basis before returning 0)
+    CT_TESTING_MAKE_PUBLIC(&found, sizeof(found));
+    if (!found) {
+        prng_clear();
+        return 0;
+    }
 
     // Assert the isogeny was found and images have the correct order
     assert(test_basis_order_twof(&B_0_two, &sk->curve, TORSION_EVEN_POWER));

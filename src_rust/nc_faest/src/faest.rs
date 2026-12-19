@@ -103,6 +103,39 @@ pub(crate) fn keypair(p: &Params) -> Result<(Vec<u8>, Vec<u8>), NcError> {
     Ok((pk, sk))
 }
 
+/// `faest_<ps>_validate_keypair`: `true` if `sk` obeys the key-generation rule and `pk` is the
+/// public key that belongs to it. Wrong lengths give `false`.
+pub(crate) fn validate_keypair(p: &Params, pk: &[u8], sk: &[u8]) -> bool {
+    // public: lengths
+    if pk.len() != p.pk_size() || sk.len() != p.sk_size() {
+        return false;
+    }
+    // public: an honestly generated key always passes; only a malformed key is revealed as such
+    if !valid_key(p, sk) {
+        return false;
+    }
+    let in_size = p.owf_input_size;
+    let mut pk_check = vec![0u8; p.pk_size()];
+    pk_check[..in_size].copy_from_slice(&sk[..in_size]);
+    owf(p, &sk[in_size..], &sk[..in_size], &mut pk_check[in_size..]);
+    // comparison without early exit (faest_timingsafe_bcmp)
+    let mut diff = 0u8;
+    for (a, b) in pk_check.iter().zip(pk.iter()) {
+        diff |= a ^ b;
+    }
+    memzero(&mut pk_check);
+    diff == 0
+}
+
+/// FAEST.Sign with caller-supplied randomness `rho` (any length), with the length check of
+/// the secret key.
+pub(crate) fn sign_with_randomness_checked(p: &Params, msg: &[u8], sk: &[u8], rho: &[u8]) -> Result<Vec<u8>, NcError> {
+    if sk.len() != p.sk_size() {
+        return Err(NcError::InvalidLength);
+    }
+    Ok(sign_with_randomness(p, msg, sk, rho))
+}
+
 /// Signs `msg` with fresh randomness from `nc_common::randombytes`.
 pub(crate) fn sign(p: &Params, msg: &[u8], sk: &[u8]) -> Result<Vec<u8>, NcError> {
     if sk.len() != p.sk_size() {

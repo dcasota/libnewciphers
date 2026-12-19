@@ -10,7 +10,9 @@
   Rijndael code; see `NOTICE`.
 
 ## Parameter sets
-Parameters are run-time tables in upstream, so all 12 sets come from one compiled code base:
+The specification (SDitH v3.0) defines 12 instances: NIST category 1 / 3 / 5 x {short, fast} x
+{proof of work over SHAKE, proof of work over the block cipher}. All 12 are built; parameters are
+run-time tables in upstream, so they come from one compiled code base:
 
 | set (`nc_sdith_<ps>_*`) | pk | sk | sig |
 |---|---|---|---|
@@ -26,7 +28,9 @@ Signatures are fixed-length and detached; secret key = pk || secret part (upstre
 
 ## What was vendored / changed
 - `upstream/src/`: all of upstream `src/` except the `*_avx2.c` files. Unmodified except for the
-  constant-time changes listed below (`ct_utils.c`, `rsd.c`, `sdith_signature.c`).
+  constant-time changes listed below (`ct_utils.c`, `rsd.c`, `sdith_signature.c`) and the
+  robustness fixes listed under "Robustness fixes" (`sdith_signature.c/.h`, `rsd.c`,
+  `sdith_prng.c`).
 - `upstream/lib/sha3/`: XKCP Keccak with the portable `opt64` backend (no AVX2/NEON/asm). Unmodified.
 - `upstream/lib/aes/`: portable AES-128 / Rijndael-256 sources (no AES-NI). Kept for reference and
   headers only; the four `.c` files are **no longer compiled** (replaced by `ct/ct_rijndael.c`).
@@ -36,14 +40,57 @@ Signatures are fixed-length and detached; secret key = pk || secret part (upstre
   upstream symbol to `nc_sdith_*`.
 - `nc_sdith.c` replaces upstream's `kat/sdith_cat1_short/sign.c`: same entropy draw order (so the
   NIST KATs are reproduced), randomness from `nc_randombytes()`, detached signature API,
-  scratch buffers zeroized.
+  scratch buffers zeroized, NULL / length argument checks.
+
+## Robustness fixes (behaviour of valid inputs unchanged; all KATs still match)
+- **No process abort when signing fails.** `sdith_sign()` called `abort()` when the 32-bit
+  proof-of-work counter space was exhausted ("TODO return code?" in upstream). It now returns a
+  status; `nc_sdith_<ps>_sign` returns an error, wipes the partial signature and sets
+  `*siglen = 0`.
+- **Endless loop removed.** If the proof of work returned an all-zero `delta0` (which the verifier
+  rejects), upstream retried *without advancing the counter*: the same counter gives the same
+  `delta0`, forever. The counter is now advanced. Probability per signature: 2^-(tau*kappa)
+  (2^-119 or less), i.e. never observed, but a library must not be able to hang.
+- **Secret key-generation state wiped.** `rsd_generate_random_instance_ref` left the keygen PRNG
+  context (round keys of the secret-key seed, buffered key stream) and the last accepted draw on
+  the stack; the category-3 key schedule left a copy of the secret-key seed on the stack. All are
+  now wiped with `nc_memzero`.
+- **Opaque context sizes checked.** The public headers declare `xof_ctx`, `matrix_rng_t` and
+  `keygen_rng_ctx` as fixed-size blobs that `sdith_prng.c` casts to the real structures; nothing
+  checked the sizes. `_Static_assert`s now do, and a big-endian target is refused at compile time
+  (the code reads integers through `memcpy`/unions).
+- **Message length.** XKCP counts lengths in bits in a `size_t`; `nc_sdith.c` rejects messages of
+  `SIZE_MAX / 8` bytes or more (512 MB on a 32-bit target) instead of hashing a wrapped length.
+- **Global state / threads.** There is no writable static data; all functions are re-entrant.
+- **Stack / heap.** The scheme uses one heap scratch area per call (`sdith_*_tmp_bytes`, up to
+  4.0 MB for signing with `cat5_short`, 0.3-2.3 MB for the other sets), allocated and checked in `nc_sdith.c` and wiped before `free` for keygen and
+  signing. Stack use is small: keypair + sign + verify of all 12 sets complete on a thread with a
+  64 KB stack (the smallest Windows reservation).
+- **Malformed signatures.** The signature has a fixed length and fixed field offsets; any other
+  length is rejected before the buffer is read. Everything that indexes memory during
+  verification (the hidden-leaf indexes, the number of opened nodes) is recomputed from the
+  proof-of-work output and bounded (`topen <= target_topen`) before use; the unused tail of the
+  sibling path must be zero. The remaining `CREQUIRE`/`abort()` sites are parameter-table
+  consistency checks and two unreachable `default:` arms of the GGM opening (their selector is
+  written by the same function); none depends on a signature, key or message.
 
 ## Tests / KAT status
 `tests/test_sdith.c`: per set, keygen/sign/verify round trips with tampered message, tampered
 signature and truncated-length rejection; then KAT reproduction with the NIST AES-256 CTR_DRBG
-(portable AES in the test, no OpenSSL). `tests/kat/sdith/*.rsp` are the first 3 records (cat1) or
-the first record (cat3/cat5) of upstream `kat_r3/SDITH_<SET>/PQCsignKAT_*.rsp`.
-**Status: all 12 sets match byte for byte (pk, sk, signature) and the KAT signatures verify.**
+(portable AES in the test, no OpenSSL). `tests/kat/sdith/*.rsp` are the first 10 records (cat1) or
+the first 5 records (cat3/cat5) of upstream `kat_r3/SDITH_<SET>/PQCsignKAT_*.rsp` (byte-identical
+prefixes, 88-198 KB each). The earlier 3 / 1 records were a file-size and run-time economy (a
+category-5 record is about 39 KB of hex and the pure-Python port needs up to 13 s per record);
+the code has no limitation. The test runs every record of a file, so the complete official files
+can be checked by running the test binary in a directory that contains them.
+**Status: all 12 sets match byte for byte (pk, sk, signature) on all 80 records and the KAT
+signatures verify;** in addition the complete official files were run once during the audit:
+all 12 x 100 records match.
+
+Negative tests (every set): one bit flipped in every region of the signature, truncated / halved /
+empty / extended signatures, all-zero, all-ones and pseudo-random signatures, a valid
+proof-of-work trailer with a pseudo-random body, wrong public key, modified and extended message,
+NULL arguments, over-long message length, failing RNG.
 
 ## Constant-time
 Checked with the Valgrind "ctgrind" harness (`tools/ct/ct_build.sh` + `ct_run.sh`, targets
@@ -84,12 +131,20 @@ Residual risks / scope:
   with aggressive if-conversion reversal) are not verified. Variable-latency instructions are not
   seen by memcheck: secret-dependent shift counts (`rsd_encode_solution`) and 64-bit multiplies
   (MixColumns xtime) are assumed constant time on x86-64 / AArch64.
-- `gfXXX_inverse_ref` (variable-time extended Euclid) is only reached on public values in signing;
-  re-check if it is ever applied to secrets.
+- `gfXXX_inverse_ref` (variable-time extended Euclid): resolved by reading the call graph. Its only
+  caller is `delta2_from_delta1_ref`, whose only caller is `sdith_verify` (the signer never
+  inverts). The argument is the verifier's public point `delta1`, and it is non-zero: `delta0` is
+  rejected if zero and `delta1` is its block-wise Gray code (a bijection), so the
+  `CREQUIRE("inverse of 0")` abort cannot be reached from a signature.
 - Verification is not constant-time (it only handles public data, as upstream intends).
 - The bitsliced AES is slower than the old T-table code (no AES-NI path is built).
 
 ## Caveats
 - Upstream states that only its AVX2/AES-NI backend is constant-time; this port hardens the
-  portable path instead (see "Constant-time" above).
-- The reference path is markedly slower than upstream's optimized build.
+  portable path instead (see "Constant-time" above) and checks it with memcheck, so the caveat
+  does not apply to the code that is built here.
+- The reference path is markedly slower than upstream's optimized build (no AVX2/AES-NI/PCLMUL
+  code is compiled); this is a performance limitation only.
+- Little-endian targets only (compile-time check).
+- Stack temporaries of the signer (field elements, XOF states) are not wiped, as upstream; the
+  heap scratch area, which holds the VOLE correlation, the GGM tree and the expanded witness, is.

@@ -6,9 +6,19 @@
  *   lvl5 (SQIsign_p664_17)  NIST level V
  *
  * Signatures are detached and of fixed length (_BYTES). All functions return 0 on success,
- * non-zero on failure (verification failure, bad length, RNG error).
+ * non-zero on failure (verification failure, bad length, RNG error, malformed key).
  * Randomness comes from nc_randombytes(). Key generation and signing are slow (tens to hundreds of ms)
- * and not fully constant-time in the quaternion/big-integer layer (see src/sqisign/README.md). */
+ * and not fully constant-time in the quaternion/big-integer layer (see src/sqisign/README.md).
+ *
+ * keypair: on failure pk and sk are zeroed.
+ * sign:    the secret key is validated first (a malformed or corrupted key gives an error, never a crash),
+ *          and the signature is verified against the public key contained in the secret key before it is
+ *          returned; on failure *siglen is 0 and sig is not written. siglen may be NULL.
+ * verify:  pk and sig are attacker-controlled input; every malformed encoding (wrong length, field element
+ *          >= p, singular curve, non-canonical response matrix, wrong hint) is rejected with a non-zero
+ *          return. Constant-time is not needed here (public data only).
+ * All functions are thread-safe (the internal PRNG state is thread-local); they need less than 256 KiB of
+ * stack and do not allocate. */
 #ifndef NC_SQISIGN_H
 #define NC_SQISIGN_H
 #include "nc_common.h"

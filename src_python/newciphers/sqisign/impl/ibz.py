@@ -485,7 +485,13 @@ def ibz_sqrt_m1_mod(p):
     numwords = _modq_numwords(p.b)
     rinv = pow(1 << (61 * numwords), -1, P)
     e = ibz_div_2exp(p, 2).v
-    while True:
+    if P <= 0 or P & 3 != 1:
+        raise ArithmeticError("ibz_sqrt_m1_mod: modulus outside the domain")
+    # Bounded (as in the C library): for a prime p = 1 mod 4 every draw succeeds with probability 1/2, so
+    # 256 failures mean that p is not such a prime; fail instead of looping forever.
+    for _tries in range(257):
+        if _tries == 256:
+            raise ArithmeticError("ibz_sqrt_m1_mod: no square root of -1 found")
         _, x = ibz_rand_interval(ibz_const_zero, p)
         # the C feeds x to the Montgomery exponentiation without converting it in
         y = pow(x.v * rinv % P, e, P)
@@ -500,7 +506,12 @@ def _sqrt_mod_p_1mod4(a, p):
     s = ibz_two_adic(pm1)
     q = ibz_div_2exp(pm1, s)
     qp1o2 = ibz_div_2exp(ibz_add(q, ibz_const_one), 1)
-    while True:
+    if P <= 3 or not P & 1 or a.v < 0:
+        raise ArithmeticError("ibz_sqrt_mod_p: operands outside the domain")
+    # bounded (a prime p has (p-1)/2 non-residues: 256 failures mean that p is not prime)
+    for _tries in range(257):
+        if _tries == 256:
+            raise ArithmeticError("ibz_sqrt_mod_p: no quadratic non-residue found")
         _, z = ibz_rand_interval(ibz_const_one, pm1)
         if ibz_legendre(z, p) == -1:
             break
@@ -557,6 +568,8 @@ def ibz_sqrt_mod_p(a, p):
 def ibz_rand_interval_with_domain(a, b, domain):
     """Uniform value in [a, b]; returns (-1, rand).  Consumes ceil((b.bound + 64) / 8) bytes."""
     bma = ibz_add(ibz_sub(b, a), ibz_const_one)
+    if bma.v <= 0:
+        raise ArithmeticError("ibz_rand_interval: empty interval")
     numbits = b.b + 64
     numbytes = (numbits + 7) >> 3
     mask = (1 << numbits) - 1

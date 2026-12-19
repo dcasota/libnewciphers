@@ -118,8 +118,11 @@ def _nblocks(n):
     return (n + 31) // 32
 
 
-def _core(profile, key, iv, aad, data, dec):
-    """Return (output, full 32-byte tag value E_K(J0) ^ S)."""
+def _core(profile, key, iv, aad, data, tag=None):
+    """Encryption (``tag is None``): return (ciphertext, full 32-byte tag value E_K(J0) ^ S).
+    Decryption: verify ``tag`` against the first ``len(tag)`` bytes of the tag value before
+    any keystream is produced (``NcError`` on mismatch), then return (plaintext, None)."""
+    dec = tag is not None
     if not _profile_ok(profile):
         raise NcError("wGCM: unknown profile")
     if aad is None:
@@ -147,26 +150,29 @@ def _core(profile, key, iv, aad, data, dec):
 
     g = _Hash(profile, cipher.encrypt_block(bytes(32)))   # H = E_K(0^256)
     g.update(aad)
-    if dec:
-        g.update(data)
 
-    # GCTR from inc64(J0); J0 = IV || [1]_64 (big-endian counter in all profiles)
-    if length:
+    def gctr():
+        # GCTR from inc64(J0); J0 = IV || [1]_64 (big-endian counter in all profiles)
+        if not length:
+            return b""
         ctr = b"".join([iv + i.to_bytes(8, "big") for i in range(2, 2 + cb)])
         ks = cipher.encrypt_blocks(ctr)[:length]
-        out = (int.from_bytes(data, "little") ^ int.from_bytes(ks, "little")).to_bytes(length, "little")
-    else:
-        out = b""
-    if not dec:
-        g.update(out)
+        return (int.from_bytes(data, "little") ^ int.from_bytes(ks, "little")).to_bytes(length, "little")
 
-    # length block (bit lengths): WGHASH big-endian, DGGP / AVANZI little-endian
-    order = "big" if profile == PROFILE_WGHASH else "little"
-    g.update((8 * aadlen).to_bytes(16, order) + (8 * length).to_bytes(16, order))
+    def tag_value(c):
+        g.update(c)
+        # length block (bit lengths): WGHASH big-endian, DGGP / AVANZI little-endian
+        order = "big" if profile == PROFILE_WGHASH else "little"
+        g.update((8 * aadlen).to_bytes(16, order) + (8 * length).to_bytes(16, order))
+        ej0 = cipher.encrypt_block(iv + (1).to_bytes(8, "big"))
+        return (int.from_bytes(ej0, "little") ^ int.from_bytes(g.digest(), "little")).to_bytes(32, "little")
 
-    ej0 = cipher.encrypt_block(iv + (1).to_bytes(8, "big"))
-    full = (int.from_bytes(ej0, "little") ^ int.from_bytes(g.digest(), "little")).to_bytes(32, "little")
-    return out, full
+    if dec:
+        if not ct_eq(tag_value(data)[: len(tag)], tag):
+            raise NcError("wGCM: tag mismatch")
+        return gctr(), None
+    out = gctr()
+    return out, tag_value(out)
 
 
 def _taglen_ok(t):
@@ -177,7 +183,7 @@ def wgcm_encrypt_profile(profile, key, nonce, aad, pt, taglen=MAXTAGBYTES):
     """Encrypt ``pt``; returns ``(ct, tag)`` with a ``taglen``-byte tag (16, 24 or 32)."""
     if not _taglen_ok(taglen):
         raise NcError("wGCM: the tag length must be 16, 24 or 32 bytes")
-    ct, full = _core(profile, key, nonce, aad, pt, False)
+    ct, full = _core(profile, key, nonce, aad, pt)
     return ct, full[:taglen]
 
 
@@ -186,9 +192,7 @@ def wgcm_decrypt_profile(profile, key, nonce, aad, ct, tag):
     if not _is_bytes(tag) or not _taglen_ok(len(tag)):
         raise NcError("wGCM: the tag must be 16, 24 or 32 bytes")
     tag = bytes(tag)
-    pt, full = _core(profile, key, nonce, aad, ct, True)
-    if not ct_eq(full[: len(tag)], tag):
-        raise NcError("wGCM: tag mismatch")
+    pt, _ = _core(profile, key, nonce, aad, ct, tag)
     return pt
 
 

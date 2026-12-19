@@ -271,6 +271,10 @@ protocols_sign(signature_t *sig, const public_key_t *pk, secret_key_t *sk, const
     prng_domain_clear(&prng_commit_domain);
     // should never fail
     assert(ret);
+    // libnewciphers: fail closed. Upstream only asserted and, in a release build, went on to sign with an
+    // uninitialised commitment.
+    if (!ret)
+        goto err;
 
     // Hash the message to a kernel generator i.e. a scalar such that ker = P + [s]Q
     hash_to_challenge(&sig->chall_coeff, pk, &Ecom_Eaux.E1, m, l);
@@ -299,9 +303,7 @@ protocols_sign(signature_t *sig, const public_key_t *pk, secret_key_t *sk, const
         ibz_gcd(&tmp_int, &ideal_skchall.norm, &ideal_commit.norm);
         if (!ibz_is_one(&tmp_int)) {
             ret = 0;
-            fprintf(
-                stderr,
-                "Non-coprime resp norms. This should never happen. Please report this failure to the developers.\n");
+            // libnewciphers: no diagnostics on stderr from library code (upstream: fprintf); the error is returned
             // Clean up
             prng_domain_clear(&prng_resp_domain);
             goto err;
@@ -330,8 +332,7 @@ protocols_sign(signature_t *sig, const public_key_t *pk, secret_key_t *sk, const
         ibz_gcd(&tmp_int2, &aux_ideal.norm, &sk->secret_ideal.norm);
         if (!ibz_is_one(&tmp_int) || !ibz_is_one(&tmp_int2)) {
             ret = 0;
-            fprintf(stderr,
-                    "Non-coprime aux norms. This should never happen. Please report this failure to the developers.\n");
+            // libnewciphers: no diagnostics on stderr from library code (upstream: fprintf); the error is returned
             goto err;
         }
         quat_ideal_intersect_O0(&ideal_skchall_aux, &aux_ideal, &ideal_skchall, &aux_split);
@@ -346,9 +347,14 @@ protocols_sign(signature_t *sig, const public_key_t *pk, secret_key_t *sk, const
         ibz_init(&u);
         ibz_init(&v);
         // Id2iso
-        int UNUSED qlapoty =
+        int qlapoty =
             dim2id2iso_ideal_to_isogeny_qlapoty(&b1, &d1, &Ecom_Eaux.E2, &Ecom_Eaux.B2, &ideal_skchall_aux);
         assert(qlapoty);
+        // libnewciphers: fail closed (upstream: assert only; a failed ideal-to-isogeny step left E_aux unset)
+        if (!qlapoty) {
+            ret = 0;
+            goto err;
+        }
 
         // apply matrix
         nc_invmod_remain(&degree_resp_inv, &ideal_skchall.norm, &remain); // libnewciphers: was ibz_invmod

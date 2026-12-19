@@ -35,7 +35,19 @@ set(NC_MQOM_PARAMSETS
   "cat1_gf16_short_ct|128|4|1|0"
   "cat1_gf16_short_ot|128|4|1|1"
   "cat1_gf2_shorter_ct|128|1|2|0"
-  "cat1_gf2_shorter_ot|128|1|2|1")
+  "cat1_gf2_shorter_ot|128|1|2|1"
+  "cat3_gf16_fast_ct|192|4|0|0"
+  "cat3_gf16_fast_ot|192|4|0|1"
+  "cat3_gf16_short_ct|192|4|1|0"
+  "cat3_gf16_short_ot|192|4|1|1"
+  "cat3_gf2_shorter_ct|192|1|2|0"
+  "cat3_gf2_shorter_ot|192|1|2|1"
+  "cat5_gf16_fast_ct|256|4|0|0"
+  "cat5_gf16_fast_ot|256|4|0|1"
+  "cat5_gf16_short_ct|256|4|1|0"
+  "cat5_gf16_short_ot|256|4|1|1"
+  "cat5_gf2_shorter_ct|256|1|2|0"
+  "cat5_gf2_shorter_ot|256|1|2|1")
 
 set(NC_MQOM_OBJS "")
 foreach(entry IN LISTS NC_MQOM_PARAMSETS)
@@ -48,7 +60,7 @@ foreach(entry IN LISTS NC_MQOM_PARAMSETS)
   string(TOUPPER "${ps}" psu)
   set(objlib nc_mqom_obj_${ps})
   add_library(${objlib} OBJECT ${NC_MQOM_UPSTREAM_SOURCES})
-  target_include_directories(${objlib} PRIVATE ${NC_MQOM_PRIVATE_INCLUDES} ${CMAKE_SOURCE_DIR}/include)
+  target_include_directories(${objlib} PRIVATE ${NC_MQOM_PRIVATE_INCLUDES} ${NC_ROOT_DIR}/include)
   target_compile_definitions(${objlib} PRIVATE ${NC_MQOM_COMMON_DEFS}
     MQOM3_PARAM_SECURITY=${sec} MQOM3_PARAM_BASE_FIELD=${bf}
     MQOM3_PARAM_TRADEOFF=${tradeoff} MQOM3_PARAM_OT_VARIANT=${ot}
@@ -61,11 +73,11 @@ endforeach()
 
 add_library(nc_mqom STATIC ${NC_MQOM_OBJS} nc_mqom_randombytes.c)
 target_link_libraries(nc_mqom PUBLIC nc_common)
-target_include_directories(nc_mqom PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(nc_mqom PUBLIC ${NC_ROOT_DIR}/include)
 
 if(NC_BUILD_TESTS)
   enable_testing()
-  add_executable(test_mqom ${CMAKE_SOURCE_DIR}/tests/test_mqom.c)
+  add_executable(test_mqom ${NC_ROOT_DIR}/tests/test_mqom.c)
   target_link_libraries(test_mqom PRIVATE nc_mqom)
-  add_test(NAME mqom COMMAND test_mqom WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests/kat/mqom)
+  add_test(NAME mqom COMMAND test_mqom WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/mqom)
 endif()

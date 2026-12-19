@@ -38,11 +38,12 @@ computed once per parameter set; a test compares every entry with the C headers.
 
 The port keeps the constant-time structure of the C code:
 
-- `vect_generate_random_support1` (secret `x`, `y`; key generation and the expansion of the key
+- `vect_generate_random_supports1` (secret `x`, `y`; key generation and the expansion of the key
   seed in decapsulation) is the constant-time form that libnewciphers gave the upstream sampler:
-  every draw scans all `weight` slots with masks, and only the loop-exit flag is declassified.
-  What leaks is the total number of draws, which does not depend on the resulting support and
-  which no attacker input influences.
+  every draw scans all slots with masks, and the number of draws is fixed (`count * weight + 64`;
+  key generation samples `y` and `x` with one call, `vect_sample_fixed_weight1_pair`). A
+  completion loop keeps the result identical to upstream for every seed; it runs with probability
+  below 2^-256, and its exit flag is the only declassified value. See `../../src/hqc/README.md`.
 - `vect_generate_random_support2` (message-derived `r1`, `r2`, `e`) is the fixed-iteration
   sampler of HQC v5.
 - `vect_write_support_to_vector` visits every word of the vector for every support element and
@@ -75,7 +76,8 @@ covered by the digest of the full upstream file; the test reads that reference d
 `tests/test_hqc.c` and does not contain it.
 
 Also: round trips with tampered ciphertexts (in `u`, `v` and the salt) and wrong keys; length
-checks; the `randombytes` request pattern; the computed tables against the C headers; GF(2^8)
+checks; the `randombytes` request pattern; RNG failure on every request; all three sets on a
+thread with a 128 KiB stack (all vectors are on the heap); the computed tables against the C headers; GF(2^8)
 against a bit-by-bit model (all 65536 products, all inverses); Reed-Solomon decoding with 0 to t
 injected errors; the concatenated code with noise and t destroyed blocks; multiplication modulo
 X^n - 1 against a bit-by-bit model.

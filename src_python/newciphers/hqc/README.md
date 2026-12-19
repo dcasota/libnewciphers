@@ -11,7 +11,8 @@ for protecting secrets.
 
 In particular the samplers, the multiplication and both decoders branch on secret data
 here. The C code's constant-time sampler and masked decoders are not reproduced, only
-their results.
+their results. (The C and Rust samplers for the secret vectors also read a fixed number of
+XOF bytes; the Python sampler stops at the last accepted position. The vectors are the same.)
 
 ## What is ported
 
@@ -69,7 +70,9 @@ repository. Decapsulation is checked for all 100 vectors.
 All 100 vectors run by default in about 4 s (HQC-1), 4 s (HQC-3) and 6 s (HQC-5), so
 `NC_FULL_KAT` is not used. Also tested: 5 round trips per set, implicit rejection for
 tampered ciphertexts (in u, v, the salt and the unused top bits of u) and for a wrong
-secret key, argument checks.
+secret key, argument checks. A failing or short-reading RNG makes `keypair` and `encaps`
+raise `NcError` (on either RNG call of `encaps`); all operations run with a recursion
+limit 60 frames above the caller (the code is iterative).
 
 Run time of the whole test file: about 11 to 14 seconds.
 

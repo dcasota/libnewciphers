@@ -20,13 +20,33 @@ Lightweight cryptography standard (NIST LWC winner), final SP 800-232 (August 20
 | Ascon-Hash256 | `nc_ascon_hash256` |
 | Ascon-XOF128  | `nc_ascon_xof128` (any output length) |
 | Ascon-CXOF128 | `nc_ascon_cxof128` (customization string <= 256 bytes, per SP 800-232) |
+| Ascon-AEAD128 options, Sec. 4.2 | `nc_ascon_aead128_encrypt_ex` / `_decrypt_ex`: tag truncated to 4..16 bytes (Sec. 4.2.1), nonce masking with a 32-byte key K1 \|\| K2 (Sec. 4.2.2) |
+| incremental Hash256 | `nc_ascon_hash256_init` / `_update` / `_final` |
+| incremental XOF128 / CXOF128 | `nc_ascon_xof128_init` / `_absorb` / `_squeeze`, `nc_ascon_cxof128_init(cs)` / `_absorb` / `_squeeze`, `nc_ascon_hash_clear` |
+
+The AEAD functions are one-shot (the whole message in one buffer; in place with `c == m` is
+supported and tested). Hash256, XOF128 and CXOF128 have both one-shot and incremental forms.
+
+### What the caller has to do (SP 800-232 Sec. 4.3; a stateless call cannot enforce these)
+- R3: a nonce must never repeat under one key.
+- R6/R7: at most 2^54 bytes (including nonces) under one key, then a new key.
+- R4/R5 (truncated tags only): at least 32 bits (enforced: 4 bytes); fewer than 64 bits only after a
+  risk analysis; one tag length for the life of a key; limit the number of failed decryptions.
+- Nonce masking: K2 is secret key material; not for use where context commitment or related-key
+  security matter (Sec. 4.2.2).
 
 ## Layout / changes
 - `upstream/common/` shared ref headers (identical across the four upstream ref dirs);
   `upstream/<variant>/` holds each variant's `.c` and its own `api.h`.
 - `upstream/xof128/hash.c`: generalized the fixed-length (`CRYPTO_BYTES`=64) squeeze
-  into `crypto_xof(out, outlen, in, inlen)`; `crypto_hash` is now a wrapper. No
-  other upstream code changes.
+  into `crypto_xof(out, outlen, in, inlen)`; `crypto_hash` is now a wrapper.
+- All four upstream `.c` files: the sponge state is wiped with `nc_memzero()` before returning; in
+  `aead128/aead.c` also the key words `K0`/`K1` (no longer `const`) and the expected tag. Upstream
+  left these on the stack. Each change is marked "libnewciphers modification". No other upstream
+  code changes.
+- `nc_ascon.c` also contains code of its own, built on the upstream permutation headers: the AEAD
+  with the Sec. 4.2 options (the upstream entry points fix the tag length) and the incremental
+  sponge. Both are checked against the upstream one-shot code on every KAT vector.
 - Symbol namespacing via force-included `nc_ascon_namespace.h` (upstream
   `crypto_*` names -> `nc_ascon_ref_*`); `nc_ascon.c` provides the public wrappers
   (argument checks, CXOF customization-length limit, plaintext zeroized on tag failure).
@@ -35,10 +55,18 @@ Lightweight cryptography standard (NIST LWC winner), final SP 800-232 (August 20
 ## KAT status
 `tests/test_ascon.c` (ctest `ascon`) verifies against upstream KAT files in
 `tests/kat/ascon/`: all 1089 `LWC_AEAD_KAT_128_128.txt` vectors (encrypt, decrypt and a
-tampered decrypt each), all 1089 `LWC_CXOF_KAT_128_512.txt` vectors, and the first 257
-vectors (message lengths 0..256) of `LWC_HASH_KAT_128_256.txt` and
-`LWC_XOF_KAT_128_512.txt` (trimmed to keep the repo small). All pass. Plus 200 random
+tampered decrypt each), all 1089 `LWC_CXOF_KAT_128_512.txt` vectors, and all 1025 vectors
+(message lengths 0..1024) of `LWC_HASH_KAT_128_256.txt` and `LWC_XOF_KAT_128_512.txt` (the
+complete upstream files; earlier revisions shipped only the first 257). All pass. Plus 200 random
 AEAD round trips with ct/AD/nonce/key tampering.
+
+Every Hash/XOF/CXOF vector is also run through the incremental API with several input and output
+chunk sizes (1, 3, 7, 8, 9, 16, 61 bytes, everything at once). Every AEAD vector is also run in
+place, through `_ex` (16-byte key and tag must equal the upstream result), with a truncated tag
+(must be the prefix; every tag byte is checked on decryption; the plaintext buffer is wiped on
+failure) and with nonce masking (must equal plain Ascon-AEAD128 with the nonce N xor K2).
+SP 800-232 and ascon-c publish no separate vectors for truncation or nonce masking; both options
+are defined in terms of plain Ascon-AEAD128, which is what these tests check.
 
 ## Constant-time
 Checked with `tests/ct/ct_check` (Valgrind/ctgrind, key and plaintext poisoned): `ascon_aead128` and

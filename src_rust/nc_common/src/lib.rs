@@ -3,8 +3,10 @@
 //! Every scheme crate (`nc_mlkem`, `nc_mldsa`, ...) builds on this crate and on nothing else
 //! outside the workspace. It provides:
 //!
-//! * [`randombytes`] with a thread-local override ([`set_randombytes_hook`]) for known-answer
-//!   tests, and the [`NistCtrDrbg`] that the NIST KAT files were generated with;
+//! * [`randombytes`]: the operating-system RNG, replaceable for the whole process
+//!   ([`set_global_randombytes`], for a hardware RNG or an approved DRBG) or for one thread
+//!   ([`set_randombytes_hook`], [`set_randombytes_try_hook`], for known-answer tests), and the
+//!   [`NistCtrDrbg`] that the NIST KAT files were generated with;
 //! * [`keccak`]: SHA-3, SHAKE128/256 and Keccak-f\[1600\];
 //! * [`sha2`]: SHA-224/256/384/512;
 //! * [`aes`]: constant-time (bitsliced) AES-128/192/256 with multi-block and CTR helpers;
@@ -34,4 +36,7 @@ pub mod sha2;
 
 pub use drbg::NistCtrDrbg;
 pub use error::NcError;
-pub use rng::{randombytes, set_randombytes_hook, set_randombytes_nist_drbg, RandombytesHook};
+pub use rng::{
+    randombytes, set_global_randombytes, set_randombytes_hook, set_randombytes_nist_drbg,
+    set_randombytes_try_hook, GlobalRandombytes, RandombytesHook, RandombytesTryHook,
+};

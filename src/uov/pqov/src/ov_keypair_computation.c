@@ -85,6 +85,10 @@ void calculate_F2_P3( unsigned char *S, unsigned char *P3, const unsigned char *
 
 
 
+/* libnewciphers: calculate_P3() / ov_pkc_calculate_Q_from_F() are only used by upstream's
+ * Cortex-M4 key generation. calculate_P3() keeps a buffer of _PK_P2_BYTE bytes on the stack
+ * (1.5 MB for uov-V), so it is not compiled into the portable build at all. */
+#if defined(_BLAS_M4F_)
 void calculate_P3( unsigned char *P3, const unsigned char *P1, const unsigned char *P2, const unsigned char *sk_O ) {
 //  Q_pk.l1_F5s[i] = UT( T1tr* (F1 * T1 + F2) )
 
@@ -111,6 +115,7 @@ void calculate_P3( unsigned char *P3, const unsigned char *P1, const unsigned ch
 void ov_pkc_calculate_Q_from_F( cpk_t *Qs, const sk_t *Fs, const sk_t *Ts ) {
     calculate_P3( Qs->P3, Fs->P1, Fs->S, Ts->O );
 }
+#endif /* _BLAS_M4F_ */
 
 
 

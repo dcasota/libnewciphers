@@ -9,6 +9,8 @@ from ..common import NcError, ct_eq
 AEAD128_KEYBYTES = 16
 AEAD128_NONCEBYTES = 16
 AEAD128_TAGBYTES = 16
+AEAD128_NM_KEYBYTES = 32    # nonce masking (SP 800-232 Sec. 4.2.2): K1 || K2
+AEAD128_MIN_TAGBYTES = 4    # truncation (Sec. 4.2.1 / R4): at least 32 bits
 HASH256_BYTES = 32
 CXOF128_MAX_CUSTOMBYTES = 256
 
@@ -69,8 +71,13 @@ def _aead_start(k, npub, ad):
     """Initialization and associated data; returns the state and the key words."""
     le = int.from_bytes
     k0 = le(k[:8], "little")
-    k1 = le(k[8:], "little")
-    s = _permute(_IV_AEAD128, k0, k1, le(npub[:8], "little"), le(npub[8:], "little"), _RC12)
+    k1 = le(k[8:16], "little")
+    n0 = le(npub[:8], "little")
+    n1 = le(npub[8:], "little")
+    if len(k) == AEAD128_NM_KEYBYTES:   # nonce masking: N xor K2
+        n0 ^= le(k[16:24], "little")
+        n1 ^= le(k[24:], "little")
+    s = _permute(_IV_AEAD128, k0, k1, n0, n1, _RC12)
     x0, x1, x2, x3, x4 = s
     x3 ^= k0
     x4 ^= k1
@@ -106,10 +113,37 @@ def _aead_check(ad, npub, k):
     return ad, npub, k
 
 
+def _aead_check_ex(ad, npub, k, taglen):
+    ad = _bytes_arg(ad, "ad")
+    npub = _bytes_arg(npub, "npub", allow_none=False)
+    k = _bytes_arg(k, "k", allow_none=False)
+    if len(k) not in (AEAD128_KEYBYTES, AEAD128_NM_KEYBYTES):
+        raise NcError("Ascon-AEAD128: the key must be 16 bytes, or 32 bytes for nonce masking")
+    if len(npub) != AEAD128_NONCEBYTES:
+        raise NcError("Ascon-AEAD128: the nonce must be 16 bytes")
+    if (not isinstance(taglen, int) or isinstance(taglen, bool)
+            or not AEAD128_MIN_TAGBYTES <= taglen <= AEAD128_TAGBYTES):
+        raise NcError("Ascon-AEAD128: the tag length must be 4 to 16 bytes")
+    return ad, npub, k
+
+
 def ascon_aead128_encrypt(m: bytes, ad: bytes, npub: bytes, k: bytes) -> bytes:
     """Encrypt ``m`` with associated data ``ad``; returns ciphertext || 16-byte tag."""
-    m = _bytes_arg(m, "m")
     ad, npub, k = _aead_check(ad, npub, k)
+    return ascon_aead128_encrypt_ex(m, ad, npub, k, AEAD128_TAGBYTES)
+
+
+def ascon_aead128_encrypt_ex(m: bytes, ad: bytes, npub: bytes, k: bytes,
+                             taglen: int = AEAD128_TAGBYTES) -> bytes:
+    """Ascon-AEAD128 with the implementation options of SP 800-232 Sec. 4.2; returns
+    ciphertext || ``taglen``-byte tag.
+
+    Truncation (Sec. 4.2.1): the tag is the leftmost ``taglen`` bytes, 4 <= taglen <= 16.
+    Nonce masking (Sec. 4.2.2): a 32-byte key K1 || K2 runs Ascon-AEAD128 under K1 with the
+    nonce ``npub`` xor K2. A 16-byte key is plain Ascon-AEAD128.
+    """
+    m = _bytes_arg(m, "m")
+    ad, npub, k = _aead_check_ex(ad, npub, k, taglen)
     x0, x1, x2, x3, x4, k0, k1 = _aead_start(k, npub, ad)
     le = int.from_bytes
     mlen = len(m)
@@ -128,19 +162,27 @@ def ascon_aead128_encrypt(m: bytes, ad: bytes, npub: bytes, k: bytes) -> bytes:
     pad = 1 << (8 * r)
     x0 ^= pad & _M
     x1 ^= pad >> 64
-    out.append(_aead_tag(x0, x1, x2, x3, x4, k0, k1))
+    out.append(_aead_tag(x0, x1, x2, x3, x4, k0, k1)[:taglen])
     return b"".join(out)
 
 
 def ascon_aead128_decrypt(c: bytes, ad: bytes, npub: bytes, k: bytes) -> bytes:
     """Verify and decrypt ``c`` = ciphertext || tag. Raises ``NcError`` if ``c`` is shorter
     than the tag or if the tag does not verify (no plaintext is returned)."""
-    c = _bytes_arg(c, "c", allow_none=False)
     ad, npub, k = _aead_check(ad, npub, k)
-    if len(c) < AEAD128_TAGBYTES:
+    return ascon_aead128_decrypt_ex(c, ad, npub, k, AEAD128_TAGBYTES)
+
+
+def ascon_aead128_decrypt_ex(c: bytes, ad: bytes, npub: bytes, k: bytes,
+                             taglen: int = AEAD128_TAGBYTES) -> bytes:
+    """Verify and decrypt ``c`` = ciphertext || ``taglen``-byte tag with the options of
+    ``ascon_aead128_encrypt_ex``. Raises ``NcError`` on a bad tag (no plaintext is returned)."""
+    c = _bytes_arg(c, "c", allow_none=False)
+    ad, npub, k = _aead_check_ex(ad, npub, k, taglen)
+    if len(c) < taglen:
         raise NcError("Ascon-AEAD128: the ciphertext is shorter than the tag")
-    tag = c[-AEAD128_TAGBYTES:]
-    c = c[:-AEAD128_TAGBYTES]
+    tag = c[len(c) - taglen:]
+    c = c[:len(c) - taglen]
     x0, x1, x2, x3, x4, k0, k1 = _aead_start(k, npub, ad)
     le = int.from_bytes
     clen = len(c)
@@ -163,7 +205,7 @@ def ascon_aead128_decrypt(c: bytes, ad: bytes, npub: bytes, k: bytes) -> bytes:
     rate ^= 1 << (8 * r)
     x0 = rate & _M
     x1 = rate >> 64
-    if not ct_eq(_aead_tag(x0, x1, x2, x3, x4, k0, k1), tag):
+    if not ct_eq(_aead_tag(x0, x1, x2, x3, x4, k0, k1)[:taglen], tag):
         raise NcError("Ascon-AEAD128: tag mismatch")
     return b"".join(out)
 
@@ -219,3 +261,140 @@ def ascon_cxof128(outlen: int, data: bytes, cs: bytes) -> bytes:
     s = _permute(x0 ^ (8 * len(cs)), x1, x2, x3, x4, _RC12)   # customization length in bits
     s = _absorb(*s, cs)
     return _squeeze(*_absorb(*s, data), outlen)
+
+
+# ------------------------------------------------------------------ incremental API
+class _Sponge:
+    """Rate 8 bytes, 12 rounds; input and output in pieces of any size."""
+
+    __slots__ = ("_s", "_buf", "_out", "_squeezing")
+
+    def __init__(self, iv=None):
+        self._s = _permute(iv, 0, 0, 0, 0, _RC12) if iv is not None else None
+        self._buf = b""          # absorbing: partial input block (0..7 bytes)
+        self._out = b""          # squeezing: unread bytes of the current output block
+        self._squeezing = False
+
+    def _absorb(self, data):
+        data = self._buf + data
+        n = len(data)
+        full = n - n % 8
+        x0, x1, x2, x3, x4 = self._s
+        le = int.from_bytes
+        for i in range(0, full, 8):
+            x0, x1, x2, x3, x4 = _permute(x0 ^ le(data[i : i + 8], "little"), x1, x2, x3, x4, _RC12)
+        self._s = (x0, x1, x2, x3, x4)
+        self._buf = data[full:]
+
+    def _pad(self):
+        x0, x1, x2, x3, x4 = self._s
+        x0 ^= int.from_bytes(self._buf + b"\x01", "little")
+        self._s = _permute(x0, x1, x2, x3, x4, _RC12)
+        self._buf = b""
+
+    def _squeeze(self, outlen):
+        if not self._squeezing:
+            self._pad()
+            self._squeezing = True
+            self._out = self._s[0].to_bytes(8, "little")
+        out = [self._out[:outlen]]
+        have = len(out[0])
+        self._out = self._out[have:]
+        while have < outlen:
+            self._s = _permute(*self._s, _RC12)
+            blk = self._s[0].to_bytes(8, "little")
+            take = min(8, outlen - have)
+            out.append(blk[:take])
+            self._out = blk[take:]
+            have += take
+        return b"".join(out)
+
+    # Note for maintainers: with a native backend selected, constructing one of the public
+    # classes below yields a subclass defined in newciphers/_native/_schemes.py that keeps its
+    # state in a C structure and overrides every public method (update, final, absorb, squeeze,
+    # copy, clear). It does not use the slots above. A new public method needs a counterpart there.
+    def clear(self):
+        """Drop the state (C: ``nc_ascon_hash_clear``); the object cannot be used afterwards.
+
+        Best effort in pure Python: the integers that held the state cannot be wiped."""
+        self._s = None
+        self._buf = b""
+        self._out = b""
+
+    def copy(self):
+        """An independent copy of the current state."""
+        c = type(self).__new__(type(self))
+        _Sponge.__init__(c)
+        c._s, c._buf, c._out, c._squeezing = self._s, self._buf, self._out, self._squeezing
+        return c
+
+
+class AsconHash256(_Sponge):
+    """Incremental Ascon-Hash256 (C: ``nc_ascon_hash256_init`` / ``_update`` / ``_final``).
+
+    ``h = AsconHash256(); h.update(a); h.update(b); digest = h.final()``. After ``final`` the
+    object cannot be used again (``NcError``)."""
+
+    __slots__ = ()
+
+    def __init__(self, data=None):
+        super().__init__(_IV_HASH256)
+        if data is not None:
+            self.update(data)
+
+    def update(self, data):
+        if self._s is None:
+            raise NcError("Ascon-Hash256: the computation is finished")
+        self._absorb(_bytes_arg(data, "the input"))
+        return self
+
+    def final(self) -> bytes:
+        if self._s is None:
+            raise NcError("Ascon-Hash256: the computation is finished")
+        out = self._squeeze(HASH256_BYTES)
+        self._s = None
+        self._out = b""
+        return out
+
+
+class AsconXof128(_Sponge):
+    """Incremental Ascon-XOF128 (C: ``nc_ascon_xof128_init`` / ``_absorb`` / ``_squeeze``).
+
+    ``squeeze`` may be called repeatedly; the outputs concatenate to the one-shot output.
+    After the first ``squeeze``, ``absorb`` raises ``NcError``."""
+
+    __slots__ = ()
+    _NAME = "Ascon-XOF128"
+
+    def __init__(self):
+        super().__init__(_IV_XOF128)
+
+    def absorb(self, data):
+        if self._s is None:
+            raise NcError("%s: the state was cleared" % self._NAME)
+        if self._squeezing:
+            raise NcError("%s: absorb after squeeze" % self._NAME)
+        self._absorb(_bytes_arg(data, "the input"))
+        return self
+
+    def squeeze(self, outlen: int) -> bytes:
+        if self._s is None:
+            raise NcError("%s: the state was cleared" % self._NAME)
+        return self._squeeze(_length_arg(outlen))
+
+
+class AsconCxof128(AsconXof128):
+    """Incremental Ascon-CXOF128 with the customization string ``cs`` (at most 256 bytes)."""
+
+    __slots__ = ()
+    _NAME = "Ascon-CXOF128"
+
+    def __init__(self, cs=None):
+        cs = _bytes_arg(cs, "the customization string")
+        if len(cs) > CXOF128_MAX_CUSTOMBYTES:
+            raise NcError("Ascon-CXOF128: the customization string is longer than 256 bytes")
+        _Sponge.__init__(self, _IV_CXOF128)
+        x0, x1, x2, x3, x4 = self._s
+        self._s = _permute(x0 ^ (8 * len(cs)), x1, x2, x3, x4, _RC12)   # length in bits
+        self._absorb(cs)
+        self._pad()              # the customization string has its own padding

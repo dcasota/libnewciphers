@@ -315,8 +315,10 @@ pub fn dim2id2iso_ideal_to_isogeny_qlapoty(
     // Compute norm equation of Qlapoty
     let mut ret = quat_qlapoty(beta1, d1, &mut theta, ideal);
     if ret == 0 {
-        // C prints "Qlapoty failed. This should never happen." and aborts.
-        panic!("SQIsign: Qlapoty failed. This should never happen.");
+        // Upstream C printed "Qlapoty failed. This should never happen." and called abort() (the first
+        // version of this port panicked). A library must not terminate the process: the failure is
+        // reported (key generation retries, signing returns an error), as the C library now does.
+        return 0;
     }
 
     let curve_e0 = CURVE_E0();

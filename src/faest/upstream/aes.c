@@ -731,6 +731,11 @@ static void generic_prg(const uint8_t* key, uint8_t* internal_iv, uint8_t* out, 
 
   for (size_t idx = 0; idx < outlen / IV_SIZE; idx += 1, out += IV_SIZE) {
     ret = generic_aes_ecb_encrypt(&ctx, out, internal_iv, 1);
+    if (ret != 0) {
+      /* libnewciphers: assert() ends the call with an error (nc_compat/assert.h); release the
+       * AES context first */
+      generic_aes_ecb_free(&ctx);
+    }
     assert(ret == 0);
     (void)ret;
     aes_increment_iv(internal_iv);
@@ -739,6 +744,9 @@ static void generic_prg(const uint8_t* key, uint8_t* internal_iv, uint8_t* out, 
   if (outlen % IV_SIZE) {
     uint8_t last_block[IV_SIZE];
     ret = generic_aes_ecb_encrypt(&ctx, last_block, internal_iv, 1);
+    if (ret != 0) {
+      generic_aes_ecb_free(&ctx);
+    }
     assert(ret == 0);
     (void)ret;
     memcpy(out, last_block, outlen % IV_SIZE);
@@ -882,9 +890,9 @@ void aes_extend_witness_7(uint8_t* w, const uint8_t* key, const uint8_t* in,
   const unsigned int block_words = blocksize / 32;
   const bool is_em               = faest_is_em(params);
 
-#if !defined(NDEBUG)
+  /* libnewciphers: unconditional (was under !NDEBUG); assert() is always checked in this
+   * build, see nc_compat/assert.h */
   uint8_t* const w_out = w;
-#endif
 
   if (is_em) {
     // switch input and key for EM

@@ -42,8 +42,8 @@ fn pke_keygen(p: &Params, seed: &[u8; SEED_BYTES]) -> (Vec<u8>, [u8; SEED_BYTES]
 
     // Compute decryption key
     let mut dk_xof = xof_init(seed_dk);
-    vect_sample_fixed_weight1(p, &mut dk_xof, &mut y, p.omega);
-    vect_sample_fixed_weight1(p, &mut dk_xof, &mut x, p.omega);
+    // y and x come from one XOF stream: one call with a fixed number of XOF reads
+    vect_sample_fixed_weight1_pair(p, &mut dk_xof, &mut y, &mut x, p.omega);
 
     // Compute encryption key: s = x + y.h
     let mut ek_xof = xof_init(seed_ek);

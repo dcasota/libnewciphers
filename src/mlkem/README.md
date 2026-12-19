@@ -20,8 +20,11 @@ Module-Lattice-Based Key-Encapsulation Mechanism, FIPS 203 (final, August 2024).
 | ML-KEM-768 | 3 | 1184 | 2400 | 1088 | 32 | `nc_mlkem_768_*` |
 | ML-KEM-1024 | 5 | 1568 | 3168 | 1568 | 32 | `nc_mlkem_1024_*` |
 
-Per set: `keypair`, `encaps`, `decaps` (library convention), `keypair_derand(pk, sk, d||z)` and
-`encaps_derand(ct, ss, pk, m)` (deterministic, for testing), `check_pk`, `check_sk`.
+Per set: `keypair`, `encaps`, `decaps` (library convention), `keypair_derand(pk, sk, d||z)`
+(ML-KEM.KeyGen_internal: the key pair determined by the 64-byte seed — the supported way to store
+only the seed (d, z) as private key and re-expand it; the seed must come from an approved RBG),
+`encaps_derand(ct, ss, pk, m)` (ML-KEM.Encaps_internal, for known-answer tests or a caller-supplied
+RBG; m must be fresh and secret for every call), `check_pk`, `check_sk`.
 Return 0 on success, otherwise a negative `NC_MLKEM_ERR_*` code (= upstream `MLK_ERR_*`):
 - RNG failure from `nc_randombytes()` -> `NC_MLKEM_ERR_RNG_FAIL` (-3) from keypair/encaps.
 - FIPS 203 §7.2 encapsulation-key modulus check (ByteEncode12(ByteDecode12(ek)) == ek) is run by
@@ -30,6 +33,13 @@ Return 0 on success, otherwise a negative `NC_MLKEM_ERR_*` code (= upstream `MLK
   inside every `decaps` -> `NC_MLKEM_ERR_INVALID_SK` (-5).
 - `decaps` uses implicit rejection: a modified ciphertext returns 0 and K' = J(z || c).
 - The §7.1/7.3 length ("type") checks are implied by the fixed-size C API.
+- Pairwise consistency test (PCT): **off by default**. FIPS 203 itself does not require one; it
+  is a FIPS 140-3 IG 10.3.A requirement on validated modules, it more than doubles the cost of
+  key generation, and the Python and Rust ports do not have it. A deployment that wants the
+  self-check configures with `-DNC_MLKEM_KEYGEN_PCT=ON`: upstream's `MLK_CONFIG_KEYGEN_PCT` then
+  runs encaps + decaps with every fresh key in `keypair` / `keypair_derand` and returns
+  `NC_MLKEM_ERR_PCT_FAIL` (-6, keys zeroized) on a mismatch. The test suite passes in both
+  configurations.
 
 ## Layout / changes
 - `upstream/mlkem/` = upstream `mlkem/mlkem_native.{c,h}` + `mlkem/src/` without `native/` dirs.
@@ -42,7 +52,8 @@ Return 0 on success, otherwise a negative `NC_MLKEM_ERR_*` code (= upstream `MLK
   (so the only exported symbols are the 21 `nc_mlkem_*` wrappers; checked with
   `nm -g --defined-only libnc_mlkem.a | grep -v ' nc_mlkem_'` -> nothing),
   `MLK_CONFIG_CUSTOM_RANDOMBYTES` -> `nc_randombytes()` (failure propagated),
-  `MLK_CONFIG_CUSTOM_ZEROIZE` -> `nc_memzero()`. Keygen PCT (FIPS 140-3 IG) left off (default).
+  `MLK_CONFIG_CUSTOM_ZEROIZE` -> `nc_memzero()`. Keygen PCT (FIPS 140-3 IG): CMake option
+  `NC_MLKEM_KEYGEN_PCT`, default OFF (see above).
 - Only upstream source change: `upstream/mlkem/src/common.h`, `MLK_CT_TESTING_SECRET/DECLASSIFY`
   are routed through `NC_CT_SECRET/NC_CT_DECLASSIFY` (include/nc_ct.h) instead of calling
   Valgrind directly, so the library-wide normal/strict/audit modes apply. Enabled when

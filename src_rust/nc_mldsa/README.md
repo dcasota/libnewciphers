@@ -19,19 +19,25 @@ Every module offers the whole API of `include/nc_mldsa.h`:
 | `keypair()` | `nc_mldsa_<ps>_keypair` | seed `xi` = 32 bytes from `randombytes` |
 | `sign(msg, sk)`, `verify(sig, msg, pk)` | `..._sign`, `..._verify` | pure ML-DSA, empty context, hedged (`rnd` = 32 bytes from `randombytes`) |
 | `sign_ctx(msg, ctx, sk)`, `verify_ctx(sig, msg, ctx, pk)` | `..._sign_ctx`, `..._verify_ctx` | context of 0..=255 bytes |
-| `keypair_internal(&xi)` | `..._keypair_internal` | Algorithm 6, testing only |
+| `sign_ctx_deterministic(msg, ctx, sk)` | `..._sign_ctx_deterministic` | deterministic variant (`rnd = 0^32`), no RNG |
+| `hash_sign_digest(ph, ctx, alg, sk)`, `hash_sign_digest_deterministic(..)`, `hash_verify_digest(sig, ph, ctx, alg, pk)` | `..._hash_sign_digest`, `..._hash_sign_digest_deterministic`, `..._hash_verify_digest` | HashML-DSA (Algorithms 4/5) on the caller-computed digest `ph = PH(M)`; `alg` is a `nc_mldsa::Prehash` (12 functions, `alg.digest_len()` gives the required length) |
+| `compute_mu(msg, ctx, pk)` | `..._compute_mu` | external mu (64 bytes) from public data |
+| `sign_extmu(&mu, sk)`, `sign_extmu_deterministic(&mu, sk)`, `verify_extmu(sig, &mu, pk)` | `..._sign_extmu`, `..._sign_extmu_deterministic`, `..._verify_extmu` | Algorithms 7/8 on a caller-computed mu |
+| `pk_from_sk(sk)` | `..._pk_from_sk` | secret-key validation (s1/s2 range, t0 and tr consistent) and recovery of pk; `InvalidInput` for an inconsistent key |
+| `keypair_internal(&xi)` | `..._keypair_internal` | Algorithm 6: the key pair determined by the 32-byte seed (seed-based key storage) |
 | `sign_internal(mprime, &rnd, sk)` | `..._sign_internal` | Algorithm 7 on the formatted `M'`; all-zero `rnd` = deterministic variant |
 | `verify_internal(sig, mprime, pk)` | `..._verify_internal` | Algorithm 8 |
 
 Constants: `PUBLICKEYBYTES`, `SECRETKEYBYTES`, `BYTES`, and at crate level `SEEDBYTES`,
-`RNDBYTES`, `CTX_MAXBYTES`.
+`RNDBYTES`, `CTX_MAXBYTES`, `MUBYTES`.
 
-Signing returns `Result<Vec<u8>, NcError>`: wrong secret-key length `InvalidLength`, context
-longer than 255 bytes `InvalidInput`, RNG failure `Rng`. Verification returns `bool` and is
+Signing returns `Result<Vec<u8>, NcError>`: wrong secret-key or digest length `InvalidLength`,
+context longer than 255 bytes `InvalidInput`, RNG failure `Rng`. Verification returns `bool` and is
 `false` for every invalid input, including a signature or key of the wrong length (FIPS 204
 section 3.6.2).
 
-Not provided, as in the C library: HashML-DSA (pre-hash), external-mu, `pk_from_sk`.
+Not provided: the optional key-generation pairwise consistency test of the C build
+(`NC_MLDSA_KEYGEN_PCT`, a FIPS 140-3 module self-test that is off by default in C as well).
 
 The three sets share one implementation driven by a parameter struct. The zeta table is
 computed at compile time.
@@ -42,8 +48,9 @@ computed at compile time.
   signature and `*siglen = 0`.
 - Plain scalar code following the Dilithium reference structure; the x4-batched Keccak and the
   lazy polynomial-vector variants of mldsa-native are not reproduced. Outputs are identical.
-- The secret key is not range-checked when it is decoded (FIPS 204 skDecode assumes a
-  well-formed key); only its length is checked.
+- The secret key is not range-checked when it is decoded for signing (FIPS 204 skDecode
+  assumes a well-formed key); only its length is checked. Use `pk_from_sk` to validate an
+  imported key. A malformed key cannot hang or panic the signer (tested).
 - If the 16-bit counter of ExpandMask were ever exhausted (probability negligible), signing
   returns `NcError::Internal` instead of looping on.
 
@@ -69,9 +76,19 @@ marked `// public: ...` in `src/sign.rs` and `src/poly.rs`:
 ## Tests
 
 `CARGO_TARGET_DIR=target-fips cargo test -j 2 --release -p nc_mldsa` (from `src_rust/`), about
-0.2 s of test time. `tests/kat.rs` mirrors `tests/test_mldsa.c`:
+0.5 s of test time. `tests/kat.rs` mirrors `tests/test_mldsa.c`:
 
-- All 84 NIST ACVP cases of `../../tests/kat/mldsa/`. **All pass.**
+- All 228 NIST ACVP cases of `../../tests/kat/mldsa/`. **All pass.**
+  - `mldsa_siggen_ext.txt`: 66 (48 preHash = HashML-DSA with all 12 hash functions per set,
+    18 externalMu; deterministic and hedged). Hedged vectors go through the hedged API with
+    `rnd` from the hook, deterministic ones through the `_deterministic` API under a hook that
+    panics if `randombytes` is called. The public key comes from `pk_from_sk` on the ACVP
+    secret key. The stored digest `ph` is cross-checked against `nc_common` for the seven
+    functions it implements (SHA-256, SHA-512, SHA3-256/384/512, SHAKE128/256).
+  - `mldsa_sigver_ext.txt`: 78 (preHash and externalMu; 16 valid, 62 invalid).
+  - deterministic external vectors of `mldsa_siggen.txt` are also reproduced through
+    `sign_ctx_deterministic` and `compute_mu` + `sign_extmu_deterministic`; keyGen vectors also
+    check `pk_from_sk(sk) == pk`.
   - `mldsa_keygen.txt`: 12 (4 per set), `xi` -> `pk`, `sk` byte-exact.
   - `mldsa_siggen.txt`: 42 (ML-DSA-44: 15, -65: 14, -87: 13; 24 external and 18 internal,
     22 deterministic and 20 hedged). External vectors run through `sign_ctx` with `rnd`
@@ -84,4 +101,11 @@ marked `// public: ...` in `src/sign.rs` and `src/poly.rs`:
   context changed / dropped / shortened), hedged signatures differ, deterministic signatures
   repeat, 256-byte context rejected, wrong key lengths, `keypair` equals `keypair_internal` on
   the same RNG bytes.
-- Not ported from the C test: RNG-failure propagation (the `nc_common` test hook cannot fail).
+- Per set: HashML-DSA round trips with all 12 pre-hash functions (wrong OID, digest, digest
+  length, context rejected; pure-vs-pre-hash domain separation), external mu in both directions,
+  `pk_from_sk` (modified rho / tr / t0, out-of-range s1 rejected), signing with an all-ones
+  s1/s2 terminates.
+- `rng_failure`, all 3 sets: a failing RNG (`nc_common::set_randombytes_try_hook`) makes `keypair`,
+  `sign`, `sign_ctx`, `hash_sign_digest` and `sign_extmu` return `NcError::Rng` on their single
+  request (the seed buffer is wiped, no output exists yet); the `*_deterministic` and
+  `*_internal` functions, `compute_mu`, `pk_from_sk` and verification never ask for randomness.

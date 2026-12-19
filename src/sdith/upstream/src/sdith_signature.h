@@ -99,7 +99,10 @@ EXPORT uint64_t sdith_signature_tmp_bytes(const signature_parameters* sig_params
  * @param entropy       [in] entropy bytes
  * @param tmp_space     [tmp] scratch space
  */
-EXPORT void sdith_sign(const signature_parameters* sig_params,       //
+/* libnewciphers: returns 1 on success and 0 on failure (proof-of-work counter space exhausted;
+ * upstream aborts the process in that case). On failure the signature buffer holds partial
+ * data and must be discarded (nc_sdith.c wipes it). */
+EXPORT int sdith_sign(const signature_parameters* sig_params,        //
                        void* signature,                              // out: signature
                        const void* message, uint64_t message_bytes,  // in: message
                        const void* skey,                             // secret key

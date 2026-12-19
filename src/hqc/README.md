@@ -25,8 +25,10 @@ draft FIPS 207 in progress.
 `decaps` uses implicit rejection (returns 0 and a pseudorandom key for invalid ciphertexts).
 
 ## Layout / changes
-- `upstream/` mirrors the upstream tree (`common/`, `ref/`, `lib/fips202/`); the only upstream
-  source change is the constant-time sampler in `ref/vector.c` (see Constant-time).
+- `upstream/` mirrors the upstream tree (`common/`, `ref/`, `lib/fips202/`). Upstream source
+  changes: the constant-time, fixed-draw-count sampler for the secret vectors in `ref/vector.c`
+  with its call in `ref/hqc.c` (see Constant-time), and `common/hqc-kem.c` wipes the
+  re-encrypted ciphertext at the end of decapsulation.
 - The parameter-dependent sources are compiled three times (OBJECT libraries
   `nc_hqc_obj_{1,3,5}`) with `-DNC_HQC_LEVEL=<n>` and that level's `hqc-kem.h`,
   `parameters.h`, `reed_solomon.h` on the include path. FIPS 202 and `crypto_memset.c`
@@ -40,15 +42,31 @@ draft FIPS 207 in progress.
   asserts the sizes against the public header.
 
 ## Constant-time
-`tests/ct/ct_check hqc_1` (keygen, encaps, decaps) is clean after one change to upstream:
+`tests/ct/ct_check hqc_1` (keygen, encaps, decaps) was clean after the first of the two changes
+below (the second one was made later on Windows and has not been re-run under Valgrind; it only
+adds masked operations and moves the one declassification):
 - `ref/vector.c` `vect_generate_random_support1` (rejection sampler for the secret `x`, `y`; runs in
   keygen and, because `dk` is a compressed seed, again in decaps via `parsing.c`) branched and indexed
-  on the secret count `i` of accepted positions (`j < i`, `support[i] = ...`, `i += accept`). It now
-  scans all `weight` slots with masks per draw (loop index passed through `CT_OPAQUE` so GCC
-  cannot split the loops at the secret `i`) and declassifies only the loop-exit flag. XOF
-  consumption and output are unchanged (KATs identical). Residual leakage: the total number of draws
-  (= weight + rejected + duplicate draws). For i.i.d. uniform draws this count is independent of the
-  resulting support, it is fixed per key, and no attacker input influences it.
+  on the secret count `i` of accepted positions (`j < i`, `support[i] = ...`, `i += accept`). It
+  scans all slots with masks per draw (loop index passed through `CT_OPAQUE` so GCC cannot split
+  the loops at the secret `i`).
+- The number of draws of that sampler (accepted positions + rejected + duplicate candidates, i.e.
+  the number of loop iterations and of 3-byte XOF reads) is a function of the secret seed. It used
+  to be the loop count, so it leaked through timing in keygen and in every decapsulation. Now
+  `vect_generate_random_supports1` always performs `count * weight + 64` draws
+  (`SUPPORT1_EXTRA_DRAWS`); draws after the last accepted position change nothing. Key generation
+  samples `y` and `x`, which come from one XOF stream, with a single call
+  (`vect_sample_fixed_weight1_pair`), because the extra XOF reads must not shift the stream of a
+  later vector; nothing reads that XOF afterwards. Accepted positions and their order are those of
+  the upstream sampler, so keys and KATs are bit-identical.
+  A completion loop behind the fixed draws keeps the function correct for every seed. Its exit flag
+  is the only declassified value. From the exact distribution of the number of extra draws (sum of
+  independent geometric variables), more than 64 extra draws happen with probability below 2^-256
+  for all three parameter sets (HQC-1: 41 extra draws for one vector / 46 for two are enough for
+  2^-256; HQC-3: 47 / 54; HQC-5: 41 / 46), so the loop does not run in practice and timing and XOF
+  consumption are the same for every key. Verified: the sampler against a model of the upstream
+  loop on random seeds with `SUPPORT1_EXTRA_DRAWS` = 64 and = 0 (0 forces the completion loop),
+  and all 300 KAT vectors with both values.
 - The message-derived sampling of `r1`, `r2`, `e` in encrypt (also the re-encryption in decaps, the
   target of the Guo-Hlauschek-Johansson-Lahr-Nilsson-Schroeder 2022 "Don't Reject This" timing
   attack on HQC round 3) uses `vect_generate_random_support2`, the fixed-iteration (Sendrier 2021,
@@ -64,4 +82,19 @@ needs OpenSSL), installed via `nc_randombytes_set_hook()`:
 - all 100 vectors per set compared via SHA-256 of the regenerated .rsp text against the
   SHA-256 of the upstream file (LF line endings as stored in git).
 All pass for HQC-1, HQC-3 and HQC-5. Also 5 random round trips per set, with
+tampered-ciphertext and wrong-key implicit-rejection checks, and RNG-failure checks (keypair and
+both RNG calls of encaps must fail without writing output).
+
+## Notes for callers
+- No input validation exists or is specified: HQC keys and ciphertexts are plain bit strings of
+  fixed length, every byte string of the right length is processed, and an invalid ciphertext is
+  answered by implicit rejection (`decaps` returns 0 and K = J(H(ek), sigma, c)). The C functions
+  take no lengths; the buffers must have the sizes of `nc_hqc.h`.
+- Stack: the reference code keeps its vectors in local arrays. Measured with `-fstack-usage`
+  (GCC 13, `-O3`), the deepest path (`decaps` -> PKE keygen/encrypt -> `vect_mul`) needs about
+  66 kB (HQC-1), 131 kB (HQC-3) and 210 kB (HQC-5); the largest single frame is `vect_mul` with
+  40 / 81 / 130 kB. This fits the 1 MB default stack of a Windows thread, but not a thread created
+  with a 64 kB or 128 kB stack.
+- HQC is selected for standardization, but FIPS 207 is not published; this is the v5.1.1
+  reference implementation of the 2025 specification, and the final standard may differ.
 tampered-ciphertext and wrong-key implicit-rejection checks.

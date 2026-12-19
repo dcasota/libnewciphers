@@ -93,3 +93,62 @@ This report describes the code as it was when reviewed. Sites that moved or chan
 | #29 `qruov/upstream/src/linsys.c:117` (rank) | `linsys.c:118` | only compiled with `NC_QRUOV_SPEC_COMPAT`; the default build declassifies just the bit `rank == m` at `qruov_common.c:131` and resamples the vinegar otherwise |
 | #30 `linsys.c:177` (`ok`) | `linsys.c:181` | unchanged in meaning |
 | #42 `wgcm/nc_wgcm.c:257` (`diff` byte) | `nc_wgcm.c:260` | only the 1-bit `ok` is declassified |
+
+## Addendum 2 (2026-12-18, after the production-readiness audit)
+
+The audit changed code around several reviewed sites, moved some of them and added six. This
+addendum is written by the agent that re-measured the constant-time evidence, **not by the original
+reviewers**: the entries marked "new" below carry the argument of the code comment and of the
+auditor who added them, plus the mechanical checks in `docs/CT_EVIDENCE.md`; they have not had a
+second independent review.
+
+Count correction: the summary above says "34 active, 8 inactive". Counting the table gives 35
+active (#2–#34, #41, #42) and 7 inactive (#1, #35–#40). With the six new sites the group has
+**41 active sites** in the default build.
+
+### Moved or changed
+
+| In this report | Now | Change |
+|---|---|---|
+| #16 `gluing.c:464`, evidence text "Qlapoty aborts on failure (`dim2id2iso.c:38-41`)" | same line | **No longer true as written.** `dim2id2iso.c:38-41` now returns 0 instead of calling `abort()` (a library must not terminate the process). The conclusion is unchanged: `dim2id2iso_arbitrary_isogeny_evaluation` is still called once per commitment (`sign.c:48`); a failure makes signing fail, it does not start another attempt with the same secret. Key generation now has a bounded retry loop (`keygen.c:36`, `NC_SQISIGN_KEYGEN_MAX_ATTEMPTS`), but every attempt draws a fresh secret ideal and discards the failed one, so the number of attempts says nothing about the key that is returned. |
+| #25 `signature/ref/lvlx/keygen.c:66` (`found` after the loop) | `keygen.c:78` | moved; still constant 1 at that point (the function has already returned at `:48-51` otherwise) |
+| #28 `hqc/upstream/ref/vector.c:120` (`done = (i == weight)`, draw count of `vect_generate_random_support1`) | `vector.c:173` and `:177` in `vect_generate_random_supports1` | **Changed in substance.** The sampler now does a fixed number of draws, `count * weight + SUPPORT1_EXTRA_DRAWS` (64), each of which touches every slot with masks. `:173` is the flag "all positions accepted after the fixed draws"; `:177` is the same flag inside a completion loop that only runs if the fixed number was not enough. For an honestly generated seed the flag at `:173` is 1 except with probability below 2^-256 (code comment), so the draw count no longer depends on the seed in practice, and the leak described in #28 (total number of draws) is gone. Keygen samples y and x in one call (`count` = 2). Category stays R; the value is now a constant for every real key. |
+| #29 `qruov/upstream/src/linsys.c:117` → `:118` (first addendum) | `linsys.c:118` | unchanged: spec-compat build only |
+| #30 `linsys.c:181` (`ok`) | `linsys.c:181` | unchanged |
+| #31 `qruov/upstream/src/qrop.c:145` (`seed_pk`) | `qrop.c:187` | moved only |
+| #32 `qruov/upstream/src/ref/fastop.h:22` (`rej`) | `fastop.h:29`, function `fastop_rejected` | **Changed in substance.** The branching sampler that uses this flag (`fastop_rejection_sample`) now only runs on public data: the public-key matrices expanded from `seed_pk` and the message hash. Everything expanded from a secret seed (Sd from `seed_sk`, the vinegar, the free oil) goes through the new `fastop_rejection_sample_ct`, which has no marking: three constant-time sorts, no data-dependent branch, index or loop count. The evidence text of #32 ("used for the secret sd, y and free_oil too ... This is fine") described the old code; the review accepted it with the FIPS 204 argument, and the audit mode later showed that the flag sequence was key-dependent (a fixed function of the secret seed). That use no longer exists, in the default and in the spec-compat build. Category of the remaining site: F (function of public data). |
+| #33 / #34 `uov/pqov/src/ov.c:152 / :164` (`l1_succ`) | `ov.c:158 / :170` | moved only |
+| #35 `ov.c:227` (inactive) | `ov.c:247` | moved only, still inactive |
+| #36–#38 `ov_keypair.c:47 / :130 / :187` (inactive) | `:49 / :134 / :193` | moved only, still inactive |
+| #39 / #40 `uov/pqov/src/sign.c:46 / :47` (inactive) | `:51 / :52` | moved only, still inactive |
+| #41 `ascon/nc_ascon.c:53` (`r`, tag verdict of `nc_ascon_aead128_decrypt`) | `nc_ascon.c:57` | moved only |
+| #42 `wgcm/nc_wgcm.c:260` (first addendum) | `nc_wgcm.c:255`, inside `wgcm_core` | moved. Decryption now computes and compares the tag **before** it applies the keystream, so on a reject no plaintext is ever written; the marked value is the same 1-bit `ok`. |
+
+SQIsign sites #2–#24, #26, #27: line numbers unchanged (`basis.c:132/189/261/269/344/354/355`,
+`biextension.c:283`, `ec.c:390/468/480/638/668`, `normalize.c:88`, `gluing.c:464/473/591`,
+`splitting.c:32/74`, `ideal.c:317/806/825/835`, `sign.c:41/47`).
+
+### New sites (not in the original review)
+
+| # | file:line | value declassified | cat | argument |
+|---|---|---|---|---|
+| 43 | `sqisign/upstream/src/signature/ref/lvlx/keygen.c:47` | `found` after the bounded keygen loop | R | 1 unless all attempts failed; an attempt fails only on RNG failure or a negligible event, each attempt uses a fresh secret ideal, and a keygen failure is reported to the caller anyway. Same class as #25–#27. |
+| 44 | `sqisign/upstream/src/sqisign.c:67` | `sk_valid`, result of `secret_key_from_bytes_checked` in signing | R (verdict) | The API returns an error for a malformed secret key, so the bit is the public return value. It is constant 1 for every honestly generated key. The checks themselves run the variable-time big-integer code on the secret key, like the rest of signing (residual leakage, not hidden by this marking: the marking covers the result bit only). |
+| 45 | `sqisign.c:84` | `enc`, the encoded signature (SIGNATURE_BYTES) | P | It is the signature that is returned (`memcpy(sig, enc, ...)` at `:90`) unless the self-verification fails. Marked after `signature_to_bytes`, i.e. when the value is final. On a self-verification failure the bytes are wiped and not returned; that case needs a miscomputation or a corrupted key. |
+| 46 | `sqisign.c:85` | `sk[0 .. PUBLICKEY_BYTES)`, the public-key part of the secret key | P | The secret-key encoding starts with the public key. Like MQOM `crypto_sign.c:73`, this marks the caller's buffer, a harmless persistent side effect. The exact length is the public-key size. |
+| 47 | `hqc/upstream/ref/vector.c:177` | `done` inside the completion loop | R | See #28 above: same flag, only reached with probability below 2^-256 per call. |
+| 48 | `ascon/nc_ascon.c:247` | `ok`, 1-bit tag verdict of `nc_ascon_aead128_decrypt_ex` | R (verdict) | Computed without branching from the OR of the byte differences over the (possibly truncated) tag, `((diff - 1) >> 8) & 1`; it is the return value. The state, the key words and the computed tag are wiped before the marking; on reject the plaintext buffer is wiped. |
+
+### UNSURE items of the original review: status
+
+- **#23, #24 SQIsign `ideal.c:825/835`** — changed from UNSURE to **accepted with argument**. The
+  argument (from the audit of the SQIsign integration): both flags are functions of a freshly drawn
+  candidate that is discarded on rejection, so the only thing the loop count can reveal is the
+  acceptance **rate**. At `:825` (odd norm) the rate depends on the secret reduced basis only
+  through the slight non-uniformity of the coefficient box [-m, m] modulo 2. At `:835` (primality,
+  or coprimality to 2 for the commitment) it depends on the basis only through the logarithm of the
+  size of the norm, a relative variation of about 1 %. One signature gives one geometric sample of
+  a rate that is almost the same for every key. This is an argument, not a proof, and there is still
+  no published analysis; the item stays in the residual-leakage table of `docs/CT_EVIDENCE.md`.
+- **#29 QR-UOV rank** — closed by the first addendum (default build resamples the vinegar; only the
+  bit `rank == m` is public). Unchanged by the audit.

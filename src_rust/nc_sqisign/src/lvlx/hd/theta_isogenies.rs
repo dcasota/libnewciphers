@@ -128,9 +128,13 @@ fn theta_chain_compute_impl(n: u16, E12: &mut ThetaCoupleCurve, ker: &ThetaKerne
     // start new gluing
     let mut first_step = ThetaGluing::default();
 
-    // NB: as in C, a failed gluing returns 0, which is indistinguishable here from "current = 0"; the chain then
-    // continues on unset data (all-zero here) and is rejected by a later check.
+    // Reject at once if the gluing step failed. Upstream's helper returned 0 both for failure and for the valid
+    // position 0, so its chain continued on unset data (uninitialised stack in C, all-zero in the first version
+    // of this port). This is reachable from verification with a malformed signature.
     let mut current: i8 = gluing_start_chain(&mut first_step, &mut thetaQ1, &mut thetaQ2, &mut pts, &mut todo, space, numP, E12, P12, ker, mode) as i8;
+    if current as i32 == GLUING_START_CHAIN_FAILED {
+        return 0;
+    }
 
     //-------------- GENERIC STEPS --------------------
     let mut step = ThetaIsogeny::default();

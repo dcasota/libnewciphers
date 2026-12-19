@@ -6,6 +6,7 @@
 #include <torsion_constants.h>
 #include <encoded_sizes.h>
 #include <assert.h>
+#include <mem.h> /* libnewciphers */
 
 typedef unsigned char byte_t;
 
@@ -136,4 +137,48 @@ secret_key_from_bytes(secret_key_t *sk, public_key_t *pk, const byte_t *enc)
     assert(enc - start == SECRETKEY_BYTES);
 
     sk->curve = pk->curve;
+}
+
+// libnewciphers: validating variant, see signature.h
+int
+secret_key_from_bytes_checked(secret_key_t *sk, public_key_t *pk, const byte_t *enc)
+{
+    public_key_t pk_chk;
+    int ok = public_key_from_bytes_checked(&pk_chk, enc);
+    secret_key_from_bytes(sk, pk, enc);
+    ok = ok && ec_curve_verify_A(&pk->curve.A);
+
+    const ibz_t *n = &sk->secret_ideal.norm, *x = &sk->secret_ideal.x, *y = &sk->secret_ideal.y;
+    const ibz_t *p = &QUATALG_PINFTY.p;
+    ibz_t t = { 0 }, u = { 0 }, n4 = { 0 };
+
+    // n odd, 3 <= n < p (the decoded values are non-negative by construction)
+    ok = ok && ibz_is_odd(n) && ibz_cmp(n, &ibz_const_three) >= 0 && ibz_cmp(n, p) < 0;
+    // 0 <= x, y < n
+    ok = ok && ibz_cmp(x, n) < 0 && ibz_cmp(y, n) < 0;
+    if (ok) {
+        // (2x)^2 + (2y+1)^2 + p = 0 mod 4n
+        ibz_add(&t, x, x);
+        ibz_mul(&t, &t, &t);
+        ibz_add(&u, y, y);
+        ibz_add(&u, &u, &ibz_const_one);
+        ibz_mul(&u, &u, &u);
+        ibz_add(&t, &t, &u);
+        ibz_add(&t, &t, p);
+        ibz_mul_2exp(&n4, n, 2);
+        ibz_mod(&u, &t, &n4);
+        ok = ibz_is_zero(&u) != 0;
+    }
+    // n prime: BPSW only (reps <= 24 draws no random witnesses, so the signing PRNG stream is untouched)
+    ok = ok && ibz_probab_prime(n, 1) != 0;
+    // odd determinant of the basis-change matrix
+    if (ok) {
+        const ibz_mat_2x2_t *m = &sk->mat_BAcan_to_BA0_two;
+        int32_t det = (ibz_get(&m->m[0][0]) & ibz_get(&m->m[1][1])) ^ (ibz_get(&m->m[0][1]) & ibz_get(&m->m[1][0]));
+        ok = det & 1;
+    }
+    sqisign_secure_clear(&t, sizeof(t));
+    sqisign_secure_clear(&u, sizeof(u));
+    sqisign_secure_clear(&n4, sizeof(n4));
+    return ok;
 }

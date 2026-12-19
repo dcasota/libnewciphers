@@ -36,10 +36,16 @@ static void fql_add_upper_symmetrized_MxM(uint8_t *pi3, const uint8_t *src)
     }
 }
 
-void qruov_keygen(const SEED_PK seed_pk, const SEED_SK seed_sk, uint8_t pk_p3[P3_SERIALIZED_LEN])
+/* libnewciphers: returns 0 on success, -1 when the workspace cannot be allocated
+ * (upstream: void, everything on the stack). */
+int qruov_keygen(const SEED_PK seed_pk, const SEED_SK seed_sk, uint8_t pk_p3[P3_SERIALIZED_LEN])
 {
     uint8_t sdt[QRUOV_M * QRUOV_V * QRUOV_L];
-    uint8_t pi1[QRUOV_V * QRUOV_V * QRUOV_L];
+    qruov_ws ws;
+    if (qruov_ws_alloc(&ws) != 0) {
+        return -1;
+    }
+    uint8_t *pi1 = ws.pi1;
     uint8_t pi2t[QRUOV_M * QRUOV_V * QRUOV_L];
     uint8_t sdt_pi1[QRUOV_M * QRUOV_V * QRUOV_L];
     uint8_t sdt_pi2[QRUOV_M * QRUOV_M * QRUOV_L];
@@ -47,11 +53,11 @@ void qruov_keygen(const SEED_PK seed_pk, const SEED_SK seed_sk, uint8_t pk_p3[P3
     uint8_t p3_chunk[P3_CHUNK_COEFF_LEN];
     int chunk_eqs = 0;
     size_t p3_offset = 0;
-    prepare_sdt_from_seed(sdt, seed_sk);
+    prepare_sdt_from_seed(sdt, seed_sk, ws.work);
     prg pk_prg;
     prg_init(&pk_prg, seed_pk);
     for (int eq = 0; eq < QRUOV_m; eq++) {
-        prepare_pi1_from_prg(pi1, &pk_prg, (uint16_t)eq);
+        prepare_pi1_from_prg(pi1, &pk_prg, (uint16_t)eq, ws.pi1_coeffs);
         prepare_pi2t_from_prg(pi2t, &pk_prg, (uint16_t)eq);
         fql_mul_MxV_VxVt(sdt_pi1, sdt, pi1);
         // The lower triangle is intentionally left uninitialized: the helpers
@@ -74,6 +80,9 @@ void qruov_keygen(const SEED_PK seed_pk, const SEED_SK seed_sk, uint8_t pk_p3[P3
     secure_zero(sdt, sizeof(sdt));
     secure_zero(sdt_pi1, sizeof(sdt_pi1));
     secure_zero(sdt_pi2, sizeof(sdt_pi2));
+    secure_zero(pi3, sizeof(pi3));   /* libnewciphers: intermediate of the secret product */
+    qruov_ws_free(&ws);
+    return 0;
 }
 
 int qruov_sign(const SEED_PK seed_pk, const SEED_SK seed_sk, const SEED_SK seed_y, const SEED_SK seed_r, const SEED_SK seed_sol, const uint8_t msg[], size_t msg_len, SALT sig_r, SIG_S sig_s)
@@ -90,7 +99,9 @@ int qruov_verify(const SEED_PK seed_pk, const uint8_t pk_p3[P3_SERIALIZED_LEN], 
     const uint8_t *oil = sig_s + QRUOV_V * QRUOV_L;
     uint8_t p3_chunk[P3_CHUNK_COEFF_LEN];
     prg pk_prg;
+    qruov_ws ws;
     if (!qruov_common_is_canonical_s(sig_s)) return 0;
+    if (qruov_ws_alloc(&ws) != 0) return 0;   /* libnewciphers: out of memory -> not verified */
     compute_mu_and_hash(t, seed_pk, msg, msg_len, sig_r);
     prg_init(&pk_prg, seed_pk);
     int ok = 1;
@@ -106,7 +117,7 @@ int qruov_verify(const SEED_PK seed_pk, const uint8_t pk_p3[P3_SERIALIZED_LEN], 
         p3_offset += BITS2BYTE(QRUOV_q_LOG * chunk_coeffs);
         for (int chunk_eq = 0; chunk_eq < chunk_eqs; chunk_eq++) {
             int eq = eq_base + chunk_eq;
-            uint8_t pi1[QRUOV_V * QRUOV_V * QRUOV_L];
+            uint8_t *pi1 = ws.pi1;   /* libnewciphers: heap, see qruov_ws */
             uint8_t pi2[QRUOV_tau_n2];
             uint8_t pi3[QRUOV_M * QRUOV_M * QRUOV_L];
             uint8_t pi1_v[QRUOV_V * QRUOV_L];
@@ -116,7 +127,7 @@ int qruov_verify(const SEED_PK seed_pk, const uint8_t pk_p3[P3_SERIALIZED_LEN], 
             uint8_t v_pi2_o[QRUOV_L];
             uint8_t o_pi3_o[QRUOV_L];
             uint8_t lhs[QRUOV_L];
-            prepare_pi1_from_prg(pi1, &pk_prg, (uint16_t)eq);
+            prepare_pi1_from_prg(pi1, &pk_prg, (uint16_t)eq, ws.pi1_coeffs);
             prepare_pi2_coeffs_from_prg(pi2, &pk_prg, (uint16_t)eq);
             fql_mul_VxV_V(pi1_v, pi1, vinegar);
             fql_dot_V(v_pi1_v, vinegar, pi1_v);
@@ -132,5 +143,6 @@ int qruov_verify(const SEED_PK seed_pk, const uint8_t pk_p3[P3_SERIALIZED_LEN], 
         }
     }
     prg_free(&pk_prg);
+    qruov_ws_free(&ws);
     return ok;
 }

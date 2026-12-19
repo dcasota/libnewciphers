@@ -80,3 +80,17 @@ Run time of the whole test file: about 1 second.
 ## Speed (one core, CPython 3.14, a loaded machine)
 
 About 0.9 to 1.2 s per MiB for encryption, depending on the profile.
+
+## Interface properties (audit 2026-12)
+- **One-shot only.** There is no incremental interface: the whole message is passed in one call
+  (in place is supported). Decryption needs the complete ciphertext because the tag is verified
+  first.
+- **The tag is verified before anything is decrypted.** On a mismatch no keystream is applied and
+  `NcError` is raised; no plaintext is computed. (Earlier
+  revisions decrypted first and wiped afterwards.)
+- **Accepted sizes:** key 32 bytes, nonce exactly 24 bytes, tag 16, 24 or 32 bytes. Nothing else is
+  accepted; there are no short tags and no hashed nonces.
+- **Limits.** Per message: at most 2^64 - 2 blocks (enforced; the 64-bit counter cannot wrap).
+  Per key: the stateless calls cannot count invocations, so the limit of 2^64 - 1 invocations and
+  the uniqueness of nonces are enforced only when nonces come from the IV generator. A caller that
+  supplies its own nonces is responsible for both. No per-key data limit has been set by NIST.

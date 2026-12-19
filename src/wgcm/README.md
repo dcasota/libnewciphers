@@ -73,7 +73,9 @@ Note: with empty A and C every profile hashes the all-zero length block to S = 0
 - Constant time: Rijndael-256 from `nc_rijndael256` (bitsliced S-box). Each GF(2^256) multiply is a fixed
   256-iteration loop on four 64-bit words using all-ones/zero masks: SP 800-38D Algorithm 1 (WGHASH),
   MSB-first shift-and-reduce (DGGP), LSB-first bit-serial Montgomery (AVANZI). No tables, no branches on H or
-  data; the profile number is public. Tag check is a no-early-exit OR; only the verdict is declassified for the
+  data; the profile number is public. The masks pass through an optimization barrier
+  (`WGCM_CT_OPAQUE`, as in the accordion code and the Rust port) so that a compiler cannot turn a
+  masked XOR into a branch on a secret bit. Tag check is a no-early-exit OR; only the verdict is declassified for the
   Valgrind checker (`NC_CT_DECLASSIFY`, public by design). Wipes use `nc_memzero()`.
 - Public symbols: `nc_wgcm_encrypt`/`_decrypt` (default profile), `nc_wgcm_encrypt_profile`/`_decrypt_profile`,
   `nc_wgcm_hash` (raw profile hash, for interop tests), `nc_wgcm_ivgen_init_deterministic`/`_init_random`/`_next`.
@@ -91,3 +93,17 @@ Note: with empty A and C every profile hashes the all-zero length block to S = 0
 Regenerate: `python -I tools/wgcm_model.py aead`; `… verify` re-checks the KAT files; `… ns` needs a checkout of
 poly_vs_polyval (commit c954da3c) at `tools/poly_vs_polyval/` (fixed location; not shipped).
 Constant time: `tests/ct/ct_check.c` targets `wgcm`, `wgcm_wghash`, `wgcm_dggp`, `wgcm_avanzi`.
+
+## Interface properties (audit 2026-12)
+- **One-shot only.** There is no incremental interface: the whole message is passed in one call
+  (in place is supported). Decryption needs the complete ciphertext because the tag is verified
+  first.
+- **The tag is verified before anything is decrypted.** On a mismatch no keystream is applied and
+  the output buffer is zeroed; unverified plaintext never exists in the caller's buffer. (Earlier
+  revisions decrypted first and wiped afterwards.)
+- **Accepted sizes:** key 32 bytes, nonce exactly 24 bytes, tag 16, 24 or 32 bytes. Nothing else is
+  accepted; there are no short tags and no hashed nonces.
+- **Limits.** Per message: at most 2^64 - 2 blocks (enforced; the 64-bit counter cannot wrap).
+  Per key: the stateless calls cannot count invocations, so the limit of 2^64 - 1 invocations and
+  the uniqueness of nonces are enforced only when nonces come from the IV generator. A caller that
+  supplies its own nonces is responsible for both. No per-key data limit has been set by NIST.

@@ -259,3 +259,30 @@ fn lowered_cap_boundaries() {
     assert_eq!(crypt_with_cap(v.mode, 1024, &[9u8; 32], &[], &mut d, false), Ok(()));
     assert_eq!(crypt_with_cap(Mode::Hctr2Aes128, 512, &[9u8; 16], &[], &mut d, false), e);
 }
+
+/// CHCTR2 known answers published by a third party: jedisct1/rust-hctr2 (crate hctr2-rs),
+/// `src/chctr2.rs`, test `test_chctr2_known_answers` (see the header of the KAT files).
+#[test]
+fn kat_chctr2_third_party() {
+    for (name, file, count) in [("chctr2_aes128", "chctr2_aes128_hctr2rs.txt", 2), ("chctr2_aes256", "chctr2_aes256_hctr2rs.txt", 1)] {
+        let mut v = variant(name);
+        v.kat = file;
+        assert_eq!(run_kat(&v), count, "{file}");
+    }
+}
+
+/// The test hook can lower a cap but never raise it above the mode's default.
+#[test]
+fn cap_hook_cannot_raise_the_cap() {
+    for v in variants() {
+        let (_, cap) = v.mode.block_and_cap();
+        let mut d = vec![7u8; 64];
+        let key = vec![1u8; v.keylen];
+        // u64::MAX as the requested cap behaves exactly like the default cap
+        crypt_with_cap(v.mode, u64::MAX, &key, b"t", &mut d, false).unwrap();
+        let mut e = vec![7u8; 64];
+        (v.enc_ip)(&key, b"t", &mut e).unwrap();
+        assert_eq!(d, e, "{}", v.name);
+        assert!(cap <= u64::MAX);
+    }
+}

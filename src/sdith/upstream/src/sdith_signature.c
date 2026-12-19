@@ -296,7 +296,9 @@ EXPORT void sdith_keygen(const signature_parameters* sig_params,  //
   // is pointless if the secret is simply left behind in the scratch buffer.
 }
 
-EXPORT void sdith_sign(const signature_parameters* sig_params,       //
+/* libnewciphers: returns 1 on success, 0 if no proof-of-work counter exists (upstream called
+ * abort() there; see the grinding loop below). */
+EXPORT int sdith_sign(const signature_parameters* sig_params,        //
                        void* signature,                              // out: signature
                        const void* message, uint64_t message_bytes,  // in: message
                        const void* skey,                             // secret key
@@ -501,8 +503,19 @@ EXPORT void sdith_sign(const signature_parameters* sig_params,       //
   par.vole_params.proofow_init(pow_ctx, par.lambda, par.kappa, par.tau, par.proofow_w, sign.hash_piop);
   while (1) {
     int r = par.vole_params.proofow_grind_w(pow_ctx, delta0, &pow_ctr);
-    if (!r) abort(); // SIGNATURE FAILED: impossible to do the proofow // TODO return code?
-    if (bitvec_is_zero_nonct(delta0, par.tau * par.kappa)) continue; // retry
+    // libnewciphers: the 32-bit counter space is exhausted (the probability is far below
+    // 2^-128 for every parameter set: each of the 2^32 counters fails with probability
+    // 1 - 2^-w', w' ~ w + log2(1/Pr[topen ok]) <= ~20). Upstream aborted the process here;
+    // a library must report the failure instead. The caller wipes the partial signature.
+    if (!r) return 0;
+    // libnewciphers: an all-zero delta0 is rejected by the verifier, so the signer must move
+    // on to the next counter. Upstream wrote "continue; // retry" without advancing pow_ctr:
+    // the grinding would return the same counter and the same delta0 forever (an endless loop,
+    // reachable with probability 2^-(tau*kappa) per signature).
+    if (bitvec_is_zero_nonct(delta0, par.tau * par.kappa)) {
+      ++pow_ctr;
+      continue;
+    }
     hidden_leaves_indexes2(par.kappa, par.tau, hidden_leaves_idx, delta0);
     topen = estimate_topen(par.tau, par.kappa, par.target_topen, hidden_leaves_idx, tmp_space);
     if (topen <= par.target_topen) break; // success!
@@ -525,6 +538,7 @@ EXPORT void sdith_sign(const signature_parameters* sig_params,       //
   // zero-out the unused ggm path
   uint8_t* ggm_sibling_path_zero_start = (uint8_t*)sign.ggm_sibling_path + topen * par.lambda_bytes;
   memset(ggm_sibling_path_zero_start, 0, (par.target_topen - topen) * par.lambda_bytes);
+  return 1;
 }
 
 EXPORT uint64_t sdith_verify_tmp_bytes(const signature_parameters* sig_params) {

@@ -626,6 +626,10 @@ pub fn gluing_eval_point_special_case(image: &mut ThetaPoint, P: &ThetaCouplePoi
     return 1;
 }
 
+/// Return value of [`gluing_start_chain`] when the gluing isogeny could not be computed: distinct from
+/// every valid strategy index (which is >= -1). (C: `GLUING_START_CHAIN_FAILED`.)
+pub const GLUING_START_CHAIN_FAILED: i32 = -2;
+
 pub fn gluing_start_chain(first_step: &mut ThetaGluing, thetaQ1: &mut [ThetaPoint], thetaQ2: &mut [ThetaPoint], pts: &mut [ThetaPoint], todo: &mut [u16], space: u8, numP: u8, E12: &ThetaCoupleCurve, P12: &[ThetaCouplePoint], ker: &ThetaKernelCouplePoints, mode: i8) -> i32 {
     let mut current: usize = 0;
 
@@ -688,14 +692,16 @@ pub fn gluing_start_chain(first_step: &mut ThetaGluing, thetaQ1: &mut [ThetaPoin
         ec_copy_point(&mut K2_8.P1, &T_21[current].P1);
         ec_copy_point(&mut K2_8.P2, &T_22[current].P1);
 
+        // Upstream returned 0 on failure here and below, which is also the legitimate value of `current`
+        // after a successful start; see GLUING_START_CHAIN_FAILED.
         if gluing_compute(first_step, E12, &K1_8, &K2_8, false, (mode == -1)) == 0 {
-            return 0;
+            return GLUING_START_CHAIN_FAILED;
         }
 
         // evaluate special points
         for j in 0..numP as usize {
             if gluing_eval_point_special_case(&mut pts[j], &P12[j], first_step, false) == 0 {
-                return 0;
+                return GLUING_START_CHAIN_FAILED;
             }
         }
 

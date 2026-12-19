@@ -5,6 +5,8 @@
 #include "printstate.h"
 #include "word.h"
 
+#include "nc_common.h" /* libnewciphers modification: nc_memzero() */
+
 int crypto_aead_encrypt(unsigned char* c, unsigned long long* clen,
                         const unsigned char* m, unsigned long long mlen,
                         const unsigned char* ad, unsigned long long adlen,
@@ -23,8 +25,9 @@ int crypto_aead_encrypt(unsigned char* c, unsigned long long* clen,
   printbytes("m", m, mlen);
 
   /* load key and nonce */
-  const uint64_t K0 = LOADBYTES(k, 8);
-  const uint64_t K1 = LOADBYTES(k + 8, 8);
+  /* libnewciphers modification: K0/K1 are not const so that they can be wiped */
+  uint64_t K0 = LOADBYTES(k, 8);
+  uint64_t K1 = LOADBYTES(k + 8, 8);
   const uint64_t N0 = LOADBYTES(npub, 8);
   const uint64_t N1 = LOADBYTES(npub + 8, 8);
 
@@ -113,6 +116,11 @@ int crypto_aead_encrypt(unsigned char* c, unsigned long long* clen,
   printbytes("t", c, CRYPTO_ABYTES);
   print("\n");
 
+  /* libnewciphers modification: wipe the key words and the state */
+  nc_memzero(&s, sizeof s);
+  nc_memzero(&K0, sizeof K0);
+  nc_memzero(&K1, sizeof K1);
+
   return 0;
 }
 
@@ -137,8 +145,9 @@ int crypto_aead_decrypt(unsigned char* m, unsigned long long* mlen,
   printbytes("t", c + *mlen, CRYPTO_ABYTES);
 
   /* load key and nonce */
-  const uint64_t K0 = LOADBYTES(k, 8);
-  const uint64_t K1 = LOADBYTES(k + 8, 8);
+  /* libnewciphers modification: K0/K1 are not const so that they can be wiped */
+  uint64_t K0 = LOADBYTES(k, 8);
+  uint64_t K1 = LOADBYTES(k + 8, 8);
   const uint64_t N0 = LOADBYTES(npub, 8);
   const uint64_t N1 = LOADBYTES(npub + 8, 8);
 
@@ -240,6 +249,12 @@ int crypto_aead_decrypt(unsigned char* m, unsigned long long* mlen,
   /* print output bytes */
   printbytes("m", m - *mlen, *mlen);
   print("\n");
+
+  /* libnewciphers modification: wipe the key words, the state and the expected tag */
+  nc_memzero(&s, sizeof s);
+  nc_memzero(&K0, sizeof K0);
+  nc_memzero(&K1, sizeof K1);
+  nc_memzero(t, sizeof t);
 
   return result;
 }

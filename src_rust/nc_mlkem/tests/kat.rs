@@ -258,3 +258,86 @@ fn roundtrip_768() {
 fn roundtrip_1024() {
     roundtrip(&sets()[2], 10);
 }
+
+/// Runs `f` with a fallible `randombytes` hook on this thread: the first `good` requests are
+/// filled (deterministically, another stream for every request), every later one overwrites
+/// the buffer with a marker and fails. The hook is removed afterwards, also if `f` panics.
+/// Returns the result of `f` and the number of requests it made.
+fn with_failing_rng<T>(good: usize, f: impl FnOnce() -> T) -> (T, usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    struct Unhook;
+    impl Drop for Unhook {
+        fn drop(&mut self) {
+            nc_common::set_randombytes_try_hook(None);
+        }
+    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let _unhook = Unhook;
+    nc_common::set_randombytes_try_hook(Some(Box::new(move |buf: &mut [u8]| {
+        let n = seen.fetch_add(1, Ordering::Relaxed);
+        if n >= good {
+            buf.fill(0xA5);
+            return Err(NcError::Rng);
+        }
+        let mut x = 0x9E37_79B9_7F4A_7C15u64.wrapping_mul(n as u64 + 1);
+        for b in buf.iter_mut() {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *b = (x >> 24) as u8;
+        }
+        Ok(())
+    })));
+    let r = f();
+    (r, calls.load(Ordering::Relaxed))
+}
+
+/// RNG-failure check of one randomized operation. With a working RNG `op` succeeds and makes
+/// `expect_calls` requests; when request 0, 1, ... fails, `op` returns `Err(NcError::Rng)` and
+/// stops at the failing request. Returns the output of the successful run.
+fn check_rng_failure<T>(what: &str, expect_calls: usize, op: impl Fn() -> Result<T, NcError>) -> T {
+    let (ok, calls) = with_failing_rng(usize::MAX, &op);
+    let ok = ok.unwrap_or_else(|e| panic!("{what}: failed with a working RNG: {e:?}"));
+    assert_eq!(calls, expect_calls, "{what}: number of randombytes requests");
+    for k in 0..calls {
+        let (r, n) = with_failing_rng(k, &op);
+        assert_eq!(r.err(), Some(NcError::Rng), "{what}: request {k} failed, so the operation must fail");
+        assert_eq!(n, k + 1, "{what}: no request may follow the failed request {k}");
+    }
+    ok
+}
+
+/// Runs a deterministic operation under a failing RNG: it must not ask for randomness.
+fn check_no_rng<T>(what: &str, op: impl FnOnce() -> T) -> T {
+    let (r, calls) = with_failing_rng(0, op);
+    assert_eq!(calls, 0, "{what}: a deterministic function called randombytes");
+    r
+}
+
+/// A failing random number generator makes `keypair` and `encaps` return `Err(NcError::Rng)`
+/// (one request each, no panic, no output); the derandomized functions and `decaps` never ask
+/// for randomness.
+#[test]
+fn rng_failure() {
+    for p in sets().iter() {
+        let (pk, sk) = check_rng_failure(&format!("{} keypair", p.name), 1, || (p.keypair)());
+        assert_eq!((pk.len(), sk.len()), (p.pklen, p.sklen));
+        let (ct, ss) = check_rng_failure(&format!("{} encaps", p.name), 1, || (p.encaps)(&pk));
+        assert_eq!(ct.len(), p.ctlen);
+        // length and key checks come before the RNG: their errors are reported, not Rng
+        let (r, calls) = with_failing_rng(0, || (p.encaps)(&pk[1..]));
+        assert_eq!((r.err(), calls), (Some(NcError::InvalidLength), 0), "{}", p.name);
+
+        assert_eq!(check_no_rng("decaps", || (p.decaps)(&ct, &sk)).unwrap(), ss, "{}", p.name);
+        let kp = check_no_rng("keypair_derand", || (p.keypair_derand)(&[0x11; 64])).unwrap();
+        let (ct2, ss2) = check_no_rng("encaps_derand", || (p.encaps_derand)(&kp.0, &[0x22; 32])).unwrap();
+        assert_eq!(check_no_rng("decaps", || (p.decaps)(&ct2, &kp.1)).unwrap(), ss2, "{}", p.name);
+        assert!(check_no_rng("check_pk", || (p.check_pk)(&pk)).is_ok());
+        assert!(check_no_rng("check_sk", || (p.check_sk)(&sk)).is_ok());
+    }
+    // the hook is gone: the system RNG works again on this thread
+    let p = &sets()[0];
+    assert_ne!((p.keypair)().unwrap(), (p.keypair)().unwrap());
+}

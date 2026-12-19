@@ -19,9 +19,17 @@
 
 /* Single-CU build: nothing from upstream has external linkage. The unused attribute
  * silences -Wunused-function for upstream API functions the wrapper does not call
- * (e.g. pk_from_sk, the pre-hash and external-mu entry points). */
+ * (e.g. the SHAKE256 pre-hash convenience entry points). */
 #define MLD_CONFIG_INTERNAL_API_QUALIFIER static
 #define MLD_CONFIG_EXTERNAL_API_QUALIFIER static __attribute__((unused))
+
+/* Pairwise consistency test after key generation (FIPS 140-3 IG 10.3.A; not required by
+ * FIPS 204 itself): sign + verify with the fresh key, MLD_ERR_PCT_FAIL on mismatch.
+ * Off by default (it roughly triples the cost of keygen); enable with the CMake option
+ * NC_MLDSA_KEYGEN_PCT. */
+#if defined(NC_MLDSA_KEYGEN_PCT)
+#define MLD_CONFIG_KEYGEN_PCT
+#endif
 
 /* Portable C only: no native arithmetic / FIPS-202 backends, no assembly files.
  * (MLD_CONFIG_USE_NATIVE_BACKEND_* stay undefined.) The empty inline-asm value barrier

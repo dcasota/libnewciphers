@@ -509,3 +509,142 @@ fn hex_and_error() {
     assert_eq!(e.to_string(), "verification failed");
     assert_ne!(NcError::Rng, NcError::InvalidLength);
 }
+
+// ---------------------------------------------------------------- boundary lengths, long inputs
+
+fn pattern(n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i * 7 + n) as u8).collect()
+}
+
+/// Every message length from 0 to 600 bytes (all padding cases of every block size and rate:
+/// 55/56/64 and 111/112/128 for SHA-2, 72/104/136/168 and their multiples for Keccak). The
+/// digests are chained into one SHA-256 value; the expected values were produced with CPython
+/// `hashlib` (`hashlib.new(name, msg(n)).digest()` for n in 0..=600, fed to one SHA-256).
+#[test]
+fn hash_all_lengths_0_to_600() {
+    fn chain(f: &dyn Fn(&[u8]) -> Vec<u8>) -> String {
+        let mut acc = Sha256::new();
+        for n in 0..=600 {
+            acc.update(&f(&pattern(n)));
+        }
+        hex::encode(&acc.finalize())
+    }
+    assert_eq!(chain(&|m| sha2::sha224(m).to_vec()), "8150617ab47b4d341991cb3be822bdff26f53a428779f86eca4f496ddc2668cd");
+    assert_eq!(chain(&|m| sha2::sha256(m).to_vec()), "17895e40389edd27ba1f40159357d56e3b850e2d125be2a24d113968b71ceef3");
+    assert_eq!(chain(&|m| sha2::sha384(m).to_vec()), "cce2ed851bd5cd204388969fc4ecfd33104d7a56b249cc4a7827249493e71d6c");
+    assert_eq!(chain(&|m| sha2::sha512(m).to_vec()), "e81d095353ca11f5d028ea422fae11fbebf3fb69f1857a51a319fe375a463e7f");
+    assert_eq!(chain(&|m| keccak::sha3_256(m).to_vec()), "0e8c4b6409214129d0733c7111135038ce27a7b6b4c474ecf65f95e801603d88");
+    assert_eq!(chain(&|m| keccak::sha3_384(m).to_vec()), "5cccd16e765cdfac4553d7d38a03ef4d24ee43f1229f16630aafe9bc70cb9365");
+    assert_eq!(chain(&|m| keccak::sha3_512(m).to_vec()), "ef945d16456676b7863d272a980c2ec64407184b7d74598b73dd280ac1c18c79");
+    // SHAKE with an output length that also sweeps the rate boundaries: (3 n mod 400) + 1 bytes
+    assert_eq!(
+        chain(&|m| {
+            let mut out = vec![0u8; (m.len() * 3) % 400 + 1];
+            keccak::shake128(m, &mut out);
+            out
+        }),
+        "3b396e8c00d3b6b7e78df9b7d646dcb5e067b07dc2db3eaca0e1e081d6f8708c"
+    );
+    assert_eq!(
+        chain(&|m| {
+            let mut out = vec![0u8; (m.len() * 3) % 400 + 1];
+            keccak::shake256(m, &mut out);
+            out
+        }),
+        "a66b60df60a6642aa8aecd777641bde1d9bd1a3b94915cafaa37a6680648cd38"
+    );
+}
+
+/// Messages longer than 2^32 bits: the upper half of the length field of the SHA-2 padding is
+/// in use (2^29 + 1 bytes: 512 MiB of zeros and one 0x01 byte), and a 64 MiB input for SHA-3.
+/// Expected values from CPython `hashlib`.
+#[test]
+fn hash_long_messages() {
+    let zeros = vec![0u8; 1 << 20];
+    let (mut a, mut b) = (Sha256::new(), Sha512::new());
+    for _ in 0..512 {
+        a.update(&zeros);
+        b.update(&zeros);
+    }
+    a.update(&[1]);
+    b.update(&[1]);
+    assert_eq!(hex::encode(&a.finalize()), "bae94e27df354fea71f36769de3a4a563d4e86a285bdec9e94b765c55a20ab95");
+    assert_eq!(
+        hex::encode(&b.finalize()),
+        "98b7c22ca8e4dc5f0f395e496f8de9afa683f22c8e0cdc461aba358c47737b8055794f291d19328e4a6d849ab15a6909527346f33cd43702d87d5f3e37194ab5"
+    );
+    let mut c = Sha3_256::new();
+    for _ in 0..64 {
+        c.update(&zeros);
+    }
+    assert_eq!(hex::encode(&c.finalize()), "c0d42faa6cbdfa486a2bb7334b1fba414a37a11f13adc468a33f23311229cc80");
+}
+
+// ---------------------------------------------------------------- fallible RNG hook
+
+/// A hook that fails makes `randombytes` fail (it is not replaced by the system RNG), and a
+/// hook that calls back into `randombytes` gets an error instead of a panic.
+#[test]
+fn randombytes_try_hook() {
+    use nc_common::set_randombytes_try_hook;
+    let mut calls = 0u32;
+    set_randombytes_try_hook(Some(Box::new(move |buf: &mut [u8]| {
+        calls += 1;
+        if calls > 2 {
+            return Err(NcError::Internal); // any error is reported as NcError::Rng
+        }
+        buf.fill(0xC3);
+        Ok(())
+    })));
+    let mut a = [0u8; 9];
+    assert_eq!(randombytes(&mut a), Ok(()));
+    assert_eq!(a, [0xC3; 9]);
+    assert_eq!(randombytes(&mut a), Ok(()));
+    assert_eq!(randombytes(&mut a), Err(NcError::Rng));
+    assert_eq!(randombytes(&mut a), Err(NcError::Rng));
+
+    set_randombytes_try_hook(Some(Box::new(|buf: &mut [u8]| {
+        let mut inner = [0u8; 4];
+        assert_eq!(randombytes(&mut inner), Err(NcError::Rng)); // re-entrant call
+        buf.fill(1);
+        Ok(())
+    })));
+    assert_eq!(randombytes(&mut a), Ok(()));
+    assert_eq!(a, [1; 9]);
+
+    set_randombytes_try_hook(None);
+    let (mut x, mut y) = ([0u8; 32], [0u8; 32]);
+    randombytes(&mut x).unwrap();
+    randombytes(&mut y).unwrap();
+    assert_ne!(x, y);
+}
+
+// ---------------------------------------------------------------- AES Monte-Carlo
+
+/// 2000 chained encryptions and decryptions per key size, with a fresh key in every step
+/// (key ^= f(outputs)): 6000 different key schedules of AES-128/192/256. The expected final
+/// blocks were produced with an independent implementation (OpenSSL through the Python
+/// `cryptography` package).
+#[test]
+fn aes_monte_carlo_all_key_sizes() {
+    let expected = [
+        (16usize, "325a61c5acca7fc5b687477b0ce91422", "52d6bfa1891e81f5cff3841cdd612496"),
+        (24, "eb54756cba98c2c6d571a486af5329ec", "96ced9ee777289eab5728541865e8572"),
+        (32, "a9243d8f3bed8b797cf6ce0c9034c55d", "949140b30acdf36762318ab8194694f9"),
+    ];
+    for (klen, enc, dec) in expected {
+        let mut key: Vec<u8> = (0..klen).map(|i| (i * 11 + klen) as u8).collect();
+        let mut e: [u8; 16] = core::array::from_fn(|i| i as u8);
+        let mut d = e;
+        for _ in 0..2000 {
+            let aes = Aes::new(&key).unwrap();
+            aes.encrypt_block(&mut e);
+            aes.decrypt_block(&mut d);
+            for (i, k) in key.iter_mut().enumerate() {
+                *k ^= e[i % 16] ^ d[(i + 5) % 16];
+            }
+        }
+        assert_eq!(hex::encode(&e), enc, "AES-{} encrypt", 8 * klen);
+        assert_eq!(hex::encode(&d), dec, "AES-{} decrypt", 8 * klen);
+    }
+}

@@ -174,8 +174,6 @@
 #define faest_256s_unpacked_sign_with_randomness nc_faest_faest_256s_unpacked_sign_with_randomness
 #define faest_256s_validate_keypair nc_faest_faest_256s_validate_keypair
 #define faest_256s_verify nc_faest_faest_256s_verify
-#define faest_aligned_alloc nc_faest_faest_aligned_alloc
-#define faest_aligned_free nc_faest_faest_aligned_free
 #define faest_em_128f_clear_private_key nc_faest_faest_em_128f_clear_private_key
 #define faest_em_128f_clear_unpacked_private_key nc_faest_faest_em_128f_clear_unpacked_private_key
 #define faest_em_128f_keygen nc_faest_faest_em_128f_keygen
@@ -293,4 +291,25 @@
 #define zk_hash_256_finalize nc_faest_zk_hash_256_finalize
 #define zk_hash_256_init nc_faest_zk_hash_256_init
 #define zk_hash_256_update nc_faest_zk_hash_256_update
+/* libnewciphers: checked, tracked heap for the upstream sources (implemented in nc_faest.c).
+ * An allocation that fails ends the running API call with NC_ERR instead of a NULL dereference,
+ * every block is wiped when it is freed, and blocks that are still allocated when a call fails
+ * are released by the API function. The standard headers are included first so that the macros
+ * below do not touch their declarations. HAVE_ALIGNED_ALLOC is defined for the whole target, so
+ * upstream's faest_aligned_alloc()/faest_aligned_free() (compat.h) expand to
+ * aligned_alloc()/free(), i.e. to the functions below. */
+#include <stddef.h>
+#include <stdlib.h>
+#if defined(__MINGW32__) || defined(_MSC_VER)
+#include <malloc.h>
+#endif
+void *nc_faest_malloc(size_t size);
+void *nc_faest_calloc(size_t n, size_t size);
+void *nc_faest_aligned_alloc(size_t alignment, size_t size);
+void nc_faest_free(void *p);
+#define malloc nc_faest_malloc
+#define calloc nc_faest_calloc
+#define aligned_alloc nc_faest_aligned_alloc
+#define free nc_faest_free
+
 #endif

@@ -14,13 +14,22 @@
 //!   (32 fresh bytes from `nc_common::randombytes`). Signatures are detached and always
 //!   `BYTES` long.
 //! * `sign_ctx` / `verify_ctx`: the same with a context string of 0..=255 bytes.
-//! * `keypair_internal` / `sign_internal` / `verify_internal`: FIPS 204 Algorithms 6-8 for
-//!   known-answer testing (the message is the already formatted `M'`). Do not use them to sign
-//!   application messages.
+//! * `sign_ctx_deterministic`: the FIPS 204 deterministic variant (`rnd = 0^32`, no RNG).
+//! * `hash_sign_digest` / `hash_sign_digest_deterministic` / `hash_verify_digest`: HashML-DSA
+//!   (FIPS 204 Algorithms 4 and 5). The caller hashes the message with one of the 12 approved
+//!   functions and passes the digest together with its [`Prehash`] identifier; a digest of the
+//!   wrong length is rejected.
+//! * `compute_mu` / `sign_extmu` / `sign_extmu_deterministic` / `verify_extmu`: external mu
+//!   (the message representative `mu = H(H(pk) || M')` is computed outside the signer).
+//! * `pk_from_sk`: validates an imported secret key and returns its public key.
+//! * `keypair_internal` / `sign_internal` / `verify_internal`: FIPS 204 Algorithms 6-8.
+//!   `keypair_internal` derives the key pair from the 32-byte seed `xi` (the way to keep only
+//!   the seed as private key); `sign_internal` / `verify_internal` take the already formatted
+//!   `M'` and exist for known-answer testing. Do not use those two to sign application
+//!   messages.
 //!
 //! Keys use the FIPS 204 encodings `pk = rho || t1` and
-//! `sk = rho || K || tr || s1 || s2 || t0`. Not provided (as in the C library): HashML-DSA,
-//! external-mu, `pk_from_sk`.
+//! `sk = rho || K || tr || s1 || s2 || t0`.
 //!
 //! The code keeps the constant-time structure of the C library (the rejection decisions of the
 //! signing loop are the only declassified secret-dependent values) but has **not** been checked
@@ -33,6 +42,7 @@ mod poly;
 mod sign;
 
 pub use nc_common::NcError;
+pub use sign::Prehash;
 
 /// Length of the seed `xi` of `keypair_internal`.
 pub const SEEDBYTES: usize = 32;
@@ -40,13 +50,15 @@ pub const SEEDBYTES: usize = 32;
 pub const RNDBYTES: usize = 32;
 /// Maximum length of a context string.
 pub const CTX_MAXBYTES: usize = 255;
+/// Length of the external message representative `mu`.
+pub const MUBYTES: usize = 64;
 
 macro_rules! mldsa_module {
     ($name:ident, $doc:literal, $k:expr, $l:expr, $eta:expr, $tau:expr, $g1:expr, $g2:expr,
      $omega:expr, $ctilde:expr) => {
         #[doc = $doc]
         pub mod $name {
-            use crate::sign::{self, Params};
+            use crate::sign::{self, Params, Prehash};
             use nc_common::NcError;
 
             const P: Params = Params {
@@ -72,20 +84,75 @@ macro_rules! mldsa_module {
                 sign::keypair(&P)
             }
 
-            /// ML-DSA.KeyGen_internal from the seed `xi`. For testing only.
+            /// ML-DSA.KeyGen_internal: the key pair determined by the 32-byte seed `xi`.
+            /// `xi` must come from an approved RBG and is as secret as the secret key.
             pub fn keypair_internal(xi: &[u8; 32]) -> Result<(Vec<u8>, Vec<u8>), NcError> {
                 sign::keypair_internal(&P, xi)
             }
 
             /// ML-DSA.Sign with an empty context string (hedged).
             pub fn sign(msg: &[u8], sk: &[u8]) -> Result<Vec<u8>, NcError> {
-                sign::sign_ctx(&P, msg, &[], sk)
+                sign::sign_ctx(&P, msg, &[], sk, true)
             }
 
             /// ML-DSA.Sign with a context string of at most 255 bytes (hedged). A longer
             /// context gives [`NcError::InvalidInput`].
             pub fn sign_ctx(msg: &[u8], ctx: &[u8], sk: &[u8]) -> Result<Vec<u8>, NcError> {
-                sign::sign_ctx(&P, msg, ctx, sk)
+                sign::sign_ctx(&P, msg, ctx, sk, true)
+            }
+
+            /// Deterministic variant of [`sign_ctx`] (`rnd = 0^32`); does not use the RNG.
+            pub fn sign_ctx_deterministic(msg: &[u8], ctx: &[u8], sk: &[u8]) -> Result<Vec<u8>, NcError> {
+                sign::sign_ctx(&P, msg, ctx, sk, false)
+            }
+
+            /// HashML-DSA.Sign (hedged) on the digest `ph = PH(M)` computed by the caller
+            /// with the hash function `alg`. `ph` must be `alg.digest_len()` bytes.
+            pub fn hash_sign_digest(ph: &[u8], ctx: &[u8], alg: Prehash, sk: &[u8]) -> Result<Vec<u8>, NcError> {
+                sign::hash_sign_digest(&P, ph, ctx, alg, sk, true)
+            }
+
+            /// Deterministic variant of [`hash_sign_digest`].
+            pub fn hash_sign_digest_deterministic(
+                ph: &[u8],
+                ctx: &[u8],
+                alg: Prehash,
+                sk: &[u8],
+            ) -> Result<Vec<u8>, NcError> {
+                sign::hash_sign_digest(&P, ph, ctx, alg, sk, false)
+            }
+
+            /// HashML-DSA.Verify on the digest `ph`. `false` for any invalid input.
+            pub fn hash_verify_digest(sig: &[u8], ph: &[u8], ctx: &[u8], alg: Prehash, pk: &[u8]) -> bool {
+                sign::hash_verify_digest(&P, sig, ph, ctx, alg, pk)
+            }
+
+            /// The message representative `mu` of pure ML-DSA for `msg` and `ctx` under the
+            /// public key `pk` (input of [`sign_extmu`] / [`verify_extmu`]).
+            pub fn compute_mu(msg: &[u8], ctx: &[u8], pk: &[u8]) -> Result<[u8; 64], NcError> {
+                sign::compute_mu(&P, msg, ctx, pk)
+            }
+
+            /// Signs a caller-computed `mu` (external mu, hedged). The result is an ordinary
+            /// ML-DSA signature.
+            pub fn sign_extmu(mu: &[u8; 64], sk: &[u8]) -> Result<Vec<u8>, NcError> {
+                sign::sign_extmu(&P, mu, sk, true)
+            }
+
+            /// Deterministic variant of [`sign_extmu`].
+            pub fn sign_extmu_deterministic(mu: &[u8; 64], sk: &[u8]) -> Result<Vec<u8>, NcError> {
+                sign::sign_extmu(&P, mu, sk, false)
+            }
+
+            /// Verifies a signature against a caller-computed `mu`.
+            pub fn verify_extmu(sig: &[u8], mu: &[u8; 64], pk: &[u8]) -> bool {
+                sign::verify_mu(&P, sig, mu, pk)
+            }
+
+            /// Validates a secret key (range of s1/s2, consistency of t0 and tr) and returns
+            /// its public key; [`NcError::InvalidInput`] if the key is not consistent.
+            pub fn pk_from_sk(sk: &[u8]) -> Result<Vec<u8>, NcError> {
+                sign::pk_from_sk(&P, sk)
             }
 
             /// ML-DSA.Sign_internal on the formatted message `M'` with an explicit `rnd`

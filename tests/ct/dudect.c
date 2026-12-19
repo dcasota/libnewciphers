@@ -119,6 +119,47 @@ static void op_ascon(void) {
     nc_ascon_aead128_encrypt(sout, &cl, wpt, 100, MSG, 16, n, wkey);
 }
 
+/* ---- AEAD decryption: secret = key. Every key i has its own valid ciphertext and tag (made in
+ * setup from the same plaintext), copied to the working buffers by prep(); the timed operation is
+ * a successful decryption. wGCM: tag check before the keystream; Ascon: the _ex entry point with
+ * nonce masking (32-byte key) and an 8-byte tag. Ciphertext and tag are public values that vary
+ * with the key, so a public-data effect would show up here as well (none is expected: both
+ * decryptions are straight-line code). */
+static uint8_t dkey[POOL + 1][32], dct[POOL + 1][100 + 32], dtag[POOL + 1][32];
+static uint8_t wdkey[32], wdct[100 + 32], wdtag[32], dout[128];
+static const uint8_t DNONCE[24] = {3};
+static int dec_setup_wgcm(void) {
+    uint8_t pt[100];
+    rnd_fill(pt, sizeof pt);
+    for (int i = 0; i <= POOL; i++) {
+        rnd_fill(dkey[i], 32);
+        if (nc_wgcm_encrypt(dkey[i], 32, DNONCE, 24, MSG, 16, pt, 100, dct[i], dtag[i], 32)) return -1;
+    }
+    return 0;
+}
+static int dec_setup_ascon_ex(void) {
+    uint8_t pt[100];
+    size_t cl;
+    rnd_fill(pt, sizeof pt);
+    for (int i = 0; i <= POOL; i++) {
+        rnd_fill(dkey[i], 32);
+        if (nc_ascon_aead128_encrypt_ex(dct[i], &cl, pt, 100, MSG, 16, DNONCE, dkey[i], 32, 8)) return -1;
+    }
+    return 0;
+}
+static void prep_dec(int i) {
+    memcpy(wdkey, dkey[i], sizeof wdkey); memcpy(wdct, dct[i], sizeof wdct); memcpy(wdtag, dtag[i], sizeof wdtag);
+}
+static void op_wgcm_dec(void) { nc_wgcm_decrypt(wdkey, 32, DNONCE, 24, MSG, 16, wdct, 100, dout, wdtag, 32); }
+static void op_ascon_ex_dec(void) {
+    size_t ml;
+    nc_ascon_aead128_decrypt_ex(dout, &ml, wdct, 108, MSG, 16, DNONCE, wdkey, 32, 8);
+}
+static void op_ascon_ex_enc(void) {
+    size_t cl;
+    nc_ascon_aead128_encrypt_ex(sout, &cl, wpt, 100, MSG, 16, DNONCE, wkey, 32, 8);
+}
+
 /* ---- signature targets: secret = secret key, timed operation = sign ---- */
 typedef int (*kp_fn)(uint8_t *, uint8_t *);
 typedef int (*sg_fn)(uint8_t *, size_t *, const uint8_t *, size_t, const uint8_t *);
@@ -159,6 +200,48 @@ SIG_TARGET("faest_128f", nc_faest_128f, NC_FAEST_128F, 1)
 SIG_TARGET("mqom", nc_mqom_cat1_gf16_fast_ct, NC_MQOM_CAT1_GF16_FAST_CT, 1)
 SIG_TARGET("sdith", nc_sdith_cat1_fast, NC_SDITH_CAT1_FAST, 1)
 SIG_TARGET("sqisign", nc_sqisign_lvl1, NC_SQISIGN_LVL1, 1)
+SIG_TARGET("qruov_q7", nc_qruov_1q7l10_aes, NC_QRUOV_1Q7L10_AES, 1)
+
+/* ML-DSA-65 signing entry points added later (HashML-DSA with a caller-supplied digest, external
+ * mu, deterministic with context). Same key pool as mldsa_65_sign. */
+static void op_mldsa_hsign(void) {
+    size_t l;
+    nc_mldsa_65_hash_sign_digest(sig_buf, &l, MSG, 32, MSG, 4, NC_MLDSA_PH_SHA2_256, sig_wsk);
+}
+static void op_mldsa_extmu(void) {
+    static const uint8_t mu[NC_MLDSA_MUBYTES] = {7};
+    size_t l;
+    nc_mldsa_65_sign_extmu(sig_buf, &l, mu, sig_wsk);
+}
+/* Deterministic signing: the number of rejection rounds is a fixed function of (key, message).
+ * A fresh public message per call (counter) makes both classes sample that distribution; with one
+ * fixed message class 0 would repeat a single signature and the test would report the (public,
+ * accepted by FIPS 204) round count of that one signature as a difference. */
+static uint64_t mldsa_det_ctr;
+static void op_mldsa_ctxdet(void) {
+    size_t l;
+    uint8_t m[8];
+    mldsa_det_ctr++;
+    memcpy(m, &mldsa_det_ctr, sizeof m);
+    nc_mldsa_65_sign_ctx_deterministic(sig_buf, &l, m, sizeof m, MSG, 4, sig_wsk);
+}
+
+/* ---- HQC-1 key generation: secret = the randomness. The library RNG hook replays a working
+ * buffer that prep() fills with seed i, so class 0 always generates the same key pair and
+ * class 1 one of POOL others. Exercises the fixed-draw-count sampler (vector.c) for x and y. */
+static uint8_t kg_seed[POOL + 1][256], kg_wseed[256], kg_pk[NC_HQC_1_PUBLICKEYBYTES], kg_sk[NC_HQC_1_SECRETKEYBYTES];
+static size_t kg_pos;
+static int replay_rng(uint8_t *b, size_t n) {
+    for (size_t i = 0; i < n; i++) b[i] = kg_wseed[kg_pos++ % sizeof kg_wseed];
+    return NC_OK;
+}
+static int setup_hqc_keygen(void) {
+    for (int i = 0; i <= POOL; i++) rnd_fill(kg_seed[i], sizeof kg_seed[i]);
+    nc_randombytes_set_hook(replay_rng);
+    return 0;
+}
+static void prep_hqc_keygen(int i) { memcpy(kg_wseed, kg_seed[i], sizeof kg_wseed); kg_pos = 0; }
+static void op_hqc_keygen(void) { nc_hqc_1_keypair(kg_pk, kg_sk); }
 
 /* ---- KEM target: secret = secret key, timed operation = decaps of a fixed public ciphertext ---- */
 static uint8_t *hqc_sk[POOL + 1], *hqc_pk, *hqc_ct, hqc_ss[NC_HQC_1_BYTES];
@@ -280,6 +363,15 @@ static const target_t TARGETS[] = {
     {"mqom_sign", setup_nc_mqom_cat1_gf16_fast_ct, prep_sign, op_sign, 50},
     {"sdith_sign", setup_nc_sdith_cat1_fast, prep_sign, op_sign, 50},
     {"sqisign_sign", setup_nc_sqisign_lvl1, prep_sign, op_sign, 400},
+    /* targets added for the code changed by the production-readiness audit */
+    {"wgcm_decrypt", dec_setup_wgcm, prep_dec, op_wgcm_dec, 1},
+    {"ascon_aead128_ex_enc", sym_setup, prep_sym, op_ascon_ex_enc, 1},
+    {"ascon_aead128_ex_dec", dec_setup_ascon_ex, prep_dec, op_ascon_ex_dec, 1},
+    {"hqc_1_keygen", setup_hqc_keygen, prep_hqc_keygen, op_hqc_keygen, 10},
+    {"qruov_q7_sign", setup_nc_qruov_1q7l10_aes, prep_sign, op_sign, 50},
+    {"mldsa_65_hash_sign_digest", setup_nc_mldsa_65, prep_sign, op_mldsa_hsign, 10},
+    {"mldsa_65_sign_extmu", setup_nc_mldsa_65, prep_sign, op_mldsa_extmu, 10},
+    {"mldsa_65_sign_ctx_det", setup_nc_mldsa_65, prep_sign, op_mldsa_ctxdet, 10},
 };
 
 /* Sample-count presets: the command line only selects one of these compile-time constants, so

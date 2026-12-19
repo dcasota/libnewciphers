@@ -41,8 +41,9 @@ void hqc_pke_keygen(uint8_t *ek_pke, uint8_t *dk_pke, uint8_t *seed) {
 
     // Compute decryption key
     xof_init(&dk_xof_ctx, seed_dk, SEED_BYTES);
-    vect_sample_fixed_weight1(&dk_xof_ctx, y, PARAM_OMEGA);
-    vect_sample_fixed_weight1(&dk_xof_ctx, x, PARAM_OMEGA);
+    /* libnewciphers: y and x come from one XOF stream; they are sampled by one call with a fixed
+     * number of XOF reads (same result as two consecutive vect_sample_fixed_weight1 calls). */
+    vect_sample_fixed_weight1_pair(&dk_xof_ctx, y, x, PARAM_OMEGA);
 
     // Compute encryption key
     xof_init(&ek_xof_ctx, seed_ek, SEED_BYTES);

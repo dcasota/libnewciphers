@@ -305,6 +305,54 @@ static void roundtrip(const ps_t *p, int iters) {
     }
 }
 
+/* RNG failure: keypair draws once (32 bytes), encaps twice (m, then the salt). A failing call
+ * must make the operation fail; it must not return a key or a ciphertext made from the
+ * zero-initialized buffers. */
+static int rng_calls_until_failure;
+static int failing_randombytes(uint8_t *x, size_t xlen) {
+    if (rng_calls_until_failure == 0) return -1;
+    rng_calls_until_failure--;
+    memset(x, 0x42, xlen);
+    return 0;
+}
+
+static void rng_failure(const ps_t *p) {
+    int calls;
+    size_t i;
+    uint8_t acc;
+    CHECK(p->keypair(pk, sk) == 0, "%s keypair", p->name);
+
+    memset(sk, 0, sizeof sk);
+    rng_calls_until_failure = 0;
+    nc_randombytes_set_hook(failing_randombytes);
+    CHECK(p->keypair(exp_buf, sk) != 0, "%s keypair succeeded although the RNG failed", p->name);
+    nc_randombytes_set_hook(NULL);
+    for (acc = 0, i = 0; i < p->sklen; i++) acc |= sk[i];
+    CHECK(acc == 0, "%s keypair wrote a secret key although the RNG failed", p->name);
+
+    for (calls = 0; calls < 2; calls++) {
+        memset(ct, 0, p->ctlen);
+        memset(ss, 0, p->sslen);
+        rng_calls_until_failure = calls;
+        nc_randombytes_set_hook(failing_randombytes);
+        CHECK(p->encaps(ct, ss, pk) != 0, "%s encaps succeeded although RNG call %d failed", p->name, calls + 1);
+        nc_randombytes_set_hook(NULL);
+        for (acc = 0, i = 0; i < p->sslen; i++) acc |= ss[i];
+        for (i = 0; i < p->ctlen; i++) acc |= ct[i];
+        CHECK(acc == 0, "%s encaps wrote output although RNG call %d failed", p->name, calls + 1);
+    }
+    /* exactly these calls are needed */
+    rng_calls_until_failure = 1;
+    nc_randombytes_set_hook(failing_randombytes);
+    CHECK(p->keypair(exp_buf, sk) == 0, "%s keypair needs more than one RNG call", p->name);
+    CHECK(rng_calls_until_failure == 0, "%s keypair made no RNG call", p->name);
+    rng_calls_until_failure = 2;
+    CHECK(p->encaps(ct, ss, exp_buf) == 0, "%s encaps needs more than two RNG calls", p->name);
+    CHECK(rng_calls_until_failure == 0, "%s encaps made fewer than two RNG calls", p->name);
+    CHECK(p->decaps(ss2, ct, sk) == 0 && memcmp(ss, ss2, p->sslen) == 0, "%s decaps after hooked RNG", p->name);
+    nc_randombytes_set_hook(NULL);
+}
+
 #define NKAT_FIELD 5 /* vectors compared field-by-field against the trimmed file */
 static void kat(const ps_t *p) {
     uint8_t entropy[48], seeds[100][48];
@@ -374,6 +422,7 @@ int main(void) {
     }
     for (i = 0; i < sizeof sets / sizeof sets[0]; i++) {
         roundtrip(&sets[i], 5);
+        rng_failure(&sets[i]);
         kat(&sets[i]);
     }
     if (g_fail) {

@@ -202,9 +202,10 @@ pub(crate) fn sign(e: &Ext, message: &[u8], sk: &[u8], entropy: &[u8]) -> Option
     let (hidden, topen) = loop {
         let delta0 = pow.grind(&mut pow_ctr)?;
         if bitvec_is_zero(&delta0, e.tau * e.kappa) {
-            // The C code retries here without advancing the counter (it would not terminate);
-            // an all-zero XOF output does not occur in practice. Fail instead of looping.
-            return None;
+            // An all-zero delta0 is rejected by the verifier: move on to the next counter
+            // (as the C library does; upstream retried the same counter forever).
+            pow_ctr += 1;
+            continue;
         }
         let hidden = hidden_leaves_indexes(e, &delta0);
         let topen = estimate_topen(&hidden);

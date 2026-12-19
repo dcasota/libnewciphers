@@ -13,8 +13,14 @@ only.
 | `uov_is` | `is` | uov-Is | 160, 64, GF(16) | 412160 | 348704 | 96 |
 | `uov_is_pkc` | `is_pkc` | uov-Is-pkc | 160, 64, GF(16) | 66576 | 348704 | 96 |
 | `uov_is_pkc_skc` | `is_pkc_skc` | uov-Is-pkc-skc | 160, 64, GF(16) | 66576 | 32 | 96 |
+| `uov_iii` | `iii` | uov-III | 193, 72, GF(256) | 1347912 | 1167440 | 209 |
+| `uov_iii_pkc` | `iii_pkc` | uov-III-pkc | 193, 72, GF(256) | 189232 | 1167440 | 209 |
+| `uov_iii_pkc_skc` | `iii_pkc_skc` | uov-III-pkc-skc | 193, 72, GF(256) | 189232 | 32 | 209 |
+| `uov_v` | `v` | uov-V | 259, 96, GF(256) | 3232320 | 2801024 | 275 |
+| `uov_v_pkc` | `v_pkc` | uov-V-pkc | 259, 96, GF(256) | 446992 | 2801024 | 275 |
+| `uov_v_pkc_skc` | `v_pkc_skc` | uov-V-pkc-skc | 259, 96, GF(256) | 446992 | 32 | 275 |
 
-All six parameter sets of `include/nc_uov.h`. Naming: `is` is a Python keyword, so every set
+All twelve parameter sets of `include/nc_uov.h` (= of the round-3 specification). Naming: `is` is a Python keyword, so every set
 is exported with a `uov_` prefix. The bare C suffixes exist as well (`ip`, `ip_pkc`,
 `ip_pkc_skc`, `is_pkc`, `is_pkc_skc`, and `is_` for `is`), and `PARAMETER_SETS["is"]` maps the
 exact C suffix to the object.
@@ -32,8 +38,7 @@ assert ps.verify(sig, b"message", pk)  # -> bool
   (`verify` returns `False`), as in the C library
 - GF(256) is the AES field (0x11b), GF(16) is GF(2)[x]/(x^4+x+1), as in pqov round 3
 
-Not ported: upstream's 4-round-AES variants and levels III/V (not built by the C library
-either).
+Not ported: upstream's 4-round-AES variants (not built by the C library either).
 
 ## How it is done
 
@@ -55,9 +60,15 @@ it). The `pkc_skc` signer leaves `S` implicit, as the C code does.
   `PQCsignKAT_*.rsp` text (100 vectors, seeds and messages from the NIST CTR_DRBG seeded with
   bytes 0..47) is regenerated in memory and its SHA-256 is compared with upstream's
   `../tests/kat/uov/SHA256SUMS`. A match proves all 100 public keys, secret keys and signatures.
-  **All six sets match.** Every signature is also verified.
-- N: a hash of the whole file cannot be checked on a prefix, so all 100 vectors are always run
-  (default and `NC_FULL_KAT=1` are the same). This stays below the two-minute limit per set.
+  **All six level-1 sets match**; the level-3/5 sets match on their first vectors (see below).
+  Every signature is also verified.
+- Level 1 (`ip`, `is`; six sets): all 100 vectors are always run (default and `NC_FULL_KAT=1` are
+  the same), about one minute per set.
+- Levels 3 and 5 (`iii`, `v`; six sets) are 5 to 15 times slower. Default: the first 3 official
+  vectors, compared bit-exactly (SHA-256 of pk, sk and sm) with
+  `../tests/kat/uov/nc_uov_first_vectors.h`; the C test checks that table in the run that
+  reproduces the official whole-file digest. About 7 s (`iii`) and 25 s (`v`) per set.
+  `NC_FULL_KAT=1` runs all 100 vectors of these sets against the whole-file digest.
 - Round trip, modified message / signature / salt rejected, wrong signature length rejected,
   wrong key lengths raise `NcError`, empty message, and the three key formats of one family
   give the same signature.

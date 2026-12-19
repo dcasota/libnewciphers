@@ -86,3 +86,19 @@ Run time of the whole test file: about 10 seconds.
 ## Speed (one core, CPython 3.14, a loaded machine)
 
 About 1.8 s per MiB for HCTR2-AES-256 and about 1.2 s per MiB for HCTR2-R256.
+
+## Interface properties (audit 2026-12)
+- **One-shot only, by construction.** HCTR2 is a two-pass wide-block mode: every output byte
+  depends on every input byte, so there is no incremental interface and the whole message must be
+  in memory. In place is supported.
+- **Where the input caps come from.** They are not buffer sizes or 32-bit lengths: the code handles
+  any `size_t` length (128-bit tweak-length encoding, `size_t` block counter), and HCTR2 over
+  Rijndael-256 is capped by `size_t` only. The HCTR2 (2^48 bits) and CHCTR2 (2^64 bits) caps are a
+  deliberate policy: the data volume NIST names for Acc128 and BBBAcc, which is also what the
+  security proofs cover. The HCTR2 paper itself allows longer inputs, so the HCTR2 cap rejects
+  inputs above 2^45 bytes (32 TiB in one call) that the paper would accept. Such a call cannot
+  occur on current hardware.
+- **Third-party vectors for CHCTR2.** `tests/kat/accordion/chctr2_aes{128,256}_hctr2rs.txt` hold the
+  three known answers published in jedisct1/rust-hctr2 (`src/chctr2.rs`), copied unchanged.
+- `set_max_bits_log2` changes process-wide state and is not thread-safe. It can only lower a cap
+  and exists for the boundary tests; do not call it from several threads.

@@ -30,6 +30,13 @@ static void rjct_memzero(void *p, size_t n)
     while (n--) *v++ = 0;
 }
 
+/* wipe n 32-bit words (bit planes of the S-box computation) */
+static void rjct_memzero32(uint32_t *p, size_t n)
+{
+    volatile uint32_t *v = (volatile uint32_t *)p;
+    while (n--) *v++ = 0;
+}
+
 static uint8_t rjct_xtime(uint8_t x)
 {
     return (uint8_t)((x << 1) ^ (0x1b & (uint8_t)(0u - (unsigned)(x >> 7))));
@@ -71,6 +78,7 @@ static void rjct_gfmul(uint32_t r[8], const uint32_t a[8], const uint32_t b[8])
         t[k - 8] ^= t[k];
     }
     for (i = 0; i < 8; i++) r[i] = t[i];
+    rjct_memzero32(t, 15);
 }
 
 /* x <- x^254 (= x^-1, with 0 -> 0) */
@@ -85,8 +93,8 @@ static void rjct_gfinv(uint32_t x[8])
         rjct_gfmul(acc, acc, sq);
     }
     memcpy(x, acc, sizeof acc);
-    rjct_memzero(sq, sizeof sq);
-    rjct_memzero(acc, sizeof acc);
+    rjct_memzero32(sq, 8);
+    rjct_memzero32(acc, 8);
 }
 
 /* S-box affine map: b_i ^ b_{i+4} ^ b_{i+5} ^ b_{i+6} ^ b_{i+7} ^ c_i, c = 0x63 */
@@ -98,6 +106,7 @@ static void rjct_affine(uint32_t p[8])
         q[i] = p[i] ^ p[(i + 4) & 7] ^ p[(i + 5) & 7] ^ p[(i + 6) & 7] ^ p[(i + 7) & 7];
     q[0] = ~q[0]; q[1] = ~q[1]; q[5] = ~q[5]; q[6] = ~q[6];
     memcpy(p, q, sizeof q);
+    rjct_memzero32(q, 8);
 }
 
 /* inverse affine map: b_{i+2} ^ b_{i+5} ^ b_{i+7} ^ d_i, d = 0x05 */
@@ -109,6 +118,7 @@ static void rjct_affine_inv(uint32_t p[8])
         q[i] = p[(i + 2) & 7] ^ p[(i + 5) & 7] ^ p[(i + 7) & 7];
     q[0] = ~q[0]; q[2] = ~q[2];
     memcpy(p, q, sizeof q);
+    rjct_memzero32(q, 8);
 }
 
 /* SubBytes (inv = 0) or InvSubBytes (inv = 1) on n <= 32 bytes */
@@ -120,7 +130,7 @@ static void rjct_subbytes(uint8_t *s, unsigned n, int inv)
     rjct_gfinv(p);
     if (!inv) rjct_affine(p);
     rjct_unpack(s, p, n);
-    rjct_memzero(p, sizeof p);
+    rjct_memzero32(p, 8);
 }
 
 /* ---- round functions; state = 4*nb bytes, byte (row r, column c) at 4c + r ---- */
@@ -136,6 +146,7 @@ static void rjct_shiftrows(uint8_t *s, unsigned nb, int inv)
             if (!inv) s[4 * c + r] = t[4 * ((c + off[r]) % nb) + r];
             else      s[4 * ((c + off[r]) % nb) + r] = t[4 * c + r];
         }
+    rjct_memzero(t, sizeof t);
 }
 
 static void rjct_mixcolumns(uint8_t *s, unsigned nb)

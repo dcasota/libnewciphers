@@ -112,6 +112,23 @@ unsigned char *public_key_to_bytes(unsigned char *enc, const public_key_t *pk);
  */
 const unsigned char *public_key_from_bytes(public_key_t *pk, const unsigned char *enc);
 
+/**
+ * @brief libnewciphers: strict decoding of a public key. Like public_key_from_bytes, but reports whether the
+ * encoding is canonical (both coordinates of the Montgomery coefficient below p). public_key_from_bytes ignores
+ * the canonicity flag of fp2_decode and silently replaces a non-canonical coordinate by 0.
+ *
+ * @returns 1 if the encoding is canonical, 0 otherwise
+ */
+int public_key_from_bytes_checked(public_key_t *pk, const unsigned char *enc);
+
+/**
+ * @brief libnewciphers: strict decoding of a signature (canonical encoding of the auxiliary curve coefficient).
+ * The range of the matrix entries is checked by protocols_verify.
+ *
+ * @returns 1 if the encoding is canonical, 0 otherwise
+ */
+int signature_from_bytes_checked(signature_t *sig, const unsigned char *enc);
+
 /** @}
  */
 

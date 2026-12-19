@@ -115,14 +115,49 @@ int main(void) {
         printf("%-22s %s\n", "wGCM (provisional)", ok ? "OK  " : "FAIL");
         failures += !ok;
     }
-    /* RNG failure must propagate (FAEST upstream used to ignore it) */
+    /* A failing RNG must make every key generation and every encapsulation fail: no scheme may
+     * carry on with an unfilled or constant seed (FAEST upstream used to ignore the error). */
+#define RNG_FAIL_KEYPAIR(label, pfx, PFX)                                           \
+    do {                                                                            \
+        uint8_t *pk = calloc(1, PFX##_PUBLICKEYBYTES), *sk = calloc(1, PFX##_SECRETKEYBYTES); \
+        nc_randombytes_set_hook(failing_rng);                                       \
+        int ok = pk && sk && pfx##_keypair(pk, sk) != 0;                            \
+        nc_randombytes_set_hook(NULL);                                              \
+        if (!ok) printf("%-22s FAIL (keypair ignores an RNG failure)\n", label);    \
+        rng_fail_failures += !ok;                                                   \
+        free(pk); free(sk);                                                         \
+    } while (0)
+#define RNG_FAIL_ENCAPS(label, pfx, PFX)                                            \
+    do {                                                                            \
+        uint8_t *pk = malloc(PFX##_PUBLICKEYBYTES), *sk = malloc(PFX##_SECRETKEYBYTES); \
+        uint8_t *ct = malloc(PFX##_CIPHERTEXTBYTES), ss[PFX##_BYTES];               \
+        int ok = pk && sk && ct && pfx##_keypair(pk, sk) == 0;                      \
+        nc_randombytes_set_hook(failing_rng);                                       \
+        ok = ok && pfx##_encaps(ct, ss, pk) != 0;                                   \
+        nc_randombytes_set_hook(NULL);                                              \
+        if (!ok) printf("%-22s FAIL (encaps ignores an RNG failure)\n", label);     \
+        rng_fail_failures += !ok;                                                   \
+        free(pk); free(sk); free(ct);                                               \
+    } while (0)
     {
-        uint8_t pk[NC_FAEST_128S_PUBLICKEYBYTES], sk[NC_FAEST_128S_SECRETKEYBYTES];
-        nc_randombytes_set_hook(failing_rng);
-        int ok = nc_faest_128s_keypair(pk, sk) != 0;
-        nc_randombytes_set_hook(NULL);
-        printf("%-22s %s\n", "FAEST RNG failure", ok ? "OK  " : "FAIL");
-        failures += !ok;
+        int rng_fail_failures = 0;
+        RNG_FAIL_KEYPAIR("ML-KEM-768", nc_mlkem_768, NC_MLKEM_768);
+        RNG_FAIL_ENCAPS("ML-KEM-768", nc_mlkem_768, NC_MLKEM_768);
+        RNG_FAIL_KEYPAIR("HQC-1", nc_hqc_1, NC_HQC_1);
+        RNG_FAIL_ENCAPS("HQC-1", nc_hqc_1, NC_HQC_1);
+        RNG_FAIL_KEYPAIR("ML-DSA-65", nc_mldsa_65, NC_MLDSA_65);
+        RNG_FAIL_KEYPAIR("SLH-DSA-SHA2-128f", nc_slhdsa_sha2_128f, NC_SLHDSA_SHA2_128F);
+        RNG_FAIL_KEYPAIR("SLH-DSA-SHAKE-128f", nc_slhdsa_shake_128f, NC_SLHDSA_SHAKE_128F);
+        RNG_FAIL_KEYPAIR("FAEST-128s", nc_faest_128s, NC_FAEST_128S);
+        RNG_FAIL_KEYPAIR("MAYO-1", nc_mayo_mayo_1, NC_MAYO_MAYO_1);
+        RNG_FAIL_KEYPAIR("UOV-Ip", nc_uov_ip, NC_UOV_IP);
+        RNG_FAIL_KEYPAIR("QR-UOV 1q127L3", nc_qruov_1q127l3_aes, NC_QRUOV_1Q127L3_AES);
+        RNG_FAIL_KEYPAIR("SNOVA I_K", nc_snova_i_k, NC_SNOVA_I_K);
+        RNG_FAIL_KEYPAIR("MQOM cat1 gf16 fast", nc_mqom_cat1_gf16_fast_ct, NC_MQOM_CAT1_GF16_FAST_CT);
+        RNG_FAIL_KEYPAIR("SDitH cat1 short", nc_sdith_cat1_short, NC_SDITH_CAT1_SHORT);
+        RNG_FAIL_KEYPAIR("SQIsign lvl1", nc_sqisign_lvl1, NC_SQISIGN_LVL1);
+        printf("%-22s %s\n", "RNG failure propagates", rng_fail_failures ? "FAIL" : "OK  ");
+        failures += rng_fail_failures;
     }
     printf("%s\n", failures ? "SOME SCHEMES FAILED" : "ALL OK");
     return failures != 0;

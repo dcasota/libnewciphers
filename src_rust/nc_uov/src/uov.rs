@@ -224,7 +224,11 @@ impl<F: Field> Uov<F> {
     pub fn keypair(&self, variant: Variant) -> Result<(Vec<u8>, Vec<u8>), NcError> {
         let s = &self.s;
         let mut sk_seed = [0u8; LEN_SKSEED];
-        randombytes(&mut sk_seed)?;
+        if let Err(e) = randombytes(&mut sk_seed) {
+            // the buffer content is unspecified after a failure: do not leave it behind
+            memzero(&mut sk_seed);
+            return Err(e);
+        }
 
         let mut buf = self.derive_seed_and_o(&sk_seed);
         // public: pk_seed is part of the (compressed) public key

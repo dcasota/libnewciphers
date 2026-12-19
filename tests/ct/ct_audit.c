@@ -34,6 +34,8 @@
 #include "nc_mqom.h"
 #include "nc_sdith.h"
 #include "nc_sqisign.h"
+#include "nc_ascon.h"
+#include "nc_wgcm.h"
 
 #if !defined(NC_CT_AUDIT)
 #error "ct_audit must be built with -DNC_CT_MODE=audit (NC_CT_TESTING + NC_CT_AUDIT)"
@@ -172,6 +174,27 @@ static double chi2_z(const site_t *s, int *df_out) {
 typedef int (*kp_fn)(uint8_t *, uint8_t *);
 typedef int (*sg_fn)(uint8_t *, size_t *, const uint8_t *, size_t, const uint8_t *);
 typedef struct { const char *name; kp_fn kp; sg_fn sg; size_t pk, sk, sig; int iters; } sigt;
+
+/* ML-DSA-65 signing entry points added after the first audit, in the common sign signature.
+ * The message varies per call (counter) so that the deterministic variant does not repeat one
+ * signature: with a fixed key and a fixed message its rejection flags would be constant. */
+static unsigned long long mldsa_ctr;
+static int mldsa65_hsign(uint8_t *sig, size_t *sl, const uint8_t *m, size_t mlen, const uint8_t *sk) {
+    uint8_t ph[32] = {0};
+    memcpy(ph, m, mlen < sizeof ph ? mlen : sizeof ph);
+    return nc_mldsa_65_hash_sign_digest(sig, sl, ph, sizeof ph, (const uint8_t *)"a", 1, NC_MLDSA_PH_SHA2_256, sk);
+}
+static int mldsa65_extmu(uint8_t *sig, size_t *sl, const uint8_t *m, size_t mlen, const uint8_t *sk) {
+    uint8_t mu[NC_MLDSA_MUBYTES] = {0};
+    memcpy(mu, m, mlen < sizeof mu ? mlen : sizeof mu);
+    return nc_mldsa_65_sign_extmu(sig, sl, mu, sk);
+}
+static int mldsa65_ctxdet(uint8_t *sig, size_t *sl, const uint8_t *m, size_t mlen, const uint8_t *sk) {
+    uint8_t ctx[8];
+    mldsa_ctr++;
+    memcpy(ctx, &mldsa_ctr, sizeof ctx);
+    return nc_mldsa_65_sign_ctx_deterministic(sig, sl, m, mlen, ctx, sizeof ctx, sk);
+}
 #define SIG(nm, pfx, PFX, it) { nm, pfx##_keypair, pfx##_sign, PFX##_PUBLICKEYBYTES, PFX##_SECRETKEYBYTES, PFX##_BYTES, it }
 static const sigt SIGS[] = {
     SIG("mldsa_44", nc_mldsa_44, NC_MLDSA_44, 150),
@@ -197,6 +220,23 @@ static const sigt SIGS[] = {
     SIG("sdith_cat1_short", nc_sdith_cat1_short, NC_SDITH_CAT1_SHORT, 30),
     SIG("sdith_cat1_fast", nc_sdith_cat1_fast, NC_SDITH_CAT1_FAST, 60),
     SIG("sqisign_lvl1", nc_sqisign_lvl1, NC_SQISIGN_LVL1, 30),
+    /* parameter sets added with the level 3 / level 5 integration (one or two per scheme) */
+    SIG("mayo_5", nc_mayo_mayo_5, NC_MAYO_MAYO_5, 100),
+    SIG("uov_iii", nc_uov_iii, NC_UOV_III, 20),
+    SIG("uov_v", nc_uov_v, NC_UOV_V, 10),
+    SIG("qruov_3q127l3_shake", nc_qruov_3q127l3_shake, NC_QRUOV_3Q127L3_SHAKE, 20),
+    SIG("qruov_5q7l10_aes", nc_qruov_5q7l10_aes, NC_QRUOV_5Q7L10_AES, 10),
+    SIG("snova_iii_k", nc_snova_iii_k, NC_SNOVA_III_K, 60),
+    SIG("snova_v_k", nc_snova_v_k, NC_SNOVA_V_K, 30),
+    SIG("mqom_cat3_gf16_fast_ct", nc_mqom_cat3_gf16_fast_ct, NC_MQOM_CAT3_GF16_FAST_CT, 20),
+    SIG("mqom_cat5_gf16_fast_ct", nc_mqom_cat5_gf16_fast_ct, NC_MQOM_CAT5_GF16_FAST_CT, 10),
+    /* ML-DSA-65 through the additional signing entry points (wrappers below) */
+    { "mldsa_65_hash_sign_digest", nc_mldsa_65_keypair, mldsa65_hsign, NC_MLDSA_65_PUBLICKEYBYTES,
+      NC_MLDSA_65_SECRETKEYBYTES, NC_MLDSA_65_BYTES, 100 },
+    { "mldsa_65_sign_extmu", nc_mldsa_65_keypair, mldsa65_extmu, NC_MLDSA_65_PUBLICKEYBYTES,
+      NC_MLDSA_65_SECRETKEYBYTES, NC_MLDSA_65_BYTES, 100 },
+    { "mldsa_65_sign_ctx_deterministic", nc_mldsa_65_keypair, mldsa65_ctxdet, NC_MLDSA_65_PUBLICKEYBYTES,
+      NC_MLDSA_65_SECRETKEYBYTES, NC_MLDSA_65_BYTES, 100 },
 };
 
 static const uint8_t MSG[] = "ct_audit message";
@@ -277,34 +317,164 @@ static int run_sig(const sigt *t) {
     return 0;
 }
 
-static int run_hqc(void) {
-    static uint8_t fpk[NC_HQC_1_PUBLICKEYBYTES], fsk[NC_HQC_1_SECRETKEYBYTES], pk[NC_HQC_1_PUBLICKEYBYTES],
-        sk[NC_HQC_1_SECRETKEYBYTES], pub[NC_HQC_1_PUBLICKEYBYTES + NC_HQC_1_CIPHERTEXTBYTES], ss[NC_HQC_1_BYTES];
+typedef struct {
+    const char *name;
+    int (*kp)(uint8_t *, uint8_t *);
+    int (*enc)(uint8_t *, uint8_t *, const uint8_t *);
+    int (*dec)(uint8_t *, const uint8_t *, const uint8_t *);
+    size_t pk, sk, ct;
+} kemt;
+static const kemt HQCS[] = {
+    {"hqc_1", nc_hqc_1_keypair, nc_hqc_1_encaps, nc_hqc_1_decaps,
+     NC_HQC_1_PUBLICKEYBYTES, NC_HQC_1_SECRETKEYBYTES, NC_HQC_1_CIPHERTEXTBYTES},
+    {"hqc_3", nc_hqc_3_keypair, nc_hqc_3_encaps, nc_hqc_3_decaps,
+     NC_HQC_3_PUBLICKEYBYTES, NC_HQC_3_SECRETKEYBYTES, NC_HQC_3_CIPHERTEXTBYTES},
+    {"hqc_5", nc_hqc_5_keypair, nc_hqc_5_encaps, nc_hqc_5_decaps,
+     NC_HQC_5_PUBLICKEYBYTES, NC_HQC_5_SECRETKEYBYTES, NC_HQC_5_CIPHERTEXTBYTES},
+};
+
+static int run_hqc(const kemt *k) {
+    uint8_t *fpk = malloc(k->pk), *fsk = malloc(k->sk), *pk = malloc(k->pk), *sk = malloc(k->sk);
+    uint8_t *pub = malloc(k->pk + k->ct), ss[64];
+    if (!fpk || !fsk || !pk || !sk || !pub) return 2;
     nsites = 0;
     nc_ct_audit_reset();
     nc_randombytes_set_hook(det_rng);
-    if (nc_hqc_1_keypair(fpk, fsk)) return 2;
-    collect("keygen", 0, fpk, sizeof fpk);
+    if (k->kp(fpk, fsk)) return 2;
+    collect("keygen", 0, fpk, k->pk);
     for (int it = 0; it < 40 * level_mult; it++)
         for (int cls = 0; cls < 2; cls++) {
             const uint8_t *usk = fsk, *upk = fpk;
             if (cls == 1) {
-                if (nc_hqc_1_keypair(pk, sk)) return 2;
-                collect("keygen", 1, pk, sizeof pk);
+                if (k->kp(pk, sk)) return 2;
+                collect("keygen", 1, pk, k->pk);
                 usk = sk; upk = pk;
             }
-            memcpy(pub, upk, NC_HQC_1_PUBLICKEYBYTES);
-            if (nc_hqc_1_encaps(pub + NC_HQC_1_PUBLICKEYBYTES, ss, upk)) return 2;
-            collect("encaps", cls, pub, sizeof pub);
-            if (nc_hqc_1_decaps(ss, pub + NC_HQC_1_PUBLICKEYBYTES, usk)) return 2;
-            collect("decaps", cls, pub, sizeof pub);
+            memcpy(pub, upk, k->pk);
+            if (k->enc(pub + k->pk, ss, upk)) return 2;
+            collect("encaps", cls, pub, k->pk + k->ct);
+            if (k->dec(ss, pub + k->pk, usk)) return 2;
+            collect("decaps", cls, pub, k->pk + k->ct);
         }
     nc_randombytes_set_hook(NULL);
-    report("hqc_1");
+    report(k->name);
+    free(fpk); free(fsk); free(pk); free(sk); free(pub);
+    return 0;
+}
+
+/* ML-DSA-65 pk_from_sk: the key-validity bit and the recomputed public key. */
+static int run_mldsa_pk_from_sk(void) {
+    static uint8_t fpk[NC_MLDSA_65_PUBLICKEYBYTES], fsk[NC_MLDSA_65_SECRETKEYBYTES],
+        pk[NC_MLDSA_65_PUBLICKEYBYTES], sk[NC_MLDSA_65_SECRETKEYBYTES], out[NC_MLDSA_65_PUBLICKEYBYTES];
+    nsites = 0;
+    nc_randombytes_set_hook(det_rng);
+    if (nc_mldsa_65_keypair(fpk, fsk)) return 2;
+    nc_ct_audit_reset();
+    for (int it = 0; it < 50 * level_mult; it++)
+        for (int cls = 0; cls < 2; cls++) {
+            const uint8_t *usk = fsk, *upk = fpk;
+            if (cls == 1) {
+                if (nc_mldsa_65_keypair(pk, sk)) return 2;
+                nc_ct_audit_reset();
+                usk = sk; upk = pk;
+            }
+            if (nc_mldsa_65_pk_from_sk(out, usk) || memcmp(out, upk, sizeof out)) return 2;
+            collect("pk_from_sk", cls, out, sizeof out);
+        }
+    nc_randombytes_set_hook(NULL);
+    report("mldsa_65_pk_from_sk");
+    return 0;
+}
+
+/* FAEST-128f validate_keypair: the two verdict bits (malformed OWF key; pk does not belong to
+ * sk). Three cases per key class: a valid pair, the right sk with a pk whose last byte is
+ * changed, and an sk whose OWF key violates the key-generation rule (sk = OWF input (16 bytes)
+ * || OWF key; the rule is "bit 0 AND bit 1 of the key = 0"). Each verdict must be the same
+ * single value in both key classes for each case. */
+static int run_faest_validate(void) {
+    uint8_t fpk[NC_FAEST_128F_PUBLICKEYBYTES], fsk[NC_FAEST_128F_SECRETKEYBYTES];
+    uint8_t pk[NC_FAEST_128F_PUBLICKEYBYTES], sk[NC_FAEST_128F_SECRETKEYBYTES], t[NC_FAEST_128F_SECRETKEYBYTES];
+    nsites = 0;
+    nc_randombytes_set_hook(det_rng);
+    if (nc_faest_128f_keypair(fpk, fsk)) return 2;
+    nc_ct_audit_reset();
+    for (int it = 0; it < 100 * level_mult; it++)
+        for (int cls = 0; cls < 2; cls++) {
+            uint8_t *usk = fsk, *upk = fpk;
+            int r1, r2, r3;
+            if (cls == 1) {
+                if (nc_faest_128f_keypair(pk, sk)) return 2;
+                nc_ct_audit_reset();
+                usk = sk; upk = pk;
+            }
+            r1 = nc_faest_128f_validate_keypair(upk, usk);
+            collect("valid", cls, upk, sizeof pk);
+            upk[sizeof pk - 1] ^= 1;
+            r2 = nc_faest_128f_validate_keypair(upk, usk);
+            collect("mismatch", cls, upk, sizeof pk);
+            upk[sizeof pk - 1] ^= 1;
+            memcpy(t, usk, sizeof t);
+            t[16] |= 3;
+            r3 = nc_faest_128f_validate_keypair(upk, t);
+            collect("malformed", cls, upk, sizeof pk);
+            if (r1 != 0 || r2 == 0 || r3 == 0) return 2;
+        }
+    nc_randombytes_set_hook(NULL);
+    report("faest_128f_validate_keypair");
+    return 0;
+}
+
+/* AEAD tag verdicts (Ascon-AEAD128 both entry points, wGCM): the only markings are the 1-bit
+ * accept/reject results. Per key class: decrypt of a valid ciphertext ("accept") and of the same
+ * ciphertext with one tag bit flipped ("reject"). The verdict must be the same single value in
+ * both key classes for each phase. */
+static int run_aead(const char *name) {
+    uint8_t fkey[32], key[32], nonce[24], ad[16], pt[100], buf[100 + 32], out[100], tag[32];
+    size_t l;
+    int wg = !strcmp(name, "wgcm"), ex = !strcmp(name, "ascon_aead128_ex");
+    size_t kl = wg || ex ? 32 : 16, tl = wg ? 32 : ex ? 8 : 16;
+    nsites = 0;
+    nc_ct_audit_reset();
+    det_rng(fkey, sizeof fkey);
+    for (int it = 0; it < 200 * level_mult; it++)
+        for (int cls = 0; cls < 2; cls++) {
+            const uint8_t *k = fkey;
+            int r1, r2;
+            if (cls == 1) { det_rng(key, sizeof key); k = key; }
+            det_rng(nonce, sizeof nonce); det_rng(ad, sizeof ad); det_rng(pt, sizeof pt);
+            if (wg) {
+                if (nc_wgcm_encrypt(k, kl, nonce, 24, ad, sizeof ad, pt, sizeof pt, buf, tag, tl)) return 2;
+                nc_ct_audit_reset();
+                r1 = nc_wgcm_decrypt(k, kl, nonce, 24, ad, sizeof ad, buf, sizeof pt, out, tag, tl);
+                collect("accept", cls, buf, sizeof pt);
+                tag[5] ^= 0x10;
+                r2 = nc_wgcm_decrypt(k, kl, nonce, 24, ad, sizeof ad, buf, sizeof pt, out, tag, tl);
+                collect("reject", cls, buf, sizeof pt);
+            } else if (ex) {
+                if (nc_ascon_aead128_encrypt_ex(buf, &l, pt, sizeof pt, ad, sizeof ad, nonce, k, kl, tl)) return 2;
+                nc_ct_audit_reset();
+                r1 = nc_ascon_aead128_decrypt_ex(out, &l, buf, sizeof pt + tl, ad, sizeof ad, nonce, k, kl, tl);
+                collect("accept", cls, buf, sizeof pt + tl);
+                buf[sizeof pt + 2] ^= 0x10;
+                r2 = nc_ascon_aead128_decrypt_ex(out, &l, buf, sizeof pt + tl, ad, sizeof ad, nonce, k, kl, tl);
+                collect("reject", cls, buf, sizeof pt + tl);
+            } else {
+                if (nc_ascon_aead128_encrypt(buf, &l, pt, sizeof pt, ad, sizeof ad, nonce, k)) return 2;
+                nc_ct_audit_reset();
+                r1 = nc_ascon_aead128_decrypt(out, &l, buf, sizeof pt + tl, ad, sizeof ad, nonce, k);
+                collect("accept", cls, buf, sizeof pt + tl);
+                buf[sizeof pt + 2] ^= 0x10;
+                r2 = nc_ascon_aead128_decrypt(out, &l, buf, sizeof pt + tl, ad, sizeof ad, nonce, k);
+                collect("reject", cls, buf, sizeof pt + tl);
+            }
+            if (r1 != 0 || r2 == 0) return 2;
+        }
+    report(name);
     return 0;
 }
 
 int main(int argc, char **argv) {
+    static const char *const AEADS[] = {"ascon_aead128", "ascon_aead128_ex", "wgcm"};
     const char *which = argc > 1 ? argv[1] : "all";
     if (argc > 2) {
         if (!strcmp(argv[2], "quick")) level_mult = 1;
@@ -315,13 +485,21 @@ int main(int argc, char **argv) {
     size_t ns = sizeof SIGS / sizeof *SIGS;
     if (!strcmp(which, "list")) {
         for (size_t i = 0; i < ns; i++) puts(SIGS[i].name);
-        puts("hqc_1");
+        puts("mldsa_65_pk_from_sk");
+        puts("faest_128f_validate_keypair");
+        for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++) puts(HQCS[i].name);
+        for (size_t i = 0; i < sizeof AEADS / sizeof *AEADS; i++) puts(AEADS[i]);
         return 0;
     }
     int rc = 0, found = 0;
     for (size_t i = 0; i < ns; i++)
         if (!strcmp(which, "all") || !strcmp(which, SIGS[i].name)) { found = 1; rc |= run_sig(&SIGS[i]); fflush(stdout); }
-    if (!strcmp(which, "all") || !strcmp(which, "hqc_1")) { found = 1; rc |= run_hqc(); }
+    if (!strcmp(which, "all") || !strcmp(which, "mldsa_65_pk_from_sk")) { found = 1; rc |= run_mldsa_pk_from_sk(); fflush(stdout); }
+    if (!strcmp(which, "all") || !strcmp(which, "faest_128f_validate_keypair")) { found = 1; rc |= run_faest_validate(); fflush(stdout); }
+    for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++)
+        if (!strcmp(which, "all") || !strcmp(which, HQCS[i].name)) { found = 1; rc |= run_hqc(&HQCS[i]); fflush(stdout); }
+    for (size_t i = 0; i < sizeof AEADS / sizeof *AEADS; i++)
+        if (!strcmp(which, "all") || !strcmp(which, AEADS[i])) { found = 1; rc |= run_aead(AEADS[i]); fflush(stdout); }
     if (!found) { fprintf(stderr, "unknown target\n"); return 2; }
     if (lost_total) rc |= 1;
     return rc;

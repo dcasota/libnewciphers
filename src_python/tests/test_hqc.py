@@ -150,6 +150,53 @@ class TestHqcProperties(unittest.TestCase):
             bad[nb - 1] ^= 0x80
             self.assertNotEqual(params.decaps(bytes(bad), sk), ss)
 
+    def test_rng_failure(self):
+        """A failing RNG makes keypair and encaps raise; nothing is returned."""
+        from newciphers.common import set_randombytes_hook
+
+        for params, _, _, _ in SETS:
+            pk, sk = params.keypair()
+            for good_calls in (0, 1):
+                state = {"left": good_calls}
+
+                def hook(n, state=state):
+                    if state["left"] == 0:
+                        raise NcError("no entropy")
+                    state["left"] -= 1
+                    return bytes([0x42]) * n
+
+                set_randombytes_hook(hook)
+                try:
+                    if good_calls == 0:
+                        with self.assertRaises(NcError):
+                            params.keypair()
+                    with self.assertRaises(NcError):
+                        params.encaps(pk)   # fails on the message (0) or on the salt (1)
+                finally:
+                    set_randombytes_hook(None)
+            # a short read is an error as well
+            set_randombytes_hook(lambda n: bytes(max(n - 1, 0)))
+            try:
+                with self.assertRaises(NcError):
+                    params.keypair()
+                with self.assertRaises(NcError):
+                    params.encaps(pk)
+            finally:
+                set_randombytes_hook(None)
+
+    def test_no_deep_recursion(self):
+        """All operations work far below the default recursion limit of 1000."""
+        import inspect
+        import sys
+        old = sys.getrecursionlimit()
+        sys.setrecursionlimit(len(inspect.stack()) + 60)
+        try:
+            pk, sk = hqc_5.keypair()
+            ct, ss = hqc_5.encaps(pk)
+            self.assertEqual(hqc_5.decaps(ct, sk), ss)
+        finally:
+            sys.setrecursionlimit(old)
+
     def test_two_encapsulations_differ(self):
         pk, sk = hqc_1.keypair()
         ct1, ss1 = hqc_1.encaps(pk)

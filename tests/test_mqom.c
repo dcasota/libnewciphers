@@ -2,9 +2,12 @@
  *
  * The KAT part re-implements the NIST PQC AES-256 CTR_DRBG (rng.c from the NIST submission
  * package) with a small portable AES-256 encryptor (no OpenSSL), installs it through
- * nc_randombytes_set_hook(), and compares keypair/signature outputs with the first vectors of
- * the upstream PQCsignKAT_*.rsp files (trimmed copies in tests/kat/mqom/). The test is run with
+ * nc_randombytes_set_hook(), and compares keypair/signature outputs with the first 10 vectors of
+ * the official round-3 PQCsignKAT_*.rsp files of all 18 parameter sets (trimmed copies in
+ * tests/kat/mqom/). Negative tests: truncated, extended, all-zero and random signatures, single
+ * bit flips in every signature field, wrong public key, NULL arguments, RNG failure. The test is run with
  * the KAT directory as its working directory. */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -145,6 +148,18 @@ static const ps_t sets[] = {
 	PS(cat1_gf16_short_ot, CAT1_GF16_SHORT_OT),
 	PS(cat1_gf2_shorter_ct, CAT1_GF2_SHORTER_CT),
 	PS(cat1_gf2_shorter_ot, CAT1_GF2_SHORTER_OT),
+	PS(cat3_gf16_fast_ct, CAT3_GF16_FAST_CT),
+	PS(cat3_gf16_fast_ot, CAT3_GF16_FAST_OT),
+	PS(cat3_gf16_short_ct, CAT3_GF16_SHORT_CT),
+	PS(cat3_gf16_short_ot, CAT3_GF16_SHORT_OT),
+	PS(cat3_gf2_shorter_ct, CAT3_GF2_SHORTER_CT),
+	PS(cat3_gf2_shorter_ot, CAT3_GF2_SHORTER_OT),
+	PS(cat5_gf16_fast_ct, CAT5_GF16_FAST_CT),
+	PS(cat5_gf16_fast_ot, CAT5_GF16_FAST_OT),
+	PS(cat5_gf16_short_ct, CAT5_GF16_SHORT_CT),
+	PS(cat5_gf16_short_ot, CAT5_GF16_SHORT_OT),
+	PS(cat5_gf2_shorter_ct, CAT5_GF2_SHORTER_CT),
+	PS(cat5_gf2_shorter_ot, CAT5_GF2_SHORTER_OT),
 };
 
 /* ------------------------------------------------------------------ */
@@ -164,10 +179,11 @@ static void hex_tab_init(void)
 	}
 }
 
-/* Upper bound for any hex field of the KAT vectors used here (msg <= 99 bytes, sm <= msg + sig). */
-#define RSP_MAX_HEX 8192u
+/* Upper bound for any hex field of the official KAT vectors (msg <= 3300 bytes for the 100th
+ * vector, sm <= msg + sig, largest signature 13540 bytes). */
+#define RSP_MAX_HEX 32768u
 
-static char rsp_line[1 << 15];
+static char rsp_line[1 << 17];
 
 /* Finds the next "<key> = <value>" line; returns a pointer to the NUL-terminated value or NULL.
  * Lines that do not fit in the buffer are rejected. */
@@ -215,7 +231,8 @@ static int rsp_hex(FILE *f, const char *key, size_t cap, uint8_t **out, size_t *
 	return 0;
 }
 
-#define NKAT 3
+/* Number of official vectors per parameter set kept in tests/kat/mqom/ (first NKAT of 100). */
+#define NKAT 10
 
 static int run_kat(const ps_t *p)
 {
@@ -229,9 +246,12 @@ static int run_kat(const ps_t *p)
 		return 1;
 	}
 	hex_tab_init();
-	for (k = 0; k < NKAT; k++) {
+	/* Every vector of the file is run (the complete 100-vector official files can be used by
+	 * pointing the working directory at them); at least NKAT must be present. */
+	for (k = 0; ; k++) {
 		uint8_t *seed = NULL, *msg = NULL, *epk = NULL, *esk = NULL, *esm = NULL;
 		size_t seedlen = 0, msglen = 0, epklen = 0, esklen = 0, esmlen = 0, siglen = 0;
+		if (rsp_find(f, "count") == NULL) break;           /* end of file */
 		/* "mlen"/"smlen" precede their data: keep their text and compare it, after decoding
 		 * "msg"/"sm", with the rendering of the counted lengths (no number parsed from the file). */
 		char mlen_txt[32] = "", smlen_txt[32] = "";
@@ -289,36 +309,135 @@ static int run_kat(const ps_t *p)
 	}
 	fclose(f);
 	free(pk); free(sk); free(sig);
-	if (!fails) printf("  [%s] KAT: first %d vectors match\n", p->name, NKAT);
+	if (!fails && k < NKAT) { printf("  [%s] KAT: only %d vectors in %s\n", p->name, k, p->kat_file); fails++; }
+	if (!fails) printf("  [%s] KAT: %d vectors match\n", p->name, k);
 	return fails;
+}
+
+/* Deterministic filler for the negative tests (xorshift; not a security RNG). */
+static uint32_t fuzz_state = 0x9E3779B9u;
+static void fuzz_bytes(uint8_t *out, size_t n)
+{
+	size_t i;
+	for (i = 0; i < n; i++) {
+		fuzz_state ^= fuzz_state << 13;
+		fuzz_state ^= fuzz_state >> 17;
+		fuzz_state ^= fuzz_state << 5;
+		out[i] = (uint8_t)(fuzz_state >> 11);
+	}
+}
+
+static int failing_randombytes(uint8_t *out, size_t n)
+{
+	(void)out; (void)n;
+	return NC_ERR;
 }
 
 static int run_roundtrip(const ps_t *p)
 {
-	uint8_t *pk = malloc(p->pklen), *sk = malloc(p->sklen), *sig = malloc(p->siglen);
+	/* sig has room for one extra byte (the "extended signature" test) */
+	uint8_t *pk = malloc(p->pklen), *sk = malloc(p->sklen), *sig = malloc(p->siglen + 1);
+	uint8_t *bad = malloc(p->siglen + 1), *pk2 = malloc(p->pklen);
 	uint8_t msg[100];
 	int fails = 0, i;
-	if (pk == NULL || sk == NULL || sig == NULL) {
+	size_t j;
+	if (pk == NULL || sk == NULL || sig == NULL || bad == NULL || pk2 == NULL) {
 		printf("  [%s] out of memory\n", p->name);
-		free(pk); free(sk); free(sig);
+		free(pk); free(sk); free(sig); free(bad); free(pk2);
 		return 1;
 	}
-	for (i = 0; i < 3; i++) {
-		size_t siglen = 0, mlen = (size_t)(17 * i + 1);
+	/* two key pairs for category 1, one for the (slower) categories 3 and 5 */
+	const int rounds = (p->siglen < 5000) ? 2 : 1;
+	for (i = 0; i < rounds; i++) {
+		size_t siglen = 0, mlen = (i == 0) ? 17 : 0;   /* second round: empty message */
 		nc_randombytes(msg, sizeof(msg));
 		if (p->keypair(pk, sk) != 0) { fails++; break; }
-		if (p->sign(sig, &siglen, msg, mlen, sk) != 0 || siglen == 0 || siglen > p->siglen) { fails++; break; }
+		if (p->sign(sig, &siglen, msg, mlen, sk) != 0 || siglen != p->siglen) { fails++; break; }
 		if (p->verify(sig, siglen, msg, mlen, pk) != 0) { printf("  [%s] valid signature rejected\n", p->name); fails++; break; }
-		msg[0] ^= 1;
-		if (p->verify(sig, siglen, msg, mlen, pk) == 0) { printf("  [%s] tampered message accepted\n", p->name); fails++; }
-		msg[0] ^= 1;
-		sig[siglen / 2] ^= 0x10;
-		if (p->verify(sig, siglen, msg, mlen, pk) == 0) { printf("  [%s] tampered signature accepted\n", p->name); fails++; }
-		sig[siglen / 2] ^= 0x10;
+		/* the empty message may be passed as NULL */
+		if (mlen == 0 && p->verify(sig, siglen, NULL, 0, pk) != 0) { printf("  [%s] NULL empty message rejected\n", p->name); fails++; }
+		if (mlen != 0) {
+			msg[0] ^= 1;
+			if (p->verify(sig, siglen, msg, mlen, pk) == 0) { printf("  [%s] tampered message accepted\n", p->name); fails++; }
+			msg[0] ^= 1;
+		}
+		if (p->verify(sig, siglen, msg, mlen + 1, pk) == 0) { printf("  [%s] extended message accepted\n", p->name); fails++; }
+		/* one bit flipped in every field: sig_id, salt, nonce, start/middle/end of the opening */
+		{
+			size_t dig = (p->siglen >= 10000) ? 64 : (p->siglen >= 5000 ? 48 : 32);
+			size_t pos[8];
+			pos[0] = 0; pos[1] = dig - 1; pos[2] = dig; pos[3] = dig + dig / 2 - 1;
+			pos[4] = dig + dig / 2; pos[5] = dig + dig / 2 + 4; pos[6] = siglen / 2; pos[7] = siglen - 1;
+			for (j = 0; j < 8; j++) {
+				sig[pos[j]] ^= (uint8_t)(1u << (j & 7));
+				if (p->verify(sig, siglen, msg, mlen, pk) == 0) {
+					printf("  [%s] signature with a bit flipped at byte %zu accepted\n", p->name, pos[j]);
+					fails++;
+				}
+				sig[pos[j]] ^= (uint8_t)(1u << (j & 7));
+			}
+		}
+		/* wrong lengths: truncated by 1, half, empty, extended by 1 */
 		if (p->verify(sig, siglen - 1, msg, mlen, pk) == 0) { printf("  [%s] truncated signature accepted\n", p->name); fails++; }
+		if (p->verify(sig, siglen / 2, msg, mlen, pk) == 0) { printf("  [%s] half signature accepted\n", p->name); fails++; }
+		if (p->verify(sig, 0, msg, mlen, pk) == 0) { printf("  [%s] empty signature accepted\n", p->name); fails++; }
+		sig[siglen] = 0;
+		if (p->verify(sig, siglen + 1, msg, mlen, pk) == 0) { printf("  [%s] extended signature accepted\n", p->name); fails++; }
+		/* wrong public key */
+		memcpy(pk2, pk, p->pklen);
+		pk2[p->pklen - 1] ^= 1;
+		if (p->verify(sig, siglen, msg, mlen, pk2) == 0) { printf("  [%s] wrong public key (y) accepted\n", p->name); fails++; }
+		pk2[p->pklen - 1] ^= 1;
+		pk2[0] ^= 1;
+		if (p->verify(sig, siglen, msg, mlen, pk2) == 0) { printf("  [%s] wrong public key (seed) accepted\n", p->name); fails++; }
+		/* garbage of the right length: all zero, all 0xFF, pseudo-random, and a valid header
+		 * (sig_id | salt | nonce) followed by a pseudo-random opening */
+		memset(bad, 0, p->siglen);
+		if (p->verify(bad, p->siglen, msg, mlen, pk) == 0) { printf("  [%s] all-zero signature accepted\n", p->name); fails++; }
+		memset(bad, 0xFF, p->siglen);
+		if (p->verify(bad, p->siglen, msg, mlen, pk) == 0) { printf("  [%s] all-ones signature accepted\n", p->name); fails++; }
+		for (j = 0; j < 8; j++) {
+			fuzz_bytes(bad, p->siglen);
+			if (p->verify(bad, p->siglen, msg, mlen, pk) == 0) { printf("  [%s] random signature accepted\n", p->name); fails++; }
+		}
+		for (j = 0; j < 8; j++) {
+			size_t keep = (p->siglen >= 10000) ? 64 + 32 + 4 : (p->siglen >= 5000 ? 48 + 24 + 4 : 32 + 16 + 4);
+			memcpy(bad, sig, p->siglen);
+			/* j < 4: random opening; j >= 4: random tail of growing length */
+			if (j < 4) fuzz_bytes(bad + keep, p->siglen - keep);
+			else fuzz_bytes(bad + p->siglen - (j - 3) * 16, (j - 3) * 16);
+			if (p->verify(bad, p->siglen, msg, mlen, pk) == 0) { printf("  [%s] signature with random opening accepted\n", p->name); fails++; }
+		}
 	}
-	free(pk); free(sk); free(sig);
-	if (!fails) printf("  [%s] round-trip/tamper OK (pk=%zu sk=%zu sig=%zu)\n", p->name, p->pklen, p->sklen, p->siglen);
+	/* argument checks and RNG failure propagation */
+	{
+		size_t siglen = 12345;
+		if (p->keypair(NULL, sk) == 0 || p->keypair(pk, NULL) == 0) { printf("  [%s] keypair accepts NULL\n", p->name); fails++; }
+		if (p->sign(NULL, &siglen, msg, 1, sk) == 0 || p->sign(sig, NULL, msg, 1, sk) == 0 ||
+		    p->sign(sig, &siglen, NULL, 1, sk) == 0 || p->sign(sig, &siglen, msg, 1, NULL) == 0) {
+			printf("  [%s] sign accepts NULL\n", p->name); fails++;
+		}
+		if (p->verify(NULL, p->siglen, msg, 1, pk) == 0 || p->verify(sig, p->siglen, NULL, 1, pk) == 0 ||
+		    p->verify(sig, p->siglen, msg, 1, NULL) == 0) {
+			printf("  [%s] verify accepts NULL\n", p->name); fails++;
+		}
+		/* a message length whose bit count does not fit in a size_t is rejected before any
+		 * byte of the message is read */
+		siglen = 12345;
+		if (p->sign(bad, &siglen, msg, SIZE_MAX, sk) == 0 || siglen != 0 ||
+		    p->verify(sig, p->siglen, msg, SIZE_MAX, pk) == 0) {
+			printf("  [%s] over-long message length accepted\n", p->name); fails++;
+		}
+		nc_randombytes_set_hook(failing_randombytes);
+		memset(pk2, 0xA5, p->pklen);
+		if (p->keypair(pk2, bad) == 0) { printf("  [%s] keypair ignores an RNG failure\n", p->name); fails++; }
+		memset(bad, 0xA5, p->siglen);
+		siglen = 12345;
+		if (p->sign(bad, &siglen, msg, 1, sk) == 0 || siglen != 0) { printf("  [%s] sign ignores an RNG failure\n", p->name); fails++; }
+		nc_randombytes_set_hook(NULL);
+	}
+	free(pk); free(sk); free(sig); free(bad); free(pk2);
+	if (!fails) printf("  [%s] round-trip/negative tests OK (pk=%zu sk=%zu sig=%zu)\n", p->name, p->pklen, p->sklen, p->siglen);
 	return fails;
 }
 

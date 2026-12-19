@@ -10,7 +10,7 @@
   (CC0-1.0 OR Apache-2.0, `portable/LICENSE-pqov`).
 - **Implementation:** upstream `ref` (straightforward C). Upstream `opt`/`avx2` are not included.
 
-## Parameter sets (all NIST level 1; secret key = 32-byte seed)
+## Parameter sets (all fifteen of the round-3 specification x two PRGs; secret key = 32-byte seed)
 
 | suffix            | upstream PARAM / PRG | (q, L, v, m)      | pk bytes | sig bytes |
 |-------------------|----------------------|-------------------|---------:|----------:|
@@ -24,10 +24,23 @@
 | `1q31l10_shake`   | 1q31L10 / shake      | 31, 10, 600, 70   | 12,266 | 435 |
 | `1q7l10_aes`      | 1q7L10 / aes         | 7, 10, 740, 100   | 20,641 | 331 |
 | `1q7l10_shake`    | 1q7L10 / shake       | 7, 10, 740, 100   | 20,641 | 331 |
+| `3q127l3_{aes,shake}`  | 3q127L3   | 127, 3, 228, 78    |  71,884 | 292 |
+| `3q127l10_{aes,shake}` | 3q127L10  | 127, 10, 820, 90   |  35,454 | 821 |
+| `3q31l3_{aes,shake}`   | 3q31L3    | 31, 3, 246, 87     |  70,976 | 233 |
+| `3q31l10_{aes,shake}`  | 3q31L10   | 31, 10, 890, 100   |  34,391 | 643 |
+| `3q7l10_{aes,shake}`   | 3q7L10    | 7, 10, 1100, 140   |  55,141 | 489 |
+| `5q127l3_{aes,shake}`  | 5q127L3   | 127, 3, 306, 105   | 173,660 | 392 |
+| `5q127l10_{aes,shake}` | 5q127L10  | 127, 10, 1040, 110 |  63,541 | 1,039 |
+| `5q31l3_{aes,shake}`   | 5q31L3    | 31, 3, 324, 114    | 158,405 | 306 |
+| `5q31l10_{aes,shake}`  | 5q31L10   | 31, 10, 1120, 120  |  58,516 | 807 |
+| `5q7l10_{aes,shake}`   | 5q7L10    | 7, 10, 1490, 190   | 135,391 | 662 |
 
+The leading digit is the NIST security category (1, 3, 5); the salt is 16, 24 or 32 bytes.
 `_aes` = public-seed expansion with AES-128-CTR (upstream default), `_shake` = SHAKE128.
-API: `nc_qruov_<suffix>_{keypair,sign,verify}` in `include/nc_qruov.h` (detached signatures).
-Levels 3/5 would come for free by adding `3q.../5q...` to `NC_QRUOV_PARAMS` in `CMakeLists.txt`.
+API: `nc_qruov_<suffix>_{keypair,sign,verify}` in `include/nc_qruov.h` (detached signatures). 30 sets.
+
+Return values: every function returns `NC_ERR` (never aborts) on a NULL argument, when the system RNG
+fails, or when the heap workspace cannot be allocated (`verify` then reports "not verified").
 
 ## Files copied
 
@@ -43,22 +56,50 @@ Upstream `test/KAT_SHA256SUMS.txt` is in `tests/kat/qruov/`.
 2. New `portable/nc_qruov_prim.c` replaces `prim.c`: Keccak-f[1600] SHAKE128/256 (incremental squeeze) and
    AES-128-CTR (IV || 64-bit BE counter, as OpenSSL `EVP_aes_128_ctr`) on top of the constant-time
    fixsliced AES-128 from pqov.
-3. New `portable/nc_qruov_randombytes.c`: `randombytes()` -> `nc_randombytes()` (aborts on RNG failure,
-   since upstream's `randombytes()` returns void).
+3. New `portable/nc_qruov_randombytes.c`: `randombytes()` -> `nc_randombytes()`. It **returns the
+   result** (`int`, 0 = ok; the prototype in `upstream/src/rng.h` was changed from NIST's `void`), and
+   every caller checks it: `crypto_sign_keypair()` / `crypto_sign()` in `upstream/src/sign.c` and the four
+   calls in `nc_qruov_api.c`. A failing system RNG is an error return of `keypair`/`sign`; earlier
+   versions called `abort()` here because the void prototype left no other way to report it.
 4. New `nc_qruov_namespace.h` (force-included): every global symbol becomes `nc_qruov_<ps>_*`
    (per parameter set) or `nc_qruov_*` (shared primitives).
 5. New `nc_qruov_api.c`: detached `sign`/`verify`, a line-for-line mirror of upstream `crypto_sign()` /
    `crypto_sign_open()` (`sm = sig || m`) without the message copy; `keypair` calls upstream
    `crypto_sign_keypair()`. Sizes are `_Static_assert`ed against upstream `api.h`.
 
+6. Heap workspace (`qruov_ws` in `upstream/src/qrop.[ch]`): `qruov_keygen()`, the signing core and
+   `qruov_verify()` take the `V x V x L` matrix `pi1`, its `tau_n1` raw coefficients and the scratch
+   space of the constant-time sampler from one `malloc()` block (wiped, freed). Upstream keeps them on
+   the stack: 55 KB + 33 KB for 1q7L10 and 222 KB + 130 KB for 5q7L10, i.e. more than a third of a 1 MB
+   Windows thread stack for one frame. `qruov_keygen()` now returns `int`. Remaining stack on the
+   deepest path (gcc 13 -O3, `-fstack-usage`, largest set 5q7L10): sign about 170 KB (131 KB frame of
+   the signing core + 34 KB + small frames), keygen about 145 KB, verify about 95 KB; the level-1 sets
+   need a small fraction of that. The test runs every set on a 256 KB thread.
+7. Constant-time rejection sampling for secret seeds, see "Rejection sampling" below.
+
 ## Tests / KAT status
 
-`tests/test_qruov.c`: 5x keygen/sign/verify per set with tampered message / signature / length / public-seed
-rejection, and a **full KAT**: all 100 vectors of `PQCsignKAT_32.rsp` are regenerated in memory with the
-NIST AES-256 CTR_DRBG (portable test-only AES, `tests/kat/qruov/nc_test_kat.h`), SHA-256 hashed and compared
-with upstream `test/KAT_SHA256SUMS.txt` (= upstream `make check-kat`). These digests were independently
-confirmed against the official KAT archive https://github.com/qruov/kat/tree/main/round3 (`kat_q127_aes.zip`,
-1q127L3-aes and 1q127L10-aes). **All 10 level-1 sets match.** Runtime ~5 min (Release, ref code).
+`tests/test_qruov.c` is built twice:
+
+- `test_qruov` (ctest `qruov`) links the default, leak-free library. Per set: round trip with tampered
+  message / signature / length / public-seed rejection (5x for level 1, 2x for levels 3 and 5), error
+  paths (the RNG hook fails at the first, second or third draw of `sign` and in `keypair` -> error
+  return; NULL arguments; empty message; wrong lengths; out-of-range coefficients), one round trip on a
+  256 KB thread stack, and a **bit-exact key-generation check** against the official vectors (pk and sk
+  of the first 3 vectors for level 1, of the first vector for levels 3 and 5; the signatures of this
+  mode are only verified, they differ from the official ones by design).
+- `test_qruov_spec` (ctest `qruov_spec_kat`) links the specification-exact copy and reproduces the
+  official known answers. **Level 1 (10 sets): all 100 vectors** of `PQCsignKAT_32.rsp` are regenerated in
+  memory with the NIST AES-256 CTR_DRBG (portable test-only AES, `tests/kat/qruov/nc_test_kat.h`), SHA-256
+  hashed and compared with upstream `test/KAT_SHA256SUMS.txt` (= upstream `make check-kat`; the digests
+  were independently confirmed against https://github.com/qruov/kat/tree/main/round3, `kat_q127_aes.zip`).
+  **Levels 3 and 5 (20 sets):** the reference code is several times slower there, so the default run checks
+  the first official vector (pk, sk, sm) against `tests/kat/qruov/nc_qruov_first_vectors.h`, and
+  `test_qruov_spec --full` runs all 100 vectors of all 30 sets against the official digests (hours with the reference code; not run for the level-3/5 sets when they were added - their 100-vector digests were confirmed with the Rust port, which agrees with this table) and re-checks
+  that table. The table (SHA-256 of pk, sk and sm of the first three official vectors per set) is written
+  by `test_qruov_spec --emit-first-vectors`; the Rust and Python ports use it too.
+- `test_qruov_sampler_{1q7l10,1q31l3,1q127l3}` (ctest `qruov_sampler_*`): the constant-time rejection
+  sampler against upstream's branching one, see below.
 
 ## Constant-time
 
@@ -81,9 +122,8 @@ Fixes (all marked `libnewciphers` in the source):
 
 Declassified values (`NC_CT_DECLASSIFY`, each commented at the call site):
 - `seed_pk` (`qrop.c`): part of the public key.
-- Rejection flags in `fastop_rejection_sample` (`ref/fastop.h`): only the 1-bit "raw byte == q" test is
-  made public; given any rejection pattern the accepted coefficients are still i.i.d. uniform, so the
-  pattern carries no information about the sampled secret values (same argument as FIPS 204 ExpandS).
+- Rejection flags in `fastop_rejection_sample` (`ref/fastop.h`): this branching sampler is now used on
+  public data only (public-key expansion, message hash); see "Rejection sampling" below.
 - The rank of the oil system after LU (`linsys.c`) and the per-salt consistency verdict in the
   rank-deficient case. This is QR-UOV's analogue of UOV's "singular -> retry": with rank r < m the signer
   needs about q^(m-r) salt trials, which timing reveals anyway; each verdict is accepted with probability
@@ -94,10 +134,49 @@ the number of salt retries (rank < m happens with probability ~1/q per signature
 Upstream's algorithm defines its output through this retry loop, so it cannot be hidden without changing
 signatures. Not covered: compiler-introduced branches on other toolchains, power/EM side channels.
 
+## Rejection sampling of secret seeds (constant time since the production-readiness audit)
+
+**Finding.** `docs/CT_EVIDENCE.md` reports KEY-DEPENDENT flags at `fastop.h:22` in QR-UOV signing (z up to
+15.2). That line is the rejection test of `fastop_rejection_sample()`. Signing re-expands the secret
+matrix `Sd` from `seed_sk` (`prepare_sd_from_seed`), and that expansion went through the branching
+sampler: which and how many of the `tau_n2` raw bytes are rejected is a fixed function of the secret
+seed, and the sampler's branches, its spare-pointer walk and its loop counts follow that pattern. The same
+holds for the vinegar (`seed_y`) and the free oil variables (`seed_sol`), which are per-signature
+secrets. This is independent of the signing mode: **the default (leak-free) build had it exactly like
+the spec-compat build**; the leak-free mode only removed the rank / salt-count channel.
+
+**Root cause.** One sampler was used for public and secret inputs, and it is branching by construction.
+The earlier note that removing the signal "would need fixed-iteration expansion, which would change key
+derivation and the official KAT keys" was wrong: the *function* computed by the sampler (mask to
+`q_LOG` bits; the k-th rejected output byte is replaced by the k-th accepted spare byte, or 0) can be
+evaluated without data-dependent control flow.
+
+**Fix.** `fastop_rejection_sample_ct()` (`ref/fastop.h`) computes the same bytes with three constant-time
+sorts of 32-bit words (`flag << 30 | position << 8 | value`): sort the spares so that the accepted ones
+come first; sort the outputs so that the holes come first; give hole k spare k under a mask; sort back
+by position. The sorting network is Batcher's merge exchange for arbitrary n (the comparator sequence
+of djbsort's portable `int32_sort`); compare-exchange is a masked XOR swap behind the value barrier.
+No branch, memory index or loop count depends on the data. `prepare_sd_from_seed`,
+`prepare_y_from_seed` and `prepare_sol_from_seed` use it; the branching sampler remains for the
+public-key matrices and the message hash, where it is cheaper (one linear pass) and leaks nothing.
+Cost: three sorting networks over at most `tau_n2` words per secret expansion (n log^2 n
+compare-exchanges); not measured separately, the total test time did not change noticeably.
+
+**Evidence.** Output is bit-identical: (1) `tests/test_qruov_sampler.c` compares both samplers on random
+buffers for q = 7, 31, 127, rejection rates 0 .. 100 % (including "spares exhausted", which no KAT
+reaches), all shapes up to 96 bytes and the real `(tau, length)` shapes, and checks the sorting network
+against `qsort()`; (2) the official KATs still match (level 1: all 1000 vectors; all 30 sets: first
+vectors, and all 3000 with `--full`). **A new Valgrind / `ct_audit` measurement is still owed**: the
+timing tooling runs under WSL and was not available when this was changed. Expected result: the
+`fastop.h` site no longer appears for signing with a secret-dependent count; its remaining calls are the
+public-key expansion (identical sequence for a fixed key, different for different keys: class D/P, not
+R) and the message hash.
+
 ## Caveats
 
 - Upstream warns that the reference signing is not constant time; this port fixes that (see below).
-- Ref keygen/sign keep a few tens of KB on the stack (largest for the L10 sets).
+- Stack: see item 6 of "Changes vs upstream" (at most about 175 KB, for 5q7L10 signing).
+- Speed: this is the portable reference code. Level-5 sets need seconds per key generation.
 
 ## Leak-free signing (default) - deliberate deviation from the round-3 signing procedure
 

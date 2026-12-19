@@ -34,6 +34,7 @@ _Static_assert(NC_MLKEM_ERR_FAIL == MLK_ERR_FAIL, "error code");
 _Static_assert(NC_MLKEM_ERR_RNG_FAIL == MLK_ERR_RNG_FAIL, "error code");
 _Static_assert(NC_MLKEM_ERR_INVALID_PK == MLK_ERR_INVALID_PK, "error code");
 _Static_assert(NC_MLKEM_ERR_INVALID_SK == MLK_ERR_INVALID_SK, "error code");
+_Static_assert(NC_MLKEM_ERR_PCT_FAIL == MLK_ERR_PCT_FAIL, "error code");
 _Static_assert(NC_MLKEM_KEYPAIR_SEEDBYTES == 2 * MLKEM_SYMBYTES, "seed size");
 _Static_assert(NC_MLKEM_ENCAPS_SEEDBYTES == MLKEM_SYMBYTES, "seed size");
 

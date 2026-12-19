@@ -1,9 +1,14 @@
 /* libnewciphers - SLH-DSA (FIPS 205) tests:
- *   1. round trips for all 12 parameter sets (pure / context / deterministic / pre-hash), tampered
- *      message, signature, length and context must fail; argument checks; RNG failure propagation
+ *   1. round trips for all 12 parameter sets (pure / context / deterministic / pre-hash /
+ *      internal), tampered message, signature, length and context must fail; argument checks;
+ *      RNG failure propagation. For the six "s" sets (slow signing) the random round trip of
+ *      the context / deterministic / pre-hash / internal interfaces is left out to keep the
+ *      run time down: those interfaces are instead checked bit-exactly for every "s" set by
+ *      the ACVP sigGen vectors below (hedged and deterministic).
  *   2. NIST ACVP vectors (ACVP-Server v1.1.0.44, trimmed, tests/kat/slhdsa/*.txt):
  *      keyGen (all 12 sets), sigGen (deterministic + hedged; pure, pre-hash and internal interface;
- *      all 12 sets), sigVer (valid and negative cases, all 12 sets).
+ *      all 12 sets; slhdsa_siggen_ext.txt adds all 12 pre-hash functions and every interface for
+ *      the 192s / 256s sets), sigVer (valid and negative cases, all 12 sets).
  * Vector files are opened by fixed basename from the working directory that CTest sets to
  * tests/kat/slhdsa; no path is taken from the command line. */
 #include <stdio.h>
@@ -174,11 +179,33 @@ static int roundtrip(const ps_t *p) {
     if (p->sign_ctx(sig, &siglen, msg, mlen, NULL, 5, sk) == 0) fails++;
     if (p->verify(NULL, p->siglen, msg, mlen, pk) == 0) fails++;
 
-    /* RNG failure is propagated; outputs are wiped */
+    /* RNG failure is propagated by every function that draws randomness; outputs are wiped.
+     * (The failing hook fills the buffer with 0xA5 before reporting the error, so a function
+     * that ignored the return value would produce a non-zero output.) The deterministic
+     * functions do not use the RNG. */
     nc_randombytes_set_hook(failing_rng);
-    if (p->keypair(pk, sk) == 0 || !all_zero(sk, p->sklen) || !all_zero(pk, p->pklen)) fails++;
+    memset(sig, 0xAA, p->siglen); siglen = 1;
     if (p->sign(sig, &siglen, msg, mlen, sk) == 0 || siglen != 0 || !all_zero(sig, p->siglen))
         fails++;
+    memset(sig, 0xAA, p->siglen); siglen = 1;
+    if (p->sign_ctx(sig, &siglen, msg, mlen, ctx, 3, sk) == 0 || siglen != 0 ||
+        !all_zero(sig, p->siglen))
+        fails++;
+    memset(sig, 0xAA, p->siglen); siglen = 1;
+    if (p->hash_sign(sig, &siglen, msg, mlen, ctx, 3, NC_SLHDSA_PH_SHA2_256, sk) == 0 ||
+        siglen != 0 || !all_zero(sig, p->siglen))
+        fails++;
+    {
+        uint8_t pk2[64], sk2[128];
+        memset(pk2, 0xAA, sizeof pk2); memset(sk2, 0xAA, sizeof sk2);
+        if (p->keypair(pk2, sk2) == 0 || !all_zero(sk2, p->sklen) || !all_zero(pk2, p->pklen))
+            fails++;
+    }
+    if (p->small == 0) {   /* one more signature: keep it to the fast sets */
+        if (p->sign_ctx_det(sig, &siglen, msg, mlen, ctx, 3, sk) != 0 ||
+            p->verify_ctx(sig, siglen, msg, mlen, ctx, 3, pk) != 0)
+            fails++;
+    }
     nc_randombytes_set_hook(NULL);
 
     free(sig); free(sig2);
@@ -337,6 +364,9 @@ static int kat_keygen_rec(int *done, int *perset) {
     return 0;
 }
 
+static unsigned ph_seen;            /* bit (id - 1): pre-hash function had a sigGen vector */
+static unsigned mode_seen[NSETS];   /* bit 2*interface + det, per parameter set */
+
 static int kat_siggen_rec(int *done, int *perset) {
     static uint8_t sig[MAX_SIG];
     uint8_t md[32];
@@ -392,6 +422,8 @@ static int kat_siggen_rec(int *done, int *perset) {
     }
     (*done)++;
     perset[p - sets]++;
+    mode_seen[p - sets] |= 1u << (2 * ifk + (det ? 1 : 0));
+    if (ifk == 1) ph_seen |= 1u << ((unsigned)ph - 1);
     return 0;
 }
 
@@ -427,7 +459,8 @@ static int kat_sigver_rec(int *done, int *perset) {
     return 0;
 }
 
-static int run_file(const char *fname, const char *what, rec_fn fn) {
+/* need_all: every parameter set must occur in the file; expect: exact number of vectors */
+static int run_file(const char *fname, const char *what, rec_fn fn, int need_all, int expect) {
     FILE *f = fopen(fname, "r");
     char *line = malloc(LINECAP);
     int perset[NSETS] = {0};
@@ -442,9 +475,11 @@ static int run_file(const char *fname, const char *what, rec_fn fn) {
     if (r < 0) { printf("%s: malformed record in %s\n", what, fname); fails++; }
     fclose(f);
     free(line);
-    for (size_t i = 0; i < NSETS; i++)
+    for (size_t i = 0; need_all && i < NSETS; i++)
         if (perset[i] == 0) { printf("%s: no vector for %s\n", what, sets[i].name); fails++; }
-    printf("ACVP %s (%d vectors, all 12 sets): %s\n", what, done, fails ? "FAIL" : "ok");
+    if (done != expect) { printf("%s: %d vectors passed, expected %d\n", what, done, expect); fails++; }
+    printf("ACVP %s (%s, %d vectors%s): %s\n", what, fname, done, need_all ? ", all 12 sets" : "",
+           fails ? "FAIL" : "ok");
     return fails;
 }
 
@@ -453,9 +488,24 @@ int main(void) {
     hex_tab_init();
     for (size_t i = 0; i < NSETS; i++) fails += roundtrip(&sets[i]);
     if (fields_alloc() != 0) { printf("out of memory\n"); fields_free(); return 1; }
-    fails += run_file("slhdsa_keygen.txt", "keyGen", kat_keygen_rec);
-    fails += run_file("slhdsa_siggen.txt", "sigGen", kat_siggen_rec);
-    fails += run_file("slhdsa_sigver.txt", "sigVer", kat_sigver_rec);
+    fails += run_file("slhdsa_keygen.txt", "keyGen", kat_keygen_rec, 1, 48);
+    fails += run_file("slhdsa_siggen.txt", "sigGen", kat_siggen_rec, 1, 60);
+    fails += run_file("slhdsa_siggen_ext.txt", "sigGen", kat_siggen_rec, 0, 46);
+    fails += run_file("slhdsa_sigver.txt", "sigVer", kat_sigver_rec, 1, 38);
+    fails += run_file("slhdsa_sigver_ext.txt", "sigVer", kat_sigver_rec, 0, 7);
+    /* Bit-exact sigGen coverage: every pre-hash function, and for every parameter set at
+     * least five of the six combinations {pure, pre-hash, internal} x {hedged, deterministic}
+     * including pure deterministic, pure hedged and one vector of each other interface. */
+    if (ph_seen != (1u << 12) - 1) { printf("sigGen: pre-hash coverage %03x\n", ph_seen); fails++; }
+    for (size_t i = 0; i < NSETS; i++) {
+        unsigned m = mode_seen[i];
+        int n = 0;
+        for (unsigned b = 0; b < 6; b++) n += (int)((m >> b) & 1);
+        if (n < 5 || (m & 0x03) != 0x03 || (m & 0x0C) == 0 || (m & 0x30) == 0) {
+            printf("sigGen: %s interface coverage %02x\n", sets[i].name, m);
+            fails++;
+        }
+    }
     fields_free();
     printf(fails ? "FAILED\n" : "ALL OK\n");
     return fails ? 1 : 0;

@@ -447,8 +447,11 @@ pub mod testing {
         lengths_ok(b, cap, len, tweaklen)
     }
 
-    /// Runs `mode` in place with the cap `maxbytes` instead of the default one.
+    /// Runs `mode` in place with the cap `maxbytes` instead of the default one. Like the C
+    /// compile-time macros, this can only lower a cap: a value above the mode's default is
+    /// replaced by the default, so the hook cannot be used to exceed the documented limits.
     pub fn crypt_with_cap(mode: Mode, maxbytes: u64, key: &[u8], tweak: &[u8], data: &mut [u8], decrypt: bool) -> Result<(), NcError> {
+        let maxbytes = maxbytes.min(mode.block_and_cap().1);
         match mode {
             Mode::Hctr2Aes128 => hctr2(key, 16, 16, maxbytes, tweak, data, decrypt),
             Mode::Hctr2Aes192 => hctr2(key, 24, 16, maxbytes, tweak, data, decrypt),

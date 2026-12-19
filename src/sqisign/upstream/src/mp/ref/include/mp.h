@@ -56,6 +56,24 @@ typedef struct ibz_t ibz_t;
 /** @}
  */
 
+/** @defgroup ibz_fault libnewciphers: fail-closed fault flag
+ * @{
+ *
+ * ibz_t has a fixed capacity of IBZ_MAX_BITS bits. Upstream guards the capacity (and the other preconditions of this
+ * layer: non-zero divisors, moduli that fit the Montgomery mod-q layer, sampling ranges) with assert(), which the
+ * library build (NDEBUG) removes, so a violation would silently wrap, read or write out of bounds, divide by zero
+ * or loop forever. Every such precondition is now also checked in release builds: a violation sets a sticky
+ * per-thread flag and the operation returns a well-defined (but meaningless) value. Key generation and signing
+ * clear the flag on entry and fail (error return, no output) if it is set on exit. For honest inputs the flag is
+ * never set and no output changes.
+ */
+void ibz_fault_clear(void);
+int ibz_fault_get(void); ///< non-zero if a precondition of the big-integer layer was violated since the last clear
+void ibz_fault_set(void);
+
+/** @}
+ */
+
 /** @defgroup ibz_c Constants
  * @{
  */

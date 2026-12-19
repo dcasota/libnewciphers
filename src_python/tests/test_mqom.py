@@ -1,17 +1,21 @@
-"""Tests of newciphers.mqom (MQOM v3, NIST round 3), all six category-1 parameter sets.
+"""Tests of newciphers.mqom (MQOM v3, NIST round 3), all 18 parameter sets.
 
 Run from src_python:   python -m unittest tests.test_mqom
 
-Known-answer vectors: ../tests/kat/mqom/PQCsignKAT_<set>.rsp (read at run time, never copied).
-As in ../tests/test_mqom.c, the NIST AES-256 CTR_DRBG is seeded with the "seed" field of each
-vector and feeds keypair() and sign(); pk, sk and the signature (sm = msg || sig) must match
-byte for byte, and the signature must verify.
+Known-answer vectors: ../tests/kat/mqom/PQCsignKAT_<set>.rsp (read at run time, never copied),
+the first 10 official vectors of every parameter set. As in ../tests/test_mqom.c, the NIST
+AES-256 CTR_DRBG is seeded with the "seed" field of each vector and feeds keypair() and sign();
+pk, sk and the signature (sm = msg || sig) must match byte for byte, and the signature must
+verify.
 
-The KAT files hold 3 vectors per parameter set; all of them are fast enough to run by default
-(N = 3 = the full set, so NC_FULL_KAT=1 changes nothing for MQOM).
+Pure Python is slow, so the default run checks the first 3 vectors of the six category-1 sets
+and the first vector of the twelve category-3/5 sets (every set has a bit-exact check), and
+runs the round-trip / negative tests on the category-1 sets and on one category-3 and one
+category-5 set. NC_FULL_KAT=1 runs all 10 vectors and the round-trip tests of all 18 sets.
 """
 
 import os
+import random
 import re
 import unittest
 
@@ -25,16 +29,24 @@ KAT_DIR = os.path.join(ROOT, "tests", "kat", "mqom")
 HEADER = os.path.join(ROOT, "include", "nc_mqom.h")
 
 SETS = [
-    "cat1_gf16_fast_ct",
-    "cat1_gf16_fast_ot",
-    "cat1_gf16_short_ct",
-    "cat1_gf16_short_ot",
-    "cat1_gf2_shorter_ct",
-    "cat1_gf2_shorter_ot",
+    "%s_%s_%s" % (cat, variant, blc)
+    for cat in ("cat1", "cat3", "cat5")
+    for variant in ("gf16_fast", "gf16_short", "gf2_shorter")
+    for blc in ("ct", "ot")
 ]
 
-# Every vector of the trimmed KAT files is run by default; the switch is kept for uniformity.
-KAT_VECTORS = None if os.environ.get("NC_FULL_KAT") == "1" else 3
+FULL = os.environ.get("NC_FULL_KAT") == "1"
+#: vectors per parameter set in the trimmed files
+KAT_FILE_VECTORS = 10
+#: round-trip / negative tests of the default run (all 18 sets with NC_FULL_KAT=1)
+DEFAULT_ROUNDTRIP = [s for s in SETS if s.startswith("cat1")] + ["cat3_gf16_fast_ot", "cat5_gf16_fast_ct"]
+
+
+def kat_vectors(name):
+    """Number of vectors of ``name`` checked in this run."""
+    if FULL:
+        return KAT_FILE_VECTORS
+    return 3 if name.startswith("cat1") else 1
 
 
 def read_rsp(name):
@@ -81,9 +93,8 @@ class TestMqomKat(unittest.TestCase):
     def run_kat(self, name):
         ps = getattr(mqom, name)
         records = read_rsp(name)
-        self.assertGreaterEqual(len(records), 3)
-        if KAT_VECTORS is not None:
-            records = records[:KAT_VECTORS]
+        self.assertEqual(len(records), KAT_FILE_VECTORS)
+        records = records[:kat_vectors(name)]
         for rec in records:
             with self.subTest(set=name, count=rec["count"]):
                 msg = bytes.fromhex(rec["msg"])
@@ -101,30 +112,16 @@ class TestMqomKat(unittest.TestCase):
                 self.assertEqual(sig, sm[len(msg):])
                 self.assertTrue(ps.verify(sig, msg, pk))
 
-    def test_kat_cat1_gf16_fast_ct(self):
-        self.run_kat("cat1_gf16_fast_ct")
-
-    def test_kat_cat1_gf16_fast_ot(self):
-        self.run_kat("cat1_gf16_fast_ot")
-
-    def test_kat_cat1_gf16_short_ct(self):
-        self.run_kat("cat1_gf16_short_ct")
-
-    def test_kat_cat1_gf16_short_ot(self):
-        self.run_kat("cat1_gf16_short_ot")
-
-    def test_kat_cat1_gf2_shorter_ct(self):
-        self.run_kat("cat1_gf2_shorter_ct")
-
-    def test_kat_cat1_gf2_shorter_ot(self):
-        self.run_kat("cat1_gf2_shorter_ot")
-
 
 class TestMqomRoundTrip(unittest.TestCase):
-    """System RNG: round trip, tampering and wrong lengths (as run_roundtrip in test_mqom.c)."""
+    """System RNG: round trip, tampering, malformed signatures and wrong lengths."""
+
+    def tearDown(self):
+        set_randombytes_hook(None)
 
     def run_roundtrip(self, name):
         ps = getattr(mqom, name)
+        p = ps._p
         msg = os.urandom(35)
         pk, sk = ps.keypair()
         self.assertEqual(len(pk), ps.PUBLICKEYBYTES)
@@ -135,8 +132,11 @@ class TestMqomRoundTrip(unittest.TestCase):
         # tampered message
         bad_msg = bytes([msg[0] ^ 1]) + msg[1:]
         self.assertFalse(ps.verify(sig, bad_msg, pk))
-        # tampered signature: Fiat-Shamir digest, grinding nonce, middle and end of the opening
-        for pos, bit in ((0, 0x01), (50, 0x01), (len(sig) // 2, 0x10), (len(sig) - 1, 0x80)):
+        # tampered signature: one bit in the Fiat-Shamir digest, the salt, the grinding nonce,
+        # the start, the middle and the end of the opening
+        header = p.dg + p.sd + 4
+        for pos, bit in ((0, 0x01), (p.dg, 0x02), (p.dg + p.sd, 0x01), (header, 0x04),
+                         (len(sig) // 2, 0x10), (len(sig) - 1, 0x80)):
             bad = bytearray(sig)
             bad[pos] ^= bit
             self.assertFalse(ps.verify(bytes(bad), msg, pk), "tampered byte %d accepted" % pos)
@@ -144,37 +144,29 @@ class TestMqomRoundTrip(unittest.TestCase):
         pk2, _sk2 = ps.keypair()
         self.assertNotEqual(pk, pk2)
         self.assertFalse(ps.verify(sig, msg, pk2))
-        # wrong lengths
-        with self.assertRaises(NcError):
-            ps.verify(sig[:-1], msg, pk)
-        with self.assertRaises(NcError):
-            ps.verify(sig + b"\x00", msg, pk)
+        # malformed signatures of the right length: constant, random, and a valid header
+        # (so the grinding check passes) followed by a random opening
+        rnd = random.Random(name)
+        self.assertFalse(ps.verify(bytes(ps.BYTES), msg, pk))
+        self.assertFalse(ps.verify(b"\xff" * ps.BYTES, msg, pk))
+        self.assertFalse(ps.verify(rnd.randbytes(ps.BYTES), msg, pk))
+        self.assertFalse(ps.verify(sig[:header] + rnd.randbytes(ps.BYTES - header), msg, pk))
+        self.assertFalse(ps.verify(sig[:-16] + rnd.randbytes(16), msg, pk))
+        # a signature of the wrong length is invalid (as in C); wrong key lengths raise
+        self.assertFalse(ps.verify(sig[:-1], msg, pk))
+        self.assertFalse(ps.verify(sig + b"\x00", msg, pk))
+        self.assertFalse(ps.verify(sig[:len(sig) // 2], msg, pk))
+        self.assertFalse(ps.verify(b"", msg, pk))
         with self.assertRaises(NcError):
             ps.verify(sig, msg, pk[:-1])
+        with self.assertRaises(NcError):
+            ps.verify(sig, msg, pk + b"\x00")
         with self.assertRaises(NcError):
             ps.sign(msg, sk[:-1])
         with self.assertRaises(NcError):
             ps.sign(msg, sk + b"\x00")
         with self.assertRaises(NcError):
             ps.sign("not bytes", sk)
-
-    def test_roundtrip_cat1_gf16_fast_ct(self):
-        self.run_roundtrip("cat1_gf16_fast_ct")
-
-    def test_roundtrip_cat1_gf16_fast_ot(self):
-        self.run_roundtrip("cat1_gf16_fast_ot")
-
-    def test_roundtrip_cat1_gf16_short_ct(self):
-        self.run_roundtrip("cat1_gf16_short_ct")
-
-    def test_roundtrip_cat1_gf16_short_ot(self):
-        self.run_roundtrip("cat1_gf16_short_ot")
-
-    def test_roundtrip_cat1_gf2_shorter_ct(self):
-        self.run_roundtrip("cat1_gf2_shorter_ct")
-
-    def test_roundtrip_cat1_gf2_shorter_ot(self):
-        self.run_roundtrip("cat1_gf2_shorter_ot")
 
     def test_empty_and_long_messages(self):
         ps = mqom.cat1_gf16_fast_ct
@@ -189,6 +181,55 @@ class TestMqomRoundTrip(unittest.TestCase):
         pk, sk = ps.keypair()
         self.assertNotEqual(ps.sign(b"m", sk), ps.sign(b"m", sk))
 
+    def test_wrong_lengths_all_sets(self):
+        for name in SETS:
+            ps = getattr(mqom, name)
+            with self.subTest(set=name):
+                pk = bytes(ps.PUBLICKEYBYTES)
+                sig = bytes(ps.BYTES)
+                self.assertFalse(ps.verify(sig[:-1], b"m", pk))
+                self.assertFalse(ps.verify(sig + b"\x00", b"m", pk))
+                self.assertFalse(ps.verify(b"", b"m", pk))
+                with self.assertRaises(NcError):
+                    ps.verify(sig, b"m", pk[:-1])
+                with self.assertRaises(NcError):
+                    ps.sign(b"m", bytes(ps.SECRETKEYBYTES - 1))
+
+    def test_rng_failure_is_reported(self):
+        def failing(n):
+            raise NcError("no entropy")
+
+        def short(n):
+            return bytes(max(n - 1, 0))
+
+        for name in ("cat1_gf16_fast_ct", "cat3_gf16_fast_ot", "cat5_gf2_shorter_ct"):
+            ps = getattr(mqom, name)
+            _pk, sk = ps.keypair()
+            for hook in (failing, short):
+                with self.subTest(set=name, hook=hook.__name__):
+                    set_randombytes_hook(hook)
+                    with self.assertRaises(NcError):
+                        ps.keypair()
+                    with self.assertRaises(NcError):
+                        ps.sign(b"m", sk)
+                    set_randombytes_hook(None)
+
+
+def _add_tests():
+    for name in SETS:
+        def kat(self, name=name):
+            self.run_kat(name)
+
+        setattr(TestMqomKat, "test_kat_%s" % name, kat)
+        if FULL or name in DEFAULT_ROUNDTRIP:
+            def roundtrip(self, name=name):
+                self.run_roundtrip(name)
+
+            setattr(TestMqomRoundTrip, "test_roundtrip_%s" % name, roundtrip)
+
+
+_add_tests()
+
 
 class TestMqomInternals(unittest.TestCase):
     def test_multi_key_aes_matches_common_aes(self):
@@ -201,12 +242,33 @@ class TestMqomInternals(unittest.TestCase):
                 self.assertEqual(out[16 * i:16 * i + 16], expected)
 
     def test_lin_ortho(self):
-        s = os.urandom(48)
-        out = _sym.lin_ortho(s)
-        for i in range(0, 48, 16):
-            left, right = s[i:i + 8], s[i + 8:i + 16]
-            self.assertEqual(out[i:i + 8], bytes(a ^ b for a, b in zip(left, right)))
-            self.assertEqual(out[i + 8:i + 16], left)
+        for sd in (16, 24, 32):
+            s = os.urandom(3 * sd)
+            out = _sym.lin_ortho(s, sd)
+            h = sd // 2
+            for i in range(0, 3 * sd, sd):
+                left, right = s[i:i + h], s[i + h:i + sd]
+                self.assertEqual(out[i:i + h], bytes(a ^ b for a, b in zip(left, right)))
+                self.assertEqual(out[i + h:i + sd], left)
+
+    def test_rijndael_paths_match_the_rijndael256_package(self):
+        """Categories 3/5: Enc against newciphers.rijndael256 (one key, many keys, padding)."""
+        from newciphers.rijndael256 import Rijndael256
+        for sd in (24, 32):
+            sym = _sym.Sym(sd)
+            for n in (1, 3, 70):
+                keys = os.urandom(sd * n)
+                data = os.urandom(sd * n)
+                multi = sym.ecb_multi(keys, data)
+                single = sym.ecb(keys[:sd], data)
+                for i in sorted({0, n // 2, n - 1}):
+                    block = data[sd * i:sd * (i + 1)] + bytes(32 - sd)
+                    key = keys[sd * i:sd * (i + 1)] + bytes(32 - sd)
+                    self.assertEqual(multi[sd * i:sd * (i + 1)],
+                                     Rijndael256(key).encrypt_block(block)[:sd])
+                    key0 = keys[:sd] + bytes(32 - sd)
+                    self.assertEqual(single[sd * i:sd * (i + 1)],
+                                     Rijndael256(key0).encrypt_block(block)[:sd])
 
     def test_gf256_is_the_rijndael_field(self):
         mul = _fields.Gf256.mul

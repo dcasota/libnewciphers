@@ -1,6 +1,7 @@
 /* libnewciphers - SDitH public API wrapper (replaces upstream kat/sdith_cat1_short/sign.c).
  * Randomness comes from nc_randombytes(); the call order (keygen entropy, then signing
  * entropy, both drawn in one call) matches upstream's NIST KAT harness byte for byte. */
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -10,6 +11,11 @@
 /* secret scratch wipes go through nc_memzero (not elidable by dead-store elimination) */
 static void nc_sdith_zeroize(void *ptr, size_t len) { nc_memzero(ptr, len); }
 
+/* The XOF layer (XKCP) counts message lengths in bits in a size_t: a message of 2^(w-3) bytes
+ * or more (w = bits of size_t; 512 MB on a 32-bit target) would be hashed with a wrapped
+ * length, i.e. two different messages could get the same signature. Reject such lengths. */
+#define NC_SDITH_MAX_MLEN (SIZE_MAX >> 3)
+
 static int sizes_ok(const signature_parameters *sp, size_t pkb, size_t skb, size_t sigb) {
   return sdith_public_key_bytes(sp) == pkb && sdith_secret_key_bytes(sp) == skb &&
          sdith_signature_bytes(sp) == sigb;
@@ -17,6 +23,7 @@ static int sizes_ok(const signature_parameters *sp, size_t pkb, size_t skb, size
 
 static int do_keypair(const signature_parameters *sp, size_t pkb, size_t skb, size_t sigb, uint8_t *pk,
                       uint8_t *sk) {
+  if (pk == NULL || sk == NULL) return NC_ERR;
   if (!sizes_ok(sp, pkb, skb, sigb)) return NC_ERR;
   size_t eb = (size_t)sdith_keygen_entropy_bytes(sp);
   size_t tb = (size_t)sdith_keygen_tmp_bytes(sp);
@@ -34,6 +41,9 @@ static int do_keypair(const signature_parameters *sp, size_t pkb, size_t skb, si
 
 static int do_sign(const signature_parameters *sp, size_t sigb, uint8_t *sig, size_t *siglen, const uint8_t *m,
                    size_t mlen, const uint8_t *sk) {
+  if (siglen) *siglen = 0;
+  if (sig == NULL || siglen == NULL || sk == NULL || (m == NULL && mlen != 0)) return NC_ERR;
+  if (mlen > NC_SDITH_MAX_MLEN) return NC_ERR;
   if (sdith_signature_bytes(sp) != sigb) return NC_ERR;
   size_t eb = (size_t)sdith_signature_entropy_bytes(sp);
   size_t tb = (size_t)sdith_signature_tmp_bytes(sp);
@@ -41,9 +51,14 @@ static int do_sign(const signature_parameters *sp, size_t sigb, uint8_t *sig, si
   uint8_t *tmp = malloc(tb);
   int ret = NC_ERR;
   if (entropy && tmp && nc_randombytes(entropy, eb) == NC_OK) {
-    sdith_sign(sp, sig, m, (uint64_t)mlen, sk, entropy, tmp);
-    if (siglen) *siglen = sigb;
-    ret = NC_OK;
+    if (sdith_sign(sp, sig, m, (uint64_t)mlen, sk, entropy, tmp)) {
+      *siglen = sigb;
+      ret = NC_OK;
+    } else {
+      /* proof-of-work counter space exhausted (never observed; upstream aborted here):
+       * do not hand out a partial signature */
+      nc_sdith_zeroize(sig, sigb);
+    }
   }
   if (tmp) { nc_sdith_zeroize(tmp, tb); free(tmp); }
   if (entropy) { nc_sdith_zeroize(entropy, eb); free(entropy); }
@@ -52,6 +67,8 @@ static int do_sign(const signature_parameters *sp, size_t sigb, uint8_t *sig, si
 
 static int do_verify(const signature_parameters *sp, size_t sigb, const uint8_t *sig, size_t siglen,
                      const uint8_t *m, size_t mlen, const uint8_t *pk) {
+  if (sig == NULL || pk == NULL || (m == NULL && mlen != 0)) return NC_ERR;
+  if (mlen > NC_SDITH_MAX_MLEN) return NC_ERR;
   if (siglen != sigb || sdith_signature_bytes(sp) != sigb) return NC_ERR;
   size_t tb = (size_t)sdith_verify_tmp_bytes(sp);
   uint8_t *tmp = malloc(tb);

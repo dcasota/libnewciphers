@@ -962,3 +962,128 @@ fn mp_string_edge_cases() {
     assert_eq!(ibz_convert_to_str(&x, &mut s, 16), -1);
     assert_eq!(s, super::super::params::QUAT_SQRT_P_HEX);
 }
+
+/// The fail-closed checks of the big-integer layer (`ibz_fault_*`): violated preconditions set the sticky
+/// flag and return a defined value instead of wrapping, panicking, dividing by zero or looping forever;
+/// in-range operations never set it.
+#[test]
+fn fault_flag() {
+    let cap = CAP;
+    let mut big = Ibz::default(); // 2^(cap-2): the largest power of two an Ibz can hold
+    ibz_mul_2exp(&mut big, &IBZ_CONST_ONE, (cap - 2) as u32);
+    let mut r = Ibz::default();
+    let mut q = Ibz::default();
+
+    // in range: no fault
+    ibz_fault_clear();
+    ibz_add(&mut r, &big, &IBZ_CONST_ONE);
+    ibz_sub(&mut r, &big, &big);
+    assert_ne!(ibz_is_zero(&r), 0);
+    // a product whose bound is clamped but whose value fits
+    let mut wide = Ibz::default();
+    ibz_mul_2exp(&mut wide, &IBZ_CONST_ONE, (cap - 4) as u32);
+    ibz_set_bound(&mut wide, cap);
+    ibz_mul(&mut r, &wide, &IBZ_CONST_ONE);
+    assert_eq!(ibz_cmp(&r, &wide), 0);
+    let mut neg = Ibz::default();
+    ibz_neg(&mut neg, &big);
+    let mut neg1 = Ibz::default(); // -2^(cap-2) - 1
+    ibz_sub(&mut neg1, &neg, &IBZ_CONST_ONE);
+    ibz_add(&mut r, &big, &neg); // operands of opposite sign cannot wrap
+    assert_ne!(ibz_is_zero(&r), 0);
+    ibz_div(&mut q, &mut r, &big, &IBZ_CONST_THREE);
+    ibz_mod(&mut r, &big, &IBZ_CONST_THREE);
+    assert_eq!(ibz_legendre(&IBZ_CONST_TWO, &IBZ_CONST_THREE), -1);
+    assert!(!ibz_fault_get(), "in-range operations must not set the fault flag");
+
+    // every violation sets it
+    let check = |name: &str, f: &dyn Fn()| {
+        ibz_fault_clear();
+        f();
+        assert!(ibz_fault_get(), "{name}: fault flag not set");
+        ibz_fault_clear();
+    };
+    check("add wraps", &|| {
+        let mut r = Ibz::default();
+        ibz_add(&mut r, &big, &big);
+    });
+    check("sub wraps", &|| {
+        let mut r = Ibz::default();
+        ibz_sub(&mut r, &neg1, &big);
+    });
+    check("mul overflows", &|| {
+        let mut r = Ibz::default();
+        ibz_mul(&mut r, &big, &IBZ_CONST_TWO);
+    });
+    check("mul overflows (large operands)", &|| {
+        let mut half = Ibz::default();
+        ibz_mul_2exp(&mut half, &IBZ_CONST_ONE, (cap / 2) as u32);
+        let mut r = Ibz::default();
+        ibz_mul(&mut r, &half, &half);
+    });
+    check("shift overflows", &|| {
+        let mut r = Ibz::default();
+        ibz_mul_2exp(&mut r, &big, 1);
+    });
+    check("division by zero", &|| {
+        let (mut q, mut r) = (Ibz::default(), Ibz::default());
+        ibz_div(&mut q, &mut r, &big, &IBZ_CONST_ZERO);
+        assert_ne!(ibz_is_zero(&q), 0);
+    });
+    check("reduction modulo zero", &|| {
+        let mut r = Ibz::default();
+        ibz_mod(&mut r, &big, &IBZ_CONST_ZERO);
+        assert_ne!(ibz_is_zero(&r), 0);
+    });
+    check("copy_bits beyond the capacity", &|| {
+        let mut r = Ibz::default();
+        let src = [u64::MAX; IBZ_NLIMBS + 1];
+        ibz_copy_bits(&mut r, &src, cap);
+    });
+    check("Jacobi symbol with an even modulus", &|| {
+        let mut four = Ibz::default();
+        ibz_set(&mut four, 4, 4);
+        assert_eq!(ibz_legendre(&IBZ_CONST_THREE, &four), 0);
+    });
+    check("primality test of an oversized candidate", &|| {
+        assert_eq!(ibz_probab_prime(&big, 64), 0);
+    });
+    check("inverse modulo 2^e with e beyond the capacity", &|| {
+        let mut r = Ibz::default();
+        assert_eq!(ibz_invmod_2e(&mut r, &IBZ_CONST_THREE, cap), 0);
+    });
+    check("square root of a negative number", &|| {
+        let mut r = Ibz::default();
+        ibz_sqrt_floor(&mut r, &neg);
+    });
+    check("modular exponentiation with an even modulus", &|| {
+        let mut r = Ibz::default();
+        let mut six = Ibz::default();
+        ibz_set(&mut six, 6, 4);
+        assert_eq!(ibz_sqrt_mod_p(&mut r, &IBZ_CONST_ONE, &six), 0); // 6 = 2 mod 4: returns 0, no fault
+        ibz_pow_mod(&mut r, &IBZ_CONST_ONE, &IBZ_CONST_ONE, &six);
+    });
+
+    // gcd(a, p) != 1: the Jacobi symbol is 0 (upstream looped forever), and this is not a fault
+    ibz_fault_clear();
+    let mut nine = Ibz::default();
+    ibz_set(&mut nine, 9, 5);
+    let mut fifteen = Ibz::default();
+    ibz_set(&mut fifteen, 15, 5);
+    assert_eq!(ibz_legendre(&nine, &fifteen), 0);
+    let mut six = Ibz::default();
+    ibz_set(&mut six, 6, 4);
+    assert_eq!(ibz_legendre(&six, &fifteen), 0);
+    assert!(!ibz_fault_get());
+
+    // sampling from an empty interval fails
+    assert!(prng_seed().is_ok());
+    let mut dom = PrngDomain::unseeded();
+    assert_eq!(dom.seed(DS_RESPONSE_DOMAIN), 0);
+    assert_eq!(ibz_rand_interval_with_domain(&mut r, &IBZ_CONST_THREE, &IBZ_CONST_ONE, &mut dom), 0);
+    assert!(ibz_fault_get());
+    ibz_fault_clear();
+    assert_eq!(ibz_rand_interval_with_domain(&mut r, &IBZ_CONST_ONE, &IBZ_CONST_THREE, &mut dom), -1);
+    assert!(!ibz_fault_get());
+    crate::prng::prng_clear();
+}

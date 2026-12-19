@@ -18,6 +18,8 @@ Pure Python cannot be made constant-time.  This port is for study, testing and
 interoperability, not for protecting secrets.
 """
 
+import hmac
+
 from ..common import NcError, randombytes
 from . import _core, _owf
 from ._params import PARAMS
@@ -32,7 +34,8 @@ def _as_bytes(value, what):
 
 
 class FaestParameterSet:
-    """One FAEST parameter set: ``keypair``, ``sign``, ``verify`` and the size constants."""
+    """One FAEST parameter set: ``keypair``, ``sign``, ``sign_with_randomness``, ``verify``,
+    ``validate_keypair`` and the size constants."""
 
     def __init__(self, params):
         self._p = params
@@ -101,6 +104,27 @@ class FaestParameterSet:
         return _core.verify(p, msg, sig, pk[:p.owf_in], pk[p.owf_in:])
 
 
+    def validate_keypair(self, pk, sk):
+        """Return ``True`` if ``sk`` is well formed and ``pk`` belongs to it.
+
+        Checks the key-generation rule (the two lowest bits of the first OWF key byte are
+        not both 1) and recomputes the public key from the secret key, like
+        ``faest_<ps>_validate_keypair`` of the reference code (``nc_faest_<ps>_validate_keypair``
+        in C).  Use it for keys that come from storage or from another party: ``sign`` does
+        not check the secret key.  Keys of the wrong length are invalid (``False``); a
+        non-bytes argument raises ``NcError``.
+        """
+        p = self._p
+        pk = _as_bytes(pk, "the public key")
+        sk = _as_bytes(sk, "the secret key")
+        if len(pk) != p.pk_size or len(sk) != p.sk_size:
+            return False
+        owf_input, key = sk[:p.owf_in], sk[p.owf_in:]
+        if (key[0] & 3) == 3:
+            return False
+        return hmac.compare_digest(owf_input + _owf.owf(p, key, owf_input), pk)
+
+
 PARAMETER_SETS = {"faest_" + n: FaestParameterSet(p) for n, p in PARAMS.items()}
 
 faest_128s = PARAMETER_SETS["faest_128s"]
@@ -115,3 +139,9 @@ faest_em_192s = PARAMETER_SETS["faest_em_192s"]
 faest_em_192f = PARAMETER_SETS["faest_em_192f"]
 faest_em_256s = PARAMETER_SETS["faest_em_256s"]
 faest_em_256f = PARAMETER_SETS["faest_em_256f"]
+
+# Route the public operations of this package through the selected backend: the constant-time
+# C library by default, this pure-Python code only when it is asked for (see newciphers.backend).
+from .. import backend as _backend  # noqa: E402
+
+_backend.wire(__name__)

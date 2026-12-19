@@ -9,7 +9,17 @@
  *   cat{1,3,5}_{short,fast}_cipherpow   : proof-of-work over the block cipher (official variant)
  *
  * Signatures are detached and of fixed length (_BYTES). All functions return 0 on success and
- * non-zero on failure (verify: invalid signature; keypair/sign: RNG or allocation failure).
+ * non-zero on failure:
+ *   keypair: RNG or allocation failure, NULL argument;
+ *   sign:    RNG or allocation failure, NULL argument, message length >= SIZE_MAX / 8, or (with
+ *            negligible probability) no valid proof-of-work counter; *siglen is then 0 and no
+ *            partial signature is left in sig;
+ *   verify:  invalid signature, wrong signature length (rejected before sig is read),
+ *            allocation failure, NULL argument, message length >= SIZE_MAX / 8.
+ * m may be NULL when mlen is 0. The functions keep no global state and may be called
+ * concurrently from several threads. Each call allocates one heap scratch area (a few MB for the
+ * largest sets, wiped before release for keypair and sign); stack use is small (see
+ * src/sdith/README.md). Little-endian targets only (checked at compile time).
  */
 #ifndef NC_SDITH_H
 #define NC_SDITH_H

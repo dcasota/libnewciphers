@@ -16,6 +16,7 @@ import hashlib
 import hmac
 
 from ..common import NcError, ct_eq, randombytes
+from . import sha512t
 
 MAX_CONTEXTBYTES = 255
 
@@ -63,8 +64,9 @@ _PREHASH = {
     Prehash.SHA2_256: ("SHA2-256", 0x01, lambda m: hashlib.sha256(m).digest()),
     Prehash.SHA2_384: ("SHA2-384", 0x02, lambda m: hashlib.sha384(m).digest()),
     Prehash.SHA2_512: ("SHA2-512", 0x03, lambda m: hashlib.sha512(m).digest()),
-    Prehash.SHA2_512_224: ("SHA2-512/224", 0x05, lambda m: hashlib.new("sha512_224", m).digest()),
-    Prehash.SHA2_512_256: ("SHA2-512/256", 0x06, lambda m: hashlib.new("sha512_256", m).digest()),
+    # SHA-512/t: hashlib (OpenSSL) when it has them, the pure-Python code of sha512t otherwise
+    Prehash.SHA2_512_224: ("SHA2-512/224", 0x05, sha512t.sha512_224),
+    Prehash.SHA2_512_256: ("SHA2-512/256", 0x06, sha512t.sha512_256),
     Prehash.SHA3_224: ("SHA3-224", 0x07, lambda m: hashlib.sha3_224(m).digest()),
     Prehash.SHA3_256: ("SHA3-256", 0x08, lambda m: hashlib.sha3_256(m).digest()),
     Prehash.SHA3_384: ("SHA3-384", 0x09, lambda m: hashlib.sha3_384(m).digest()),

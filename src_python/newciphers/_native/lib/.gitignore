@@ -1,0 +1,3 @@
+# the shared library is a build product (build.py --install); never commit it
+*
+!.gitignore

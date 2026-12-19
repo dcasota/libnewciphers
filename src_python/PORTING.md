@@ -1,8 +1,11 @@
 # Python port of libnewciphers: conventions (every port follows these)
 
-Goal: a native, pure-Python port of the C library in `../src`, one package per scheme. No bindings to the
-C code, no third-party packages (standard library only; `hashlib` supplies SHA-2, SHA-3 and SHAKE).
-Target: Python 3.11+. All text in English.
+Goal: a native, pure-Python port of the C library in `../src`, one package per scheme. The port itself
+contains no bindings to the C code and uses no third-party packages (standard library only; `hashlib`
+supplies SHA-2, SHA-3 and SHAKE). Target: Python 3.11+. All text in English.
+
+The pure port is the reference. What protects secrets is the native backend, which sits behind the same
+API and is NOT part of a scheme package: see "Backends" at the end of this file.
 
 ## Layout
 - `src_python/newciphers/common/`      shared code (owner: the "common" port; nobody else edits it)
@@ -47,3 +50,53 @@ Inputs and outputs are `bytes`.
 ## Security statement (put it in each scheme README)
 Pure Python cannot be made constant-time (big integers, table lookups and the interpreter itself are
 data-dependent). The Python port is for study, testing and interoperability, not for protecting secrets.
+Secrets belong to the native backend (`newciphers.backend`), which runs the same operation in the C library.
+
+## Backends (`newciphers.backend`, `newciphers/_native/`, `native/`)
+Every scheme package ends with
+
+    from .. import backend as _backend
+    _backend.wire(__name__)
+
+which replaces, in place, the public operations of the package by dispatchers: C library by default, the
+pure code of the package only when the mode `pure` (or, for pure-only operations, `native+reference`) was
+selected by name. There is no automatic fall-back. Keep these two lines last in `__init__.py`.
+
+What a scheme package must keep true so that the wiring stays mechanical:
+- A function `nc_<scheme>_<ps>_<method>` is the method `<method>` of the parameter-set object, found as
+  `PARAMETER_SETS[<ps>]`, `PARAMETER_SETS["<scheme>_<ps>"]`, `<scheme>_<ps>` or `<ps>` in the package.
+  A function without a parameter set, `nc_<scheme>_<name>`, is the module-level function `<scheme>_<name>`.
+- The Python parameters are the C inputs in C order, without output buffers and lengths (`sign(msg, sk)`
+  for `sign(sig, siglen, m, mlen, sk)`). Extra Python parameters must come last and have defaults; a call
+  that sets one of them to a non-default value is a pure-only operation.
+- Results are the C outputs in C order (`keypair() -> (pk, sk)`); a single output is returned bare;
+  functions named `verify*`, `*_verify*`, `check_*`, `validate_*` return `bool`; everything else raises
+  `NcError` when the C function fails.
+- Wrong type or wrong length of a fixed-size input: `NcError`. A signature of the wrong length: `False`.
+  A bad argument to a verify function (context longer than 255 bytes, unknown pre-hash function, digest of
+  the wrong length) is `NcError`, not `False`. Both backends must agree; `tests/test_native_cross.py`
+  (class `ErrorParity`) compares them call by call. Known difference: for a wrong TYPE the native backend
+  always raises `NcError`, while several pure ports raise `TypeError` or accept an `int` as `bytes(int)`.
+- Rules like these that concern only public values (lengths, algorithm identifiers, the `None` = empty
+  input of the symmetric schemes) are implemented as small adapters in `newciphers/_native/_schemes.py`.
+- Public methods of a parameter-set object, and functions in `__all__`, that have no C counterpart are
+  treated as pure-only (refused in mode `native`). Helpers that touch no key material are listed in
+  `NEUTRAL` in `newciphers/_native/_schemes.py`.
+- Stateful public classes (`Rijndael256`, the incremental Ascon classes, `WgcmIvgen`) have a hand-written
+  native counterpart in `newciphers/_native/_schemes.py`; a new public method needs one there too (the
+  wiring refuses to start if one is missing).
+- `newciphers.common.rng` must keep the module attribute `_hook` and `randombytes`: the native backend reads
+  them to pass the RNG hook on to the C library.
+
+After a change to `../include/nc_*.h`:
+1. `python native/gen_bindings.py` (needs a C compiler for `cc -E`). It regenerates
+   `newciphers/_native/_spec.py`. If it stops with "no length rule", add the length of the named buffer to
+   `native/rules.py`; never add a default there. Commit `_spec.py`.
+2. `python native/build.py --build-dir <dir>` to rebuild the shared library (a library built from older
+   headers is refused at load time: the interface hash differs).
+3. `python native/run_suite.py --backend native+reference` (the last test of `test_native_cross.py` fails if
+   a C function was not exercised through the Python API; add it to that file).
+
+The binding (`newciphers/_native/_ffi.py`) must never look at buffer contents: it may branch only on types,
+lengths and C return codes. Do not add per-scheme Python code that touches key or message bytes; if a
+conversion is needed, it belongs in C.

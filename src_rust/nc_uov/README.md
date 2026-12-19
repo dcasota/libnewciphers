@@ -13,13 +13,23 @@ build). Safe Rust only (`#![forbid(unsafe_code)]`), no FFI, depends only on `nc_
 | `is` | uov-Is | 160, 64, GF(16) | 412,160 | 348,704 | 96 |
 | `is_pkc` | uov-Is-pkc | 160, 64, GF(16) | 66,576 | 348,704 | 96 |
 | `is_pkc_skc` | uov-Is-pkc-skc | 160, 64, GF(16) | 66,576 | 32 | 96 |
+| `iii` | uov-III | 193, 72, GF(256) | 1,347,912 | 1,167,440 | 209 |
+| `iii_pkc` | uov-III-pkc | 193, 72, GF(256) | 189,232 | 1,167,440 | 209 |
+| `iii_pkc_skc` | uov-III-pkc-skc | 193, 72, GF(256) | 189,232 | 32 | 209 |
+| `v` | uov-V | 259, 96, GF(256) | 3,232,320 | 2,801,024 | 275 |
+| `v_pkc` | uov-V-pkc | 259, 96, GF(256) | 446,992 | 2,801,024 | 275 |
+| `v_pkc_skc` | uov-V-pkc-skc | 259, 96, GF(256) | 446,992 | 32 | 275 |
 
 Every module offers the API of `include/nc_uov.h`: `keypair()`, `sign(msg, sk)`,
 `verify(sig, msg, pk)`, and the constants `PUBLICKEYBYTES`, `SECRETKEYBYTES`, `BYTES` (plus
-`ALGNAME`, the name printed in the KAT header). All six sets share one implementation:
-`Uov<F>` is generic over the field (`field::Gf16`, `field::Gf256`) and takes `(n, m)` and the
-key format (`Variant::{Classic, Pkc, PkcSkc}`), so the level III/V sets of upstream would only
-need one more macro line each (they are not exposed by the C header and not tested here).
+`ALGNAME`, the name printed in the KAT header). These are all twelve parameter sets of the
+round-3 specification (levels 1, 3, 5; key formats classic, compressed public key, compressed
+public and secret key). They share one implementation: `Uov<F>` is generic over the field
+(`field::Gf16`, `field::Gf256`) and takes `(n, m)` and the key format
+(`Variant::{Classic, Pkc, PkcSkc}`).
+
+Errors: `keypair` and `sign` return `Err(NcError::Rng)` when the system RNG fails; nothing
+panics or exits. All large buffers are `Vec`s; the tests run every set on a 256 KB thread stack.
 
 Key and signature formats are those of the C library: `sk = sk_seed || O || P1 || S`,
 `pk = P1 || P2 || P3` (classic) or `pk_seed || P3` (pkc), `sig = w || salt`. `P1`/`P2` come from
@@ -52,13 +62,18 @@ on `std::hint::black_box`, which is best effort.
 
 ## Tests
 
-`CARGO_TARGET_DIR=target-mv cargo test -j 2 --release -p nc_uov` (from `src_rust/`), about 13 s.
+`CARGO_TARGET_DIR=target-mv cargo test -j 2 --release -p nc_uov` (from `src_rust/`), about 3.5 minutes on a loaded machine (the uov-V sets dominate).
 
-- **Full KAT, all 6 sets, 100 vectors each (600 vectors)**: same procedure as `tests/test_uov.c`.
+- **Full KAT, all 12 sets, 100 vectors each (1200 vectors)**: same procedure as `tests/test_uov.c`.
   The complete `PQCsignKAT_*.rsp` is regenerated in memory (NIST CTR_DRBG for the `.req` pass and
   per vector, key generation, signing, `sm = msg || sig`, verification), hashed with SHA-256 and
   compared with the digest in upstream's `tests/kat/uov/SHA256SUMS` (read from that file at test
-  time). **All 6 digests match.**
+  time). **All 12 digests match.**
+- All sets on a thread with a 256 KB stack; the three key formats of a family give the same
+  signature for the same random bytes.
 - Round trip x5 per set with modified message, modified signature, modified salt, short
   signature, wrong key lengths.
+- `rng_failure`: a failing RNG (`nc_common::set_randombytes_try_hook`) makes `keypair` and `sign`
+  return `NcError::Rng` on their single request (all 12 sets; with real keys for the three Ip
+  formats); `verify` never asks for randomness.
 - Unit tests of both fields against a bit-by-bit reference multiplication.

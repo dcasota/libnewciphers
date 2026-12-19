@@ -6,13 +6,15 @@ Run from src_python:   python -m unittest tests.test_sdith
   time (never copied). As in ../tests/test_sdith.c, the NIST AES-256 CTR_DRBG is seeded
   with the "seed" of the record and installed as randombytes hook; keypair() and sign()
   must then reproduce "pk", "sk" and the signature part of "sm" byte for byte, and the
-  signature must verify. The files hold 3 records (category 1) or 1 record (categories 3
-  and 5); all of them are run by default, because the whole file set takes about a
-  minute. In addition every KAT signature is checked against a modified message and a
-  modified signature.
+  signature must verify. The files hold the first 10 (category 1) or 5 (categories 3 and 5)
+  official records. Pure Python is slow, so the default run checks the first 3 records of
+  the category-1 sets and the first record of the category-3/5 sets (every set has a
+  bit-exact check); NC_FULL_KAT=1 runs every record of the files. In addition every KAT
+  signature is checked against a modified message and a modified signature.
 - Sizes are compared with the constants of ../include/nc_sdith.h (parsed at run time).
-- Round trip with the system RNG, rejection of signatures modified in every field, and
-  NcError on wrong lengths. By default the round trip runs on one fast set per cipher and
+- Round trip with the system RNG, rejection of signatures modified in every field, of
+  malformed signatures (wrong length, constant, random) and NcError on wrong key lengths
+  and on a failing random number generator. By default the round trip runs on one fast set per cipher and
   proof-of-work variant; NC_FULL_KAT=1 runs it on all 12 sets.
 - Building blocks: batched AES-128 against newciphers.common.aes, the GF(2^lambda)
   multiplication against a bit-by-bit shift-and-add reference.
@@ -138,7 +140,9 @@ class TestSdith(unittest.TestCase):
     def _kat(self, name):
         ps = sdith.PARAMETER_SETS[name]
         records = read_rsp(name)
-        self.assertGreater(len(records), 0)
+        self.assertEqual(len(records), 10 if name.startswith("cat1") else 5)
+        if not FULL:
+            records = records[: 3 if name.startswith("cat1") else 1]
         for rec in records:
             with self.subTest(set=name, count=rec["count"]):
                 msg = bytes.fromhex(rec["msg"])
@@ -211,12 +215,11 @@ class TestSdith(unittest.TestCase):
             with self.subTest(set=name):
                 pk = bytes(ps.PUBLICKEYBYTES)
                 sig = bytes(ps.BYTES)
-                with self.assertRaises(NcError):
-                    ps.verify(sig[:-1], b"m", pk)
-                with self.assertRaises(NcError):
-                    ps.verify(sig + b"\0", b"m", pk)
-                with self.assertRaises(NcError):
-                    ps.verify(b"", b"m", pk)
+                # a signature of the wrong length is simply invalid, as in C
+                self.assertFalse(ps.verify(sig[:-1], b"m", pk))
+                self.assertFalse(ps.verify(sig + b"\0", b"m", pk))
+                self.assertFalse(ps.verify(sig[: len(sig) // 2], b"m", pk))
+                self.assertFalse(ps.verify(b"", b"m", pk))
                 with self.assertRaises(NcError):
                     ps.verify(sig, b"m", pk[:-1])
                 with self.assertRaises(NcError):
@@ -229,11 +232,42 @@ class TestSdith(unittest.TestCase):
                     ps.sign(b"m", pk)
 
     def test_garbage_signature_is_rejected(self):
-        ps = sdith.cat1_fast
-        pk, _ = ps.keypair()
-        self.assertFalse(ps.verify(bytes(ps.BYTES), b"m", pk))
-        self.assertFalse(ps.verify(b"\xff" * ps.BYTES, b"m", pk))
-        self.assertFalse(ps.verify(random.Random(4).randbytes(ps.BYTES), b"m", pk))
+        rnd = random.Random(4)
+        for name in ("cat1_fast", "cat1_short_cipherpow", "cat3_fast_cipherpow", "cat5_fast"):
+            ps = sdith.PARAMETER_SETS[name]
+            with self.subTest(set=name):
+                pk, sk = ps.keypair()
+                self.assertFalse(ps.verify(bytes(ps.BYTES), b"m", pk))
+                self.assertFalse(ps.verify(b"\xff" * ps.BYTES, b"m", pk))
+                self.assertFalse(ps.verify(rnd.randbytes(ps.BYTES), b"m", pk))
+                # valid trailer (hash_piop | counter): the proof of work passes and the GGM
+                # opening and VOLE reconstruction run on a random body
+                sig = ps.sign(b"m", sk)
+                trailer = 2 * ps.lb + 4
+                bad = rnd.randbytes(ps.BYTES - trailer) + sig[-trailer:]
+                self.assertFalse(ps.verify(bad, b"m", pk))
+                half = ps.BYTES // 2
+                bad = sig[:half] + rnd.randbytes(ps.BYTES - half - trailer) + sig[-trailer:]
+                self.assertFalse(ps.verify(bad, b"m", pk))
+
+    def test_rng_failure_is_reported(self):
+        def failing(n):
+            raise NcError("no entropy")
+
+        def short(n):
+            return bytes(max(n - 1, 0))
+
+        for name in ("cat1_fast", "cat3_fast_cipherpow"):
+            ps = sdith.PARAMETER_SETS[name]
+            _pk, sk = ps.keypair()
+            for hook in (failing, short):
+                with self.subTest(set=name, hook=hook.__name__):
+                    set_randombytes_hook(hook)
+                    with self.assertRaises(NcError):
+                        ps.keypair()
+                    with self.assertRaises(NcError):
+                        ps.sign(b"m", sk)
+                    set_randombytes_hook(None)
 
 
 def _add_tests():

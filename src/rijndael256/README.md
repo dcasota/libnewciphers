@@ -35,3 +35,16 @@ xtime/MixColumns without tables or branches. Performance is secondary (~µs per 
    Java reference; PyPI `rijndael` 0.1.1), mechanically ported to Python 3 (`tools/cohen_rijndael.py`), which itself
    reproduces the Gladman vector and FIPS-197 AES-128. Regenerate (writes `tests/kat/rijndael256/`): `python -I src/rijndael256/tools/gen_r256_kat.py`.
 3. 1000-fold iterated encryption chain (value from the same model), 200 random round trips, in-place, key-size rejection.
+
+## Interface properties (audit 2026-12)
+- Single-block interface only (`nc_rijndael256_encrypt_block` / `_decrypt_block`). A block cipher on
+  its own is not an encryption scheme: use it through `nc_wgcm` or `nc_accordion`.
+- Key sizes: 32 bytes only, as in NIST's proposal. The shared core could run Nb = 8 with 16- or
+  24-byte keys, and published vectors exist for those sizes (Bouncy Castle `RijndaelTest` #17 and
+  #19), but the public API rejects them on purpose.
+- Constant time: encryption, decryption and the key schedule all use the same bitsliced S-box
+  (no tables). The expanded key is wiped by `nc_rijndael256_clear()`; all temporaries that hold
+  state or key material (including the bit planes inside the S-box and the ShiftRows copy) are
+  wiped before each function returns.
+- Published vectors: a search in 2026-12 found exactly one published vector for the 256-bit block
+  with a 256-bit key (Gladman / Bouncy Castle #21, used in the tests). No NIST vectors exist yet.

@@ -9,10 +9,11 @@
 #include <stdint.h>
 #include "symmetric.h"
 
-void vect_generate_random_support1(shake256_xof_ctx *ctx, uint32_t *support, uint16_t weight);
+void vect_generate_random_supports1(shake256_xof_ctx *ctx, uint32_t *support, uint16_t weight, uint32_t count);
 void vect_generate_random_support2(shake256_xof_ctx *ctx, uint32_t *support, uint16_t weight);
 void vect_write_support_to_vector(uint64_t *v, uint32_t *support, uint16_t weight);
 void vect_sample_fixed_weight1(shake256_xof_ctx *ctx, uint64_t *v, uint16_t weight);
+void vect_sample_fixed_weight1_pair(shake256_xof_ctx *ctx, uint64_t *v1, uint64_t *v2, uint16_t weight);
 void vect_sample_fixed_weight2(shake256_xof_ctx *ctx, uint64_t *v, uint16_t weight);
 void vect_set_random(shake256_xof_ctx *ctx, uint64_t *v);
 

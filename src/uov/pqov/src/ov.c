@@ -16,6 +16,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "nc_ct.h"
+#include "nc_common.h"   /* libnewciphers: nc_memzero */
 
 #include "utils_prng.h"
 #include "utils_hash.h"
@@ -99,7 +100,10 @@ int ov_sign_core( uint8_t *signature, const sk_t *sk, const uint8_t *message, si
     // allocate temporary storage.
     uint8_t mat_l1[_O * _O_BYTE];
     uint8_t salt[_SALT_BYTE];
-    randombytes( salt, _SALT_BYTE );
+    /* libnewciphers: RNG failure is an error return, not an abort. */
+    if ( randombytes( salt, _SALT_BYTE ) != 0 ) {
+        return -1;
+    }
     #if defined(_VALGRIND_)
     VALGRIND_MAKE_MEM_UNDEFINED(salt, _SALT_BYTE );  // mark secret data as undefined data
     VALGRIND_MAKE_MEM_UNDEFINED(sk, OV_SECRETKEYBYTES );  // mark secret data as undefined data
@@ -122,6 +126,7 @@ int ov_sign_core( uint8_t *signature, const sk_t *sk, const uint8_t *message, si
     hash_update(&h_vinegar_copy, sk->sk_seed, LEN_SKSEED );   // H(M||salt||sk_seed ...
 
     unsigned n_attempt = 0;
+    unsigned l1_ok = 0;   // libnewciphers: 1 once a non-singular vinegar system was solved
     while ( MAX_ATTEMPT_VINEGAR > n_attempt ) {
         uint8_t ctr = n_attempt & 0xff;                    // counter for generating vinegar
         n_attempt++;
@@ -129,6 +134,7 @@ int ov_sign_core( uint8_t *signature, const sk_t *sk, const uint8_t *message, si
         hash_ctx_copy(&h_vinegar, &h_vinegar_copy);
         hash_update(&h_vinegar, &ctr, 1 );                  // H(M||salt||sk_seed||ctr ...
         hash_final_digest( vinegar, _V_BYTE, &h_vinegar);   // H(M||salt||sk_seed||ctr)
+        nc_memzero( &h_vinegar, sizeof(h_vinegar) );         // libnewciphers: state depends on sk_seed
 
         #if defined(_VALGRIND_)
         VALGRIND_MAKE_MEM_UNDEFINED(vinegar, _V_BYTE );  // mark secret data as undefined data
@@ -170,10 +176,20 @@ int ov_sign_core( uint8_t *signature, const sk_t *sk, const uint8_t *message, si
         #else
         error -- _GFSIZE
         #endif
+        l1_ok = 1;
         break;
     }
     hash_final_digest( NULL, 0, &h_vinegar_copy);   // free
-    if ( MAX_ATTEMPT_VINEGAR <= n_attempt ) {
+    /* libnewciphers: h_vinegar_copy absorbed sk_seed; wipe it and the solver workspace. */
+    nc_memzero( &h_vinegar_copy, sizeof(h_vinegar_copy) );
+    nc_memzero( mat_l1, sizeof(mat_l1) );
+    nc_memzero( r_l1_F1, sizeof(r_l1_F1) );
+    if ( 0 == l1_ok ) {
+        // libnewciphers: upstream tested "MAX_ATTEMPT_VINEGAR <= n_attempt", which also
+        // rejects a signature found on the last permitted attempt (and would then return an
+        // error although a valid solution exists). Track success explicitly instead.
+        nc_memzero( vinegar, sizeof(vinegar) );
+        nc_memzero( x_o1, sizeof(x_o1) );
         return -1;
     }
 
@@ -190,6 +206,10 @@ int ov_sign_core( uint8_t *signature, const sk_t *sk, const uint8_t *message, si
     // return: signature <- w || salt.
     memcpy( signature + _PUB_N_BYTE, salt, _SALT_BYTE );
 
+    /* libnewciphers: wipe the secret vinegar / oil solution / T-image left on the stack. */
+    nc_memzero( vinegar, sizeof(vinegar) );
+    nc_memzero( x_o1, sizeof(x_o1) );
+    nc_memzero( y, sizeof(y) );
     return 0;
 }
 

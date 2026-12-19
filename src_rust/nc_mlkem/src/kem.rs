@@ -223,7 +223,11 @@ pub(crate) fn keypair_derand(p: &Params, coins: &[u8; 64]) -> Result<(Vec<u8>, V
 /// ML-KEM.KeyGen: draws `d || z` with one 64-byte `randombytes` call.
 pub(crate) fn keypair(p: &Params) -> Result<(Vec<u8>, Vec<u8>), NcError> {
     let mut coins = [0u8; 64];
-    randombytes(&mut coins)?;
+    if let Err(e) = randombytes(&mut coins) {
+        // the buffer content is unspecified after a failure: do not leave it behind
+        memzero(&mut coins);
+        return Err(e);
+    }
     let r = keypair_derand(p, &coins);
     memzero(&mut coins);
     r
@@ -250,7 +254,10 @@ pub(crate) fn encaps(p: &Params, pk: &[u8]) -> Result<(Vec<u8>, Vec<u8>), NcErro
         return Err(NcError::InvalidLength);
     }
     let mut m = [0u8; 32];
-    randombytes(&mut m)?;
+    if let Err(e) = randombytes(&mut m) {
+        memzero(&mut m);
+        return Err(e);
+    }
     let r = encaps_derand(p, pk, &m);
     memzero(&mut m);
     r

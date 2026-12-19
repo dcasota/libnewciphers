@@ -236,7 +236,11 @@ class MLKEM:
     # ---- ML-KEM ----
 
     def keypair_derand(self, coins):
-        """ML-KEM.KeyGen_internal(d, z) with coins = d || z (64 bytes). Testing only."""
+        """ML-KEM.KeyGen_internal(d, z) with coins = d || z (64 bytes).
+
+        The key pair is a function of the seed, so the 64-byte seed can be stored instead of
+        the decapsulation key and re-expanded here. It must come from a cryptographic RNG.
+        """
         coins = _need_bytes("coins", coins, KEYPAIR_SEEDBYTES)
         d, z = coins[:32], coins[32:]
         ek, dk_pke = self._pke_keygen(d)
@@ -247,7 +251,11 @@ class MLKEM:
         return self.keypair_derand(randombytes(KEYPAIR_SEEDBYTES))
 
     def encaps_derand(self, pk, m):
-        """ML-KEM.Encaps_internal(ek, m), including the modulus check. Testing only."""
+        """ML-KEM.Encaps_internal(ek, m), including the modulus check.
+
+        For known-answer tests and for callers with their own RNG: m must be 32 fresh,
+        uniformly random, secret bytes for every call.
+        """
         pk = _need_bytes("pk", pk, self.PUBLICKEYBYTES)
         m = _need_bytes("m", m, ENCAPS_SEEDBYTES)
         if not self.check_pk(pk):

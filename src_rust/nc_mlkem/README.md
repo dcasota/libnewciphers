@@ -17,9 +17,9 @@ Every module offers the whole API of `include/nc_mlkem.h`:
 | Rust | C | Notes |
 |---|---|---|
 | `keypair()` | `nc_mlkem_<ps>_keypair` | draws `d \|\| z` (64 bytes) with one `randombytes` call |
-| `keypair_derand(&[u8; 64])` | `..._keypair_derand` | ML-KEM.KeyGen_internal, testing only |
+| `keypair_derand(&[u8; 64])` | `..._keypair_derand` | ML-KEM.KeyGen_internal: the key pair determined by the seed `d \|\| z` (seed-based key storage) |
 | `encaps(pk)` | `..._encaps` | section 7.2 modulus check, then 32 bytes `m` from `randombytes` |
-| `encaps_derand(pk, &[u8; 32])` | `..._encaps_derand` | ML-KEM.Encaps_internal incl. the check, testing only |
+| `encaps_derand(pk, &[u8; 32])` | `..._encaps_derand` | ML-KEM.Encaps_internal incl. the check; `m` must be 32 fresh random secret bytes (known-answer tests or a caller-supplied RNG) |
 | `decaps(ct, sk)` | `..._decaps` | section 7.3 hash check; implicit rejection (`J(z \|\| c)`, still `Ok`) |
 | `check_pk(pk)`, `check_sk(sk)` | `..._check_pk/_check_sk` | the input checks on their own |
 
@@ -36,11 +36,13 @@ The three sets share one implementation driven by a small parameter struct (`k`,
 
 - Buffers are `Vec<u8>` / slices; the length ("type") checks that the fixed-size C API leaves to
   the caller are done here and reported as `InvalidLength`.
-- On an RNG failure nothing is returned, so there is no output to zeroize.
+- On an RNG failure nothing is returned, so there is no output to zeroize; the seed buffer is
+  wiped.
 - The arithmetic follows the same algorithms (Montgomery / Barrett reduction, NTT,
   division-free compression with the mlkem-native constants) but is written as plain scalar
   loops; the x4-batched Keccak of the C code is not reproduced. Outputs are identical.
-- mlkem-native's optional pairwise consistency test is off in the C build and is not ported.
+- mlkem-native's optional pairwise consistency test (C build option `NC_MLKEM_KEYGEN_PCT`, off
+  by default; a FIPS 140-3 module self-test that FIPS 203 does not require) is not ported.
 
 ## Constant time
 
@@ -68,4 +70,6 @@ rely on `std::hint::black_box`, which is best effort.
   copy / `H(ek)` / `z` in `dk`, `ek` coefficient `>= q` rejected and `q - 1` accepted, wrong
   lengths, and randomized `keypair` / `encaps` equal to the derandomized functions on the same
   RNG bytes.
-- Not ported from the C test: RNG-failure propagation (the `nc_common` test hook cannot fail).
+- `rng_failure`, all 3 sets: a failing RNG (`nc_common::set_randombytes_try_hook`) makes `keypair` and
+  `encaps` return `NcError::Rng` on their single request; `keypair_derand`, `encaps_derand`,
+  `decaps` and the key checks never ask for randomness.

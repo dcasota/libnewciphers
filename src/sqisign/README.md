@@ -46,15 +46,87 @@ Public header: `include/nc_sqisign.h` (`nc_sqisign_<ps>_keypair/sign/verify`, de
   expanded `secret_key_t` after key generation and signing.
 - Constant-time hardening (output-preserving, KATs unchanged) - see "Constant-time" below. Every change in the
   upstream tree is marked with a `libnewciphers:` comment.
+- Fail-closed behaviour and input validation (output-preserving for valid inputs, all 300 upstream KAT vectors
+  unchanged) - see "Robustness" below.
+
+## Robustness (changes relative to upstream)
+
+Upstream's reference code guards its internal preconditions with `assert()`. The library is built with `NDEBUG`,
+so in upstream's release build a violated precondition is not detected. The following was found by reading the
+code paths behind the public API and by feeding it malformed inputs, and is fixed here (same fixes in the Python
+and Rust ports):
+
+| Defect in upstream's release build | Fix |
+|---|---|
+| `dim2id2iso.c` called `abort()` (after `fprintf(stderr, ...)`) when Qlapoty fails; five more `fprintf(stderr)` diagnostics in `qlapoty.c`, `stdorder.c`, `sign.c` | no process abort and no output from library code: the failure is returned (key generation retries, signing returns an error) |
+| `protocols_sign` only `assert`ed the result of the commitment and of the ideal-to-isogeny step and continued with unset curves on failure | both are checked; signing fails |
+| `protocols_keygen` retried forever (`while (!found)`), and `sqisign_keypair` encoded and returned the key structures even when key generation had failed | at most 64 attempts (honest runs need one); on failure both outputs are zeroed and an error is returned |
+| `secret_key_from_bytes` validates nothing. Signing with a corrupted secret key crashed (division by zero, `abort()`), hung (`ibz_legendre` loops forever when gcd(a, p) != 1) or returned success with a signature that does not verify | `secret_key_from_bytes_checked`: canonical public key and valid curve; ideal norm n odd, (BPSW) prime, n < p; 0 <= x, y < n; (2x)^2 + (2y+1)^2 + p = 0 mod 4n; odd matrix determinant. In addition `sqisign_sign_signature` verifies every signature against the public key stored in the secret key before returning it (about 10% of the signing time; verification handles public data only) |
+| `gluing_start_chain` (`hd/gluing.c`) returns 0 both when the gluing isogeny fails and for the valid strategy position 0; `theta_chain_compute_impl` cannot tell them apart and continues on uninitialised stack data (`first_step`, `thetaQ1`, `thetaQ2`, `pts`). Reachable from verification with a malformed signature | failure returns `GLUING_START_CHAIN_FAILED` (-2) and the chain is rejected at once |
+| `public_key_from_bytes` / `signature_from_bytes` ignore the canonicity flag of `fp2_decode`: a coordinate >= p is silently replaced by 0 | `sqisign_verify` / `sqisign_open` decode strictly and reject non-canonical encodings |
+| The big-integer layer (`mp.c`, fixed capacity `IBZ_NLIMBS` limbs) clamps every bound to the capacity and only `assert`s that results fit, divisors are non-zero, moduli fit the Montgomery layer and sampling ranges are valid: in a release build a violation wraps silently, divides by zero, writes past a buffer (`ibz_copy_bits`, `ibz_rand_interval`) or loops forever (`ibz_sqrt_m1_mod`, Tonelli-Shanks non-residue search, `ibz_legendre`) | every such precondition is checked in release builds; a violation sets a sticky per-thread fault flag (`ibz_fault_*`, see `mp.h`) and returns a defined value; the unbounded loops are bounded (256 draws); `ibz_legendre` returns 0 when gcd(a, p) != 1. `sqisign_keypair` and `sqisign_sign_signature` fail if the flag is set |
+
+**Side channels of the new checks.** The secret-key validation runs big-integer code on the secret ideal at
+every signature (comparisons, one division, BPSW on the norm: constant-time modular exponentiation, but
+variable-time sieve / Lucas / division). This is the same class of leakage as the rest of signing (see
+"Constant-time"); it adds no new kind of secret-dependent operation. The verification of the produced signature
+handles public data only (the encoded signature and the public key; both are declassified for ct builds, as is
+the validation result). The ctgrind counts in "Constant-time" were measured before these checks were added and
+have not been re-measured.
+
+**Capacity of the big integers.** `ibz_t` holds 1920 / 2560 / 3520 bits (lvl1 / lvl3 / lvl5; upstream's
+`IBZ_NLIMBS` = 30 / 40 / 55). Upstream proves the bounds of the lattice-reduction code with `_Static_assert`s
+(`lll_config.h`); the bounds of the remaining quaternion code are not proven anywhere, only exercised.
+Measured with an instrumented build over the default test run (round trips, malformed inputs, 100 / 50 / 30
+KAT vectors): the largest value ever produced by `ibz_add/sub/mul` had 1166 / 1780 / 2363 bits (61% / 70% /
+67% of the capacity), but the tracked `bitlen` *bound* reached 1827 / 2799 / 3711 bits, i.e. at lvl3 and lvl5
+it exceeds the capacity and is clamped (352 and 148 times in that run). At those levels "bound <= capacity"
+therefore proves nothing; correctness rests on the actual values staying about 30% below the capacity.
+Here the capacity is *checked at run time* instead (fault flag above: whenever a bound is clamped, the actual
+operands / result are tested), and the result is additionally covered by the sign-then-verify step, so an
+overflow cannot produce a wrong signature silently. The overflow test of `ibz_mul`
+and `ibz_mul_2exp` is conservative by one bit (it may report a product that would just have fitted); in all 300
+KAT vectors and all test runs the flag was never set.
+
+**Verification strictness.** The specification's canonicity check of the response matrix accepts entries below
+2^(RESPONSE_BITS + 2) and normalises only the first non-zero entry. The top two bits of an entry add a point of
+order <= 4 to a basis point, which the kernel of the response isogeny does not see. Consequently a valid signature
+can have a small number of other valid encodings (3 to 4 single-bit variants were found per signature in tests,
+all in those bit positions). This is the behaviour of the specification and of upstream and is kept; SQIsign
+claims EUF-CMA, not strong unforgeability. Every other single-bit modification of a signature or public key
+(all byte positions are tested), every other value of the three hint bytes, non-canonical field encodings and
+singular curve coefficients are rejected.
+
+**Remaining rejection loops.** The samplers in the quaternion layer (`quat_random_ideal_O0_given_prime_norm`,
+`quat_ideal_small_equivalent_coprime_enumeration`,
+`quat_lattice_sample_from_ball`, Qlapoty) retry until success without an iteration bound, as upstream. Each
+iteration draws fresh PRNG output and succeeds with constant probability for inputs in the function's domain;
+the secret-key validation keeps signing inside that domain.
+
+**Stack and global state.** No heap allocation. Peak stack use of keypair + sign + verify measured on x86-64
+(MinGW gcc 13, `-O2`): below 96 KiB (lvl1), 192 KiB (lvl3), 256 KiB (lvl5). The only mutable global state is the
+PRNG root / default domain and the fault flag, all `_Thread_local`; there are no lazily initialised tables.
+The dimension-2 lattice reductions (`lehmer_xgcd.c`, `gaussian_xgcd.c`) run a fixed number of outer iterations
+that upstream describes as "heuristic but wide"; a failure there would surface as a signing error through the
+sign-then-verify step.
+
+**Primality.** `ibz_probab_prime(n, reps)` is BPSW (sieve, Miller-Rabin base 2, strong Lucas-Selfridge)
+followed by `reps - 24` Miller-Rabin rounds with random bases from the SHAKE-256 PRNG (`QUAT_primality_num_iter`
+= 64 / 96 / 128, i.e. 40 / 72 / 104 random rounds).
 
 ## Tests / KAT status
 
 `tests/test_sqisign.c`: round-trips (3x lvl1, 1x lvl3, 1x lvl5) with tampered message / signature /
-length rejection and empty messages, then KAT. The KAT installs upstream's NIST AES-256 CTR_DRBG
+length rejection and empty messages; malformed inputs (per level: one flipped bit in every byte of a signature
+and of a public key, all values of the hint bytes, constant fillings, non-canonical coordinates, singular curve
+coefficients, wrong lengths; signing with all-zero / all-one / single-byte-corrupted secret keys; a failing
+randomness source); then KAT. The KAT installs upstream's NIST AES-256 CTR_DRBG
 (`common/ref/randombytes_ctrdrbg.c` + `aes_c.c`, renamed to `nc_sqisign_kat_*`, test binary only) via
-`nc_randombytes_set_hook()` and reproduces **exactly** pk, sk and signature (sm = sig || msg) of the first
-3 vectors (count 0-2) of upstream `KAT/PQCsignKAT_{270_SQIsign_p324_3,417_SQIsign_p500_27,549_SQIsign_p664_17}.rsp`
-for all three levels; trimmed copies live in `tests/kat/sqisign/`. ctest runs the test inside that directory
+`nc_randombytes_set_hook()` and reproduces **exactly** pk, sk and signature (sm = sig || msg) of upstream
+`KAT/PQCsignKAT_{270_SQIsign_p324_3,417_SQIsign_p500_27,549_SQIsign_p664_17}.rsp`: the first 100 / 50 / 30
+vectors of lvl1 / lvl3 / lvl5 in the default run (about 2 minutes in total), all 100 per level with
+`NC_FULL_KAT=1` (all 300 pass). `tests/kat/sqisign/` holds complete copies of the three upstream files (LF line
+endings, 0.8-0.9 MB each). ctest runs the test inside that directory
 (Windows `fopen` cannot open the non-ASCII absolute path); the KAT files are opened by their fixed basenames
 relative to the working directory (no path is taken from the command line), and every length parsed from a `.rsp`
 file is range-checked before use.
@@ -182,8 +254,14 @@ Reproduce: `bash tools/ct/ct_build.sh /tmp/nc-sqisign && bash tools/ct/ct_run.sh
 
 ## Caveats
 
-- Signing is slow (roughly 0.3-0.6 s lvl1, 1.5 s lvl3, 2-3 s lvl5 on the dev machine with this portable build;
-  upstream's broadwell/arm64 field arithmetic is not included).
+- Signing is slow (roughly 0.2 s lvl1, 0.5 s lvl3, 0.9 s lvl5 on the dev machine with this portable build,
+  including the verification of the produced signature; key generation 0.06 / 0.15 / 0.2 s, verification
+  17 / 65 / 115 ms; upstream's broadwell/arm64 field arithmetic is not included).
+- Only the pure, randomised signature of the submission is provided (no context string, no pre-hash mode and no
+  deterministic or derive-from-seed variant: the specification defines none). A key pair is derived from 48
+  random bytes; there is no API to import that seed.
+- The expanded commitment / response values on the stack of the signer are not wiped (upstream wipes only the
+  secret-key structure and the PRNG state; so does this port).
 - Key generation and signing are **not constant-time** in the big-integer / quaternion / id2iso layers (see
   "Constant-time"); verification is.
 - The PRNG state is thread-local (`_Thread_local`; emulated TLS on MinGW, which yields `__emutls_v.nc_sqisign_*`

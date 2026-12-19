@@ -27,7 +27,12 @@ extern  "C" {
 
 #else
 #define randombytes PQOV_NAMESPACE(randombytes)
+#if defined(_UTILS_PORTABLE_)
+/* libnewciphers: the portable build reports RNG failure (0 = ok) instead of aborting. */
+int randombytes(unsigned char *x, unsigned long long xlen);
+#else
 void randombytes(unsigned char *x, unsigned long long xlen);
+#endif
 
 #endif
 

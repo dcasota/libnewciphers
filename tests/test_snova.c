@@ -1,4 +1,10 @@
-/* libnewciphers - SNOVA tests: round-trip, tamper detection and upstream KAT (first 3 vectors).
+/* libnewciphers - SNOVA tests: round-trip, tamper detection, error paths, thread safety, small
+ * stack, and the official known answers of all nine parameter sets.
+ *
+ * Full KAT: the complete PQCsignKAT_<name>.rsp (100 vectors) is regenerated in memory exactly
+ * as upstream's PQCgenKAT_sign.c writes it and its SHAKE256 digest (24 bytes) is compared with
+ * the official value from upstream's dist/KATs (copy: tests/kat/snova/KATs). In addition the
+ * first 3 vectors of the level-I files are compared field by field with the stored .rsp text.
  *
  * The KAT uses the NIST AES-256 CTR_DRBG (as in the submission's rng.c), re-implemented here with a
  * small portable AES-256 so that no OpenSSL is needed. It is installed via nc_randombytes_set_hook().
@@ -128,20 +134,44 @@ typedef struct {
 	int (*keypair)(uint8_t *, uint8_t *);
 	int (*sign)(uint8_t *, size_t *, const uint8_t *, size_t, const uint8_t *);
 	int (*verify)(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *);
+	int has_first3;         /* tests/kat/snova/PQCsignKAT_<name>_first3.rsp exists */
+	const char *kat_digest; /* SHAKE256 (24 bytes) of the official PQCsignKAT_<name>.rsp, upstream dist/KATs */
 } ps_t;
 
 static const ps_t PS[] = {
 	{"SNOVA_I_K", NC_SNOVA_I_K_PUBLICKEYBYTES, NC_SNOVA_I_K_SECRETKEYBYTES, NC_SNOVA_I_K_BYTES, nc_snova_i_k_keypair,
-	 nc_snova_i_k_sign, nc_snova_i_k_verify},
+	 nc_snova_i_k_sign, nc_snova_i_k_verify, 1,
+	 "95b82ec747f3079445669640cfde77494d79d8e16cd2d7da"},
 	{"SNOVA_I_B", NC_SNOVA_I_B_PUBLICKEYBYTES, NC_SNOVA_I_B_SECRETKEYBYTES, NC_SNOVA_I_B_BYTES, nc_snova_i_b_keypair,
-	 nc_snova_i_b_sign, nc_snova_i_b_verify},
+	 nc_snova_i_b_sign, nc_snova_i_b_verify, 1,
+	 "0ba77e8b6c1ef99ef1f83d2bd555340bbe77b728f61b4d92"},
 	{"SNOVA_I_S", NC_SNOVA_I_S_PUBLICKEYBYTES, NC_SNOVA_I_S_SECRETKEYBYTES, NC_SNOVA_I_S_BYTES, nc_snova_i_s_keypair,
-	 nc_snova_i_s_sign, nc_snova_i_s_verify},
+	 nc_snova_i_s_sign, nc_snova_i_s_verify, 1,
+	 "37b863b07e411417e86dc9c4f81bbff4521d0b20d6b56f57"},
+	{"SNOVA_III_K", NC_SNOVA_III_K_PUBLICKEYBYTES, NC_SNOVA_III_K_SECRETKEYBYTES, NC_SNOVA_III_K_BYTES, nc_snova_iii_k_keypair,
+	 nc_snova_iii_k_sign, nc_snova_iii_k_verify, 1,
+	 "3661057e284978c63f406a933d930e9b2a78271535f3091b"},
+	{"SNOVA_III_B", NC_SNOVA_III_B_PUBLICKEYBYTES, NC_SNOVA_III_B_SECRETKEYBYTES, NC_SNOVA_III_B_BYTES, nc_snova_iii_b_keypair,
+	 nc_snova_iii_b_sign, nc_snova_iii_b_verify, 1,
+	 "92b2b898126365f1dc376da37b304348125779131ddee4a6"},
+	{"SNOVA_III_S", NC_SNOVA_III_S_PUBLICKEYBYTES, NC_SNOVA_III_S_SECRETKEYBYTES, NC_SNOVA_III_S_BYTES, nc_snova_iii_s_keypair,
+	 nc_snova_iii_s_sign, nc_snova_iii_s_verify, 1,
+	 "fcec3ed2bf3e6038ae77792edfdabde1b15dad96c4ca971c"},
+	{"SNOVA_V_K", NC_SNOVA_V_K_PUBLICKEYBYTES, NC_SNOVA_V_K_SECRETKEYBYTES, NC_SNOVA_V_K_BYTES, nc_snova_v_k_keypair,
+	 nc_snova_v_k_sign, nc_snova_v_k_verify, 1,
+	 "08cd3a932567ec362eb352c42fadb81e808c747b1f4d4fdd"},
+	{"SNOVA_V_B", NC_SNOVA_V_B_PUBLICKEYBYTES, NC_SNOVA_V_B_SECRETKEYBYTES, NC_SNOVA_V_B_BYTES, nc_snova_v_b_keypair,
+	 nc_snova_v_b_sign, nc_snova_v_b_verify, 1,
+	 "40ae65e72d84a4a62a1cc3d0f4b021923d06aadfb2d61bc5"},
+	{"SNOVA_V_S", NC_SNOVA_V_S_PUBLICKEYBYTES, NC_SNOVA_V_S_SECRETKEYBYTES, NC_SNOVA_V_S_BYTES, nc_snova_v_s_keypair,
+	 nc_snova_v_s_sign, nc_snova_v_s_verify, 1,
+	 "a3ced007ba19d42abb0a5bf62ae7ff7527a1d669f8eb8aaf"},
 };
 
 /* ---------------------------------------------------------------- round-trip */
 static int roundtrip(const ps_t *p, int iters) {
-	uint8_t pk[2048], sk[256], sig[1024], msg[128];
+	uint8_t pk[4096], sk[256], sig[1024], msg[128];
+	if (p->pkb > sizeof(pk) || p->skb > sizeof(sk) || p->sigb > sizeof(sig)) return printf("%s: test buffers too small\n", p->name), 1;
 	size_t siglen = 0;
 	for (int it = 0; it < iters; it++) {
 		size_t mlen = (size_t)(it * 37 % 128);
@@ -196,7 +226,7 @@ static int kat(const ps_t *p) {
 	if (!f) return printf("%s: cannot open %s\n", p->name, path), 1;
 
 	static char line[16384];
-	static uint8_t seed[48], msg[4096], epk[2048], esk[256], esm[8192], pk[2048], sk[256], sig[1024];
+	static uint8_t seed[48], msg[4096], epk[4096], esk[256], esm[8192], pk[4096], sk[256], sig[1024];
 	size_t mlen = 0, smlen = 0, n_ok = 0;
 	int have = 0, count = -1, fail = 0;
 
@@ -259,11 +289,286 @@ static int kat(const ps_t *p) {
 	return fail;
 }
 
-int main(void) {
+/* ---------------------------------------------------------------- SHAKE256 (test only) */
+typedef struct { uint64_t s[25]; size_t pos; } tshake;
+static void tkeccak_f(uint64_t s[25]) {
+	static const uint64_t rc[24] = {
+		0x0000000000000001ull, 0x0000000000008082ull, 0x800000000000808aull, 0x8000000080008000ull, 0x000000000000808bull,
+		0x0000000080000001ull, 0x8000000080008081ull, 0x8000000000008009ull, 0x000000000000008aull, 0x0000000000000088ull,
+		0x0000000080008009ull, 0x000000008000000aull, 0x000000008000808bull, 0x800000000000008bull, 0x8000000000008089ull,
+		0x8000000000008003ull, 0x8000000000008002ull, 0x8000000000000080ull, 0x000000000000800aull, 0x800000008000000aull,
+		0x8000000080008081ull, 0x8000000000008080ull, 0x0000000080000001ull, 0x8000000080008008ull};
+	static const int rot[24] = {1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14, 27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44};
+	static const int pil[24] = {10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1};
+	for (int round = 0; round < 24; round++) {
+		uint64_t bc[5], t;
+		for (int i = 0; i < 5; i++) bc[i] = s[i] ^ s[i + 5] ^ s[i + 10] ^ s[i + 15] ^ s[i + 20];
+		for (int i = 0; i < 5; i++) {
+			t = bc[(i + 4) % 5] ^ ((bc[(i + 1) % 5] << 1) | (bc[(i + 1) % 5] >> 63));
+			for (int j = 0; j < 25; j += 5) s[j + i] ^= t;
+		}
+		t = s[1];
+		for (int i = 0; i < 24; i++) {
+			int j = pil[i];
+			uint64_t b = s[j];
+			s[j] = (t << rot[i]) | (t >> (64 - rot[i]));
+			t = b;
+		}
+		for (int j = 0; j < 25; j += 5) {
+			for (int i = 0; i < 5; i++) bc[i] = s[j + i];
+			for (int i = 0; i < 5; i++) s[j + i] ^= (~bc[(i + 1) % 5]) & bc[(i + 2) % 5];
+		}
+		s[0] ^= rc[round];
+	}
+}
+static void tshake_init(tshake *c) { memset(c, 0, sizeof(*c)); }
+static void tshake_absorb(tshake *c, const void *data, size_t n) {
+	const uint8_t *p = (const uint8_t *)data;
+	for (size_t i = 0; i < n; i++) {
+		c->s[c->pos / 8] ^= (uint64_t)p[i] << (8 * (c->pos % 8));
+		if (++c->pos == 136) { tkeccak_f(c->s); c->pos = 0; }
+	}
+}
+static void tshake_final(tshake *c, uint8_t *out, size_t n) { /* n <= 136 */
+	c->s[c->pos / 8] ^= (uint64_t)0x1f << (8 * (c->pos % 8));
+	c->s[16] ^= 0x8000000000000000ull;
+	tkeccak_f(c->s);
+	for (size_t i = 0; i < n; i++) out[i] = (uint8_t)(c->s[i / 8] >> (8 * (i % 8)));
+}
+static void tshake_hex(tshake *c, const char *label, const uint8_t *a, size_t n) {
+	static const char hx[] = "0123456789ABCDEF";
+	tshake_absorb(c, label, strlen(label));
+	if (n == 0) tshake_absorb(c, "00", 2);
+	for (size_t i = 0; i < n; i++) {
+		char two[2] = {hx[a[i] >> 4], hx[a[i] & 15]};
+		tshake_absorb(c, two, 2);
+	}
+	tshake_absorb(c, "\n", 1);
+}
+static void tshake_text(tshake *c, const char *fmt, unsigned long long v) {
+	char line[96];
+	int n = snprintf(line, sizeof(line), fmt, v);
+	if (n > 0) tshake_absorb(c, line, (size_t)n);
+}
+
+/* ---------------------------------------------------------------- full official KAT */
+static int kat_full(const ps_t *p) {
+	enum { NVEC = 100 };
+	static uint8_t seeds[NVEC][48], msgs[NVEC][3300], pk[4096], sk[256], sm[3300 + 1024];
+	static const char hx[] = "0123456789abcdef";
+	uint8_t entropy[48], dig[24];
+	char hex[49];
+	tshake h;
 	int fail = 0;
+	for (int i = 0; i < 48; i++) entropy[i] = (uint8_t)i;
+	drbg_init(entropy);
+	for (int i = 0; i < NVEC; i++) {
+		drbg_randombytes(seeds[i], 48);
+		drbg_randombytes(msgs[i], (size_t)(33 * (i + 1)));
+	}
+	tshake_init(&h);
+	tshake_absorb(&h, "# ", 2);
+	tshake_absorb(&h, p->name, strlen(p->name));
+	tshake_absorb(&h, "\n\n", 2);
+	nc_randombytes_set_hook(drbg_randombytes);
+	for (int i = 0; i < NVEC && !fail; i++) {
+		size_t mlen = (size_t)(33 * (i + 1)), siglen = 0;
+		tshake_text(&h, "count = %llu\n", (unsigned long long)i);
+		tshake_hex(&h, "seed = ", seeds[i], 48);
+		tshake_text(&h, "mlen = %llu\n", (unsigned long long)mlen);
+		tshake_hex(&h, "msg = ", msgs[i], mlen);
+		drbg_init(seeds[i]);
+		if (p->keypair(pk, sk)) { fail = 1; break; }
+		tshake_hex(&h, "pk = ", pk, p->pkb);
+		tshake_hex(&h, "sk = ", sk, p->skb);
+		/* upstream crypto_sign(): sm = sig || m */
+		if (p->sign(sm, &siglen, msgs[i], mlen, sk) || siglen != p->sigb) { fail = 1; break; }
+		memcpy(sm + siglen, msgs[i], mlen);
+		tshake_text(&h, "smlen = %llu\n", (unsigned long long)(mlen + siglen));
+		tshake_hex(&h, "sm = ", sm, mlen + siglen);
+		tshake_absorb(&h, "\n", 1);
+		if (p->verify(sm, siglen, msgs[i], mlen, pk)) fail = 1;
+	}
+	nc_randombytes_set_hook(NULL);
+	tshake_final(&h, dig, sizeof(dig));
+	for (int i = 0; i < 24; i++) { hex[2 * i] = hx[dig[i] >> 4]; hex[2 * i + 1] = hx[dig[i] & 15]; }
+	hex[48] = 0;
+	if (!fail && strcmp(hex, p->kat_digest) != 0) {
+		printf("%s: KAT digest mismatch: got %s, want %s\n", p->name, hex, p->kat_digest);
+		fail = 1;
+	}
+	printf("%s: full KAT, 100 vectors, rsp SHAKE256-192 %s %s\n", p->name, hex, fail ? "FAILED" : "OK");
+	return fail;
+}
+
+/* ---------------------------------------------------------------- error paths */
+static int g_rng_calls_left;
+static int failing_rng(uint8_t *buf, size_t n) {
+	if (g_rng_calls_left <= 0) return NC_ERR;
+	g_rng_calls_left--;
+	memset(buf, 0x5a, n);
+	return NC_OK;
+}
+
+static int error_paths(const ps_t *p) {
+	uint8_t pk[4096], sk[256], sig[1024], msg[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+	size_t sl = 99;
+	int fail = 0;
+	if (p->keypair(pk, sk)) fail = 1;
+	nc_randombytes_set_hook(failing_rng);
+	g_rng_calls_left = 0;
+	if (!p->keypair(pk, sk)) { printf("%s: keypair succeeded without RNG\n", p->name); fail = 1; }
+	nc_randombytes_set_hook(NULL);
+	if (p->keypair(pk, sk)) fail = 1;
+	nc_randombytes_set_hook(failing_rng);
+	g_rng_calls_left = 0;
+	if (!p->sign(sig, &sl, msg, sizeof(msg), sk) || sl != 0) { printf("%s: sign succeeded without RNG\n", p->name); fail = 1; }
+	nc_randombytes_set_hook(NULL);
+	if (!p->keypair(NULL, sk) || !p->keypair(pk, NULL)) { printf("%s: keypair accepted NULL\n", p->name); fail = 1; }
+	if (p->keypair(pk, sk)) fail = 1;
+	sl = 99;
+	if (!p->sign(NULL, &sl, msg, sizeof(msg), sk) || sl != 0) { printf("%s: sign accepted NULL sig\n", p->name); fail = 1; }
+	if (!p->sign(sig, &sl, msg, sizeof(msg), NULL)) { printf("%s: sign accepted NULL sk\n", p->name); fail = 1; }
+	if (!p->sign(sig, &sl, NULL, 1, sk)) { printf("%s: sign accepted NULL msg\n", p->name); fail = 1; }
+	if (p->sign(sig, NULL, NULL, 0, sk)) { printf("%s: sign with NULL siglen / empty msg failed\n", p->name); fail = 1; }
+	if (p->verify(sig, p->sigb, NULL, 0, pk)) { printf("%s: empty-message signature rejected\n", p->name); fail = 1; }
+	if (!p->verify(NULL, p->sigb, msg, 1, pk) || !p->verify(sig, p->sigb, msg, 1, NULL) || !p->verify(sig, p->sigb, NULL, 1, pk)) {
+		printf("%s: verify accepted NULL\n", p->name);
+		fail = 1;
+	}
+	if (!p->verify(sig, p->sigb + 1, NULL, 0, pk) || !p->verify(sig, 0, NULL, 0, pk)) {
+		printf("%s: wrong-length signature accepted\n", p->name);
+		fail = 1;
+	}
+	printf("%s: RNG failure / NULL / length handling %s\n", p->name, fail ? "FAILED" : "OK");
+	return fail;
+}
+
+/* ---------------------------------------------------------------- threads */
+/* small_stack: one round trip on a thread with a 256 KB stack (Windows default: 1 MB).
+ * threads: four threads sign and verify concurrently with the same key; the library keeps no
+ * global state, so every signature must verify (a data race in lazily built tables would
+ * show up as verification failures). */
+typedef struct { const ps_t *p; const uint8_t *pk, *sk; int fail; } thr_arg;
+static void thr_body(thr_arg *x) {
+	if (x->sk == NULL) {
+		x->fail = roundtrip(x->p, 1);
+		return;
+	}
+	for (int it = 0; it < 20; it++) {
+		uint8_t sig[1024], msg[32];
+		size_t sl = 0;
+		memset(msg, it, sizeof(msg));
+		if (x->p->sign(sig, &sl, msg, sizeof(msg), x->sk) || x->p->verify(sig, sl, msg, sizeof(msg), x->pk)) x->fail = 1;
+	}
+}
+#ifdef _WIN32
+#include <windows.h>
+typedef HANDLE thr_t;
+static DWORD WINAPI thr_entry(LPVOID a) { thr_body((thr_arg *)a); return 0; }
+static int thr_start(thr_t *t, thr_arg *a, size_t stack) {
+	*t = CreateThread(NULL, stack, thr_entry, a, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+	return *t == NULL;
+}
+static void thr_join(thr_t t) { WaitForSingleObject(t, INFINITE); CloseHandle(t); }
+#else
+#include <pthread.h>
+typedef pthread_t thr_t;
+static void *thr_entry(void *a) { thr_body((thr_arg *)a); return NULL; }
+static int thr_start(thr_t *t, thr_arg *a, size_t stack) {
+	pthread_attr_t at;
+	if (pthread_attr_init(&at) != 0 || pthread_attr_setstacksize(&at, stack) != 0) return 1;
+	int r = pthread_create(t, &at, thr_entry, a);
+	pthread_attr_destroy(&at);
+	return r != 0;
+}
+static void thr_join(thr_t t) { pthread_join(t, NULL); }
+#endif
+
+static int small_stack(const ps_t *p) {
+	thr_arg a = {p, NULL, NULL, 0};
+	thr_t t;
+	if (thr_start(&t, &a, 256 * 1024)) return printf("%s: cannot start thread\n", p->name), 1;
+	thr_join(t);
+	if (a.fail) printf("%s: round-trip on a 256 KB thread stack FAILED\n", p->name);
+	return a.fail;
+}
+
+static int threads(const ps_t *p) {
+	enum { NT = 4 };
+	static uint8_t pk[4096], sk[256];
+	thr_arg a[NT];
+	thr_t t[NT];
+	int fail = 0, started = 0;
+	if (p->keypair(pk, sk)) return 1;
+	for (int i = 0; i < NT; i++) {
+		a[i].p = p; a[i].pk = pk; a[i].sk = sk; a[i].fail = 0;
+		if (thr_start(&t[i], &a[i], 512 * 1024)) { fail = 1; break; }
+		started++;
+	}
+	for (int i = 0; i < started; i++) { thr_join(t[i]); fail |= a[i].fail; }
+	printf("%s: small stack + %d concurrent signers %s\n", p->name, NT, fail ? "FAILED" : "OK");
+	return fail;
+}
+
+/* `test_snova --emit-first3 <name>` prints the first three records of PQCsignKAT_<name>.rsp
+ * (the text the NIST KAT tool writes). The *_first3.rsp files of the level-III and level-V
+ * sets in tests/kat/snova/ were produced this way; they are a prefix of the official files
+ * because kat_full() reproduces the official digest of the complete file with the same code. */
+static void put_hex(const char *label, const uint8_t *a, size_t n) {
+	fputs(label, stdout);
+	for (size_t i = 0; i < n; i++) printf("%02X", a[i]);
+	if (n == 0) fputs("00", stdout);
+	fputs("\n", stdout);
+}
+
+static int emit_first3(const ps_t *p) {
+	static uint8_t seeds[3][48], msgs[3][99], pk[4096], sk[256], sm[99 + 1024];
+	uint8_t entropy[48];
+	for (int i = 0; i < 48; i++) entropy[i] = (uint8_t)i;
+	drbg_init(entropy);
+	for (int i = 0; i < 3; i++) {
+		drbg_randombytes(seeds[i], 48);
+		drbg_randombytes(msgs[i], (size_t)(33 * (i + 1)));
+	}
+	printf("# %s\n\n", p->name);
+	nc_randombytes_set_hook(drbg_randombytes);
+	for (int i = 0; i < 3; i++) {
+		size_t mlen = (size_t)(33 * (i + 1)), siglen = 0;
+		drbg_init(seeds[i]);
+		if (p->keypair(pk, sk) || p->sign(sm, &siglen, msgs[i], mlen, sk)) return 1;
+		memcpy(sm + siglen, msgs[i], mlen);
+		printf("count = %d\n", i);
+		put_hex("seed = ", seeds[i], 48);
+		printf("mlen = %zu\n", mlen);
+		put_hex("msg = ", msgs[i], mlen);
+		put_hex("pk = ", pk, p->pkb);
+		put_hex("sk = ", sk, p->skb);
+		printf("smlen = %zu\n", mlen + siglen);
+		put_hex("sm = ", sm, mlen + siglen);
+		printf("\n");
+	}
+	nc_randombytes_set_hook(NULL);
+	return 0;
+}
+
+int main(int argc, char **argv) {
+	int fail = 0;
+	setvbuf(stdout, NULL, _IONBF, 0); /* keep the log if a test crashes */
+	if (argc == 3 && strcmp(argv[1], "--emit-first3") == 0) {
+		for (size_t i = 0; i < sizeof(PS) / sizeof(PS[0]); i++) {
+			if (strcmp(PS[i].name, argv[2]) == 0) return emit_first3(&PS[i]);
+		}
+		return 2;
+	}
 	for (size_t i = 0; i < sizeof(PS) / sizeof(PS[0]); i++) {
 		fail |= roundtrip(&PS[i], 10);
-		fail |= kat(&PS[i]);
+		fail |= error_paths(&PS[i]);
+		fail |= small_stack(&PS[i]);
+		fail |= threads(&PS[i]);
+		if (PS[i].has_first3) fail |= kat(&PS[i]);
+		fail |= kat_full(&PS[i]);
+		fflush(stdout);
 	}
 	printf(fail ? "SNOVA tests FAILED\n" : "SNOVA tests passed\n");
 	return fail;

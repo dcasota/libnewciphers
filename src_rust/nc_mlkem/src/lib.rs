@@ -57,7 +57,9 @@ macro_rules! mlkem_module {
                 kem::keypair(&P)
             }
 
-            /// ML-KEM.KeyGen_internal with `coins = d || z`. For testing only.
+            /// ML-KEM.KeyGen_internal with `coins = d || z`: the key pair determined by the
+            /// 64-byte seed. Use it to keep only the seed as private key and re-expand it;
+            /// the seed must come from a cryptographic RNG and stay secret.
             pub fn keypair_derand(coins: &[u8; 64]) -> Result<(Vec<u8>, Vec<u8>), NcError> {
                 kem::keypair_derand(&P, coins)
             }
@@ -68,7 +70,9 @@ macro_rules! mlkem_module {
                 kem::encaps(&P, pk)
             }
 
-            /// ML-KEM.Encaps_internal(ek, m), including the section 7.2 check. For testing only.
+            /// ML-KEM.Encaps_internal(ek, m), including the section 7.2 check. For
+            /// known-answer tests and callers with their own RNG: `m` must be 32 fresh,
+            /// uniformly random, secret bytes for every call.
             pub fn encaps_derand(pk: &[u8], m: &[u8; 32]) -> Result<(Vec<u8>, Vec<u8>), NcError> {
                 kem::encaps_derand(&P, pk, m)
             }

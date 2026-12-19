@@ -35,11 +35,15 @@ int NC_QRUOV_FN(_sign)(uint8_t *sig, size_t *siglen, const uint8_t *m, size_t ml
     SIG_S sig_s;
     if (siglen) *siglen = 0;
     if (sig == NULL || sk == NULL || (m == NULL && mlen != 0)) return NC_ERR;
+    memset(seed_y, 0, sizeof(seed_y));
+    memset(seed_r, 0, sizeof(seed_r));
+    memset(seed_sol, 0, sizeof(seed_sol));
+    memset(sig_s, 0, sizeof(sig_s));
     memcpy(seed_sk, sk, SEED_SK_LEN);
     prepare_seed_pk_from_seed(seed_pk, seed_sk);
-    randombytes(seed_y, SEED_SK_LEN);
-    randombytes(seed_r, SEED_SK_LEN);
-    randombytes(seed_sol, SEED_SK_LEN);
+    /* RNG failure is an error return (the seeds drawn so far are wiped at cleanup) */
+    if (randombytes(seed_y, SEED_SK_LEN) != 0 || randombytes(seed_r, SEED_SK_LEN) != 0 ||
+        randombytes(seed_sol, SEED_SK_LEN) != 0) goto cleanup;
     qruov_init();
 #if defined(NC_QRUOV_SPEC_COMPAT)
     if (qruov_sign(seed_pk, seed_sk, seed_y, seed_r, seed_sol, m, mlen, sig_r, sig_s) != 0) goto cleanup;
@@ -51,7 +55,7 @@ int NC_QRUOV_FN(_sign)(uint8_t *sig, size_t *siglen, const uint8_t *m, size_t ml
         int r, attempt = 0;
         while ((r = qruov_sign(seed_pk, seed_sk, seed_y, seed_r, seed_sol, m, mlen, sig_r, sig_s)) == 2) {
             if (++attempt >= 64) goto cleanup;
-            randombytes(seed_y, SEED_SK_LEN);
+            if (randombytes(seed_y, SEED_SK_LEN) != 0) goto cleanup;
         }
         if (r != 0) goto cleanup;
     }

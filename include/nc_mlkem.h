@@ -8,18 +8,35 @@
  * sk = dk = dk_PKE || ek || H(ek) || z (decapsulation key).
  *
  *   keypair         ML-KEM.KeyGen: draws d||z (64 bytes) from nc_randombytes().
- *   keypair_derand  ML-KEM.KeyGen_internal(d, z) with coins = d || z (64 bytes). TESTING ONLY.
+ *   keypair_derand  ML-KEM.KeyGen_internal(d, z) with coins = d || z (64 bytes): the key pair
+ *                   determined by the seed. This is the supported way to keep only the
+ *                   64-byte seed as the private key (FIPS 203 section 3.3 allows storing
+ *                   (d, z)) and to re-expand it into (ek, dk) when needed. The seed must come
+ *                   from an approved RBG of at least the security strength of the parameter
+ *                   set and must be protected like the decapsulation key itself.
  *   encaps          ML-KEM.Encaps: draws m (32 bytes) from nc_randombytes(). Performs the
  *                   FIPS 203 section 7.2 encapsulation-key modulus check first.
- *   encaps_derand   ML-KEM.Encaps_internal(ek, m) (incl. the modulus check). TESTING ONLY.
+ *   encaps_derand   ML-KEM.Encaps_internal(ek, m) (incl. the modulus check). For known-answer
+ *                   tests and for callers that supply m from their own approved RBG; m must
+ *                   be fresh, uniformly random and secret for every call. Never derive m
+ *                   from application data.
  *   decaps          ML-KEM.Decaps: performs the FIPS 203 section 7.3 decapsulation-key hash
  *                   check first. Uses implicit rejection: an invalid ciphertext yields the
  *                   pseudorandom key J(z || c) and still returns 0.
  *   check_pk / check_sk  the section 7.2 / 7.3 input checks on their own (0 = valid).
  *
  * All functions return 0 on success and a negative NC_MLKEM_ERR_* code on failure. On a
- * keypair failure pk and sk are zeroized. The FIPS 203 section 7.1 ciphertext-type check
+ * keypair failure pk and sk are zeroized; on an encaps failure (RNG error, invalid pk) ct and
+ * ss are not written. The FIPS 203 section 7.1 ciphertext-type check
  * (correct length) is the caller's responsibility: ct must be exactly CIPHERTEXTBYTES long.
+ *
+ * With the CMake option NC_MLKEM_KEYGEN_PCT=ON, keypair and keypair_derand additionally run a
+ * pairwise consistency test (encapsulate + decapsulate with the new key, FIPS 140-3 IG 10.3.A)
+ * and return NC_MLKEM_ERR_PCT_FAIL if it does not pass. It is off by default: FIPS 203 does not
+ * require it, and it more than doubles the cost of key generation.
+ *
+ * Input and output buffers must not overlap. The library keeps no global state; all functions
+ * may be called concurrently from several threads.
  */
 #ifndef NC_MLKEM_H
 #define NC_MLKEM_H
@@ -33,6 +50,7 @@ extern "C" {
 #define NC_MLKEM_ERR_RNG_FAIL    (-3) /* nc_randombytes() failed */
 #define NC_MLKEM_ERR_INVALID_PK  (-4) /* FIPS 203 7.2 modulus check failed */
 #define NC_MLKEM_ERR_INVALID_SK  (-5) /* FIPS 203 7.3 hash check failed */
+#define NC_MLKEM_ERR_PCT_FAIL    (-6) /* pairwise consistency test failed (NC_MLKEM_KEYGEN_PCT builds only) */
 
 /* Seed sizes for the deterministic (derandomized) entry points */
 #define NC_MLKEM_KEYPAIR_SEEDBYTES 64 /* d || z */

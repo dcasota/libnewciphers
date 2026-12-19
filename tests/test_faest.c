@@ -1,9 +1,17 @@
 /* libnewciphers - FAEST tests
- *  1. round-trip keygen/sign/verify for every parameter set, plus tampered message/signature
- *  2. KAT: regenerate the first KAT_N records of the official round-3 PQCsignKAT_faest_*.rsp
- *     (NIST AES-256 CTR_DRBG, portable AES in this file - no OpenSSL) and compare the SHA-256
- *     of the regenerated text with the SHA-256 of the same prefix of the official file
- *     (FAEST_round3.zip from csrc.nist.gov, KAT/faest_<ps>/PQCsignKAT_faest_<ps>.rsp). */
+ *  1. round trip keygen/sign/verify for every parameter set, plus tampered message/signature,
+ *     wrong lengths, wrong public key
+ *  2. API: sign_with_randomness (deterministic), validate_keypair, RNG failure, NULL arguments
+ *  3. KAT: regenerate the first KAT_N records of the official round-3 PQCsignKAT_faest_*.rsp
+ *     (NIST AES-256 CTR_DRBG, portable AES in this file - no OpenSSL) and compare them byte for
+ *     byte, i.e. field by field, with tests/kat/faest/PQCsignKAT_faest_<ps>.rsp. Those files are
+ *     the first KAT_N records of the official files (FAEST_round3.zip from csrc.nist.gov,
+ *     KAT/faest_<ps>/PQCsignKAT_faest_<ps>.rsp); their SHA-256 is checked too.
+ *     With NC_FULL_KAT=1 in the environment all 100 records of every official file are
+ *     regenerated and compared by SHA-256 with the official file.
+ *  4. Allocation failure (GNU ld only): every heap allocation of sign and verify is made to
+ *     fail in turn; the call must return an error, wipe its output and leak nothing.
+ * The test reads the vectors from the current directory (ctest runs it in tests/kat/faest). */
 #include "nc_faest.h"
 
 #include <stdio.h>
@@ -184,36 +192,74 @@ static int drbg_randombytes(uint8_t* x, size_t xlen) {
 /* ------------------------------------------------------------------ parameter set table */
 typedef int (*keypair_fn)(uint8_t*, uint8_t*);
 typedef int (*sign_fn)(uint8_t*, size_t*, const uint8_t*, size_t, const uint8_t*);
+typedef int (*sign_rnd_fn)(uint8_t*, size_t*, const uint8_t*, size_t, const uint8_t*, const uint8_t*,
+                           size_t);
 typedef int (*verify_fn)(const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*);
+typedef int (*validate_fn)(const uint8_t*, const uint8_t*);
 
 typedef struct {
   const char* name;
   size_t pklen, sklen, siglen;
+  size_t lambda_bytes; /* size of the OWF key = last lambda/8 bytes of the secret key */
   keypair_fn keypair;
   sign_fn sign;
+  sign_rnd_fn sign_rnd;
   verify_fn verify;
-  const char* kat_sha256; /* SHA-256 of the first KAT_N records of PQCsignKAT_faest_<name>.rsp */
+  validate_fn validate;
+  const char* kat_sha256;      /* SHA-256 of the first KAT_N records of PQCsignKAT_faest_<name>.rsp */
+  const char* kat_full_sha256; /* SHA-256 of the complete official file (100 records) */
 } ps_t;
 
-#define PS(lc, UC, d)                                                                          \
+#define PS(lc, UC, lb, d, dfull)                                                                \
   { #lc, NC_FAEST_##UC##_PUBLICKEYBYTES, NC_FAEST_##UC##_SECRETKEYBYTES, NC_FAEST_##UC##_BYTES, \
-    nc_faest_##lc##_keypair, nc_faest_##lc##_sign, nc_faest_##lc##_verify, d }
+    lb, nc_faest_##lc##_keypair, nc_faest_##lc##_sign, nc_faest_##lc##_sign_with_randomness,    \
+    nc_faest_##lc##_verify, nc_faest_##lc##_validate_keypair, d, dfull }
 
-#define KAT_N 2
+/* The digests were computed from the official files of FAEST_round3.zip
+ * (SHA-256 cd3d2228db4244a825e8931daf90c1ca6f795184339358f1b32c4f14fd64bc48). tests/kat/faest/
+ * holds the first KAT_N records of each file, byte for byte. The Python and Rust tests read
+ * KAT_N and this table. */
+#define KAT_N 5
+#define KAT_FULL_N 100
 static const ps_t PARAMS[] = {
-    PS(128s, 128S, "b57a6be6d16c5377412d3b012d0995063017c712b050f4160120b8082cbeda2b"),
-    PS(128f, 128F, "18cb26c50be660188b2e373c16be08bd5dce760906a0b825bb0ce3162183d185"),
-    PS(192s, 192S, "5643c3616e4034b0db8a0fa09de0d1e2f160fba7acb587da9b8782b965556ca3"),
-    PS(192f, 192F, "d9348c90e60b32db510868d9456e50603a159e7c11e345b824944cb0fecdb1e0"),
-    PS(256s, 256S, "fbf73ed75b12e3584e1a5297b195625df288e709e82c0f918bae28ae067b58c1"),
-    PS(256f, 256F, "549b831399fb1c97516089d164d815b985a083622b871bb42e2c725eeaee9dff"),
-    PS(em_128s, EM_128S, "11e7113ed5c57821ad34353f6d13255b360159807a536b42c7b3d03cbfc49301"),
-    PS(em_128f, EM_128F, "df5dda8dddf8be7a87ae51ffb6980196de0479c6b3c495633904f6f53bf99b10"),
-    PS(em_192s, EM_192S, "7386625dfd5d05221f042dd7e899c0dffe6ce921a808df019a6dcf94838153f9"),
-    PS(em_192f, EM_192F, "f6bc76e155a25a4587fa6245c95b1aca525feb8ba376eca2feceec13714feeff"),
-    PS(em_256s, EM_256S, "9d284085b7408a9fc608ad4c679083ae1724cc27c642787f3ce53cfcbdf6b0b8"),
-    PS(em_256f, EM_256F, "5c394662f4487fc25c8e1a2a144c70c3201895238e9927202a5aa7e5e742b55e"),
+    PS(128s, 128S, 16, "f4f9971f696e441f5ea56cf6bc3836e1df391c1f2985a7c90ace84f68ed80ef0",
+       "04423aa7096a9f0fbcbbce0358508716ba8f6a53983e9623ad363abd4fbe44a7"),
+    PS(128f, 128F, 16, "31ae6d937f42d1c03fb3e7b05b30a69b5bb74a4f13baca296e19222e35e45187",
+       "e1e5750bf66583eb81c0ca10d5c9535dca91277375da85ae46e7d11380da135e"),
+    PS(192s, 192S, 24, "55d1a03ee54450b26c3f8115731b3ae7ebe7b0b1efd0925ed3a40df3ed21a0f1",
+       "6e6fdd843e97b10a4ddb0640483dff5b8444ecc6d2fa1950535da1733a5a6a38"),
+    PS(192f, 192F, 24, "2b9934e6e9f825b6eeaa5a41f0bca84137806ae684714cc2369f71d0113af971",
+       "cdda118527c8623e616912cb29b0cc2f7d40fd7c6efb0aeb0c4c1f8ba89265ca"),
+    PS(256s, 256S, 32, "e1985f3d1e81f3b344437b427b78f56c31c9fb648af72521c3616aca8ad7cf30",
+       "d5787d6c0988afb34c6aa0af480cb4b16f6ddbb342caa1faf21336970626d11f"),
+    PS(256f, 256F, 32, "befcba5ccb87cc8ba940317e84ce0bbe2338b4edeb2c88059b55a5dcd31dec91",
+       "f95973d47dea2bc4c2d2b7ac782828ec1529cbd8d89e5ff8093e5c44c039c549"),
+    PS(em_128s, EM_128S, 16, "4baea948cce82d141c285b0ef65388f2c7c85db74370f08e7f844ba4528a8f2c",
+       "de3dee1afaa84cca719801fad1b259540fd3cb97525c5bdc4826f989fb34f1c8"),
+    PS(em_128f, EM_128F, 16, "68bf587839b59f87a98e0892f43c782e37bb7ff87f433b2efff204223179c440",
+       "7bd5faedf89ac598991906eaa8445009e4c5d97cc8b1ac489e2478bac77d7df0"),
+    PS(em_192s, EM_192S, 24, "2de8d76f04fb09a720ebb1a88d5c53b0e132f72f368ca97a4b3e0d77ab0c3ae0",
+       "a17ac1e575558b1d0b97efff9d9f323e0071c221f8bea6afdd5369574bd26e68"),
+    PS(em_192f, EM_192F, 24, "92e0174c706f06b3bc7a50464f6276e017a03e65bfbda42354859de236434e34",
+       "68d3a479085111b40d896ddec136dd0b731b0a6eeb95487ef38ec31955ae75de"),
+    PS(em_256s, EM_256S, 32, "79c89df9dbda7a67e640780e9616a669ab7f9844105b30deb4b502352bcf3770",
+       "53e9436da42d7602060df34593e3c48b6532e99c280804c042d51d7d24c776f5"),
+    PS(em_256f, EM_256F, 32, "4366f521bd1ac632b86744bbdd58facb7be9274f05fc0e60b9ed53fb7d0ade18",
+       "dd72f934fde66a84c17930391541a726c162026135626d5ccfd75f1606f7b29f"),
 };
+
+#define FAIL(...)                                                                                 \
+  do {                                                                                            \
+    printf("  " __VA_ARGS__);                                                                     \
+    printf("\n");                                                                                 \
+    fails++;                                                                                      \
+  } while (0)
+
+static int all_zero(const uint8_t* a, size_t n) {
+  uint8_t r = 0;
+  for (size_t i = 0; i < n; i++) r |= a[i];
+  return r == 0;
+}
 
 /* ------------------------------------------------------------------ round trip */
 static int test_roundtrip(const ps_t* p) {
@@ -223,125 +269,425 @@ static int test_roundtrip(const ps_t* p) {
   for (int it = 0; it < 3; it++) {
     size_t siglen = 0, mlen = (size_t)(it * 21);
     nc_randombytes(msg, sizeof(msg));
-    if (p->keypair(pk, sk) || p->sign(sig, &siglen, msg, mlen, sk) || siglen != p->siglen) {
-      printf("  [%s] keypair/sign failed\n", p->name);
-      fails++;
+    if (p->keypair(pk, sk) || p->sign(sig, &siglen, mlen ? msg : NULL, mlen, sk) || siglen != p->siglen) {
+      FAIL("[%s] keypair/sign failed", p->name);
       continue;
     }
-    if (p->verify(sig, siglen, msg, mlen, pk)) {
-      printf("  [%s] valid signature rejected\n", p->name);
-      fails++;
-    }
+    if (p->verify(sig, siglen, msg, mlen, pk)) FAIL("[%s] valid signature rejected", p->name);
+    if (p->validate(pk, sk)) FAIL("[%s] fresh key pair does not validate", p->name);
     if (mlen) {
       msg[0] ^= 1;
-      if (!p->verify(sig, siglen, msg, mlen, pk)) {
-        printf("  [%s] tampered message accepted\n", p->name);
-        fails++;
-      }
+      if (!p->verify(sig, siglen, msg, mlen, pk)) FAIL("[%s] tampered message accepted", p->name);
       msg[0] ^= 1;
     }
-    sig[siglen / 2] ^= 0x10;
-    if (!p->verify(sig, siglen, msg, mlen, pk)) {
-      printf("  [%s] tampered signature accepted\n", p->name);
-      fails++;
+    /* one position in every part of the signature, incl. the first and the last byte */
+    const size_t pos[] = {0, siglen / 5, siglen / 2, siglen - 40, siglen - 10, siglen - 1};
+    for (size_t k = 0; k < sizeof(pos) / sizeof(pos[0]); k++) {
+      sig[pos[k]] ^= 0x10;
+      if (!p->verify(sig, siglen, msg, mlen, pk))
+        FAIL("[%s] tampered signature accepted (byte %u)", p->name, (unsigned)pos[k]);
+      sig[pos[k]] ^= 0x10;
     }
-    sig[siglen / 2] ^= 0x10;
-    if (!p->verify(sig, siglen - 1, msg, mlen, pk)) {
-      printf("  [%s] truncated signature accepted\n", p->name);
-      fails++;
-    }
+    if (!p->verify(sig, siglen - 1, msg, mlen, pk)) FAIL("[%s] truncated signature accepted", p->name);
+    if (!p->verify(sig, 0, msg, mlen, pk)) FAIL("[%s] empty signature accepted", p->name);
     pk[p->pklen - 1] ^= 1;
-    if (!p->verify(sig, siglen, msg, mlen, pk)) {
-      printf("  [%s] wrong public key accepted\n", p->name);
-      fails++;
-    }
+    if (!p->verify(sig, siglen, msg, mlen, pk)) FAIL("[%s] wrong public key accepted", p->name);
+    if (!p->validate(pk, sk)) FAIL("[%s] wrong public key validates", p->name);
+    pk[p->pklen - 1] ^= 1;
+    if (p->verify(sig, siglen, msg, mlen, pk)) FAIL("[%s] signature rejected after restoring", p->name);
   }
   free(sig);
   return fails;
 }
 
-/* ------------------------------------------------------------------ KAT */
-static void hash_str(sha256_ctx* h, const char* s) { sha256_update(h, s, strlen(s)); }
-
-static void hash_hex(sha256_ctx* h, const char* label, const uint8_t* a, size_t len) {
-  static const char hx[] = "0123456789ABCDEF";
-  hash_str(h, label);
-  if (len == 0) hash_str(h, "00");
-  for (size_t i = 0; i < len; i++) {
-    char c[2] = {hx[a[i] >> 4], hx[a[i] & 15]};
-    sha256_update(h, c, 2);
-  }
-  hash_str(h, "\n");
+/* ------------------------------------------------------------------ API: deterministic signing,
+ * key validation, RNG failure */
+static int rng_calls_until_failure;
+static int failing_randombytes(uint8_t* x, size_t xlen) {
+  if (rng_calls_until_failure == 0) return -1;
+  rng_calls_until_failure--;
+  memset(x, 0x24, xlen);
+  return 0;
+}
+static int forbidden_randombytes(uint8_t* x, size_t xlen) {
+  (void)x;
+  (void)xlen;
+  return -1;
 }
 
-static int test_kat(const ps_t* p) {
-  uint8_t entropy[48], seeds[KAT_N][48], msgs[KAT_N][33 * KAT_N];
-  uint8_t pk[64], sk[64], digest[32];
-  char line[128], hexd[65];
+static int test_api(const ps_t* p) {
+  uint8_t pk[64], sk[64], sk2[64], rho[32];
+  const uint8_t msg[5] = {'f', 'a', 'e', 's', 't'};
+  uint8_t* sig         = malloc(2 * p->siglen);
+  uint8_t* sig2        = sig + p->siglen;
+  size_t siglen = 0, siglen2 = 0;
+  int fails = 0;
+
+  if (p->keypair(pk, sk)) {
+    FAIL("[%s] keypair failed", p->name);
+    free(sig);
+    return fails;
+  }
+  for (size_t i = 0; i < sizeof(rho); i++) rho[i] = (uint8_t)(0xA0 + i);
+
+  /* sign_with_randomness: deterministic, no RNG use, rho matters, rholen 0 allowed */
+  nc_randombytes_set_hook(forbidden_randombytes);
+  int r1 = p->sign_rnd(sig, &siglen, msg, sizeof(msg), sk, rho, p->lambda_bytes);
+  int r2 = p->sign_rnd(sig2, &siglen2, msg, sizeof(msg), sk, rho, p->lambda_bytes);
+  nc_randombytes_set_hook(NULL);
+  if (r1 || r2 || siglen != p->siglen || siglen2 != p->siglen || memcmp(sig, sig2, p->siglen) != 0)
+    FAIL("[%s] sign_with_randomness is not deterministic", p->name);
+  if (p->verify(sig, siglen, msg, sizeof(msg), pk)) FAIL("[%s] sign_with_randomness: invalid signature", p->name);
+  rho[0] ^= 1;
+  if (p->sign_rnd(sig2, &siglen2, msg, sizeof(msg), sk, rho, p->lambda_bytes) ||
+      memcmp(sig, sig2, p->siglen) == 0)
+    FAIL("[%s] sign_with_randomness ignores rho", p->name);
+  if (p->sign_rnd(sig2, &siglen2, msg, sizeof(msg), sk, NULL, 0) || siglen2 != p->siglen ||
+      p->verify(sig2, siglen2, msg, sizeof(msg), pk))
+    FAIL("[%s] sign_with_randomness with empty rho failed", p->name);
+  if (!p->sign_rnd(sig2, &siglen2, msg, sizeof(msg), sk, NULL, 1))
+    FAIL("[%s] sign_with_randomness accepted rho = NULL with rholen = 1", p->name);
+
+  /* validate_keypair: a secret key that breaks the key-generation rule (both low bits of the
+   * first OWF key byte set), a secret key of another key pair */
+  memcpy(sk2, sk, p->sklen);
+  sk2[p->sklen - p->lambda_bytes] |= 3;
+  if (!p->validate(pk, sk2)) FAIL("[%s] validate_keypair accepted a malformed secret key", p->name);
+  memcpy(sk2, sk, p->sklen);
+  sk2[p->sklen - 1] ^= 0x40;
+  if (!p->validate(pk, sk2)) FAIL("[%s] validate_keypair accepted a wrong secret key", p->name);
+
+  /* RNG failure: keypair draws the OWF key and then the OWF input; sign draws rho */
+  for (int ok_calls = 0; ok_calls < 2; ok_calls++) {
+    uint8_t pkf[64], skf[64];
+    memset(pkf, 0xEE, sizeof(pkf));
+    memset(skf, 0xEE, sizeof(skf));
+    rng_calls_until_failure = ok_calls;
+    nc_randombytes_set_hook(failing_randombytes);
+    int r = p->keypair(pkf, skf);
+    nc_randombytes_set_hook(NULL);
+    if (r == 0) FAIL("[%s] keypair succeeded although RNG call %d failed", p->name, ok_calls + 1);
+    if (!all_zero(skf, p->sklen) || !all_zero(pkf, p->pklen))
+      FAIL("[%s] keypair left key material behind after an RNG failure", p->name);
+  }
+  memset(sig, 0xEE, p->siglen);
+  siglen                  = 12345;
+  rng_calls_until_failure = 0;
+  nc_randombytes_set_hook(failing_randombytes);
+  int r = p->sign(sig, &siglen, msg, sizeof(msg), sk);
+  nc_randombytes_set_hook(NULL);
+  if (r == 0) FAIL("[%s] sign succeeded although the RNG failed", p->name);
+  if (!all_zero(sig, p->siglen) || siglen != 0) FAIL("[%s] sign left output behind after an RNG failure", p->name);
+
+  /* NULL arguments are errors, not crashes */
+  if (!p->keypair(NULL, sk2) || !p->keypair(pk, NULL) || !p->sign(NULL, &siglen, msg, 1, sk) ||
+      !p->sign(sig, NULL, msg, 1, sk) || !p->sign(sig, &siglen, NULL, 1, sk) ||
+      !p->sign(sig, &siglen, msg, 1, NULL) || !p->verify(NULL, p->siglen, msg, 1, pk) ||
+      !p->verify(sig, p->siglen, NULL, 1, pk) || !p->verify(sig, p->siglen, msg, 1, NULL) ||
+      !p->validate(NULL, sk) || !p->validate(pk, NULL))
+    FAIL("[%s] a NULL argument was accepted", p->name);
+
+  free(sig);
+  return fails;
+}
+
+/* ------------------------------------------------------------------ allocation failure
+ * With GNU ld the test executable wraps malloc()/free() of everything linked into it
+ * (-Wl,--wrap=malloc,--wrap=free, see src/faest/CMakeLists.txt), so that the n-th allocation of a
+ * library call can be made to fail without any hook in the library. */
+#if defined(NC_FAEST_TEST_WRAP_MALLOC)
+void* __real_malloc(size_t n);
+void __real_free(void* p);
+static long alloc_count, alloc_fail_at, alloc_live;
+void* __wrap_malloc(size_t n);
+void __wrap_free(void* p);
+void* __wrap_malloc(size_t n) {
+  alloc_count++;
+  if (alloc_fail_at != 0 && alloc_count == alloc_fail_at) return NULL;
+  void* p = __real_malloc(n);
+  if (p) alloc_live++;
+  return p;
+}
+void __wrap_free(void* p) {
+  if (p) alloc_live--;
+  __real_free(p);
+}
+
+static int test_alloc_failure(const ps_t* p) {
+  uint8_t pk[64], sk[64];
+  const uint8_t msg[3] = {1, 2, 3};
+  /* fixed randomness: the number of allocations of a signature depends on the number of
+   * grinding attempts, so the signature has to be the same in every run */
+  const uint8_t rho[32] = {0x5A, 1, 2, 3};
+  uint8_t* sig          = malloc(2 * p->siglen);
+  uint8_t* good         = sig + p->siglen;
+  size_t siglen = 0, goodlen = 0;
+  int fails = 0;
+
+  if (p->keypair(pk, sk) || p->sign_rnd(good, &goodlen, msg, sizeof(msg), sk, rho, p->lambda_bytes)) {
+    FAIL("[%s] keypair/sign failed", p->name);
+    free(sig);
+    return fails;
+  }
+
+  /* number of allocations of one signature / one verification */
+  alloc_fail_at = 0;
+  alloc_count   = 0;
+  p->sign_rnd(sig, &siglen, msg, sizeof(msg), sk, rho, p->lambda_bytes);
+  const long n_sign = alloc_count;
+  alloc_count       = 0;
+  p->verify(good, goodlen, msg, sizeof(msg), pk);
+  const long n_verify = alloc_count;
+  if (n_sign < 5 || n_verify < 5) FAIL("[%s] malloc is not wrapped (%ld, %ld)", p->name, n_sign, n_verify);
+
+  /* fail every allocation of the first 40, then a spread over the rest */
+  const long step_s = n_sign > 240 ? (n_sign - 40) / 200 + 1 : 1;
+  for (long n = 1; n <= n_sign; n += (n < 40 ? 1 : step_s)) {
+    const long live = alloc_live;
+    memset(sig, 0xEE, p->siglen);
+    siglen        = 12345;
+    alloc_count   = 0;
+    alloc_fail_at = n;
+    int r         = p->sign_rnd(sig, &siglen, msg, sizeof(msg), sk, rho, p->lambda_bytes);
+    alloc_fail_at = 0;
+    if (r == 0) FAIL("[%s] sign succeeded although allocation %ld of %ld failed", p->name, n, n_sign);
+    if (!all_zero(sig, p->siglen) || siglen != 0)
+      FAIL("[%s] sign left output behind (allocation %ld failed)", p->name, n);
+    if (alloc_live != live)
+      FAIL("[%s] sign leaked %ld blocks (allocation %ld failed)", p->name, alloc_live - live, n);
+  }
+  const long step_v = n_verify > 240 ? (n_verify - 40) / 200 + 1 : 1;
+  for (long n = 1; n <= n_verify; n += (n < 40 ? 1 : step_v)) {
+    const long live = alloc_live;
+    alloc_count     = 0;
+    alloc_fail_at   = n;
+    int r           = p->verify(good, goodlen, msg, sizeof(msg), pk);
+    alloc_fail_at   = 0;
+    if (r == 0) FAIL("[%s] verify accepted although allocation %ld of %ld failed", p->name, n, n_verify);
+    if (alloc_live != live)
+      FAIL("[%s] verify leaked %ld blocks (allocation %ld failed)", p->name, alloc_live - live, n);
+  }
+
+  /* no leak on the success paths either, and the library still works */
+  const long live = alloc_live;
+  if (p->sign_rnd(sig, &siglen, msg, sizeof(msg), sk, rho, p->lambda_bytes) ||
+      memcmp(sig, good, p->siglen) != 0 || p->verify(sig, siglen, msg, sizeof(msg), pk) ||
+      p->sign(sig, &siglen, msg, sizeof(msg), sk) || p->verify(sig, siglen, msg, sizeof(msg), pk))
+    FAIL("[%s] sign/verify failed after the allocation failures", p->name);
+  sig[7] ^= 1;
+  if (!p->verify(sig, siglen, msg, sizeof(msg), pk)) FAIL("[%s] tampered signature accepted", p->name);
+  if (alloc_live != live) FAIL("[%s] sign/verify leaked %ld blocks", p->name, alloc_live - live);
+
+  printf("faest_%-8s allocation failure: %ld allocations per sign, %ld per verify: %s\n", p->name, n_sign,
+         n_verify, fails ? "FAIL" : "ok");
+  free(sig);
+  return fails;
+}
+#endif
+
+/* ------------------------------------------------------------------ KAT */
+typedef struct {
+  char* p;
+  size_t len, cap;
+} text_t;
+
+static void text_add(text_t* t, const char* s, size_t n) {
+  if (t->len + n + 1 > t->cap) {
+    t->cap = (t->len + n + 1) * 2;
+    t->p   = realloc(t->p, t->cap);
+    if (!t->p) {
+      printf("out of memory\n");
+      exit(2);
+    }
+  }
+  memcpy(t->p + t->len, s, n);
+  t->len += n;
+  t->p[t->len] = 0;
+}
+
+static void text_str(text_t* t, const char* s) { text_add(t, s, strlen(s)); }
+
+static void text_hex(text_t* t, const char* label, const uint8_t* a, size_t len) {
+  static const char hx[] = "0123456789ABCDEF";
+  text_str(t, label);
+  if (len == 0) text_str(t, "00");
+  for (size_t i = 0; i < len; i++) {
+    char c[2] = {hx[a[i] >> 4], hx[a[i] & 15]};
+    text_add(t, c, 2);
+  }
+  text_str(t, "\n");
+}
+
+static void sha256_hex(const char* data, size_t len, char hexd[65]) {
   sha256_ctx h;
+  uint8_t digest[32];
+  sha256_init(&h);
+  sha256_update(&h, data, len);
+  sha256_final(&h, digest);
+  for (int i = 0; i < 32; i++) snprintf(hexd + 2 * i, 3, "%02x", digest[i]);
+}
+
+/* Regenerates the first n records of PQCsignKAT_faest_<name>.rsp exactly as PQCgenKAT_sign.c
+ * writes them. Returns 0 on success. */
+static int kat_regenerate(const ps_t* p, int n, text_t* out) {
+  uint8_t entropy[48], pk[64], sk[64], rho[32];
+  uint8_t (*seeds)[48] = malloc((size_t)n * 48);
+  uint8_t* msgs        = malloc((size_t)n * 33 * (size_t)n);
+  uint8_t* sm          = malloc(33 * (size_t)n + 2 * p->siglen);
+  char line[128];
+  int ok = 1;
 
   for (int i = 0; i < 48; i++) entropy[i] = (uint8_t)i;
   drbg_init(entropy);
-  for (int i = 0; i < KAT_N; i++) {
+  for (int i = 0; i < n; i++) {
     drbg_randombytes(seeds[i], 48);
-    drbg_randombytes(msgs[i], 33 * (size_t)(i + 1));
+    drbg_randombytes(msgs + (size_t)i * 33 * (size_t)n, 33 * (size_t)(i + 1));
   }
 
-  sha256_init(&h);
   snprintf(line, sizeof(line), "# faest_%s\n\n", p->name);
-  hash_str(&h, line);
-  uint8_t* sm = malloc(33 * KAT_N + p->siglen);
-  int ok      = 1;
-  for (int i = 0; i < KAT_N && ok; i++) {
+  text_str(out, line);
+  for (int i = 0; i < n && ok; i++) {
+    const uint8_t* msg = msgs + (size_t)i * 33 * (size_t)n;
     size_t mlen = 33 * (size_t)(i + 1), siglen = 0;
     snprintf(line, sizeof(line), "count = %d\n", i);
-    hash_str(&h, line);
-    hash_hex(&h, "seed = ", seeds[i], 48);
+    text_str(out, line);
+    text_hex(out, "seed = ", seeds[i], 48);
     snprintf(line, sizeof(line), "mlen = %u\n", (unsigned)mlen);
-    hash_str(&h, line);
-    hash_hex(&h, "msg = ", msgs[i], mlen);
+    text_str(out, line);
+    text_hex(out, "msg = ", msg, mlen);
 
     drbg_init(seeds[i]);
     nc_randombytes_set_hook(drbg_randombytes);
     ok = p->keypair(pk, sk) == 0;
-    memcpy(sm, msgs[i], mlen); /* crypto_sign layout: sm = m || sig */
-    ok = ok && p->sign(sm + mlen, &siglen, msgs[i], mlen, sk) == 0 && siglen == p->siglen;
+    memcpy(sm, msg, mlen); /* crypto_sign layout: sm = m || sig */
+    ok = ok && p->sign(sm + mlen, &siglen, msg, mlen, sk) == 0 && siglen == p->siglen;
     nc_randombytes_set_hook(NULL);
-    ok = ok && p->verify(sm + mlen, siglen, msgs[i], mlen, pk) == 0;
+    ok = ok && p->verify(sm + mlen, siglen, msg, mlen, pk) == 0;
+    ok = ok && p->validate(pk, sk) == 0;
+    if (ok && i == 0) {
+      /* sign() = sign_with_randomness() with the next lambda/8 bytes of the RNG as rho */
+      uint8_t pk2[64], sk2[64];
+      uint8_t* sig2  = sm + mlen + p->siglen;
+      size_t siglen2 = 0;
+      drbg_init(seeds[i]);
+      nc_randombytes_set_hook(drbg_randombytes);
+      ok = p->keypair(pk2, sk2) == 0 && nc_randombytes(rho, p->lambda_bytes) == 0;
+      nc_randombytes_set_hook(NULL);
+      ok = ok && memcmp(sk, sk2, p->sklen) == 0 &&
+           p->sign_rnd(sig2, &siglen2, msg, mlen, sk2, rho, p->lambda_bytes) == 0 &&
+           siglen2 == p->siglen && memcmp(sig2, sm + mlen, p->siglen) == 0;
+      if (!ok) printf("  [%s] sign_with_randomness does not reproduce the KAT signature\n", p->name);
+    }
 
-    hash_hex(&h, "pk = ", pk, p->pklen);
-    hash_hex(&h, "sk = ", sk, p->sklen);
+    text_hex(out, "pk = ", pk, p->pklen);
+    text_hex(out, "sk = ", sk, p->sklen);
     snprintf(line, sizeof(line), "smlen = %u\n", (unsigned)(mlen + siglen));
-    hash_str(&h, line);
-    hash_hex(&h, "sm = ", sm, mlen + siglen);
-    hash_str(&h, "\n");
+    text_str(out, line);
+    text_hex(out, "sm = ", sm, mlen + siglen);
+    text_str(out, "\n");
   }
+  free(seeds);
+  free(msgs);
   free(sm);
-  if (!ok) {
-    printf("  [%s] KAT: keypair/sign/verify failed\n", p->name);
-    return 1;
+  return ok ? 0 : 1;
+}
+
+/* Reports the first line in which the regenerated text differs from the file. */
+static void kat_report_difference(const ps_t* p, const text_t* got, const char* exp, size_t explen) {
+  size_t i = 0, line_start = 0;
+  int count = -1;
+  while (i < got->len && i < explen && got->p[i] == exp[i]) {
+    if (got->p[i] == '\n') {
+      line_start = i + 1;
+      if (i + 9 < got->len && memcmp(got->p + line_start, "count = ", 8) == 0)
+        count = atoi(got->p + line_start + 8);
+    }
+    i++;
   }
-  sha256_final(&h, digest);
-  for (int i = 0; i < 32; i++) snprintf(hexd + 2 * i, 3, "%02x", digest[i]);
-  if (strcmp(hexd, p->kat_sha256) != 0) {
-    printf("  [%s] KAT MISMATCH: got %s\n", p->name, hexd);
-    return 1;
+  char field[16] = {0};
+  for (size_t k = 0; k < sizeof(field) - 1 && line_start + k < got->len; k++) {
+    char c = got->p[line_start + k];
+    if (c == ' ' || c == '\n') break;
+    field[k] = c;
   }
-  return 0;
+  printf("  [%s] KAT MISMATCH in record %d, field '%s' (offset %u of the file)\n", p->name, count, field,
+         (unsigned)i);
+}
+
+static int test_kat(const ps_t* p, int full) {
+  char path[128], hexd[65];
+  text_t got = {0};
+  int fails  = 0;
+
+  /* the stored vectors: must be the first KAT_N records of the official file */
+  snprintf(path, sizeof(path), "PQCsignKAT_faest_%s.rsp", p->name);
+  FILE* f = fopen(path, "rb");
+  if (!f) {
+    FAIL("[%s] cannot open %s (run from tests/kat/faest)", p->name, path);
+    return fails;
+  }
+  size_t cap = 2 * (33 * KAT_N * KAT_N + KAT_N * (p->siglen + 400)) + 4096, explen;
+  char* exp = malloc(cap);
+  explen    = fread(exp, 1, cap, f);
+  fclose(f);
+  sha256_hex(exp, explen, hexd);
+  if (explen == cap || strcmp(hexd, p->kat_sha256) != 0)
+    FAIL("[%s] %s is not the first %d records of the official file (SHA-256 %s)", p->name, path, KAT_N, hexd);
+
+  /* field by field: the regenerated text must be the file */
+  if (kat_regenerate(p, KAT_N, &got)) {
+    FAIL("[%s] KAT: keypair/sign/verify failed", p->name);
+  } else if (got.len != explen || memcmp(got.p, exp, explen) != 0) {
+    kat_report_difference(p, &got, exp, explen);
+    fails++;
+  }
+  free(exp);
+  free(got.p);
+
+  if (full && !fails) {
+    text_t all = {0};
+    if (kat_regenerate(p, KAT_FULL_N, &all)) {
+      FAIL("[%s] full KAT: keypair/sign/verify failed", p->name);
+    } else {
+      sha256_hex(all.p, all.len, hexd);
+      if (strcmp(hexd, p->kat_full_sha256) != 0) FAIL("[%s] full KAT MISMATCH: got %s", p->name, hexd);
+    }
+    free(all.p);
+  }
+  return fails;
 }
 
 int main(void) {
   int fails = 0;
+  /* NC_FULL_KAT=1: also regenerate all 100 records of every official file (digest comparison;
+   * takes a long time with this reference implementation) */
+  const char* env = getenv("NC_FULL_KAT");
+  const int full  = env && strcmp(env, "1") == 0;
   aes_init_sbox();
   for (size_t i = 0; i < sizeof(PARAMS) / sizeof(PARAMS[0]); i++) {
     const ps_t* p = &PARAMS[i];
     int rt        = test_roundtrip(p);
-    int kat       = test_kat(p);
-    printf("faest_%-8s pk=%2u sk=%2u sig=%5u  roundtrip: %s  KAT(first %d of PQCsignKAT_faest_%s.rsp): %s\n",
+    int api       = test_api(p);
+    int kat       = test_kat(p, full);
+    printf("faest_%-8s pk=%2u sk=%2u sig=%5u  roundtrip: %s  api: %s  KAT(%d records field by field%s): %s\n",
            p->name, (unsigned)p->pklen, (unsigned)p->sklen, (unsigned)p->siglen, rt ? "FAIL" : "ok",
-           KAT_N, p->name, kat ? "FAIL" : "ok");
-    fails += rt + kat;
+           api ? "FAIL" : "ok", KAT_N, full ? ", 100 by digest" : "", kat ? "FAIL" : "ok");
+    fflush(stdout);
+    fails += rt + api + kat;
   }
+#if defined(NC_FAEST_TEST_WRAP_MALLOC)
+  /* the AES and the EM set of every security level; the "s" sets run the same code with other
+   * parameters and only take longer */
+  static const char* const alloc_sets[] = {"128f", "em_128f", "192f", "em_192f", "256f", "em_256f"};
+  for (size_t k = 0; k < sizeof(alloc_sets) / sizeof(alloc_sets[0]); k++) {
+    for (size_t i = 0; i < sizeof(PARAMS) / sizeof(PARAMS[0]); i++) {
+      if (strcmp(PARAMS[i].name, alloc_sets[k]) == 0) fails += test_alloc_failure(&PARAMS[i]);
+    }
+    fflush(stdout);
+  }
+#else
+  printf("allocation-failure test skipped (needs GNU ld --wrap)\n");
+#endif
   printf(fails ? "FAILED (%d)\n" : "all FAEST tests passed\n", fails);
   return fails ? 1 : 0;
 }

@@ -31,6 +31,10 @@ pub const ASCON_AEAD128_KEYBYTES: usize = 16;
 pub const ASCON_AEAD128_NONCEBYTES: usize = 16;
 /// Ascon-AEAD128 tag size in bytes.
 pub const ASCON_AEAD128_TAGBYTES: usize = 16;
+/// Key size of Ascon-AEAD128 with nonce masking (SP 800-232 Sec. 4.2.2): `K1 || K2`.
+pub const ASCON_AEAD128_NM_KEYBYTES: usize = 32;
+/// Shortest truncated tag (SP 800-232 Sec. 4.3, R4: at least 32 bits).
+pub const ASCON_AEAD128_MIN_TAGBYTES: usize = 4;
 /// Ascon-Hash256 output size in bytes.
 pub const ASCON_HASH256_BYTES: usize = 32;
 /// Ascon-CXOF128: the customization string is limited to 2048 bits (256 bytes) by SP 800-232.
@@ -153,8 +157,13 @@ fn p8(s: &mut State) {
 fn aead_init(ad: &[u8], npub: &[u8], k: &[u8]) -> (State, u64, u64) {
     let k0 = loadbytes(&k[..8]);
     let k1 = loadbytes(&k[8..16]);
-    let n0 = loadbytes(&npub[..8]);
-    let n1 = loadbytes(&npub[8..16]);
+    let mut n0 = loadbytes(&npub[..8]);
+    let mut n1 = loadbytes(&npub[8..16]);
+    // public: the key length selects the nonce-masking option (N xor K2, Sec. 4.2.2)
+    if k.len() == ASCON_AEAD128_NM_KEYBYTES {
+        n0 ^= loadbytes(&k[16..24]);
+        n1 ^= loadbytes(&k[24..32]);
+    }
     let mut s: State = [ASCON_128A_IV, k0, k1, n0, n1];
     p12(&mut s);
     s[3] ^= k0;
@@ -204,6 +213,17 @@ fn aead_check(npub: &[u8], k: &[u8]) -> Result<(), NcError> {
     Ok(())
 }
 
+/// Argument check of the `_ex` functions: key 16 or 32 bytes, nonce 16 bytes, tag 4..=16 bytes.
+fn aead_check_ex(npub: &[u8], k: &[u8], taglen: usize) -> Result<(), NcError> {
+    if (k.len() != ASCON_AEAD128_KEYBYTES && k.len() != ASCON_AEAD128_NM_KEYBYTES)
+        || npub.len() != ASCON_AEAD128_NONCEBYTES
+        || !(ASCON_AEAD128_MIN_TAGBYTES..=ASCON_AEAD128_TAGBYTES).contains(&taglen)
+    {
+        return Err(NcError::InvalidLength);
+    }
+    Ok(())
+}
+
 /// `nc_ascon_aead128_encrypt`: encrypts `m` with associated data `ad` under the 16-byte nonce
 /// `npub` and the 16-byte key `k`. Returns `ciphertext || tag` (`m.len() + 16` bytes).
 ///
@@ -211,7 +231,23 @@ fn aead_check(npub: &[u8], k: &[u8]) -> Result<(), NcError> {
 /// [`NcError::InvalidLength`].
 pub fn ascon_aead128_encrypt(m: &[u8], ad: &[u8], npub: &[u8], k: &[u8]) -> Result<Vec<u8>, NcError> {
     aead_check(npub, k)?;
-    let clen = m.len().checked_add(ASCON_AEAD128_TAGBYTES).ok_or(NcError::InvalidLength)?;
+    ascon_aead128_encrypt_ex(m, ad, npub, k, ASCON_AEAD128_TAGBYTES)
+}
+
+/// `nc_ascon_aead128_encrypt_ex`: Ascon-AEAD128 with the implementation options of
+/// SP 800-232 Sec. 4.2. Returns `ciphertext || tag` with a `taglen`-byte tag.
+///
+/// * Truncation (Sec. 4.2.1): the tag is the leftmost `taglen` bytes of the 16-byte tag,
+///   `taglen` in 4..=16 (R4: at least 32 bits; fewer than 64 bits only after a careful risk
+///   analysis; one tag length for the whole life of a key).
+/// * Nonce masking (Sec. 4.2.2): a 32-byte key `K1 || K2` runs Ascon-AEAD128 under `K1` with
+///   the nonce `npub ^ K2`. Not for use where context commitment or related-key security
+///   matter. A 16-byte key is plain Ascon-AEAD128.
+///
+/// Any other key, nonce or tag length gives [`NcError::InvalidLength`].
+pub fn ascon_aead128_encrypt_ex(m: &[u8], ad: &[u8], npub: &[u8], k: &[u8], taglen: usize) -> Result<Vec<u8>, NcError> {
+    aead_check_ex(npub, k, taglen)?;
+    let clen = m.len().checked_add(taglen).ok_or(NcError::InvalidLength)?;
     let (mut s, mut k0, mut k1) = aead_init(ad, npub, k);
     let mut c = vec![0u8; clen];
     // full plaintext blocks
@@ -242,7 +278,7 @@ pub fn ascon_aead128_encrypt(m: &[u8], ad: &[u8], npub: &[u8], k: &[u8]) -> Resu
     pos += mlen;
     // finalize, get tag
     let mut t = aead_final(&mut s, k0, k1);
-    c[pos..].copy_from_slice(&t);
+    c[pos..].copy_from_slice(&t[..taglen]); // leftmost taglen bytes
     memzero(&mut t);
     wipe(&mut s);
     wipe(std::slice::from_mut(&mut k0));
@@ -258,10 +294,22 @@ pub fn ascon_aead128_encrypt(m: &[u8], ad: &[u8], npub: &[u8], k: &[u8]) -> Resu
 /// the wrong length, gives [`NcError::InvalidLength`].
 pub fn ascon_aead128_decrypt(c: &[u8], ad: &[u8], npub: &[u8], k: &[u8]) -> Result<Vec<u8>, NcError> {
     aead_check(npub, k)?;
-    if c.len() < ASCON_AEAD128_TAGBYTES {
+    ascon_aead128_decrypt_ex(c, ad, npub, k, ASCON_AEAD128_TAGBYTES)
+}
+
+/// `nc_ascon_aead128_decrypt_ex`: verifies and decrypts `c = ciphertext || tag` with a
+/// `taglen`-byte tag and the options of [`ascon_aead128_encrypt_ex`] (16-byte key: plain;
+/// 32-byte key: nonce masking). All `taglen` tag bytes are compared in constant time.
+///
+/// On authentication failure the result is [`NcError::VerificationFailed`] and the decrypted
+/// bytes are wiped, never returned. A ciphertext shorter than the tag or a bad key, nonce or
+/// tag length gives [`NcError::InvalidLength`].
+pub fn ascon_aead128_decrypt_ex(c: &[u8], ad: &[u8], npub: &[u8], k: &[u8], taglen: usize) -> Result<Vec<u8>, NcError> {
+    aead_check_ex(npub, k, taglen)?;
+    if c.len() < taglen {
         return Err(NcError::InvalidLength);
     }
-    let (c, tag) = c.split_at(c.len() - ASCON_AEAD128_TAGBYTES);
+    let (c, tag) = c.split_at(c.len() - taglen);
     let (mut s, mut k0, mut k1) = aead_init(ad, npub, k);
     let mut m = vec![0u8; c.len()];
     // full ciphertext blocks
@@ -392,4 +440,205 @@ pub fn ascon_cxof128(out: &mut [u8], input: &[u8], cs: &[u8]) -> Result<(), NcEr
     squeeze(&mut s, out);
     wipe(&mut s);
     Ok(())
+}
+
+// ---- incremental Ascon-Hash256 / XOF128 / CXOF128 ----
+
+/// Sponge with rate 8 bytes and 12 rounds, fed and read in pieces of any size. Wiped on drop.
+#[derive(Clone)]
+struct Sponge {
+    s: State,
+    /// Absorbing: the partial input block.
+    buf: [u8; ASCON_HASH_RATE],
+    /// Absorbing: bytes in `buf` (0..=7). Squeezing: bytes of `s[0]` already output (0..=8).
+    pos: usize,
+    squeezing: bool,
+}
+
+impl Sponge {
+    fn new(iv: u64) -> Sponge {
+        let mut s: State = [iv, 0, 0, 0, 0];
+        p12(&mut s);
+        Sponge { s, buf: [0; ASCON_HASH_RATE], pos: 0, squeezing: false }
+    }
+
+    fn absorb(&mut self, mut input: &[u8]) {
+        if self.pos != 0 {
+            // complete the buffered block first
+            let n = (ASCON_HASH_RATE - self.pos).min(input.len());
+            self.buf[self.pos..self.pos + n].copy_from_slice(&input[..n]);
+            self.pos += n;
+            input = &input[n..];
+            if self.pos < ASCON_HASH_RATE {
+                return;
+            }
+            self.s[0] ^= loadbytes(&self.buf);
+            p12(&mut self.s);
+            self.pos = 0;
+        }
+        let mut blocks = input.chunks_exact(ASCON_HASH_RATE);
+        for b in &mut blocks {
+            self.s[0] ^= loadbytes(b);
+            p12(&mut self.s);
+        }
+        let rem = blocks.remainder();
+        self.buf[..rem.len()].copy_from_slice(rem);
+        self.pos = rem.len();
+    }
+
+    /// Pads and absorbs the buffered partial block.
+    fn pad(&mut self) {
+        self.s[0] ^= loadbytes(&self.buf[..self.pos]);
+        self.s[0] ^= pad(self.pos);
+        p12(&mut self.s);
+        memzero(&mut self.buf);
+        self.pos = 0;
+    }
+
+    fn squeeze(&mut self, out: &mut [u8]) {
+        if !self.squeezing {
+            self.pad();
+            self.squeezing = true;
+        }
+        let mut done = 0;
+        while done < out.len() {
+            if self.pos == ASCON_HASH_RATE {
+                // current block used up
+                p12(&mut self.s);
+                self.pos = 0;
+            }
+            let n = (ASCON_HASH_RATE - self.pos).min(out.len() - done);
+            storebytes(&mut out[done..done + n], self.s[0] >> (8 * self.pos));
+            self.pos += n;
+            done += n;
+        }
+    }
+}
+
+impl Drop for Sponge {
+    fn drop(&mut self) {
+        wipe(&mut self.s);
+        memzero(&mut self.buf);
+    }
+}
+
+/// Incremental Ascon-Hash256 (`nc_ascon_hash256_init` / `_update` / `_final`), for inputs that
+/// are not available as one slice. The state is wiped when the value is dropped. A clone
+/// continues independently (for example to hash several messages with a common prefix).
+///
+/// ```
+/// use nc_ascon::*;
+/// let mut h = AsconHash256::new();
+/// h.update(b"ab");
+/// h.update(b"c");
+/// assert_eq!(h.finalize(), ascon_hash256(b"abc").unwrap());
+/// ```
+#[derive(Clone)]
+pub struct AsconHash256(Sponge);
+
+impl AsconHash256 {
+    /// Starts a new hash computation.
+    pub fn new() -> AsconHash256 {
+        AsconHash256(Sponge::new(ASCON_HASH_IV))
+    }
+
+    /// Absorbs more input.
+    pub fn update(&mut self, input: &[u8]) {
+        self.0.absorb(input);
+    }
+
+    /// Returns the 32-byte digest of everything absorbed.
+    pub fn finalize(mut self) -> [u8; ASCON_HASH256_BYTES] {
+        let mut out = [0u8; ASCON_HASH256_BYTES];
+        self.0.squeeze(&mut out);
+        out
+    }
+}
+
+impl Default for AsconHash256 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Incremental Ascon-XOF128 (`nc_ascon_xof128_init` / `_absorb` / `_squeeze`). `squeeze` may be
+/// called repeatedly; the outputs concatenate to the one-shot output. After the first
+/// `squeeze`, `absorb` fails with [`NcError::InvalidInput`]. Wiped on drop.
+///
+/// ```
+/// use nc_ascon::*;
+/// let mut x = AsconXof128::new();
+/// x.absorb(b"abc").unwrap();
+/// let (mut a, mut b) = ([0u8; 5], [0u8; 20]);
+/// x.squeeze(&mut a);
+/// x.squeeze(&mut b);
+/// let mut one = [0u8; 25];
+/// ascon_xof128(&mut one, b"abc").unwrap();
+/// assert_eq!([&a[..], &b[..]].concat(), one);
+/// ```
+#[derive(Clone)]
+pub struct AsconXof128(Sponge);
+
+impl AsconXof128 {
+    /// Starts a new XOF computation.
+    pub fn new() -> AsconXof128 {
+        AsconXof128(Sponge::new(ASCON_XOF_IV))
+    }
+
+    /// Absorbs more input; an error once output has been squeezed.
+    pub fn absorb(&mut self, input: &[u8]) -> Result<(), NcError> {
+        // public: the phase of the computation is not secret
+        if self.0.squeezing {
+            return Err(NcError::InvalidInput);
+        }
+        self.0.absorb(input);
+        Ok(())
+    }
+
+    /// Writes the next `out.len()` output bytes.
+    pub fn squeeze(&mut self, out: &mut [u8]) {
+        self.0.squeeze(out);
+    }
+}
+
+impl Default for AsconXof128 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Incremental Ascon-CXOF128 (`nc_ascon_cxof128_init` / `_absorb` / `_squeeze`); see
+/// [`AsconXof128`] for the calling sequence. Wiped on drop.
+#[derive(Clone)]
+pub struct AsconCxof128(Sponge);
+
+impl AsconCxof128 {
+    /// Starts a computation with the customization string `cs`. A string longer than
+    /// [`ASCON_CXOF128_MAX_CUSTOMBYTES`] (the SP 800-232 limit) gives [`NcError::InvalidLength`].
+    pub fn new(cs: &[u8]) -> Result<AsconCxof128, NcError> {
+        if cs.len() > ASCON_CXOF128_MAX_CUSTOMBYTES {
+            return Err(NcError::InvalidLength);
+        }
+        let mut sp = Sponge::new(ASCON_CXOF_IV);
+        sp.s[0] ^= (cs.len() as u64) * 8; // customization length in bits
+        p12(&mut sp.s);
+        sp.absorb(cs);
+        sp.pad(); // the customization string has its own padding
+        Ok(AsconCxof128(sp))
+    }
+
+    /// Absorbs more input; an error once output has been squeezed.
+    pub fn absorb(&mut self, input: &[u8]) -> Result<(), NcError> {
+        // public: the phase of the computation is not secret
+        if self.0.squeezing {
+            return Err(NcError::InvalidInput);
+        }
+        self.0.absorb(input);
+        Ok(())
+    }
+
+    /// Writes the next `out.len()` output bytes.
+    pub fn squeeze(&mut self, out: &mut [u8]) {
+        self.0.squeeze(out);
+    }
 }

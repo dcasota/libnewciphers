@@ -164,6 +164,28 @@ class TestAes(unittest.TestCase):
                 block = ((int.from_bytes(iv, "big") + i) % (1 << 128)).to_bytes(16, "big")
                 self.assertEqual(ks[16 * i:16 * i + 16], c.encrypt_block(block)[:len(ks) - 16 * i])
 
+    def test_monte_carlo_all_key_sizes(self):
+        """2000 chained encryptions and decryptions per key size with a fresh key in every
+        step: 6000 different key schedules. The expected final blocks come from an
+        independent implementation (OpenSSL through the ``cryptography`` package); the Rust
+        port checks the same values."""
+        expected = {
+            16: ("325a61c5acca7fc5b687477b0ce91422", "52d6bfa1891e81f5cff3841cdd612496"),
+            24: ("eb54756cba98c2c6d571a486af5329ec", "96ced9ee777289eab5728541865e8572"),
+            32: ("a9243d8f3bed8b797cf6ce0c9034c55d", "949140b30acdf36762318ab8194694f9"),
+        }
+        for klen, (enc, dec) in expected.items():
+            key = bytes((i * 11 + klen) & 0xFF for i in range(klen))
+            e = d = bytes(range(16))
+            for _ in range(2000):
+                c = aes.AES(key)
+                e = c.encrypt_block(e)
+                d = c.decrypt_block(d)
+                key = bytes(k ^ e[i % 16] ^ d[(i + 5) % 16] for i, k in enumerate(key))
+            with self.subTest(keybits=8 * klen):
+                self.assertEqual(e, H(enc))
+                self.assertEqual(d, H(dec))
+
     def test_sbox(self):
         self.assertEqual(len(aes.SBOX), 256)
         self.assertEqual(sorted(aes.SBOX), list(range(256)))
@@ -320,6 +342,51 @@ class TestRandombytes(unittest.TestCase):
             randombytes(4)
         set_randombytes_hook(lambda n: bytearray(n))
         self.assertIsInstance(randombytes(4), bytes)
+
+    def test_hook_errors_propagate(self):
+        """A failing RNG must make the caller fail; nothing falls back to the system RNG."""
+        class DeviceError(Exception):
+            pass
+
+        def broken(n):
+            raise DeviceError("no entropy")
+
+        set_randombytes_hook(broken)
+        with self.assertRaises(DeviceError):
+            randombytes(8)
+        set_randombytes_hook(lambda n: None)
+        with self.assertRaises(NcError):
+            randombytes(8)
+        set_randombytes_hook(lambda n: b"")
+        with self.assertRaises(NcError):
+            randombytes(8)
+
+    def test_hook_swapped_while_threads_draw(self):
+        """Installing and removing the hook while other threads call randombytes never
+        makes a call fail (the hook is read once per call)."""
+        import threading
+
+        stop = threading.Event()
+        errors = []
+
+        def worker():
+            try:
+                while not stop.is_set():
+                    out = randombytes(16)
+                    if len(out) != 16:
+                        errors.append("short output")
+            except Exception as exc:  # pragma: no cover - only on a defect
+                errors.append(repr(exc))
+
+        threads = [threading.Thread(target=worker) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for i in range(20000):
+            set_randombytes_hook((lambda n: b"Z" * n) if i % 2 else None)
+        stop.set()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
 
     def test_bad_arguments(self):
         with self.assertRaises(NcError):

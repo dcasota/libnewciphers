@@ -43,17 +43,32 @@ rounds, rate, output bits) as in the upstream `constants.h`. The tag is compared
 | KAT file in `tests/kat/ascon/` | Vectors |
 |---|---|
 | `LWC_AEAD_KAT_128_128.txt` | 1089 of 1089 (encrypt, decrypt, one tampered decrypt each) |
-| `LWC_HASH_KAT_128_256.txt` | 257 of 257 |
-| `LWC_XOF_KAT_128_512.txt` | 257 of 257 (plus a shorter output as a prefix each) |
+| `LWC_HASH_KAT_128_256.txt` | 1025 of 1025 |
+| `LWC_XOF_KAT_128_512.txt` | 1025 of 1025 (plus a shorter output as a prefix each) |
 | `LWC_CXOF_KAT_128_512.txt` | 1089 of 1089 (plus a shorter output as a prefix each) |
 
-The Hash and XOF files in the repository are trimmed to message lengths 0 to 256 bytes;
-the port checks every vector they contain. The full set always runs. Also tested, as in
+The Hash and XOF files are the complete upstream files (message lengths 0 to 1024 bytes).
+The full set always runs. Every Hash/XOF/CXOF vector also runs through the incremental
+classes with several chunk sizes, and every AEAD vector through the SP 800-232 Sec. 4.2
+options (truncated tag, nonce masking). Also tested, as in
 the C test: 200 AEAD round trips with changed ciphertext, AD, nonce and key; the limit of
 the customization string; argument checks.
 
-Run time of the whole test file: about 5 to 7 seconds.
+Run time of the whole test file: about one minute.
 
 ## Speed (one core, CPython 3.14, a loaded machine)
 
 About 4 s per MiB for AEAD128 and about 12 s per MiB for Hash256.
+
+## Options and incremental interface
+
+- `ascon_aead128_encrypt_ex(m, ad, npub, k, taglen=16)` / `ascon_aead128_decrypt_ex(c, ad, npub, k, taglen=16)`:
+  the implementation options of SP 800-232 Sec. 4.2. `taglen` 4..16 bytes truncates the tag
+  to its leftmost bytes; a 32-byte key K1 || K2 selects nonce masking (Ascon-AEAD128 under K1
+  with the nonce `npub` xor K2).
+- `AsconHash256()` with `update(data)` and `final()`; `AsconXof128()` and `AsconCxof128(cs)`
+  with `absorb(data)` and `squeeze(n)` (repeatable; the outputs concatenate to the one-shot
+  output); `copy()` on all three. The C counterparts are `nc_ascon_hash256_init/_update/_final`
+  and `nc_ascon_{xof128,cxof128}_init/_absorb/_squeeze`.
+- The AEAD functions are one-shot. The caller's duties from SP 800-232 Sec. 4.3 (unique
+  nonces, at most 2^54 bytes per key, tag-length rules) are listed in `src/ascon/README.md`.

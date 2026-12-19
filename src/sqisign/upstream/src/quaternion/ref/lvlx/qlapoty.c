@@ -220,7 +220,7 @@ quat_qlapoty_initialize_bounds(ibz_vec_2_t *ab,
     ibz_mul(&r, &li, &Ba);
     ibz_mul_2exp(&tmp, &B.v[0], 1);
     if (ibz_cmp(&r, &tmp) <= 0) {
-        fprintf(stderr, "Too low norm in Qlapoty. This should never happen.\n");
+        // libnewciphers: no diagnostics on stderr from library code (upstream: fprintf); the failure is returned
         return (0);
     }
     // a = B[0]/li
@@ -763,7 +763,7 @@ quat_qlapoty_normeq(quat_alg_elem_t *mu1,
     // find lambda
     found = quat_qlapoty_loop_two(&lambda, &s, &t, &sc, &tc, &alpha0, &r, &st0, &small.norm, &twoe);
     if (!found) {
-        fprintf(stderr, "Qlapoty loop2 found no solution. This should never happen.\n");
+        // libnewciphers: no diagnostics on stderr from library code (upstream: fprintf); the failure is returned
         return (found);
     }
 

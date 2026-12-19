@@ -34,6 +34,9 @@ and for ACVP testing `keypair_internal` (Alg. 18, from SK.seed/SK.prf/PK.seed), 
 Hedged signing draws `opt_rand` (n bytes) from `nc_randombytes()`; deterministic signing uses
 `opt_rand = PK.seed`. RNG failure is returned as an error (keygen zeroes sk and pk, sign zeroes the
 signature). Signatures are fixed-length; verify rejects any other length.
+`keypair_internal` is also the way to regenerate a key pair from stored seeds (3n bytes from an
+approved RBG). FIPS 205 defines no key-format check beyond the lengths (pk = 2n, sk = 4n bytes),
+which the fixed-size API implies; there is consequently no `check_sk` function.
 
 ## What was vendored / changed
 
@@ -50,11 +53,17 @@ signature). Signatures are fixed-length; verify rejects any other length.
   to `NC_CT_SECRET/NC_CT_DECLASSIFY` (include/nc_ct.h) when `NC_CT_TESTING` is defined.
 - MinGW: `-mcmodel=small` (avoids global `.refptr.*` stubs).
 
-## Tests (tests/test_slhdsa.c, ~1 min)
+## Tests (tests/test_slhdsa.c, 2 to 3 min)
 
-- Round trips for all 12 sets (s sets: reduced): pure/ctx/deterministic/pre-hash/internal, tampered
-  message, R, signature body, PK.root, context, wrong length, pure-vs-internal and pure-vs-prehash
-  domain separation, ctxlen 256 / invalid pre-hash / NULL-with-length rejected, RNG failure.
+- Round trips for all 12 sets: pure signing, tampered message, R, signature body, PK.root, wrong
+  length, pure-vs-internal domain separation, empty message, ctxlen 256 / invalid pre-hash /
+  NULL-with-length rejected, RNG failure in `keypair`, `sign`, `sign_ctx` and `hash_sign` (outputs
+  wiped). The six `f` sets additionally run random round trips of the context, deterministic,
+  pre-hash and internal interfaces (7 more signatures). **For the six `s` sets this second half is
+  left out** (an `s` signature is 10 to 20 times slower): it exercises only the parameter-independent
+  wrapper code (formatting of M', choice of opt_rand), and every one of these interfaces is checked
+  bit-exactly for every `s` set by the ACVP sigGen vectors below, so no `s`-set code path is
+  without a known-answer check.
 - NIST ACVP vectors from https://github.com/usnistgov/ACVP-Server tag `v1.1.0.44`,
   `gen-val/json-files/SLH-DSA-{keyGen,sigGen,sigVer}-FIPS205` (prompt + expectedResults, sigVer reasons
   from internalProjection), trimmed to 1.8 MB in `tests/kat/slhdsa/` by a Python converter
@@ -68,7 +77,16 @@ signature). Signatures are fixed-length; verify rejects any other length.
   - `slhdsa_sigver.txt`: 38 cases, all 12 sets; SHA2-128s / SHAKE-128s cover valid pure/pre-hash/internal
     plus all 6 negative reasons (modified message, modified R / SIGFORS / SIGHT, too small, too large);
     the other sets one valid and one negative case each.
-  - Status: all pass.
+  - `slhdsa_siggen_ext.txt` (0.3 MB, 46 further vectors from the same ACVP file, no overlap):
+    HashSLH-DSA with **all 12 pre-hash functions** (SHA2-128f deterministic, SHAKE-128f hedged; the
+    first file lacked SHA2-224, SHA3-224 and SHA3-384 entirely), and for each of SHA2-192s, SHA2-256s,
+    SHAKE-192s, SHAKE-256s: pure hedged, internal deterministic, internal hedged, pre-hash
+    deterministic, pre-hash hedged; for the two 128s sets internal hedged and pre-hash deterministic.
+    With both files every `s` set has bit-exact vectors for pure (det + hedged), internal (det +
+    hedged) and pre-hash signing; the test fails if a pre-hash function or an interface is missing.
+  - `slhdsa_sigver_ext.txt` (0.2 MB, 7 vectors, 128s sets): HashSLH-DSA sigVer cases for SHA2-224,
+    SHA3-224 and SHA3-384 (1 valid, 6 invalid).
+  - Status: all 199 vectors pass.
 
 ## Constant time
 

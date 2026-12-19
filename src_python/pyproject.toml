@@ -4,11 +4,43 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "newciphers"
-version = "0.1.0"
-description = "Pure-Python port of the libnewciphers C library (study, testing and interoperability)"
+dynamic = ["version"]
+description = "Python package of the libnewciphers C library: constant-time native backend (ctypes) and a pure-Python reference port"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
+keywords = ["cryptography", "post-quantum", "ML-KEM", "ML-DSA", "SLH-DSA", "Ascon"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Security :: Cryptography",
+]
+# No "license" entry on purpose: the project has not chosen a licence for its own code yet
+# (see the root README, section "Licences"). Add it here before publishing a distribution.
+
+[tool.setuptools]
+# No run-time dependencies. The known-answer vectors stay in the repository (../tests/kat) and
+# are only needed by the test suite, which is not part of the installed package.
+# The only data file is the shared library of the native backend, when it has been built and
+# copied into the package with "python native/build.py --build-dir <dir> --install" before
+# "pip install ." (a wheel built that way is platform specific although it is tagged "any").
+include-package-data = false
+
+[tool.setuptools.package-data]
+"newciphers._native" = ["lib/newciphers_native.dll", "lib/newciphers_native.so", "lib/newciphers_native.dylib"]
+
+[tool.setuptools.dynamic]
+# single source of the version: newciphers/__init__.py
+version = { attr = "newciphers.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["newciphers*"]
+exclude = ["tests*"]

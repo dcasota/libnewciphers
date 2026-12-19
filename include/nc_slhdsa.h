@@ -24,7 +24,13 @@
  * *siglen to that value (siglen may be NULL); verify rejects any other length.
  * All functions return 0 (NC_OK) on success and non-zero on failure (bad argument, ctxlen > 255,
  * RNG failure, verification failure). On a signing failure the signature buffer is zeroed.
- * A NULL m / ctx pointer is accepted only together with length 0. */
+ * A NULL m / ctx pointer is accepted only together with length 0.
+ * Input and output buffers must not overlap (sign writes the randomizer R into sig before it has
+ * finished reading m). The library keeps no global state; all functions may be called
+ * concurrently from several threads.
+ *
+ * keypair_internal is also the way to regenerate a key pair from stored seeds; the three seeds
+ * must then come from an approved RBG. FIPS 205 defines no key checks beyond the lengths. */
 #ifndef NC_SLHDSA_H
 #define NC_SLHDSA_H
 #include "nc_common.h"

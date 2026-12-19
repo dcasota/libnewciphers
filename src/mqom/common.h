@@ -218,9 +218,22 @@ out:
 #include <stdlib.h>
 /* libnewciphers: the upstream weak dummy 'alloc_peak_usage' variable was removed here
  * (unused outside the benchmarks, and MinGW emits un-prefixed '.weak.*' symbols for it). */
+#include "nc_common.h"
 #define mqom_malloc malloc // IGNORE memory-check
 #define mqom_calloc calloc // IGNORE memory-check
-#define mqom_free(ptr, sz) free(ptr) // IGNORE memory-check
+/* libnewciphers: every heap buffer is wiped before it is released, whatever it holds (GGM
+ * seeds, leaf seeds, PIOP caches, key schedules, public scratch). Upstream wipes the buffers
+ * it considers secret by hand before mqom_free(); doing it here as well makes the property
+ * independent of each call site. sz is the allocation size at every call site (the same
+ * expression as in the matching mqom_malloc/mqom_calloc; upstream's allocation probe checks
+ * exactly that). */
+static inline void nc_mqom_wipe_free(void *ptr, size_t sz) {
+	if (ptr != NULL) {
+		nc_memzero(ptr, sz);
+		free(ptr); // IGNORE memory-check
+	}
+}
+#define mqom_free(ptr, sz) nc_mqom_wipe_free((ptr), (sz))
 #define reset_alloc_usage()
 #define print_alloc_usage(s)
 #endif

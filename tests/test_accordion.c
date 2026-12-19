@@ -42,13 +42,13 @@ static size_t hexdec(uint8_t *out, const char *hex)
     return n;
 }
 
-static void run_kat(const variant *v)
+static int run_kat(const variant *v)
 {
     static char line[8192], ks[256], ts[512], ps[4096], cs[4096];
     static uint8_t key[64], tw[256], pt[2048], ct[2048], out[2048];
     FILE *f = fopen(v->kat, "r");
     int n = 0, bad = 0;
-    if (!f) { printf("FAIL: cannot open %s\n", v->kat); fails++; return; }
+    if (!f) { printf("FAIL: cannot open %s\n", v->kat); fails++; return 0; }
     while (fgets(line, sizeof line, f)) {
         size_t kl, tl, pl, cl;
         if (line[0] == '#' || sscanf(line, "%255s %511s %4095s %4095s", ks, ts, ps, cs) != 4) continue;
@@ -65,6 +65,7 @@ static void run_kat(const variant *v)
     fclose(f);
     CHECK(n > 0 && bad == 0, "%s KAT: %d mismatches out of %d", v->name, bad, n);
     printf("%s: %d %s vectors, %s\n", v->name, n, v->src, bad ? "FAILED" : "ok");
+    return n;
 }
 
 static uint64_t rs = 0x9e3779b97f4a7c15ULL;
@@ -204,6 +205,14 @@ int main(void)
         run_props(&variants[i]);
     }
     run_cascade();
+    { /* CHCTR2 known answers published by a third party (jedisct1/rust-hctr2, src/chctr2.rs) */
+        variant w = variants[3];
+        w.kat = "chctr2_aes128_hctr2rs.txt"; w.src = "third-party (hctr2-rs)";
+        CHECK(run_kat(&w) == 2, "chctr2_aes128: expected 2 hctr2-rs vectors");
+        w = variants[4];
+        w.kat = "chctr2_aes256_hctr2rs.txt"; w.src = "third-party (hctr2-rs)";
+        CHECK(run_kat(&w) == 1, "chctr2_aes256: expected 1 hctr2-rs vector");
+    }
     printf("accordion: %s\n", fails ? "FAILED" : "all tests passed");
     return fails ? 1 : 0;
 }

@@ -46,20 +46,29 @@ fn mod2exp_in_place(a: &mut Ibz, e: u32) {
     ibz_mod2exp(a, &t, e);
 }
 
-/// C: `protocols_keygen`. Returns 1 on success, 0 otherwise.
+/// Maximum number of key generation attempts (C: `NC_SQISIGN_KEYGEN_MAX_ATTEMPTS`).
+const KEYGEN_MAX_ATTEMPTS: u32 = 64;
+
+/// C: `protocols_keygen`. Returns 1 on success, 0 on failure and -1 if the randomness source failed
+/// (the C function returns 0 for both failures).
 pub fn protocols_keygen(pk: &mut PublicKey, sk: &mut SecretKey) -> i32 {
     let mut found: i32 = 0;
     let mut B_0_two = EcBasis::default();
 
     if prng_seed().is_err() {
-        return 0;
+        return -1;
     }
 
     let mut prng_keygen_domain = PrngDomain::unseeded();
     prng_keygen_domain.seed(DS_KEYGEN_DOMAIN);
 
     // iterating until a solution has been found
-    while found == 0 {
+    // Bounded (upstream: while (!found)). An attempt fails only on negligible events, so honest runs
+    // succeed in the first iteration; after KEYGEN_MAX_ATTEMPTS failures key generation reports an
+    // error instead of spinning forever.
+    let mut attempt = 0;
+    while found == 0 && attempt < KEYGEN_MAX_ATTEMPTS {
+        attempt += 1;
         found = (quat_random_ideal_O0_given_prime_norm(&mut sk.secret_ideal, &sec_degree(), &mut prng_keygen_domain)
             != 0) as i32;
 
@@ -79,6 +88,12 @@ pub fn protocols_keygen(pk: &mut PublicKey, sk: &mut SecretKey) -> i32 {
             as i32;
     }
     prng_keygen_domain.clear();
+
+    // stop here on failure (upstream went on to compute hints from an unset basis before returning 0)
+    if found == 0 {
+        prng_clear();
+        return 0;
+    }
 
     let f = (CHALLENGE_BITS + EC_EXTRA_TORSION) as i32;
 
@@ -191,6 +206,63 @@ pub fn secret_key_from_bytes(sk: &mut SecretKey, pk: &mut PublicKey, enc: &[u8])
     }
     debug_assert_eq!(off, SECRETKEY_BYTES);
     sk.curve = pk.curve;
+}
+
+/// Decodes a secret key and validates its structure (C: `secret_key_from_bytes_checked`).
+///
+/// `secret_key_from_bytes` performs no validation at all; signing with a corrupted or malformed key
+/// then divides by zero, loops forever or returns a signature that does not verify. This variant
+/// checks everything that can be checked without the secret isogeny: canonical public-key encoding
+/// and valid curve coefficient; the ideal norm n is an odd (BPSW probable) prime different from and
+/// below p; 0 <= x, y < n; (2x)^2 + (2y+1)^2 + p = 0 mod 4n (the generator (2x + (2y+1)i + j)/2 has
+/// norm divisible by n, i.e. (x, y, n) is a left O0-ideal of norm n in the inert form of
+/// `QuatIdeal`); the basis-change matrix is invertible modulo 2 (odd determinant). It uses no
+/// randomness. A key that passes may still not belong to the public key; `sqisign_sign_signature`
+/// catches that by verifying the signature it produced.
+pub fn secret_key_from_bytes_checked(sk: &mut SecretKey, pk: &mut PublicKey, enc: &[u8]) -> bool {
+    let mut pk_chk = PublicKey::default();
+    let mut ok = public_key_from_bytes_checked(&mut pk_chk, &enc[..PUBLICKEY_BYTES]);
+    secret_key_from_bytes(sk, pk, enc);
+    ok = ok && ec_curve_verify_A(&pk.curve.A) != 0;
+
+    let n = sk.secret_ideal.norm;
+    let x = sk.secret_ideal.x;
+    let y = sk.secret_ideal.y;
+    let p = quatalg_pinfty().p;
+
+    // n odd, 3 <= n < p (the decoded values are non-negative by construction)
+    ok = ok && ibz_is_odd(&n) != 0 && ibz_cmp(&n, &IBZ_CONST_THREE) >= 0 && ibz_cmp(&n, &p) < 0;
+    // 0 <= x, y < n
+    ok = ok && ibz_cmp(&x, &n) < 0 && ibz_cmp(&y, &n) < 0;
+    if ok {
+        // (2x)^2 + (2y+1)^2 + p = 0 mod 4n
+        let mut t = Ibz::default();
+        let mut u = Ibz::default();
+        let mut n4 = Ibz::default();
+        let mut s = Ibz::default();
+        ibz_add(&mut s, &x, &x);
+        ibz_mul(&mut t, &s, &s);
+        ibz_add(&mut s, &y, &y);
+        let c = s;
+        ibz_add(&mut s, &c, &IBZ_CONST_ONE);
+        ibz_mul(&mut u, &s, &s);
+        let c = t;
+        ibz_add(&mut t, &c, &u);
+        let c = t;
+        ibz_add(&mut t, &c, &p);
+        ibz_mul_2exp(&mut n4, &n, 2);
+        ibz_mod(&mut u, &t, &n4);
+        ok = ibz_is_zero(&u) != 0;
+    }
+    // n prime: BPSW only (reps <= 24 draws no random witnesses, so the signing PRNG stream is untouched)
+    ok = ok && ibz_probab_prime(&n, 1) != 0;
+    // odd determinant of the basis-change matrix
+    if ok {
+        let m = &sk.mat_BAcan_to_BA0_two;
+        let det = (ibz_get(&m.m[0][0]) & ibz_get(&m.m[1][1])) ^ (ibz_get(&m.m[0][1]) & ibz_get(&m.m[1][0]));
+        ok = (det & 1) != 0;
+    }
+    ok
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -366,10 +438,11 @@ fn compute_and_set_basis_change_matrix(
     }
 }
 
-/// C: `protocols_sign`. Returns 1 on success, 0 otherwise.
+/// C: `protocols_sign`. Returns 1 on success, 0 on failure and -1 if the randomness source failed
+/// (the C function returns 0 for both failures).
 pub fn protocols_sign(sig: &mut Signature, pk: &PublicKey, sk: &mut SecretKey, m: &[u8]) -> i32 {
     if prng_seed().is_err() {
-        return 0;
+        return -1;
     }
     let ret = protocols_sign_inner(sig, pk, sk, m);
     prng_clear();
@@ -410,7 +483,11 @@ fn protocols_sign_inner(sig: &mut Signature, pk: &PublicKey, sk: &mut SecretKey,
     // computing the commitment
     ret = commit(&mut Ecom_Eaux.E1, &mut Ecom_Eaux.B1, &mut ideal_commit, &mut prng_commit_domain) as i32;
     prng_commit_domain.clear();
-    let _ = ret; // C only asserts on it ("should never fail")
+    // Fail closed. Upstream only asserted ("should never fail") and, in a release build, went on to sign
+    // with an uninitialised commitment.
+    if ret == 0 {
+        return 0;
+    }
 
     // Hash the message to a kernel generator i.e. a scalar such that ker = P + [s]Q
     hash_to_challenge(&mut sig.chall_coeff, pk, &Ecom_Eaux.E1, m);
@@ -486,13 +563,17 @@ fn protocols_sign_inner(sig: &mut Signature, pk: &PublicKey, sk: &mut SecretKey,
         let mut b1 = QuatAlgElem::default();
 
         // Id2iso
-        let _qlapoty = dim2id2iso_ideal_to_isogeny_qlapoty(
+        let qlapoty = dim2id2iso_ideal_to_isogeny_qlapoty(
             &mut b1,
             &mut d1,
             &mut Ecom_Eaux.E2,
             &mut Ecom_Eaux.B2,
             &ideal_skchall_aux,
         );
+        // fail closed (upstream: assert only; a failed ideal-to-isogeny step left E_aux unset)
+        if qlapoty == 0 {
+            return 0;
+        }
 
         // apply matrix
         nc_invmod_remain(&mut degree_resp_inv, &ideal_skchall.norm, &remain);
@@ -551,10 +632,13 @@ pub fn sqisign_keypair() -> Result<(Vec<u8>, Vec<u8>), nc_common::NcError> {
     let mut skt = SecretKey::default();
     let mut pkt = PublicKey::default();
     secret_key_init(&mut skt);
+    // Fail closed: nothing is returned unless key generation succeeded and the big-integer layer saw no
+    // violated precondition (ibz_fault_*).
+    ibz_fault_clear();
     let ok = protocols_keygen(&mut pkt, &mut skt);
-    if ok == 0 {
+    if ok != 1 || ibz_fault_get() {
         secret_key_wipe(&mut skt);
-        return Err(nc_common::NcError::Rng);
+        return Err(if ok < 0 { nc_common::NcError::Rng } else { nc_common::NcError::Internal });
     }
     let mut sk = vec![0u8; SECRETKEY_BYTES];
     let mut pk = vec![0u8; PUBLICKEY_BYTES];
@@ -573,13 +657,32 @@ pub fn sqisign_sign_signature(m: &[u8], sk: &[u8]) -> Result<Vec<u8>, nc_common:
     let mut pkt = PublicKey::default();
     let mut sigt = Signature::default();
     secret_key_init(&mut skt);
-    secret_key_from_bytes(&mut skt, &mut pkt, sk);
+    // Fail closed (as the C library):
+    //  1. The secret key is validated (upstream decoded it unchecked: a corrupted key made signing divide
+    //     by zero, loop forever, or return success with a signature that does not verify).
+    //  2. A violated precondition of the big-integer layer (ibz_fault_*) fails the operation.
+    //  3. The signature is verified against the public key stored in the secret key before it is
+    //     released (catches a key whose parts do not belong together and any miscomputation;
+    //     verification only handles public data and costs about 10% of a signature).
+    // None of this changes the signature of a valid key.
+    ibz_fault_clear();
+    if !secret_key_from_bytes_checked(&mut skt, &mut pkt, sk) || ibz_fault_get() {
+        secret_key_wipe(&mut skt);
+        return Err(nc_common::NcError::InvalidInput);
+    }
     let ok = protocols_sign(&mut sigt, &pkt, &mut skt, m);
     secret_key_wipe(&mut skt);
-    if ok == 0 {
+    if ok < 0 {
+        return Err(nc_common::NcError::Rng);
+    }
+    if ok == 0 || ibz_fault_get() {
         return Err(nc_common::NcError::Internal);
     }
     let mut sig = vec![0u8; SIGNATURE_BYTES];
     signature_to_bytes(&mut sig, &sigt);
+    if !sqisign_verify(&sig, m, &sk[..PUBLICKEY_BYTES]) {
+        nc_common::ct::memzero(&mut sig);
+        return Err(nc_common::NcError::Internal);
+    }
     Ok(sig)
 }

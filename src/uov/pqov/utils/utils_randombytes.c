@@ -16,13 +16,13 @@ void randombytes(unsigned char *x, unsigned long long xlen) {
 
 #elif defined(_UTILS_PORTABLE_)
 /* libnewciphers: route to the library-wide RNG (overridable for KAT tests). */
-#include <stdlib.h>
 #include "nc_common.h"
 
-void randombytes(unsigned char *x, unsigned long long xlen) {
-    if (nc_randombytes(x, (size_t)xlen) != NC_OK) {
-        abort();
-    }
+/* libnewciphers: returns 0 on success, non-zero when the system RNG failed. Upstream's
+ * randombytes() returns void; here the result is propagated so that keypair/sign return an
+ * error instead of killing the host process. */
+int randombytes(unsigned char *x, unsigned long long xlen) {
+    return nc_randombytes(x, (size_t)xlen) == NC_OK ? 0 : -1;
 }
 
 #elif defined(_UTILS_SUPERCOP_)|| defined(_UTILS_PQM4_)

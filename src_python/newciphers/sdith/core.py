@@ -759,14 +759,18 @@ class ParameterSet:
 
     # ---------------------------------------------------------------------- verify
     def verify(self, sig, msg, pk):
-        """Return True if ``sig`` is a valid signature of ``msg`` under ``pk``."""
+        """Return True if ``sig`` is a valid signature of ``msg`` under ``pk``.
+
+        A signature of the wrong length is invalid (False), as in the C library; a public
+        key of the wrong length raises ``NcError``.
+        """
         sig = bytes(sig)
         msg = bytes(msg)
         pk = bytes(pk)
         if len(pk) != self.PUBLICKEYBYTES:
             raise NcError("sdith %s: wrong public key length" % self.name)
         if len(sig) != self.BYTES:
-            raise NcError("sdith %s: wrong signature length" % self.name)
+            return False  # a signature of the wrong length is simply invalid, as in C
         gf = self.gf
         lam, lb = self.lam, self.lb
         kappa, tau = self.kappa, self.tau

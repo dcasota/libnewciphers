@@ -235,6 +235,9 @@ static int8_t hqc_kem_decaps_internal(uint8_t *K_prime, const uint8_t *dk_kem, c
     memset_zero(m_prime, sizeof m_prime);
     memset_zero(K_theta_prime, sizeof K_theta_prime);
     memset_zero(K_bar, sizeof K_bar);
+    /* libnewciphers: c' = Encrypt(m') is derived from the decrypted message */
+    memset_zero(c_pke_prime_u, sizeof c_pke_prime_u);
+    memset_zero(c_pke_prime_v, sizeof c_pke_prime_v);
 
     return 0;
 }

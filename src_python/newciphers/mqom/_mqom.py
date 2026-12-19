@@ -39,19 +39,20 @@ _SEL_BLC_RIGHT = 1
 _SEL_GGM = 2
 _SEL_SEED_EXPAND = 3
 
-_SEED = 16      # lambda / 8 (category 1): seed, salt and AES block size
-_DIGEST = 32
 _GRIND_BATCH = 2048
-
-_ZERO_SEED = bytes(_SEED)
 
 
 class _Params:
     """One MQOM parameter set (the values of ``mqom3_parameters_<name>.h``)."""
 
-    def __init__(self, name, label, base_bits, ext_bits, n, tau, nb_evals_log, w, ot, t_open=0):
+    def __init__(self, name, label, sec, base_bits, ext_bits, n, tau, nb_evals_log, w, ot, t_open=0):
         self.name = name
         self.label = label
+        self.sec = sec                      # lambda: 128, 192 or 256 (NIST category 1, 3, 5)
+        self.sd = sd = sec // 8             # seed, salt and cipher block size in bytes
+        self.dg = dg = sec // 4             # digest size in bytes
+        self.sym = S.Sym(sd)                # block cipher and XOF of the category
+        self.zero_seed = bytes(sd)
         self.base_bits = base_bits          # log2 of the base field size (1 or 4)
         self.ext_bits = ext_bits            # log2 of the extension field size (8 or 16)
         self.mu = ext_bits // base_bits
@@ -60,7 +61,7 @@ class _Params:
         self.tau = tau
         self.nb_evals_log = nb_evals_log
         self.nb_evals = 1 << nb_evals_log
-        self.eta = 128 // ext_bits
+        self.eta = sec // ext_bits
         self.w = w
         self.ot = ot
         self.t_open = t_open
@@ -70,19 +71,19 @@ class _Params:
         self.eta_bytes = self.eta * ext_bits // 8           # serialized alpha / u
         self.row_bytes = self.x_bytes + self.eta_bytes      # one expanded leaf
         self.dsb = 3 if ot else 2                           # TweakSalt width
-        self.pk_size = 2 * _SEED + self.y_bytes
+        self.pk_size = 2 * sd + self.y_bytes
         self.sk_size = self.pk_size + self.x_bytes
         if ot:
             self.leaves = tau * self.nb_evals
             self.ggm_h = (self.leaves - 1).bit_length()
             self.nb_deep = 2 * self.leaves - (1 << self.ggm_h)
-            self.opening_size = t_open * _SEED + tau * (_DIGEST + self.x_bytes + self.eta_bytes)
+            self.opening_size = t_open * sd + tau * (dg + self.x_bytes + self.eta_bytes)
         else:
-            self.chunk_path = nb_evals_log * _SEED
-            self.pdelta_bytes = self.x_bytes - _SEED
-            self.chunk_size = self.chunk_path + _DIGEST + self.pdelta_bytes + self.eta_bytes
+            self.chunk_path = nb_evals_log * sd
+            self.pdelta_bytes = self.x_bytes - sd
+            self.chunk_size = self.chunk_path + dg + self.pdelta_bytes + self.eta_bytes
             self.opening_size = tau * self.chunk_size
-        self.sig_size = _DIGEST + _SEED + 4 + self.opening_size
+        self.sig_size = dg + sd + 4 + self.opening_size
         # Gray-code folding bucket of every leaf index (fields.h, get_gray_code_bit_position)
         gpos = []
         for i in range(self.nb_evals):
@@ -99,12 +100,14 @@ def _expand_equations(p, mseed_eq):
     w = ext.nbytes
     n = p.n
     nbytes = (n * (n + 1) // 2 + n) * w
-    nblocks = (nbytes + _SEED - 1) // _SEED
-    counters = b"".join([k.to_bytes(4, "little") + bytes(_SEED - 4) for k in range(nblocks)])
+    sd = p.sd
+    sym = p.sym
+    nblocks = (nbytes + sd - 1) // sd
+    counters = b"".join([k.to_bytes(4, "little") + bytes(sd - 4) for k in range(nblocks)])
     eqs = []
     for i in range(p.m_ext):
-        seed_eq = S.shake128(_DS_SEEDEQ + mseed_eq + i.to_bytes(2, "little"), _SEED)
-        stream = S.ecb(seed_eq, counters)
+        seed_eq = sym.xof(_DS_SEEDEQ + mseed_eq + i.to_bytes(2, "little"), sd)
+        stream = sym.ecb(seed_eq, counters)
         rows = []
         k = 0
         for j in range(n):
@@ -128,10 +131,12 @@ def _keygen(p, seed_x, mseed_eq):
 
 
 # ------------------------------------------------------------------------- line commitment
-def _seed_commit(key0, key1, seeds):
+def _seed_commit(p, key0, key1, seeds):
     """SeedCommit of many seeds: (Enc_k0(s) ^ LinOrtho(s)) || (Enc_k1(s) ^ LinOrtho(s))."""
-    lo = S.lin_ortho(seeds)
-    return S.interleave(S.xor_bytes(S.ecb(key0, seeds), lo), S.xor_bytes(S.ecb(key1, seeds), lo))
+    sym = p.sym
+    lo = sym.lin_ortho(seeds)
+    return S.interleave(S.xor_bytes(sym.ecb(key0, seeds), lo),
+                        S.xor_bytes(sym.ecb(key1, seeds), lo), p.sd)
 
 
 def _convert_to_line(p, salt, e, lseed, hidden=None, hidden_com=None):
@@ -145,33 +150,36 @@ def _convert_to_line(p, salt, e, lseed, hidden=None, hidden_com=None):
     dsb = p.dsb
     nb = p.nb_evals
     rb = p.row_bytes
-    ls_com = _seed_commit(S.tweak_salt(salt, _SEL_BLC_LEFT, e, dsb),
+    sd = p.sd
+    dg = p.dg
+    sym = p.sym
+    ls_com = _seed_commit(p, S.tweak_salt(salt, _SEL_BLC_LEFT, e, dsb),
                           S.tweak_salt(salt, _SEL_BLC_RIGHT, e, dsb), lseed)
     # SeedExpand: CT rows are seed || (block_1 ^ block_0) || (block_2 ^ block_0) ...,
     # OT rows are (block_0 ^ LinOrtho(seed)) || (block_1 ^ LinOrtho(seed)) ...
     comps = []
     if p.ot:
-        mask = int.from_bytes(S.lin_ortho(lseed), "big")
+        mask = int.from_bytes(sym.lin_ortho(lseed), "big")
         first = 0
         todo = rb
     else:
         mask = int.from_bytes(
-            S.ecb(S.tweak_salt(salt, _SEL_SEED_EXPAND, e, dsb), lseed), "big")
+            sym.ecb(S.tweak_salt(salt, _SEL_SEED_EXPAND, e, dsb), lseed), "big")
         comps.append(lseed)
         first = 1
-        todo = rb - _SEED
+        todo = rb - sd
     size = len(lseed)
-    for t in range((todo + _SEED - 1) // _SEED):
+    for t in range((todo + sd - 1) // sd):
         key = S.tweak_salt(salt, _SEL_SEED_EXPAND, e + 64 * (first + t), dsb)
-        comps.append((int.from_bytes(S.ecb(key, lseed), "big") ^ mask).to_bytes(size, "big"))
+        comps.append((int.from_bytes(sym.ecb(key, lseed), "big") ^ mask).to_bytes(size, "big"))
     rows = bytearray(nb * rb)
     for t, comp in enumerate(comps):
-        off = t * _SEED
-        for c in range(min(_SEED, rb - off)):
-            rows[off + c::rb] = comp[c::_SEED]
+        off = t * sd
+        for c in range(min(sd, rb - off)):
+            rows[off + c::rb] = comp[c::sd]
     if hidden is not None:
         rows[hidden * rb:(hidden + 1) * rb] = bytes(rb)
-        ls_com = ls_com[:hidden * _DIGEST] + hidden_com + ls_com[(hidden + 1) * _DIGEST:]
+        ls_com = ls_com[:hidden * dg] + hidden_com + ls_com[(hidden + 1) * dg:]
     rows = bytes(rows)
     folds = [0] * p.nb_evals_log
     acc = 0
@@ -202,7 +210,7 @@ def _fold_to_line(p, folds):
 
 
 def _hash_com1(p, salt, e, ls_com, delta_x):
-    return S.shake128(_DS_COM1 + bytes([e]) + salt + ls_com + delta_x, _DIGEST)
+    return p.sym.xof(_DS_COM1 + bytes([e]) + salt + ls_com + delta_x, p.dg)
 
 
 def _line_sign(p, salt, e, lseed, x):
@@ -230,7 +238,9 @@ def _line_eval(p, salt, e, lseed, i_star, hidden_com, delta_x):
 
 # --- Correlated Trees (blc_ct_default.c, ggm_tree_small.c)
 def _ct_commit(p, mseed, salt, x):
-    delta = x[:_SEED]
+    sd = p.sd
+    sym = p.sym
+    delta = x[:sd]
     dsb = p.dsb
     com1 = []
     x0 = []
@@ -241,15 +251,15 @@ def _ct_commit(p, mseed, salt, x):
     pdeltas = []
     for e in range(p.tau):
         # small GGM tree: levels[d] holds the nodes 2^d .. 2^(d+1)-1
-        left = S.derive(S.tweak_salt(salt, _SEL_GGM, e, dsb), mseed)
+        left = sym.derive(S.tweak_salt(salt, _SEL_GGM, e, dsb), mseed)
         level = left + S.xor_bytes(left, delta)
         levels = [None, level]
         for j in range(1, p.nb_evals_log):
-            left = S.derive(S.tweak_salt(salt, _SEL_GGM, e + 64 * j, dsb), level)
-            level = S.interleave(left, S.xor_bytes(left, level))
+            left = sym.derive(S.tweak_salt(salt, _SEL_GGM, e + 64 * j, dsb), level)
+            level = S.interleave(left, S.xor_bytes(left, level), sd)
             levels.append(level)
         ls_com, delta_x, x0_e, u0_e, u1_e = _line_sign(p, salt, e, level, x)
-        pdelta = delta_x[_SEED:]
+        pdelta = delta_x[sd:]
         com1.append(_hash_com1(p, salt, e, ls_com, pdelta))
         x0.append(x0_e)
         u0.append(u0_e)
@@ -263,15 +273,17 @@ def _ct_commit(p, mseed, salt, x):
 def _ct_open(p, key, i_star, alpha1):
     trees, ls_coms, pdeltas = key
     ext = p.ext
+    sd = p.sd
+    dg = p.dg
     out = []
     for e in range(p.tau):
         i = p.nb_evals + i_star[e]
         levels = trees[e]
         for d in range(p.nb_evals_log, 0, -1):
             k = (i ^ 1) - (1 << d)
-            out.append(levels[d][k * _SEED:(k + 1) * _SEED])
+            out.append(levels[d][k * sd:(k + 1) * sd])
             i >>= 1
-        out.append(ls_coms[e][i_star[e] * _DIGEST:(i_star[e] + 1) * _DIGEST])
+        out.append(ls_coms[e][i_star[e] * dg:(i_star[e] + 1) * dg])
         out.append(pdeltas[e])
         out.append(ext.serialize(alpha1[e]))
     return b"".join(out)
@@ -280,6 +292,10 @@ def _ct_open(p, key, i_star, alpha1):
 def _ct_eval(p, salt, opening, i_star):
     ext = p.ext
     dsb = p.dsb
+    sd = p.sd
+    dg = p.dg
+    sym = p.sym
+    zero_seed = p.zero_seed
     logn = p.nb_evals_log
     com1 = []
     x_eval = []
@@ -289,8 +305,8 @@ def _ct_eval(p, salt, opening, i_star):
         chunk = opening[e * p.chunk_size:(e + 1) * p.chunk_size]
         path = chunk[:p.chunk_path]
         off = p.chunk_path
-        hidden_com = chunk[off:off + _DIGEST]
-        off += _DIGEST
+        hidden_com = chunk[off:off + dg]
+        off += dg
         pdelta = chunk[off:off + p.pdelta_bytes]
         off += p.pdelta_bytes
         alpha1.append(ext.parse(chunk[off:]))
@@ -299,18 +315,18 @@ def _ct_eval(p, salt, opening, i_star):
         # at depth logn - j.  The ancestor itself (the "hole") is unknown at every level; its
         # slot carries meaningless bytes that never reach a revealed leaf.
         hole = (p.nb_evals + ist) >> (logn - 1)                # node index at depth 1
-        sib = path[(logn - 1) * _SEED:logn * _SEED]
-        level = sib + _ZERO_SEED if hole & 1 else _ZERO_SEED + sib
+        sib = path[(logn - 1) * sd:logn * sd]
+        level = sib + zero_seed if hole & 1 else zero_seed + sib
         for j in range(1, logn):
-            left = S.derive(S.tweak_salt(salt, _SEL_GGM, e + 64 * j, dsb), level)
-            level = bytearray(S.interleave(left, S.xor_bytes(left, level)))
+            left = sym.derive(S.tweak_salt(salt, _SEL_GGM, e + 64 * j, dsb), level)
+            level = bytearray(S.interleave(left, S.xor_bytes(left, level), sd))
             d = j + 1
             hole = (p.nb_evals + ist) >> (logn - d)
             k = (hole ^ 1) - (1 << d)
-            level[k * _SEED:(k + 1) * _SEED] = path[(logn - d) * _SEED:(logn - d + 1) * _SEED]
+            level[k * sd:(k + 1) * sd] = path[(logn - d) * sd:(logn - d + 1) * sd]
             level = bytes(level)
-        lseed = level[:ist * _SEED] + _ZERO_SEED + level[(ist + 1) * _SEED:]
-        delta_x = _ZERO_SEED + pdelta
+        lseed = level[:ist * sd] + zero_seed + level[(ist + 1) * sd:]
+        delta_x = zero_seed + pdelta
         ls_com, xe, ue = _line_eval(p, salt, e, lseed, ist, hidden_com, delta_x)
         com1.append(_hash_com1(p, salt, e, ls_com, pdelta))
         x_eval.append(xe)
@@ -365,36 +381,39 @@ def _ot_path_nodes(p, hidden):
 
 def _ot_ggm_keys(p, salt, nodes):
     dsb = p.dsb
-    head = salt[:_SEED - dsb]
+    head = salt[:p.sd - dsb]
     return b"".join([head + (_SEL_GGM + 4 * k).to_bytes(dsb, "little") for k in nodes])
 
 
 def _ot_leaves_by_repetition(p, node):
-    """lseed_e[i] = leaf tau*i + e, for every repetition e (node: all tree nodes, 16 bytes each)."""
+    """lseed_e[i] = leaf tau*i + e, for every repetition e (node: all tree nodes, one seed each)."""
+    sd = p.sd
     two_h = 1 << p.ggm_h
     # logical order: deep leaves (tree indices 2^h ..), then shallow ones (tree indices M ..)
-    lseed_all = node[two_h * _SEED:] + node[p.leaves * _SEED:two_h * _SEED]
+    lseed_all = node[two_h * sd:] + node[p.leaves * sd:two_h * sd]
     tau = p.tau
-    step = tau * _SEED
+    step = tau * sd
     out = []
     for e in range(tau):
-        buf = bytearray(p.nb_evals * _SEED)
-        for c in range(_SEED):
-            buf[c::_SEED] = lseed_all[e * _SEED + c::step]
+        buf = bytearray(p.nb_evals * sd)
+        for c in range(sd):
+            buf[c::sd] = lseed_all[e * sd + c::step]
         out.append(bytes(buf))
     return out
 
 
 def _ot_commit(p, mseed, salt, x):
     leaves = p.leaves
-    node = bytearray(2 * leaves * _SEED)
-    node[_SEED:2 * _SEED] = mseed
+    sd = p.sd
+    sym = p.sym
+    node = bytearray(2 * leaves * sd)
+    node[sd:2 * sd] = mseed
     a = 1
     while a < leaves:                            # one tree level per iteration
         b = min(2 * a, leaves)
-        parents = bytes(node[a * _SEED:b * _SEED])
-        left = S.derive_multi(_ot_ggm_keys(p, salt, range(a, b)), parents)
-        node[2 * a * _SEED:2 * b * _SEED] = S.interleave(left, S.xor_bytes(left, parents))
+        parents = bytes(node[a * sd:b * sd])
+        left = sym.derive_multi(_ot_ggm_keys(p, salt, range(a, b)), parents)
+        node[2 * a * sd:2 * b * sd] = S.interleave(left, S.xor_bytes(left, parents), sd)
         a *= 2
     node = bytes(node)
     com1 = []
@@ -417,11 +436,13 @@ def _ot_commit(p, mseed, salt, x):
 def _ot_open(p, key, i_star, alpha1):
     node, ls_coms, deltas = key
     ext = p.ext
+    sd = p.sd
+    dg = p.dg
     path_nodes = _ot_path_nodes(p, _ot_hidden_nodes(p, i_star))
     if path_nodes is None or len(path_nodes) != p.t_open:
         raise NcError("mqom: internal error, invalid OT opening set")
-    out = [node[k * _SEED:(k + 1) * _SEED] for k in path_nodes]
-    out += [ls_coms[e][i_star[e] * _DIGEST:(i_star[e] + 1) * _DIGEST] for e in range(p.tau)]
+    out = [node[k * sd:(k + 1) * sd] for k in path_nodes]
+    out += [ls_coms[e][i_star[e] * dg:(i_star[e] + 1) * dg] for e in range(p.tau)]
     out += deltas
     out += [ext.serialize(a) for a in alpha1]
     return b"".join(out)
@@ -431,22 +452,25 @@ def _ot_eval(p, salt, opening, i_star):
     ext = p.ext
     tau = p.tau
     leaves = p.leaves
-    path = opening[:p.t_open * _SEED]
-    off = p.t_open * _SEED
-    hidden_coms = opening[off:off + tau * _DIGEST]
-    off += tau * _DIGEST
+    sd = p.sd
+    dg = p.dg
+    sym = p.sym
+    path = opening[:p.t_open * sd]
+    off = p.t_open * sd
+    hidden_coms = opening[off:off + tau * dg]
+    off += tau * dg
     delta_all = opening[off:off + tau * p.x_bytes]
     off += tau * p.x_bytes
     alpha_all = opening[off:]
     # LargeGGMTree_PartiallyExpand: revealed nodes are read from the path, everything
     # below them is derived; hidden leaves stay zero.
     path_nodes = _ot_path_nodes(p, _ot_hidden_nodes(p, i_star))
-    if path_nodes is None:
-        return None
-    node = bytearray(2 * leaves * _SEED)
+    if path_nodes is None or len(path_nodes) != p.t_open:
+        return None                              # as LargeGGMTree_PartiallyExpand in C
+    node = bytearray(2 * leaves * sd)
     by_level = {}
     for idx, k in enumerate(path_nodes):
-        node[k * _SEED:(k + 1) * _SEED] = path[idx * _SEED:(idx + 1) * _SEED]
+        node[k * sd:(k + 1) * sd] = path[idx * sd:(idx + 1) * sd]
         if k < leaves:
             by_level.setdefault(k.bit_length(), []).append(k)
     frontier = []
@@ -454,15 +478,15 @@ def _ot_eval(p, salt, opening, i_star):
         frontier = sorted(frontier + by_level.get(bl, []))
         if not frontier:
             continue
-        parents = b"".join([node[k * _SEED:(k + 1) * _SEED] for k in frontier])
-        left = S.derive_multi(_ot_ggm_keys(p, salt, frontier), parents)
+        parents = b"".join([node[k * sd:(k + 1) * sd] for k in frontier])
+        left = sym.derive_multi(_ot_ggm_keys(p, salt, frontier), parents)
         right = S.xor_bytes(left, parents)
         nxt = []
         pos = 0
         for k in frontier:
-            node[2 * k * _SEED:(2 * k + 1) * _SEED] = left[pos:pos + _SEED]
-            node[(2 * k + 1) * _SEED:(2 * k + 2) * _SEED] = right[pos:pos + _SEED]
-            pos += _SEED
+            node[2 * k * sd:(2 * k + 1) * sd] = left[pos:pos + sd]
+            node[(2 * k + 1) * sd:(2 * k + 2) * sd] = right[pos:pos + sd]
+            pos += sd
             if 2 * k < leaves:
                 nxt.append(2 * k)
             if 2 * k + 1 < leaves:
@@ -477,7 +501,7 @@ def _ot_eval(p, salt, opening, i_star):
     for e, lseed in enumerate(_ot_leaves_by_repetition(p, bytes(node))):
         delta_x = delta_all[e * xb:(e + 1) * xb]
         ls_com, xe, ue = _line_eval(p, salt, e, lseed, i_star[e],
-                                    hidden_coms[e * _DIGEST:(e + 1) * _DIGEST], delta_x)
+                                    hidden_coms[e * dg:(e + 1) * dg], delta_x)
         com1.append(_hash_com1(p, salt, e, ls_com, delta_x))
         x_eval.append(xe)
         u_eval.append(ue)
@@ -486,28 +510,29 @@ def _ot_eval(p, salt, opening, i_star):
 
 
 # ------------------------------------------------------------------------------ challenge
-def _grinding_material(sig_id):
+def _grinding_material(p, sig_id):
     """XOF_5(sig_id) = g0 | g1 | k0 | k1, with the 2-bit selectors written into the keys."""
-    g = _SEED - 4
-    buf = S.shake128(_DS_GRINDING + sig_id, 2 * g + 2 * _SEED)
-    k0 = bytearray(buf[2 * g:2 * g + _SEED])
-    k1 = bytearray(buf[2 * g + _SEED:])
+    sd = p.sd
+    g = sd - 4
+    buf = p.sym.xof(_DS_GRINDING + sig_id, 2 * g + 2 * sd)
+    k0 = bytearray(buf[2 * g:2 * g + sd])
+    k1 = bytearray(buf[2 * g + sd:])
     k0[-1] = (k0[-1] & 0x3F) | 0x80
     k1[-1] = (k1[-1] & 0x3F) | 0xC0
     return buf[:g], buf[g:2 * g], bytes(k0), bytes(k1)
 
 
 def _i_star_from(p, sig_id, nonce, ct0, ct1):
-    tmp = S.shake128(_DS_CHALLENGE + sig_id + nonce + ct0 + ct1, 2 * p.tau)
+    tmp = p.sym.xof(_DS_CHALLENGE + sig_id + nonce + ct0 + ct1, 2 * p.tau)
     mask = p.nb_evals - 1
     return [(tmp[2 * e] | (tmp[2 * e + 1] << 8)) & mask for e in range(p.tau)]
 
 
 def _derive_challenge(p, sig_id, nonce):
     """DeriveChallenge (verifier): the challenge of one nonce, or None if it is rejected."""
-    g0, g1, k0, k1 = _grinding_material(sig_id)
-    ct0 = S.ecb(k0, g0 + nonce)
-    ct1 = S.ecb(k1, g1 + nonce)
+    g0, g1, k0, k1 = _grinding_material(p, sig_id)
+    ct0 = p.sym.ecb(k0, g0 + nonce)
+    ct1 = p.sym.ecb(k1, g1 + nonce)
     trunc = (int.from_bytes(ct0[:4], "little") ^ int.from_bytes(ct1[:4], "little"))
     if trunc & ((1 << (p.w - 1)) - 1):
         return None
@@ -519,7 +544,9 @@ def _derive_challenge(p, sig_id, nonce):
 
 def _sample_challenge(p, sig_id):
     """SampleChallenge (signer): the smallest 32-bit nonce with a valid challenge."""
-    g0, g1, k0, k1 = _grinding_material(sig_id)
+    g0, g1, k0, k1 = _grinding_material(p, sig_id)
+    sd = p.sd
+    sym = p.sym
     wbits = p.w - 1
     full, rem = divmod(wbits, 8)
     # per byte position of c0 ^ c1: a table mapping the byte to 0 iff its checked bits are 0
@@ -531,13 +558,13 @@ def _sample_challenge(p, sig_id):
     while start < (1 << 32):
         stop = min(start + _GRIND_BATCH, 1 << 32)
         nonces = [i.to_bytes(4, "little") for i in range(start, stop)]
-        c0 = S.ecb(k0, b"".join([g0 + v for v in nonces]))
-        c1 = S.ecb(k1, b"".join([g1 + v for v in nonces]))
+        c0 = sym.ecb(k0, b"".join([g0 + v for v in nonces]))
+        c1 = sym.ecb(k1, b"".join([g1 + v for v in nonces]))
         x = (fb(c0, "big") ^ fb(c1, "big")).to_bytes(len(c0), "big")
         # candidates: the first w-1 bits (little-endian bit order) of c0 ^ c1 are zero
         cand = range(stop - start)
         for b, table in enumerate(tables):
-            col = x[b::_SEED]
+            col = x[b::sd]
             if table is not None:
                 col = col.translate(table)
             if b == 0:
@@ -552,8 +579,8 @@ def _sample_challenge(p, sig_id):
                 break
         for i in cand:
             nonce = nonces[i]
-            i_star = _i_star_from(p, sig_id, nonce, c0[i * _SEED:(i + 1) * _SEED],
-                                  c1[i * _SEED:(i + 1) * _SEED])
+            i_star = _i_star_from(p, sig_id, nonce, c0[i * sd:(i + 1) * sd],
+                                  c1[i * sd:(i + 1) * sd])
             if not p.ot or _ot_is_valid_challenge(p, i_star):
                 return i_star, nonce
         start = stop
@@ -564,7 +591,7 @@ def _sample_challenge(p, sig_id):
 def _gamma(p, com):
     ext = p.ext
     row = p.y_bytes
-    stream = S.shake128(_DS_GAMMA + com, p.eta * row)
+    stream = p.sym.xof(_DS_GAMMA + com, p.eta * row)
     return [ext.parse(stream[i * row:(i + 1) * row]) for i in range(p.eta)]
 
 
@@ -617,9 +644,10 @@ def _recompute_p_alpha(p, com1, alpha1, i_star, x_eval, u_eval, mseed_eq, y):
 def _fiat_shamir(p, pk, msg_hash, com1, alpha0, alpha1):
     ext = p.ext
     pairs = b"".join([ext.serialize(a0) + ext.serialize(a1) for a0, a1 in zip(alpha0, alpha1)])
-    com2 = S.shake128(_DS_COM2 + pairs, _DIGEST)
-    presig_id = S.shake128(_DS_PRESIGID + pk + b"".join(com1) + com2, _DIGEST)
-    return S.shake128(_DS_SIGID + presig_id + msg_hash, _DIGEST)
+    xof = p.sym.xof
+    com2 = xof(_DS_COM2 + pairs, p.dg)
+    presig_id = xof(_DS_PRESIGID + pk + b"".join(com1) + com2, p.dg)
+    return xof(_DS_SIGID + presig_id + msg_hash, p.dg)
 
 
 # --------------------------------------------------------------------------- public API
@@ -647,7 +675,7 @@ class Mqom:
         """Generate a key pair: returns ``(pk, sk)``."""
         p = self._p
         seed_x = randombytes(p.x_bytes)
-        mseed_eq = randombytes(2 * _SEED)
+        mseed_eq = randombytes(2 * p.sd)
         return _keygen(p, seed_x, mseed_eq)
 
     def sign(self, msg, sk):
@@ -657,8 +685,8 @@ class Mqom:
         sk = _as_bytes(sk, "the secret key")
         if len(sk) != p.sk_size:
             raise NcError("mqom: the secret key must be %d bytes" % p.sk_size)
-        mseed = randombytes(_SEED)
-        salt = randombytes(_SEED)
+        mseed = randombytes(p.sd)
+        salt = randombytes(p.sd)
         return self._sign(sk, msg, salt, mseed)
 
     def _sign(self, sk, msg, salt, mseed):
@@ -666,10 +694,10 @@ class Mqom:
         pk = sk[:p.pk_size]
         x = sk[p.pk_size:]
         xl = F.lift_base(x, p.base_bits, p.n)
-        msg_hash = S.shake128(_DS_MSGDIGEST + msg, _DIGEST)
+        msg_hash = p.sym.xof(_DS_MSGDIGEST + msg, p.dg)
         commit = _ot_commit if p.ot else _ct_commit
         com1, key, x0, u0, u1 = commit(p, mseed, salt, x)
-        alpha0, alpha1 = _compute_p_alpha(p, com1, x0, u0, u1, xl, pk[:2 * _SEED])
+        alpha0, alpha1 = _compute_p_alpha(p, com1, x0, u0, u1, xl, pk[:2 * p.sd])
         sig_id = _fiat_shamir(p, pk, msg_hash, com1, alpha0, alpha1)
         i_star, nonce = _sample_challenge(p, sig_id)
         opening = (_ot_open if p.ot else _ct_open)(p, key, i_star, alpha1)
@@ -681,9 +709,8 @@ class Mqom:
     def verify(self, sig, msg, pk):
         """Return True if ``sig`` is a valid signature of ``msg`` under ``pk``, else False.
 
-        Wrong argument types and a public key or signature of the wrong length raise
-        ``NcError`` (PORTING.md convention; the C function returns its error code for a
-        wrong signature length).
+        A signature of the wrong length is simply invalid (``False``), as in the C library.
+        Wrong argument types and a public key of the wrong length raise ``NcError``.
         """
         p = self._p
         sig = _as_bytes(sig, "the signature")
@@ -692,14 +719,16 @@ class Mqom:
         if len(pk) != p.pk_size:
             raise NcError("mqom: the public key must be %d bytes" % p.pk_size)
         if len(sig) != p.sig_size:
-            raise NcError("mqom: the signature must be %d bytes" % p.sig_size)
-        mseed_eq = pk[:2 * _SEED]
-        y = p.ext.parse(pk[2 * _SEED:])
-        sig_id = sig[:_DIGEST]
-        salt = sig[_DIGEST:_DIGEST + _SEED]
-        nonce = sig[_DIGEST + _SEED:_DIGEST + _SEED + 4]
-        opening = sig[_DIGEST + _SEED + 4:]
-        msg_hash = S.shake128(_DS_MSGDIGEST + msg, _DIGEST)
+            return False
+        sd = p.sd
+        dg = p.dg
+        mseed_eq = pk[:2 * sd]
+        y = p.ext.parse(pk[2 * sd:])
+        sig_id = sig[:dg]
+        salt = sig[dg:dg + sd]
+        nonce = sig[dg + sd:dg + sd + 4]
+        opening = sig[dg + sd + 4:]
+        msg_hash = p.sym.xof(_DS_MSGDIGEST + msg, dg)
         i_star = _derive_challenge(p, sig_id, nonce)
         if i_star is None:
             return False
@@ -711,14 +740,27 @@ class Mqom:
         return ct_eq(sig_id, _fiat_shamir(p, pk, msg_hash, com1, alpha0, alpha1))
 
 
-#            name                   label                      base ext  n   tau logN w  ot  T_open
+# All 18 instances of the specification (values of mqom3_parameters_<name>.h):
+#            name                   label                     sec base ext  n  tau logN w  ot  T_open
 _SETS = (
-    _Params("cat1_gf16_fast_ct", "MQOM3-L1-gf16-fast-ct", 4, 8, 64, 17, 8, 9, False),
-    _Params("cat1_gf16_fast_ot", "MQOM3-L1-gf16-fast-ot", 4, 8, 64, 17, 8, 9, True, 119),
-    _Params("cat1_gf16_short_ct", "MQOM3-L1-gf16-short-ct", 4, 16, 64, 12, 11, 8, False),
-    _Params("cat1_gf16_short_ot", "MQOM3-L1-gf16-short-ot", 4, 16, 64, 12, 11, 8, True, 120),
-    _Params("cat1_gf2_shorter_ct", "MQOM3-L1-gf2-shorter-ct", 1, 16, 160, 10, 12, 18, False),
-    _Params("cat1_gf2_shorter_ot", "MQOM3-L1-gf2-shorter-ot", 1, 16, 160, 10, 13, 8, True, 110),
+    _Params("cat1_gf16_fast_ct", "MQOM3-L1-gf16-fast-ct", 128, 4, 8, 64, 17, 8, 9, False),
+    _Params("cat1_gf16_fast_ot", "MQOM3-L1-gf16-fast-ot", 128, 4, 8, 64, 17, 8, 9, True, 119),
+    _Params("cat1_gf16_short_ct", "MQOM3-L1-gf16-short-ct", 128, 4, 16, 64, 12, 11, 8, False),
+    _Params("cat1_gf16_short_ot", "MQOM3-L1-gf16-short-ot", 128, 4, 16, 64, 12, 11, 8, True, 120),
+    _Params("cat1_gf2_shorter_ct", "MQOM3-L1-gf2-shorter-ct", 128, 1, 16, 160, 10, 12, 18, False),
+    _Params("cat1_gf2_shorter_ot", "MQOM3-L1-gf2-shorter-ot", 128, 1, 16, 160, 10, 13, 8, True, 110),
+    _Params("cat3_gf16_fast_ct", "MQOM3-L3-gf16-fast-ct", 192, 4, 8, 96, 26, 8, 10, False),
+    _Params("cat3_gf16_fast_ot", "MQOM3-L3-gf16-fast-ot", 192, 4, 8, 96, 26, 8, 10, True, 186),
+    _Params("cat3_gf16_short_ct", "MQOM3-L3-gf16-short-ct", 192, 4, 16, 96, 18, 11, 12, False),
+    _Params("cat3_gf16_short_ot", "MQOM3-L3-gf16-short-ot", 192, 4, 16, 96, 19, 11, 2, True, 175),
+    _Params("cat3_gf2_shorter_ct", "MQOM3-L3-gf2-shorter-ct", 192, 1, 16, 240, 16, 12, 16, False),
+    _Params("cat3_gf2_shorter_ot", "MQOM3-L3-gf2-shorter-ot", 192, 1, 16, 240, 17, 12, 5, True, 170),
+    _Params("cat5_gf16_fast_ct", "MQOM3-L5-gf16-fast-ct", 256, 4, 8, 128, 35, 8, 11, False),
+    _Params("cat5_gf16_fast_ot", "MQOM3-L5-gf16-fast-ot", 256, 4, 8, 128, 36, 8, 4, True, 235),
+    _Params("cat5_gf16_short_ct", "MQOM3-L5-gf16-short-ct", 256, 4, 16, 128, 25, 11, 6, False),
+    _Params("cat5_gf16_short_ot", "MQOM3-L5-gf16-short-ot", 256, 4, 16, 128, 25, 11, 6, True, 238),
+    _Params("cat5_gf2_shorter_ct", "MQOM3-L5-gf2-shorter-ct", 256, 1, 16, 320, 22, 12, 14, False),
+    _Params("cat5_gf2_shorter_ot", "MQOM3-L5-gf2-shorter-ot", 256, 1, 16, 320, 22, 12, 14, True, 241),
 )
 
 PARAMETER_SETS = {p.name: Mqom(p) for p in _SETS}

@@ -17,13 +17,50 @@
  *       (Algorithms 6-8) for ACVP / known-answer testing: the key pair is derived from the
  *       32-byte seed xi, signing takes the 32-byte rnd explicitly (all-zero rnd = the FIPS 204
  *       "deterministic" variant), and the message is the already formatted M'
- *       (for pure ML-DSA M' = 0x00 || ctxlen || ctx || M). Do not use these to sign
- *       application messages: they bypass domain separation.
+ *       (for pure ML-DSA M' = 0x00 || ctxlen || ctx || M). Do not use sign_internal /
+ *       verify_internal for application messages: they bypass domain separation.
+ *
+ *   nc_mldsa_<ps>_sign_ctx_deterministic
+ *       The FIPS 204 "deterministic" variant of ML-DSA.Sign (rnd = 0^32, Section 3.4): no
+ *       RNG is used. Prefer the hedged default unless reproducible signatures are required.
+ *
+ *   nc_mldsa_<ps>_hash_sign_digest / _hash_sign_digest_deterministic / _hash_verify_digest
+ *       HashML-DSA.Sign / HashML-DSA.Verify (FIPS 204 Algorithms 4 and 5, "pre-hash").
+ *       The caller hashes the message with one of the 12 approved functions and passes the
+ *       digest ph = PH(M) together with the function's identifier NC_MLDSA_PH_*; the
+ *       library builds M' = 0x01 || ctxlen || ctx || OID(PH) || ph. phlen must be exactly the
+ *       output length of the function (NC_MLDSA_PH_SHAKE_128: 32 bytes, _SHAKE_256: 64
+ *       bytes), otherwise the call fails. HashML-DSA and pure ML-DSA signatures are domain
+ *       separated: neither verifies as the other.
+ *
+ *   nc_mldsa_<ps>_compute_mu / _sign_extmu / _sign_extmu_deterministic / _verify_extmu
+ *       "External mu" (FIPS 204 Section 6.2/6.3 and Algorithm 7 line 6): the message
+ *       representative mu = H(H(pk, 64) || M', 64) is computed outside the signing module
+ *       (compute_mu does it for pure ML-DSA with a context string and needs only the public
+ *       key), and sign_extmu / verify_extmu run ML-DSA.Sign_internal / Verify_internal on
+ *       that 64-byte mu. A signature made this way is an ordinary ML-DSA signature and
+ *       verifies with verify_ctx (and vice versa).
+ *
+ *   nc_mldsa_<ps>_pk_from_sk
+ *       Key-format check for an imported secret key: verifies that s1 and s2 are in range,
+ *       recomputes t = A*s1 + s2 and checks the stored t0 and tr = H(pk), and writes the
+ *       matching public key. Non-zero return (pk zeroized) if sk is not a consistent
+ *       ML-DSA secret key. The signing functions do NOT run this check on every call.
  *
  * All functions return 0 on success and non-zero on failure (invalid signature, bad length,
- * context too long, RNG failure). On failure, sign writes an all-zero signature and
- * *siglen = 0; keypair zeroizes pk and sk. Keys use the FIPS 204 encodings pkEncode
- * (rho || t1) and skEncode (rho || K || tr || s1 || s2 || t0). */
+ * context too long, unknown pre-hash function, RNG failure). On failure, sign writes an
+ * all-zero signature and *siglen = 0; keypair zeroizes pk and sk. Keys use the FIPS 204
+ * encodings pkEncode (rho || t1) and skEncode (rho || K || tr || s1 || s2 || t0).
+ *
+ * keypair_internal is also the way to keep only the 32-byte seed xi as the private key
+ * (FIPS 204 Section 3.6.3 allows storing the seed): regenerate (pk, sk) from it when needed.
+ *
+ * With the CMake option NC_MLDSA_KEYGEN_PCT=ON, keypair and keypair_internal additionally
+ * run a pairwise consistency test (sign + verify with the new key, FIPS 140-3 IG 10.3.A)
+ * and fail if it does not pass.
+ *
+ * Input and output buffers must not overlap. The library keeps no global state; all functions
+ * may be called concurrently from several threads. */
 #ifndef NC_MLDSA_H
 #define NC_MLDSA_H
 #include "nc_common.h"
@@ -34,6 +71,50 @@ extern "C" {
 #define NC_MLDSA_SEEDBYTES 32         /* xi for keypair_internal */
 #define NC_MLDSA_RNDBYTES 32          /* rnd for sign_internal */
 #define NC_MLDSA_CTX_MAXBYTES 255     /* maximum context-string length */
+#define NC_MLDSA_MUBYTES 64           /* external mu */
+
+/* Pre-hash functions of HashML-DSA (FIPS 204 Section 5.4; OIDs 2.16.840.1.101.3.4.2.x from the
+ * NIST CSOR). The values equal nc_slhdsa_prehash and mldsa-native's MLD_PREHASH_*. The
+ * digest length the caller must supply is given in bytes. */
+#define NC_MLDSA_PH_SHA2_224 1      /* 28 */
+#define NC_MLDSA_PH_SHA2_256 2      /* 32 */
+#define NC_MLDSA_PH_SHA2_384 3      /* 48 */
+#define NC_MLDSA_PH_SHA2_512 4      /* 64 */
+#define NC_MLDSA_PH_SHA2_512_224 5  /* 28 */
+#define NC_MLDSA_PH_SHA2_512_256 6  /* 32 */
+#define NC_MLDSA_PH_SHA3_224 7      /* 28 */
+#define NC_MLDSA_PH_SHA3_256 8      /* 32 */
+#define NC_MLDSA_PH_SHA3_384 9      /* 48 */
+#define NC_MLDSA_PH_SHA3_512 10     /* 64 */
+#define NC_MLDSA_PH_SHAKE_128 11    /* 32 (256-bit output) */
+#define NC_MLDSA_PH_SHAKE_256 12    /* 64 (512-bit output) */
+
+/* Deterministic signing, HashML-DSA, external mu and secret-key validation; declared once per
+ * parameter set below. */
+#define NC_MLDSA_DECLARE_EXT(ps)                                                                  \
+    int nc_mldsa_##ps##_sign_ctx_deterministic(uint8_t *sig, size_t *siglen, const uint8_t *m,    \
+                                               size_t mlen, const uint8_t *ctx, size_t ctxlen,    \
+                                               const uint8_t *sk);                                \
+    int nc_mldsa_##ps##_hash_sign_digest(uint8_t *sig, size_t *siglen, const uint8_t *ph,         \
+                                         size_t phlen, const uint8_t *ctx, size_t ctxlen,         \
+                                         int hashalg, const uint8_t *sk);                         \
+    int nc_mldsa_##ps##_hash_sign_digest_deterministic(uint8_t *sig, size_t *siglen,              \
+                                                       const uint8_t *ph, size_t phlen,           \
+                                                       const uint8_t *ctx, size_t ctxlen,         \
+                                                       int hashalg, const uint8_t *sk);           \
+    int nc_mldsa_##ps##_hash_verify_digest(const uint8_t *sig, size_t siglen, const uint8_t *ph,  \
+                                           size_t phlen, const uint8_t *ctx, size_t ctxlen,       \
+                                           int hashalg, const uint8_t *pk);                       \
+    int nc_mldsa_##ps##_compute_mu(uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *m, size_t mlen,   \
+                                   const uint8_t *ctx, size_t ctxlen, const uint8_t *pk);         \
+    int nc_mldsa_##ps##_sign_extmu(uint8_t *sig, size_t *siglen,                                  \
+                                   const uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *sk);        \
+    int nc_mldsa_##ps##_sign_extmu_deterministic(uint8_t *sig, size_t *siglen,                    \
+                                                 const uint8_t mu[NC_MLDSA_MUBYTES],              \
+                                                 const uint8_t *sk);                              \
+    int nc_mldsa_##ps##_verify_extmu(const uint8_t *sig, size_t siglen,                           \
+                                     const uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *pk);      \
+    int nc_mldsa_##ps##_pk_from_sk(uint8_t *pk, const uint8_t *sk);
 
 /* ML-DSA-44 (NIST security category 2) */
 #define NC_MLDSA_44_PUBLICKEYBYTES 1312
@@ -51,6 +132,7 @@ int nc_mldsa_44_sign_internal(uint8_t *sig, size_t *siglen, const uint8_t *mprim
                               const uint8_t rnd[NC_MLDSA_RNDBYTES], const uint8_t *sk);
 int nc_mldsa_44_verify_internal(const uint8_t *sig, size_t siglen, const uint8_t *mprime,
                                 size_t mprimelen, const uint8_t *pk);
+NC_MLDSA_DECLARE_EXT(44)
 
 /* ML-DSA-65 (NIST security category 3) */
 #define NC_MLDSA_65_PUBLICKEYBYTES 1952
@@ -68,6 +150,7 @@ int nc_mldsa_65_sign_internal(uint8_t *sig, size_t *siglen, const uint8_t *mprim
                               const uint8_t rnd[NC_MLDSA_RNDBYTES], const uint8_t *sk);
 int nc_mldsa_65_verify_internal(const uint8_t *sig, size_t siglen, const uint8_t *mprime,
                                 size_t mprimelen, const uint8_t *pk);
+NC_MLDSA_DECLARE_EXT(65)
 
 /* ML-DSA-87 (NIST security category 5) */
 #define NC_MLDSA_87_PUBLICKEYBYTES 2592
@@ -85,6 +168,7 @@ int nc_mldsa_87_sign_internal(uint8_t *sig, size_t *siglen, const uint8_t *mprim
                               const uint8_t rnd[NC_MLDSA_RNDBYTES], const uint8_t *sk);
 int nc_mldsa_87_verify_internal(const uint8_t *sig, size_t siglen, const uint8_t *mprime,
                                 size_t mprimelen, const uint8_t *pk);
+NC_MLDSA_DECLARE_EXT(87)
 
 #ifdef __cplusplus
 }

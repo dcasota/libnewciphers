@@ -47,3 +47,9 @@ __all__ = [
     "WgcmIvgen", "wgcm_encrypt", "wgcm_decrypt", "wgcm_encrypt_profile", "wgcm_decrypt_profile",
     "wgcm_hash", "wgcm_ivgen_init_deterministic", "wgcm_ivgen_init_random", "wgcm_ivgen_next",
 ]
+
+# Route the public operations of this package through the selected backend: the constant-time
+# C library by default, this pure-Python code only when it is asked for (see newciphers.backend).
+from .. import backend as _backend  # noqa: E402
+
+_backend.wire(__name__)

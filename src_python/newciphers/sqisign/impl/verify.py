@@ -45,6 +45,19 @@ def public_key_from_bytes(enc):
     return pk
 
 
+def public_key_from_bytes_checked(enc):
+    """Strict decoding (C: public_key_from_bytes_checked).  Returns (canonical, pk): canonical is False
+    if a coordinate of the curve coefficient is >= p (public_key_from_bytes silently decodes it as 0)."""
+    ok, _ = fp2_decode(enc)
+    return bool(ok), public_key_from_bytes(enc)
+
+
+def signature_from_bytes_checked(enc):
+    """Strict decoding (C: signature_from_bytes_checked).  Returns (canonical, sig)."""
+    ok, _ = fp2_decode(enc)
+    return bool(ok), signature_from_bytes(enc)
+
+
 def signature_to_bytes(sig):
     out = fp2_encode(sig.E_aux_A)
     m = sig.mat_Bchall_can_to_B_chall

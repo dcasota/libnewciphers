@@ -1,5 +1,13 @@
 """SNOVA: known-answer vectors of ../tests/kat/snova (as tests/test_snova.c reads them),
-round trip, tamper rejection, wrong lengths."""
+round trip, tamper rejection, wrong lengths.
+
+Default run: the first three official vectors of each of the nine sets, field by field
+(``PQCsignKAT_<name>_first3.rsp``).  ``NC_FULL_KAT=1``: all 100 vectors of every set; the
+complete ``.rsp`` text is regenerated and its SHAKE256 digest (24 bytes) is compared with the
+official value in ``../tests/kat/snova/KATs`` (upstream ``dist/KATs``).
+"""
+
+import hashlib
 
 import os
 import time
@@ -14,7 +22,25 @@ FULL = os.environ.get("NC_FULL_KAT") == "1"
 DEFAULT_N = 3     # the KAT files of the repository hold 3 vectors per set; all are run
 
 # C suffix -> (pk bytes, sk bytes, signature bytes) from nc_snova.h
-SETS = {"i_k": (376, 96, 528), "i_b": (656, 96, 388), "i_s": (1016, 96, 272)}
+SETS = {
+    "i_k": (376, 96, 528), "i_b": (656, 96, 388), "i_s": (1016, 96, 272),
+    "iii_k": (912, 96, 688), "iii_b": (1416, 96, 532), "iii_s": (2032, 96, 456),
+    "v_k": (1216, 96, 896), "v_b": (1891, 96, 691), "v_s": (2716, 96, 591),
+}
+
+
+def official_digest(name):
+    """tests/kat/snova/KATs: lines '<name>.rsp  <48 hex digits>'."""
+    with open(os.path.join(KAT_DIR, "KATs"), "r") as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) == 2 and parts[0] == name + ".rsp":
+                return parts[1]
+    raise KeyError(name)
+
+
+def hx(b):
+    return b.hex().upper() if b else "00"
 
 
 def read_rsp(path):
@@ -39,6 +65,7 @@ class TestSnova(unittest.TestCase):
         set_randombytes_hook(None)
 
     def test_sizes_and_names(self):
+        self.assertEqual(set(SETS), set(PARAMETER_SETS))
         for suffix, sizes in SETS.items():
             ps = PARAMETER_SETS[suffix]
             self.assertEqual((ps.PUBLICKEYBYTES, ps.SECRETKEYBYTES, ps.BYTES), sizes, suffix)
@@ -66,19 +93,30 @@ class TestSnova(unittest.TestCase):
             self.assertTrue(ps.verify(sig, msg, pk))
         print("\n%s KAT: %d vectors ok, %.1f s" % (ps.name, len(vectors), time.perf_counter() - t0))
 
-    def test_kat_i_k(self):
-        self._kat("i_k")
-
-    def test_kat_i_b(self):
-        self._kat("i_b")
-
-    def test_kat_i_s(self):
-        self._kat("i_s")
+    def _kat_full(self, suffix):
+        """All 100 official vectors through the digest of the regenerated .rsp text."""
+        ps = PARAMETER_SETS[suffix]
+        drbg = NistCtrDrbg(bytes(range(48)))
+        reqs = [(drbg.random_bytes(48), drbg.random_bytes(33 * (i + 1))) for i in range(100)]
+        h = hashlib.shake_256()
+        h.update(("# %s\n\n" % ps.name).encode())
+        t0 = time.perf_counter()
+        for i, (seed, msg) in enumerate(reqs):
+            set_randombytes_hook(NistCtrDrbg(seed).random_bytes)
+            pk, sk = ps.keypair()
+            sig = ps.sign(msg, sk)
+            set_randombytes_hook(None)
+            self.assertTrue(ps.verify(sig, msg, pk))
+            sm = sig + msg
+            h.update(("count = %d\nseed = %s\nmlen = %d\nmsg = %s\npk = %s\nsk = %s\nsmlen = %d\nsm = %s\n\n"
+                      % (i, hx(seed), len(msg), hx(msg), hx(pk), hx(sk), len(sm), hx(sm))).encode())
+        self.assertEqual(h.hexdigest(24), official_digest(ps.name), "%s: SHAKE256 of the regenerated .rsp" % ps.name)
+        print("\n%s full KAT: 100 vectors, rsp digest ok, %.1f s" % (ps.name, time.perf_counter() - t0))
 
     def test_roundtrip_and_tamper(self):
         for suffix, ps in PARAMETER_SETS.items():
             with self.subTest(ps=suffix):
-                for it in range(3):
+                for it in range(3 if ps.name.startswith("SNOVA_I_") else 2):
                     pk, sk = ps.keypair()
                     self.assertEqual(len(pk), ps.PUBLICKEYBYTES)
                     self.assertEqual(len(sk), ps.SECRETKEYBYTES)
@@ -110,6 +148,21 @@ class TestSnova(unittest.TestCase):
                     ps.verify(bytes(ps.BYTES), b"m", bytes(ps.PUBLICKEYBYTES - 1))
                 with self.assertRaises(NcError):
                     ps.verify(bytes(ps.BYTES), b"m", bytes(ps.PUBLICKEYBYTES + 1))
+
+
+def _make(suffix, full):
+    def test(self):
+        if full:
+            self._kat_full(suffix)
+        else:
+            self._kat(suffix)
+    return test
+
+
+for _suffix in SETS:            # test_kat_i_k ... test_kat_v_s, test_kat_full_i_k ...
+    setattr(TestSnova, "test_kat_" + _suffix, _make(_suffix, False))
+    if FULL:
+        setattr(TestSnova, "test_kat_full_" + _suffix, _make(_suffix, True))
 
 
 if __name__ == "__main__":

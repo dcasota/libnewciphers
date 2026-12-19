@@ -25,7 +25,7 @@ Every module offers the whole API of `include/nc_slhdsa.h`:
 | `sign(msg, sk)`, `verify(sig, msg, pk)` | `..._sign`, `..._verify` | pure SLH-DSA, empty context, hedged (`opt_rand` = `N` bytes from `randombytes`) |
 | `sign_ctx`, `sign_ctx_deterministic`, `verify_ctx` | same names | context of at most 255 bytes; deterministic: `opt_rand = PK.seed` |
 | `hash_sign`, `hash_sign_deterministic`, `hash_verify` | same names | HashSLH-DSA with a `Prehash` function |
-| `keypair_internal(sk_seed, sk_prf, pk_seed)` | `..._keypair_internal` | Algorithm 18, testing only |
+| `keypair_internal(sk_seed, sk_prf, pk_seed)` | `..._keypair_internal` | Algorithm 18: the key pair determined by the three n-byte seeds (known-answer tests, seed-based key storage) |
 | `sign_internal(msg, sk, Option<addrnd>)` | `..._sign_internal` | Algorithm 19; `None` = deterministic |
 | `verify_internal(sig, msg, pk)` | `..._verify_internal` | Algorithm 20 |
 
@@ -68,11 +68,20 @@ branch-free. Secret temporaries are wiped with `nc_common::ct`.
 
 ## Tests
 
-`CARGO_TARGET_DIR=target-fips cargo test -j 2 --release -p nc_slhdsa` (from `src_rust/`), about
-20 s of test time on a loaded machine (the tests run in parallel). `tests/kat.rs` mirrors
+`CARGO_TARGET_DIR=target-fips cargo test -j 2 -p nc_slhdsa` (from `src_rust/`), about 2 minutes
+of test time on a loaded machine (the tests run in parallel; the 24 additional `s`-set sigGen
+vectors account for most of it). `tests/kat.rs` mirrors
 `tests/test_slhdsa.c`:
 
-- All 146 NIST ACVP cases of `../../tests/kat/slhdsa/`. **All pass.**
+- All 199 NIST ACVP cases of `../../tests/kat/slhdsa/`. **All pass.**
+  - `slhdsa_siggen_ext.txt`: 46 further sigGen vectors. HashSLH-DSA with all 12 pre-hash
+    functions on the 128f sets (22; SHA2-224, SHA3-224 and SHA3-384 do not occur in the first
+    file), and for SHA2-192s, SHA2-256s, SHAKE-192s, SHAKE-256s each: pure hedged, internal
+    deterministic, internal hedged, pre-hash deterministic, pre-hash hedged; for the 128s sets
+    internal hedged and pre-hash deterministic. Every `s` set therefore has bit-exact vectors
+    for every interface.
+  - `slhdsa_sigver_ext.txt`: 7 HashSLH-DSA sigVer vectors for SHA2-224, SHA3-224, SHA3-384
+    (1 valid, 6 invalid).
   - `slhdsa_keygen.txt`: 48 (4 per set), seeds -> `pk`, `sk` byte-exact.
   - `slhdsa_siggen.txt`: 60. Every `f` set 8 (pure deterministic x2, pure hedged x2, internal
     deterministic / hedged, pre-hash deterministic / hedged); SHA2-128s and SHAKE-128s 4 each;
@@ -84,11 +93,17 @@ branch-free. Secret temporaries are wiped with `nc_common::ct`.
     SHA3-256, SHA3-512, SHAKE-128, SHAKE-256.
   - `slhdsa_sigver.txt`: 38 (16 valid, 22 invalid: modified message, modified R / SIGFORS /
     SIGHT, too small, too large); SHA2-128s and SHAKE-128s 9 each, the other sets 2 each.
-- Round trips for all 12 sets (reduced for the `s` sets, as in C): pure / context /
-  deterministic / pre-hash / internal, tampered message, R, signature body, PK.root, context,
-  wrong lengths, pure-vs-internal and pure-vs-pre-hash domain separation, 256-byte context
-  rejected, `keypair` equals `keypair_internal` on the same RNG bytes.
+- Round trips for all 12 sets: pure signing, tampered message, R, signature body, PK.root,
+  wrong lengths, pure-vs-internal domain separation, 256-byte context rejected, `keypair`
+  equals `keypair_internal` on the same RNG bytes. The `f` sets also run random round trips of
+  the context / deterministic / pre-hash / internal interfaces and check that the deterministic
+  functions never call `randombytes`; for the `s` sets (slow signing) that half is left out, as
+  in C, because those interfaces are covered bit-exactly by the sigGen vectors above.
 - Unit tests: the private SHA-512 compression function against `nc_common`, and SHA-512/224 and
   SHA-512/256 of "abc".
-- Not ported from the C test: RNG-failure propagation (the `nc_common` test hook cannot fail)
-  and the NULL-pointer / invalid-enum argument checks (not expressible in Rust).
+- `rng_failure`: a failing RNG (`nc_common::set_randombytes_try_hook`) makes `keypair`, `sign`,
+  `sign_ctx` and `hash_sign` return `NcError::Rng` on their single request (all 12 sets; the seed
+  buffer is wiped, no output exists yet); for the two 128f sets also with real keys, and the
+  `*_deterministic` / `*_internal` functions and verification never ask for randomness.
+- Not ported from the C test: the NULL-pointer / invalid-enum argument checks (not expressible
+  in Rust).

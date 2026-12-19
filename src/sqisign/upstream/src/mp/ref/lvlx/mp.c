@@ -42,6 +42,28 @@ const ibz_t ibz_const_three = {
     .bitlen = 3,
 };
 
+// libnewciphers: sticky per-thread fault flag of the big-integer layer (see mp.h, group ibz_fault). It is set
+// whenever a precondition that upstream only guards with assert() is violated in a release build.
+static SQISIGN_THREAD_LOCAL int ibz_fault_flag;
+
+void
+ibz_fault_clear(void)
+{
+    ibz_fault_flag = 0;
+}
+
+int
+ibz_fault_get(void)
+{
+    return ibz_fault_flag;
+}
+
+void
+ibz_fault_set(void)
+{
+    ibz_fault_flag = 1;
+}
+
 // clang-format off
 void
 ibz_init(ibz_t *x)
@@ -206,6 +228,12 @@ void
 ibz_copy_bits(ibz_t *target, const digit_t *source, int bitlen)
 {
     assert(bitlen >= 0 && bitlen + 1 <= IBZ_NLIMBS * NUM_BITS_LIMB);
+    // libnewciphers: fail closed instead of writing past limbs[] (the sign bit needs bitlen + 1 <= capacity)
+    if (bitlen < 0 || bitlen + 1 > IBZ_NLIMBS * NUM_BITS_LIMB) {
+        ibz_fault_set();
+        ibz_set(target, 0, 1);
+        return;
+    }
     // Copy bits
     int n = NUM_LIMBS(bitlen);
     memcpy(target->limbs, source, (size_t)n * sizeof(digit_t));
@@ -405,6 +433,7 @@ ibz_add(ibz_t *sum, const ibz_t *a, const ibz_t *b)
 
     // Addition increases bit precision by 1
     int n = int_max(a->bitlen, b->bitlen) + 1;
+    int capped = n > IBZ_NLIMBS * NUM_BITS_LIMB; // libnewciphers
     n = int_min(n, IBZ_NLIMBS * NUM_BITS_LIMB);
     sum->bitlen = n;
 
@@ -413,6 +442,13 @@ ibz_add(ibz_t *sum, const ibz_t *a, const ibz_t *b)
         digit_t a_limb = i < la ? a->limbs[i] : a_hi;
         digit_t b_limb = i < lb ? b->limbs[i] : b_hi;
         ADDC(sum->limbs[i], carry, a_limb, b_limb, carry);
+    }
+    // libnewciphers: the bound was clamped to the capacity, so the sum may have wrapped. It did iff both operands
+    // have the same sign and the result has the other one. Only reached when an operand already fills the container.
+    if (capped) {
+        digit_t s_hi = (digit_t)0 - (sum->limbs[IBZ_NLIMBS - 1] >> (NUM_BITS_LIMB - 1));
+        if ((~(a_hi ^ b_hi) & (a_hi ^ s_hi)) != 0)
+            ibz_fault_set();
     }
 }
 
@@ -429,6 +465,7 @@ ibz_sub(ibz_t *diff, const ibz_t *a, const ibz_t *b)
 
     // Subtraction increases bit precision by 1
     int n = int_max(a->bitlen, b->bitlen) + 1;
+    int capped = n > IBZ_NLIMBS * NUM_BITS_LIMB; // libnewciphers
     n = int_min(n, IBZ_NLIMBS * NUM_BITS_LIMB);
     diff->bitlen = n;
 
@@ -437,6 +474,12 @@ ibz_sub(ibz_t *diff, const ibz_t *a, const ibz_t *b)
         digit_t a_limb = i < la ? a->limbs[i] : a_hi;
         digit_t b_limb = i < lb ? b->limbs[i] : b_hi;
         SUBC(diff->limbs[i], carry, a_limb, b_limb, carry);
+    }
+    // libnewciphers: wrap detection as in ibz_add (a - b wraps iff the signs differ and the result's sign is not a's)
+    if (capped) {
+        digit_t d_hi = (digit_t)0 - (diff->limbs[IBZ_NLIMBS - 1] >> (NUM_BITS_LIMB - 1));
+        if (((a_hi ^ b_hi) & (a_hi ^ d_hi)) != 0)
+            ibz_fault_set();
     }
 }
 
@@ -457,6 +500,10 @@ ibz_mul(ibz_t *prod, const ibz_t *a, const ibz_t *b)
     // past NUM_LIMBS(res.bitlen)
     ibz_t res = { 0 };
     int n = a->bitlen + b->bitlen - 1;
+    // libnewciphers: the product is truncated to the capacity below. If the bound had to be clamped, check the
+    // actual sizes: |a*b| < 2^(bitsize(a) + bitsize(b)) must stay below 2^(capacity - 1), else fail closed.
+    if (n > IBZ_NLIMBS * NUM_BITS_LIMB && ibz_bitsize(&m1) + ibz_bitsize(&m2) > IBZ_NLIMBS * NUM_BITS_LIMB - 1)
+        ibz_fault_set();
     n = int_min(n, IBZ_NLIMBS * NUM_BITS_LIMB);
     res.bitlen = n;
 
@@ -929,6 +976,13 @@ ibz_div(ibz_t *quotient, ibz_t *remainder, const ibz_t *a, const ibz_t *b)
 
     assert(quotient != remainder);
     assert(!ibz_is_zero(b));
+    // libnewciphers: division by zero fails closed (upstream: assert only, then a hardware divide error)
+    if (ibz_is_zero(b)) {
+        ibz_fault_set();
+        ibz_set(quotient, 0, 1);
+        ibz_set(remainder, 0, 1);
+        return;
+    }
 
     int n = int_max(a->bitlen, b->bitlen);
     int L = NUM_LIMBS(n);
@@ -1000,7 +1054,8 @@ ibz_div_2exp(ibz_t *quotient, const ibz_t *a, uint32_t exp)
         return;
 
     assert(exp <= IBZ_NLIMBS * NUM_BITS_LIMB);
-    int iexp = int_min(exp, IBZ_NLIMBS * NUM_BITS_LIMB);
+    // libnewciphers: clamp in unsigned arithmetic (int_min(exp, ...) converted a huge exp to a negative int)
+    int iexp = (exp > (uint32_t)(IBZ_NLIMBS * NUM_BITS_LIMB)) ? IBZ_NLIMBS * NUM_BITS_LIMB : (int)exp;
 
     multiple_mp_shiftr(quotient->limbs, iexp, NUM_LIMBS(a->bitlen));
     quotient->bitlen = iexp < a->bitlen ? a->bitlen - iexp : 1;
@@ -1099,9 +1154,15 @@ ibz_mul_2exp(ibz_t *product, const ibz_t *a, uint32_t exp)
         return;
 
     assert(exp <= IBZ_NLIMBS * NUM_BITS_LIMB);
-    int iexp = int_min(exp, IBZ_NLIMBS * NUM_BITS_LIMB);
+    int iexp = (exp > (uint32_t)(IBZ_NLIMBS * NUM_BITS_LIMB)) ? IBZ_NLIMBS * NUM_BITS_LIMB : (int)exp;
 
     int bitlen_out = a->bitlen + iexp;
+    // libnewciphers: the shift truncates at the capacity; fail closed if significant bits would be shifted out
+    if (bitlen_out > IBZ_NLIMBS * NUM_BITS_LIMB) {
+        int sz = ibz_bitsize(a);
+        if (sz != 0 && sz + iexp > IBZ_NLIMBS * NUM_BITS_LIMB - 1)
+            ibz_fault_set();
+    }
     bitlen_out = int_min(bitlen_out, IBZ_NLIMBS * NUM_BITS_LIMB);
     // only increase-branch of normalise is CT.
     // not happening but assert to catch this in the future.
@@ -1164,6 +1225,12 @@ ibz_mod(ibz_t *r, const ibz_t *a, const ibz_t *b)
     assert(b->bitlen > 0);
     assert(!ibz_is_zero(b));
     assert(b != r);
+    // libnewciphers: reduction modulo zero fails closed (upstream: assert only, then a hardware divide error)
+    if (ibz_is_zero(b)) {
+        ibz_fault_set();
+        ibz_set(r, 0, 1);
+        return;
+    }
 
     int n = int_max(a->bitlen, b->bitlen);
     int L = NUM_LIMBS(n);
@@ -1349,6 +1416,16 @@ ibz_from_modq(ibz_t *x, const spint *a, int numwords)
     x->bitlen = numwords * MODQRADIX + 1;
 }
 
+// libnewciphers: release-build version of the preconditions the mod-q users only assert: the modulus must be
+// positive and odd (Montgomery form) and small enough that numwords = (bitlen + MODQRADIX + 1) / MODQRADIX stays
+// below MODQLIMBS (the size of every spint array), which also keeps ibz_from_modq inside an ibz_t.
+static int
+ibz_modq_modulus_ok(const ibz_t *p)
+{
+    int numwords = (p->bitlen + MODQRADIX + 1) / MODQRADIX;
+    return numwords >= 1 && numwords < MODQLIMBS && ibz_is_positive(p) && ibz_is_odd(p);
+}
+
 void
 ibz_pow_mod(ibz_t *res, const ibz_t *x, const ibz_t *e, const ibz_t *p)
 {
@@ -1365,6 +1442,12 @@ ibz_pow_mod(ibz_t *res, const ibz_t *x, const ibz_t *e, const ibz_t *p)
     assert(ibz_is_positive(e));
     assert(ibz_cmp(x, p) < 0);
     assert(ibz_cmp(e, p) < 0);
+    // libnewciphers: fail closed if the modulus does not fit the Montgomery mod-q layer or is not odd and positive
+    if (!ibz_modq_modulus_ok(p) || !ibz_is_positive(x) || !ibz_is_positive(e)) {
+        ibz_fault_set();
+        ibz_set(res, 0, 1);
+        return;
+    }
     ibz_to_modq(pp, p);
     modqx_modcpy(pp, two_p, numwords);
     modqx_modshl(1, two_p, numwords);
@@ -1499,14 +1582,26 @@ ibz_sqrt_m1_mod(ibz_t *res, const ibz_t *p)
     assert(ibz_is_positive(p));
     assert((ibz_get(p) & 3) == 1); // check m=1 mod 4
     assert(p->bitlen + 64 < IBZ_NLIMBS * NUM_BITS_LIMB);
+    // libnewciphers: fail closed on a modulus outside the function's domain
+    if (!ibz_modq_modulus_ok(p) || (ibz_get(p) & 3) != 1) {
+        ibz_fault_set();
+        ibz_set(res, 0, 1);
+        return;
+    }
     ibz_to_modq(pp, p);
     modqx_modcpy(pp, two_p, numwords);
     modqx_modshl(1, two_p, numwords);
     ibz_div_2exp(&e, p, 2);
     ndash = modqx_getndash(pp[0]);
     modqx_modone(one, two_p, numwords);
-    while (1) {
-        ibz_rand_interval(&x, &ibz_const_zero, p);
+    // libnewciphers: bounded. For a prime p = 1 mod 4 every draw succeeds with probability 1/2, so 256 failures
+    // mean that p is not such a prime (or that the PRNG failed): fail closed instead of looping forever.
+    for (int tries = 0;; tries++) {
+        if (tries >= 256 || !ibz_rand_interval(&x, &ibz_const_zero, p)) {
+            ibz_fault_set();
+            ibz_set(res, 0, 1);
+            return;
+        }
         ibz_to_modq(xx, &x);
         modxpowe_non_ct(xx, xx, &e, pp, two_p, ndash, numwords, window);
         modqx_modsqr(xx, yy, pp, ndash, numwords);
@@ -1535,6 +1630,12 @@ ibz_sqrt_mod_p_1mod4(ibz_t *sqrt, const ibz_t *a, const ibz_t *p)
     assert(ibz_is_positive(p));
     assert(ibz_is_positive(a));
     assert(ibz_cmp(a, p) < 0);
+    // libnewciphers: fail closed on arguments outside the function's domain
+    if (!ibz_modq_modulus_ok(p) || !ibz_is_positive(a) || ibz_cmp(p, &ibz_const_three) <= 0) {
+        ibz_fault_set();
+        ibz_set(sqrt, 0, 1);
+        return 0;
+    }
 
     // Factor p-1 = q * 2^s with q odd
     ibz_t pm1 = { 0 }, q = { 0 }, qp1o2 = { 0 }, z = { 0 };
@@ -1545,8 +1646,14 @@ ibz_sqrt_mod_p_1mod4(ibz_t *sqrt, const ibz_t *a, const ibz_t *p)
     ibz_div_2exp(&qp1o2, &qp1o2, 1);
 
     // Find a fixed quadratic non-residue z; variable time, but independent of the secret a
+    // libnewciphers: bounded (a prime p has (p-1)/2 non-residues: 256 failures mean p is not prime or the PRNG failed)
+    int tries = 0;
     do {
-        ibz_rand_interval(&z, &ibz_const_one, &pm1);
+        if (tries++ >= 256 || !ibz_rand_interval(&z, &ibz_const_one, &pm1)) {
+            ibz_fault_set();
+            ibz_set(sqrt, 0, 1);
+            return 0;
+        }
     } while (ibz_legendre(&z, p) != -1);
 
     spint pp[MODQLIMBS], two_p[MODQLIMBS], one[MODQLIMBS], ndash;
@@ -1614,6 +1721,12 @@ ibz_sqrt_mod_p_3mod4(ibz_t *sqrt, const ibz_t *a, const ibz_t *p)
     assert(ibz_is_positive(a));
     assert(ibz_cmp(a, p) < 0);
     assert(p->bitlen + 64 < IBZ_NLIMBS * NUM_BITS_LIMB);
+    // libnewciphers: fail closed on arguments outside the function's domain
+    if (!ibz_modq_modulus_ok(p) || !ibz_is_positive(a)) {
+        ibz_fault_set();
+        ibz_set(sqrt, 0, 1);
+        return 0;
+    }
 
     // e = (p+1)/4
     ibz_t e = { 0 };
@@ -1750,6 +1863,12 @@ ibz_rand_interval_with_domain(ibz_t *rand, const ibz_t *a, const ibz_t *b, prng_
     ibz_add(&bma, &bma, &ibz_const_one);
     int numbits = b->bitlen + 64; // Add 64 bits to reduce bias
     assert(numbits < IBZ_NLIMBS * NUM_BITS_LIMB);
+    // libnewciphers: fail closed (upstream: assert only). An empty interval would divide by zero below, and an
+    // upper bound within 64 bits of the capacity would let the PRNG write past t.limbs.
+    if (numbits >= IBZ_NLIMBS * NUM_BITS_LIMB || ibz_cmp(&bma, &ibz_const_zero) <= 0) {
+        ibz_fault_set();
+        return 0;
+    }
     int numbytes = (numbits + 7) / 8;
     int numwords = numbits / NUM_BITS_LIMB + 1;
     assert(numwords >= 1 && numwords <= IBZ_NLIMBS);
@@ -2398,6 +2517,11 @@ ibz_legendre(const ibz_t *a, const ibz_t *p)
 
     if (ibz_is_zero(a))
         return 0;
+    // libnewciphers: fail closed outside the domain (the binary algorithm below needs p odd and positive, a >= 0)
+    if (!ibz_is_positive(a) || !ibz_is_positive(p) || ibz_is_even(p)) {
+        ibz_fault_set();
+        return 0;
+    }
 
     ibz_t uu, vv;
     ibz_t *u = &uu, *v = &vv;
@@ -2407,6 +2531,10 @@ ibz_legendre(const ibz_t *a, const ibz_t *p)
     unsigned sym = 1;
     while (!ibz_is_one(u)) {
         assert(!ibz_is_zero(u) && !ibz_is_zero(v));
+        // libnewciphers: u reaches zero exactly when gcd(a, p) != 1, where the Jacobi symbol is 0. Upstream only
+        // asserted this away and then divided 0 by 4 forever (reachable with a composite or corrupted modulus).
+        if (ibz_is_zero(u))
+            return 0;
 
         unsigned u4 = u->limbs[0] % 4;
 
@@ -2572,6 +2700,12 @@ ibz_invmod_2e(ibz_t *inv, const ibz_t *a, int e)
     assert(a->bitlen > 0);
     assert(e >= 0);
     assert(e + 1 <= IBZ_NLIMBS * NUM_BITS_LIMB);
+    // libnewciphers: fail closed (upstream: assert only)
+    if (e < 0 || e + 1 > IBZ_NLIMBS * NUM_BITS_LIMB) {
+        ibz_fault_set();
+        ibz_set(inv, 0, 1);
+        return 0;
+    }
 
     if (e == 0) {
         ibz_set(inv, 0, 1);
@@ -2721,6 +2855,13 @@ ibz_sqrt_floor(ibz_t *sqrt, const ibz_t *a)
     ibz_copy(&a_orig, a);
 #endif
 
+    // libnewciphers: fail closed on a negative argument (upstream: assert only)
+    if (!ibz_is_positive(a)) {
+        ibz_fault_set();
+        ibz_set(sqrt, 0, 1);
+        return;
+    }
+
     int b_eff = mp_bitlen_non_ct(a->limbs, NUM_LIMBS(a->bitlen));
 
     if (b_eff == 0) {
@@ -2833,6 +2974,12 @@ ibz_probab_prime(const ibz_t *n, int reps)
     assert(reps > 0);
     assert(n->bitlen <= MODQBITS - 2);
     assert(n->bitlen + 65 < IBZ_NLIMBS * NUM_BITS_LIMB);
+    // libnewciphers: fail closed (upstream: assert only). The witness sampling needs 64 spare bits and the
+    // Montgomery layer two; a candidate that large is reported as "not prime" and the fault flag is set.
+    if (n->bitlen > MODQBITS - 2 || n->bitlen + 65 >= IBZ_NLIMBS * NUM_BITS_LIMB) {
+        ibz_fault_set();
+        return 0;
+    }
 
     const ibz_t *arg = n;
     ibz_t tight = { 0 };
@@ -2873,6 +3020,11 @@ ibz_sqrt_m1_mod_verified(ibz_t *res, const ibz_t *n)
     assert(ibz_is_positive(n));
     assert((n->limbs[0] & 3) == 1);
     assert(n->bitlen <= MODQBITS - 2);
+    // libnewciphers: fail closed on a modulus outside the function's domain
+    if (!ibz_modq_modulus_ok(n) || (n->limbs[0] & 3) != 1) {
+        ibz_fault_set();
+        return 0;
+    }
 
     int window = (ibz_bitsize(n) <= 160) ? 4 : 6;
     assert(window >= 1 && window <= 6);

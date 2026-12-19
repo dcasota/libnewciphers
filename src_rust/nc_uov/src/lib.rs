@@ -11,6 +11,15 @@
 //! | [`is`] | uov-Is | 412,160 | 348,704 | 96 |
 //! | [`is_pkc`] | uov-Is-pkc | 66,576 | 348,704 | 96 |
 //! | [`is_pkc_skc`] | uov-Is-pkc-skc | 66,576 | 32 | 96 |
+//! | [`iii`] | uov-III | 1,347,912 | 1,167,440 | 209 |
+//! | [`iii_pkc`] | uov-III-pkc | 189,232 | 1,167,440 | 209 |
+//! | [`iii_pkc_skc`] | uov-III-pkc-skc | 189,232 | 32 | 209 |
+//! | [`v`] | uov-V | 3,232,320 | 2,801,024 | 275 |
+//! | [`v_pkc`] | uov-V-pkc | 446,992 | 2,801,024 | 275 |
+//! | [`v_pkc_skc`] | uov-V-pkc-skc | 446,992 | 32 | 275 |
+//!
+//! These are all twelve parameter sets of the round-3 specification (levels 1, 3 and 5; key
+//! formats classic, compressed public key, compressed public and secret key).
 //!
 //! Each module offers `keypair()`, `sign(msg, sk)`, `verify(sig, msg, pk)` and the size
 //! constants. Signatures are detached and of fixed length.
@@ -97,4 +106,28 @@ uov_set!(
 uov_set!(
     /// uov-Is-pkc-skc: compressed public key, 32-byte secret key.
     is_pkc_skc, Gf16, 160, 64, PkcSkc, "OV(16,160,64)-pkc-skc"
+);
+uov_set!(
+    /// uov-III (n = 193, m = 72, GF(256)), NIST level 3, expanded keys.
+    iii, Gf256, 193, 72, Classic, "OV(256,193,72)-classic"
+);
+uov_set!(
+    /// uov-III-pkc: compressed public key.
+    iii_pkc, Gf256, 193, 72, Pkc, "OV(256,193,72)-pkc"
+);
+uov_set!(
+    /// uov-III-pkc-skc: compressed public key, 32-byte secret key.
+    iii_pkc_skc, Gf256, 193, 72, PkcSkc, "OV(256,193,72)-pkc-skc"
+);
+uov_set!(
+    /// uov-V (n = 259, m = 96, GF(256)), NIST level 5, expanded keys.
+    v, Gf256, 259, 96, Classic, "OV(256,259,96)-classic"
+);
+uov_set!(
+    /// uov-V-pkc: compressed public key.
+    v_pkc, Gf256, 259, 96, Pkc, "OV(256,259,96)-pkc"
+);
+uov_set!(
+    /// uov-V-pkc-skc: compressed public key, 32-byte secret key.
+    v_pkc_skc, Gf256, 259, 96, PkcSkc, "OV(256,259,96)-pkc-skc"
 );

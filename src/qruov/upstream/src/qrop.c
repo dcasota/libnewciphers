@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <string.h>
 #include "qrop.h"
 #include "fastop.h"
@@ -59,9 +60,46 @@ int load_fq_checked(uint8_t *dst, const uint8_t *src, size_t dst_len)
     return memchr(dst, QRUOV_q, dst_len) == NULL;
 }
 
+int qruov_ws_alloc(qruov_ws *ws)
+{
+    const size_t work_len = sizeof(uint32_t) * (size_t)QRUOV_tau_n2;
+    const size_t pi1_len = (size_t)QRUOV_V * QRUOV_V * QRUOV_L;
+    ws->len = work_len + pi1_len + (size_t)QRUOV_tau_n1;
+    ws->block = malloc(ws->len);
+    if (ws->block == NULL) {
+        ws->len = 0;
+        ws->work = NULL;
+        ws->pi1 = NULL;
+        ws->pi1_coeffs = NULL;
+        return -1;
+    }
+    ws->work = (uint32_t *)ws->block;
+    ws->pi1 = (uint8_t *)ws->block + work_len;
+    ws->pi1_coeffs = ws->pi1 + pi1_len;
+    return 0;
+}
+
+void qruov_ws_free(qruov_ws *ws)
+{
+    if (ws->block != NULL) {
+        secure_zero(ws->block, ws->len);
+        free(ws->block);
+    }
+    ws->block = NULL;
+    ws->len = 0;
+}
+
+/* libnewciphers: public data only (public-key expansion, message hash). */
 void rejection_sample(uint8_t *dst, int tau, int length)
 {
     fastop_rejection_sample(dst, tau, length);
+}
+
+/* libnewciphers: constant-time variant for data derived from a secret seed; same output.
+ * `work` holds tau words. */
+void rejection_sample_secret(uint8_t *dst, int tau, int length, uint32_t *work)
+{
+    fastop_rejection_sample_ct(dst, (size_t)tau, (size_t)length, work);
 }
 
 void compute_mu_and_hash(uint8_t out[QRUOV_m], const SEED_PK seed_pk, const uint8_t *msg, size_t msg_len, const SALT sig_r)
@@ -108,27 +146,31 @@ void compute_hash(uint8_t t[QRUOV_m], const uint8_t mu[64], const SALT sig_r)
 void prepare_y_from_seed(uint8_t y[QRUOV_V * QRUOV_L], const SEED_SK seed_y)
 {
     uint8_t y_buf[QRUOV_tau_v];
+    uint32_t work[QRUOV_tau_v];
     shake256 st;
     shake256_init(&st);
     shake256_update(&st, seed_y, SEED_SK_LEN);
     shake256_digestfinal(&st, y_buf, QRUOV_tau_v);
     shake256_free(&st);
-    rejection_sample(y_buf, QRUOV_tau_v, QRUOV_v);
+    rejection_sample_secret(y_buf, QRUOV_tau_v, QRUOV_v, work);
     memcpy(y, y_buf, QRUOV_V * QRUOV_L);
     secure_zero(y_buf, sizeof(y_buf));
+    secure_zero(work, sizeof(work));
 }
 
 void prepare_sol_from_seed(uint8_t free_oil[QRUOV_m], const SEED_SK seed_sol)
 {
     uint8_t free_oil_buf[QRUOV_tau_m];
+    uint32_t work[QRUOV_tau_m];
     shake256 st;
     shake256_init(&st);
     shake256_update(&st, seed_sol, SEED_SK_LEN);
     shake256_digestfinal(&st, free_oil_buf, QRUOV_tau_m);
     shake256_free(&st);
-    rejection_sample(free_oil_buf, QRUOV_tau_m, QRUOV_m);
+    rejection_sample_secret(free_oil_buf, QRUOV_tau_m, QRUOV_m, work);
     memcpy(free_oil, free_oil_buf, QRUOV_m);
     secure_zero(free_oil_buf, sizeof(free_oil_buf));
+    secure_zero(work, sizeof(work));
 }
 
 void prepare_seed_pk_from_seed(SEED_PK seed_pk, const SEED_SK seed_sk)
@@ -145,7 +187,9 @@ void prepare_seed_pk_from_seed(SEED_PK seed_pk, const SEED_SK seed_sk)
     NC_CT_DECLASSIFY(seed_pk, SEED_PK_LEN);
 }
 
-void prepare_sd_from_seed(uint8_t sd[QRUOV_tau_n2], const SEED_SK seed_sk)
+/* libnewciphers: `work` (QRUOV_tau_n2 words, caller-provided, wiped here) is the scratch
+ * space of the constant-time rejection sampler. */
+void prepare_sd_from_seed(uint8_t sd[QRUOV_tau_n2], const SEED_SK seed_sk, uint32_t *work)
 {
     uint8_t idx_be[2];
     shake256 st;
@@ -155,7 +199,7 @@ void prepare_sd_from_seed(uint8_t sd[QRUOV_tau_n2], const SEED_SK seed_sk)
     shake256_update(&st, idx_be, sizeof(idx_be));
     shake256_digestfinal(&st, sd, QRUOV_tau_n2);
     shake256_free(&st);
-    rejection_sample(sd, QRUOV_tau_n2, QRUOV_n2);
+    rejection_sample_secret(sd, QRUOV_tau_n2, QRUOV_n2, work);
 }
 
 void prepare_sdt_from_sd(uint8_t *sdt_MxV, const uint8_t sd[QRUOV_tau_n2])
@@ -163,10 +207,10 @@ void prepare_sdt_from_sd(uint8_t *sdt_MxV, const uint8_t sd[QRUOV_tau_n2])
     expand_transposed_matrix_MxV(sdt_MxV, sd);
 }
 
-void prepare_sdt_from_seed(uint8_t *sdt_MxV, const SEED_SK seed_sk)
+void prepare_sdt_from_seed(uint8_t *sdt_MxV, const SEED_SK seed_sk, uint32_t *work)
 {
     uint8_t sd[QRUOV_tau_n2];
-    prepare_sd_from_seed(sd, seed_sk);
+    prepare_sd_from_seed(sd, seed_sk, work);
     prepare_sdt_from_sd(sdt_MxV, sd);
     secure_zero(sd, sizeof(sd));
 }
@@ -182,9 +226,9 @@ void prepare_pi1_coeffs_from_prg(uint8_t pi1_coeffs[QRUOV_tau_n1], prg *pk_prg, 
     rejection_sample(pi1_coeffs, QRUOV_tau_n1, QRUOV_n1);
 }
 
-void prepare_pi1_from_prg(uint8_t *pi1_VxV, prg *pk_prg, uint16_t eq)
+/* libnewciphers: pi1_coeffs (QRUOV_tau_n1 bytes) is caller-provided scratch (heap). */
+void prepare_pi1_from_prg(uint8_t *pi1_VxV, prg *pk_prg, uint16_t eq, uint8_t *pi1_coeffs)
 {
-    uint8_t pi1_coeffs[QRUOV_tau_n1];
     prepare_pi1_coeffs_from_prg(pi1_coeffs, pk_prg, eq);
     unpack_upper_to_symm_VxV(pi1_VxV, pi1_coeffs);
 }

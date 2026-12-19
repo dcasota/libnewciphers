@@ -1,4 +1,4 @@
-# Constant-time evidence (as of 2026-12-18)
+# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit)
 
 Passing test vectors only shows that the maths is correct. This file collects the **independent
 lines of evidence** that the library does not leak secrets through timing, and says what each
@@ -9,30 +9,103 @@ depends on the "this value is public" markings.
 Tools: `tools/ct/` (Valgrind harness), `tests/ct/ct_check.c`, `tests/ct/ct_audit.c`, `tests/ct/dudect.c`;
 markings are switched centrally in `include/nc_ct.h` (modes normal / strict / audit).
 
+**How to read the numbers.** The production-readiness audit changed secret-handling code in almost
+every scheme (fixed-draw sampler in HQC, constant-time sampler in QR-UOV, tag-before-keystream in
+wGCM, new entry points in Ascon, ML-DSA and FAEST, heap workspaces, wipes, new parameter sets).
+Everything in sections 1–3 was therefore measured again on the changed code, in one session on
+2026-12-18 / 19 (WSL, Photon OS 5, Valgrind 3.20). Numbers that were **not** measured again are
+labelled "carried over" with their date; they describe the code before the audit.
+
 ## 1. Valgrind "ctgrind" (secret-dependent branches and memory addresses)
 
 All RNG output and secret keys are marked secret; memcheck reports every branch and every memory
-address that depends on them. 30+ targets (keygen + sign / encaps + decaps / encrypt + decrypt).
+address that depends on them. `ct_check` has **55 targets** (38 before the audit):
 
-| Compiler | Mode | Result |
+| Group | Targets |
+|---|---|
+| Signatures: keygen + sign + verify (32) | FAEST 128s / 128f / EM-128s; MAYO 1 / 2 / **5**; UOV Ip / Is / Ip-pkc-skc / **III** / **V**; QR-UOV 1q127L3-aes / 1q31L3-shake / 1q7L10-aes / **3q127L3-shake** / **5q7L10-aes**; SNOVA I-k / I-s / **III-k** / **V-k**; MQOM cat1-gf16-fast / cat1-gf2-shorter / **cat3-gf16-fast** / **cat5-gf16-fast**; SDitH cat1 short / fast; SQIsign lvl1; ML-DSA-44 / 65 / 87; SLH-DSA SHA2 / SHAKE 128f |
+| New signing entry points (4) | **`mldsa44_ext` / `mldsa65_ext` / `mldsa87_ext`**: sign_ctx_deterministic, hash_sign_digest, hash_sign_digest_deterministic, sign_extmu, sign_extmu_deterministic, pk_from_sk; **`faest_128f_ext`**: sign_with_randomness (secret rho, and rholen = 0), validate_keypair (valid pair, wrong public key) |
+| KEMs: keygen + encaps + decaps + decaps of a modified ciphertext (6) | HQC-1 / **3** / **5**; ML-KEM-512 / 768 / 1024 |
+| Symmetric (13) | Ascon-AEAD128, **Ascon-AEAD128 `_ex`** (nonce masking with a 32-byte key, truncated tag, accept and reject), Ascon-Hash256, **incremental Hash256 / XOF128 / CXOF128**; Rijndael-256; HCTR2-AES256, CHCTR2-AES128 / 256, HCTR2-R256; wGCM default and the three profiles (accept and reject) |
+
+Bold = added for this re-measurement. Choice of the new parameter sets: the largest set of each
+scheme where it runs in reasonable time (UOV-V, SNOVA-V, MQOM cat 5, MAYO-5, HQC-5, QR-UOV 5q7L10:
+level 5 **and** q = 7, the field with the highest rejection rate, 1/8), plus one level-3 set where
+the level-3 code differs (MQOM cat 3 and cat 5 use Rijndael-256 where cat 1 uses AES-128). The
+level-5 sets were no runtime problem: the slowest target, QR-UOV 5q7L10, takes about 10 minutes
+under Valgrind; the whole list takes about 12 minutes with one Valgrind process. FAEST 192/256,
+SDitH cat 3/5, SQIsign lvl3/lvl5, SLH-DSA beyond 128f and the remaining variants of the
+multivariate schemes are built from the same source files with other parameters and are **not**
+run under Valgrind.
+
+| Compiler | Mode | Result (this session, all 55 targets) |
 |---|---|---|
-| GCC 15.2 (Ubuntu) | normal | **0 findings on every target except SQIsign** (14,183 contexts, known, see residuals) |
-| GCC 13.4 (Ubuntu, closest to the production MinGW GCC 13.2) | normal | **identical: 0 except SQIsign** (14,254) |
-| GCC 15.2, QR-UOV leak-free code | normal | 0 (all three parameter sets) |
-| GCC 13.4, QR-UOV leak-free code | normal | 0 |
-| GCC 15.2, ML-KEM / ML-DSA / SLH-DSA | normal | 0 (run by the integrating agents) |
-| GCC 12.5 (Photon OS 5) | normal | **0 on every target except SQIsign** (13,711 contexts), 38 targets incl. ML-KEM/ML-DSA/SLH-DSA |
-| clang 22 (Photon OS 5) | normal | first run: **new findings in HCTR2 / CHCTR2 / HCTR2-R256 and HQC** (see below); after the fixes **0 on every target except SQIsign** (8,877 contexts) |
+| GCC 12.5 (Photon OS 5) | normal | **0 findings on 54 of 55 targets; SQIsign lvl1: 14,221 contexts** (known, see residuals) |
+| clang 22.1 (Photon OS 5) | normal | **0 findings on 54 of 55 targets; SQIsign lvl1: 9,550 contexts** |
 
-**What the compiler matrix found (clang 22 only; GCC 12/13/15 clean):**
+Every target also has to finish with exit code 0 (key generation, signing, verification,
+decryption with the right result); `ct_run.sh` now records the exit code in each log. With clang,
+three wGCM profile targets first returned 2 with 0 Valgrind findings. The cause was the harness:
+it passed the 24-byte nonce array as 37 bytes of associated data, so 13 bytes of neighbouring
+stack were authenticated; with clang's stack layout the result was not stable (two of the three
+targets also failed natively, the third only under Valgrind), which fits bytes that change between
+encryption and decryption. The harness now uses a 37-byte buffer; all four wGCM targets were run again with both
+compilers (0 contexts, exit code 0). The library was not involved.
+
+Carried over from before the audit (2026-12-18, earlier the same day, old code, 38 targets; not
+repeated): GCC 15.2 and GCC 13.4 (Ubuntu) normal mode, 0 on every target except SQIsign (14,183 and
+14,254 contexts). These compilers were not available in this session.
+
+**What this run found in the changed code, and what was done about it:**
+- *FAEST `validate_keypair` (new entry point)* — two branches on the function's own result bits
+  (key-generation rule violated; recomputed public key differs). Not a leak of a valid key, but a
+  real secret-dependent branch for the checker. Fixed in the 12 parameter files: both bits are now
+  marked public with a written argument, and the comparison result is reduced to one bit without
+  branching before the marking (the comparison routine may return the OR of all byte differences).
+  Re-run: 0 contexts; FAEST functional test and known answers pass. Details:
+  `docs/ct_review/group_A.md`, addendum 2.
+- *ML-DSA `pk_from_sk` (newly exposed)* — 4–5 contexts in `poly.c:584` (`mld_rej_uniform`), the
+  rejection sampling of the **public** matrix A from the seed ρ. The signing functions declassify
+  ρ themselves after unpacking the secret key; `pk_from_sk` does not, and the harness had marked the
+  whole secret key secret. ρ is the first 32 bytes of the secret key and of the public key, so the
+  harness now marks that slice public before the call (the same treatment as `ek ‖ H(ek)` inside an
+  ML-KEM decapsulation key). No source change. Re-run: 0 contexts.
+- *SQIsign* — 14,221 contexts against 13,711 before the audit (GCC 12.5, carried over). The
+  increase comes from the secret-key validation that signing now runs first: 31 contexts have
+  `secret_key_from_bytes_checked` in their call stack. Most of them are the big-integer code it
+  calls (`ibz_cmp`, `ibz_mod`, `ibz_probab_prime` on the secret ideal). Eight are in the validation
+  code itself: the short-circuit branches between the individual checks (`encode_secret.c:149`,
+  `:156` ×3, `:158` ×2, `:173`) and `ec.c:181` (`ec_curve_verify_A`). Each of these is a validity
+  predicate that is true for every honestly generated key, so the branch never goes the other way
+  for a real key; `encode_secret.c:149` and `ec.c:181` only look at the public-key part of the
+  secret key, which the code marks public a few lines later. They were left as they are and count
+  as part of SQIsign's known residual leakage. The signature self-check that signing now runs
+  (`protocols_verify` on the encoded signature) contributes **0** contexts: it sees public data
+  only. The three new markings in `sqisign.c` are covered in section 3.
+- *HQC* — 0 on all three parameter sets, keygen, encaps, decaps and decaps of a modified
+  ciphertext, with the fixed-draw-count sampler. The old residual "draw count at `vector.c:120`"
+  no longer exists (see section 3 and the residual table).
+- *QR-UOV* — 0 on all five parameter sets. In addition, as a direct test of the new constant-time
+  sampler, the single marking of the branching sampler (`fastop.h:29`) was **removed** in the
+  work copy and the five targets were run again: 2 to 5 contexts per target, **every one of them in
+  `compute_hash`** (the hash of the message and the salt, which the verifier recomputes), none in
+  key generation and none in the expansion of the secret matrix, the vinegar or the free oil
+  variables. So the marking hides nothing that depends on the secret key. The same holds for the
+  spec-compat build (`-DNC_QRUOV_SPEC_COMPAT=ON`, four parameter sets: the three level-1 sets and
+  3q127L3): 0 contexts in normal mode, and with the marking removed again 2 to 5 contexts, all in
+  `compute_hash`.
+- *wGCM, Ascon, Rijndael-256, Accordion, UOV, SNOVA, MAYO, MQOM, SDitH, ML-KEM, SLH-DSA* — 0,
+  including the new entry points and parameter sets.
+
+**Compiler matrix findings of the first measurement (clang 22 only; carried over, both fixed then):**
 - *Accordion - real compiler-induced leak.* clang knows that `m = 0 - bit` is 0 or all-ones and compiled
   the masked GF(2^n) multiply `r ^= m & b` into `test m; je` (verified in the disassembly of
   `acc_polyval_block` / `acc_hctr2`), i.e. a branch on bits of the hash key H and the data. Fixed with an
-  optimization barrier (`ACC_CT_OPAQUE`, empty `asm` that hides the mask's value); clang and GCC now 0.
+  optimization barrier (`ACC_CT_OPAQUE`, empty `asm` that hides the mask's value).
 - *HQC - Valgrind modelling artefact.* clang vectorized `1 << pos` into SSE `psllq` with a per-lane
   variable count; memcheck models that count with a case split and reports it ("use of uninitialised value
-  of size 1"). The instruction is constant time on x86-64. The loop is now kept scalar under clang
-  (`#pragma clang loop vectorize(disable)`), like GCC already does; clang and GCC now 0.
+  of size 1"). The instruction is constant time on x86-64. The loop is kept scalar under clang
+  (`#pragma clang loop vectorize(disable)`), like GCC already does.
 This is exactly why a single compiler is not enough: identical source, different machine code.
 
 Limits: memcheck does not see variable-latency instructions (division/modulo on secrets — covered
@@ -41,86 +114,150 @@ by source review in every scheme's README), and it only covers the code paths th
 ## 2. Strict mode (all "public" markings ignored)
 
 Same harness, but `NC_CT_DECLASSIFY` does nothing. Non-zero exactly for the schemes that use
-markings. Contexts per target (GCC 12.5, independent re-run of 2026-12-18):
+markings.
 
-| Target | Strict contexts |
-|---|---|
-| Ascon-AEAD128, wGCM (all profiles), MAYO-1/2, UOV (3 sets) | 1–2 each (tag / rank verdict) |
-| HQC-1 | 5 (`vector.c`, keygen and decaps) |
-| FAEST-128f / 128s / EM-128s | 20 each |
-| SNOVA-I k / s | 22 each |
-| SDitH cat1 fast / short | 24 / 26 |
-| QR-UOV (3 sets) | 44 – 54 |
-| ML-KEM-512 / 768 / 1024 | 12 / 27 / 12, keygen only (rejection sampling of the public matrix A) |
-| ML-DSA-44 / 65 / 87 | 47 / 55 / 71 |
-| SLH-DSA SHA2 / SHAKE 128f | 11 / 8, sign only |
-| MQOM gf16-fast / gf2-shorter | 1,192 / 1,196 |
-| SQIsign lvl1 | 13,755 (normal: 13,711) |
+Contexts per target (GCC 12.5, all 55 targets, this session; every target finished
+with exit code 0):
 
-Since normal = 0 and strict > 0, **every hidden finding is caused by a marking**, and every marking is
-covered by lines 3 and 4. In the re-run every strict context has a file with a marking in its call
-stack (checked per file, not per line). Zero even in strict mode: Rijndael-256, HCTR2, CHCTR2,
-HCTR2-R256, Ascon-Hash, ML-KEM encaps/decaps, SLH-DSA keygen.
+| Target | Strict contexts | First frame in |
+|---|---|---|
+| Ascon-AEAD128 / `_ex` | 1 / 2 | `nc_ascon.c` (tag verdict) |
+| wGCM default / each profile | 1 / 3 | `nc_wgcm.c` (tag verdict; accept, reject) |
+| MAYO-1 / 2 / 5 | 1 each | `arithmetic.c` (rank verdict) |
+| UOV Ip, Is, Ip-pkc-skc, III, V | 1 each | `ov.c` |
+| HQC-1 / 3 / 5 | 3 each | `vector.c` (completion flag; 5 before the audit) |
+| FAEST-128f / 128s / EM-128s | 20 each | `bavc.c`, `faest_impl.c`, parameter file, `memcmp`/`memcpy` |
+| FAEST-128f `_ext` | 24 | the same plus `validate_keypair` (parameter file, `nc_faest.c`) |
+| SNOVA I-k / I-s / III-k / V-k | 22 / 22 / 22 / 26 | `snova_opt.c`, `nc_snova_api.c` |
+| SDitH cat1 fast / short | 24 / 26 | `ggm.c`, `vole_expansion.c`, `rsd.c`, … |
+| QR-UOV 1q127L3, 3q127L3 / 1q31L3, 1q7L10, 5q7L10 | 27 / 34 | `fastop.h`, `gf.h`, `qruov_common.c` (44–54 before the audit) |
+| ML-KEM-512 / 768 / 1024 | 12 / 27 / 12 | `sampling.c` (rejection sampling of the public matrix A) |
+| ML-DSA-44 / 65 / 87 | 47 / 55 / 71 | `poly_kl.c`, `poly.c`, `sign.c`, `rounding.h`, `packing.c` |
+| ML-DSA-44 / 65 / 87 `_ext` | 82 / 92 / 101 | the same files |
+| SLH-DSA SHA2 / SHAKE 128f | 11 / 8 | `slh_sha2.c` / `slh_shake.c`, `slh_dsa.c` |
+| MQOM cat1 gf16-fast / gf2-shorter | 1,192 / 1,196 | `rijndael_table.c` (public-seed expansion), `rijndael_ct64.c`, `sample_challenge_sign.h`, … |
+| MQOM cat3 / cat5 gf16-fast | 2,452 each | the same files |
+| SQIsign lvl1 | 14,336 (normal: 14,221) | as in normal mode plus `ec.c`, `basis.c`, `gluing.c`, `verify.c`, … |
+
+Zero even in strict mode (7 targets): Rijndael-256, HCTR2-AES256, CHCTR2-AES128 / 256, HCTR2-R256,
+Ascon-Hash256 and the incremental Ascon hash / XOF / CXOF.
+
+Since normal = 0 and strict > 0 for every scheme except SQIsign, **every hidden finding is caused by
+a marking**, and every marking is covered by lines 3 and 4. For each target the files of the
+first frames were compared with the files that contain markings or that process a value right
+after it was marked (checked per file, not per line, and not per context for the large MQOM and
+SQIsign lists). The counts of the targets that existed before the audit are unchanged (Ascon,
+MAYO, UOV, FAEST, SNOVA, SDitH, ML-KEM, ML-DSA, SLH-DSA, MQOM) or lower (HQC, QR-UOV). Two went
+up: the wGCM profile targets (3; the earlier table said "1–2" for this group; all three are in
+`nc_wgcm.c`, where decryption now decides on the tag before it produces plaintext) and SQIsign
+(13,755 → 14,336, for the reason given in section 1). Strict mode was not run with clang.
 
 ## 3. Mechanical audit of the markings (`ct_audit`, NC_CT_MODE=audit)
 
 Each marking is logged with call site and bytes, then:
-- **P – is it really in the public output?** Every marking that claims to be part of the public key,
-  signature or ciphertext was found there byte-for-byte in **100 %** of the operations (FAEST, MAYO,
-  QR-UOV, SNOVA, MQOM, SDitH, …).
-- **F – hash-like values** (Fiat–Shamir challenges, FAEST grinding): 100 % distinct, as expected.
-- **D – determined by the key** (e.g. SNOVA pk_seed‖H(pk), derived from the public key): identical
-  sequence in every fixed-key operation **and** different in every random-key operation (the second
-  half is tested since 2026-12-18; before, it was only assumed).
+- **P – is it really in the public output?** A marking that claims to be part of the public key,
+  signature or ciphertext must be found there byte-for-byte in every operation.
+- **F – hash-like values** (Fiat–Shamir challenges, FAEST grinding): all distinct, as expected.
+- **D – determined by the key**: identical sequence in every fixed-key operation **and** different
+  in every random-key operation.
 - **C – constant sequence**: identical for the fixed key and for all random keys, so it carries no
-  key information (SQIsign `ec.c:480` and `ec.c:668`, which the older rule reported as D).
-- **R – flags not in the output** (restart / rejection / rank bits): distribution compared between a
-  fixed and random secret keys (chi-square). No evidence of key dependence, except the expected
-  case below.
+  key information.
+- **R – flags not in the output** (restart / rejection / rank / verdict bits): distribution compared
+  between a fixed and random secret keys (chi-square; z > 4 is reported as "KEY-DEPENDENT?").
 
-Expected detection: QR-UOV signing, `fastop.h:22` (z = 4.4–15.2 over several runs; verdict D for
-the q = 7 parameter set). Signing re-expands the secret
-key from its seed by rejection sampling, so the *number* of rejected bytes is a fixed function of the
-seed. Rejected bytes are discarded and the accepted values are independent of the rejection
-pattern – the same class FIPS 204 accepts for ExpandS and that ML-DSA (RejBoundedPoly) declassifies.
-Removing it would need fixed-iteration expansion, which would change key derivation and the
-official KAT keys (offered as an option, not done).
+Run of this session (GCC 12.5, level `normal`, final source): **43 targets, exit code 0, no record
+lost.** `ct_audit` now also covers the level-3/5 sets listed in section 1, HQC-3/5, the ML-DSA-65
+entry points hash_sign_digest / sign_extmu / sign_ctx_deterministic / pk_from_sk, FAEST
+validate_keypair, and the tag verdicts of Ascon-AEAD128 (both entry points) and wGCM.
 
-**Coverage gap found by the independent re-run and closed (2026-12-18).** The audit log had one
-global cap of 65,536 records per operation. QR-UOV calls `fastop.h:22` 0.4–4.8 million times per
-operation, so that one site filled the log and every later record was dropped without a message —
-including the rank bit `qruov_common.c:131` of the leak-free signing fix, which therefore had never
-been audited. The log is now capped **per call site** (4,096 records per operation; all calls are
-still counted), sampled sites are labelled `[SAMPLED …]` with their call counts, and a lost record
-makes `ct_audit` fail. Re-run with GCC 12.5, all 24 targets, exit code 0, no record lost:
-- `qruov_common.c:131` (bit "rank == m") is now in the log for all three parameter sets. No evidence
-  of key dependence for q = 31 (z = −0.80) and q = 7 (z = −0.35 and −0.01 in two runs). For q = 127
-  the event is too rare to test at this size (4 resamples in 360 signatures); there the evidence is
-  the argument in the code comment plus the review, not this statistic.
-- `fastop.h:22` is sampled: the statistic covers the first 4,096 flags of each operation (under
-  0.1–1 % of all calls). The total number of calls per operation is printed for both key classes.
-- 57 of 57 P sites are still found in the public output in 100 % of operations; the only
-  "KEY-DEPENDENT?" flags remain QR-UOV signing `fastop.h:22`.
-- HQC `vector.c:120` (decaps) is now classified R with no evidence of key dependence (z = −1.47),
-  because some random keys produce the same short sequence as the fixed key. The count is still a
-  function of the secret seed; see residuals.
+| Class | Site lines (site × phase × target) | Result |
+|---|---|---|
+| P | 93 | all found in the public output in 100 % of the operations |
+| F | 29 | all values distinct |
+| D | 9 | see below |
+| C | 2 | SQIsign `ec.c:480`, `ec.c:668` |
+| R | 121 | 75 show a single value; 46 have a statistic: z between −1.32 and 1.93 for 44 of them, 4.02 and 5.83 for the two SQIsign sites discussed below |
 
-Bug found and fixed in the harness itself: sites first seen during an operation started their
-fingerprint at 0 instead of the FNV basis, which turned SNOVA's public-key-derived value into a false
-"KEY-DEPENDENT?" alarm.
+**QR-UOV: the KEY-DEPENDENT flag is gone.** Before the audit the rejection flag of the sampler
+(then `fastop.h:22`) was reported as key-dependent in signing (z = 4.4–15.2, carried over), because
+signing re-expanded the secret key through the branching sampler. The earlier text of this file
+said that removing it "would need fixed-iteration expansion, which would change key derivation and
+the official KAT keys". **That was wrong.** The function the sampler computes can be evaluated
+without data-dependent control flow, and the audit did exactly that: `fastop_rejection_sample_ct`
+(three constant-time sorting networks, same output bytes) is now used for everything expanded from
+a secret seed, in the default and in the spec-compat build; keys and known answers are unchanged
+(`src/qruov/README.md`). Measured now, five parameter sets:
+- key generation, `fastop.h:29`: R, z between −0.01 and 1.18, no evidence of key dependence;
+- signing, `fastop.h:29`: class D for all five sets. The first 4,096 flags of a signature are the
+  expansion of the **public** matrices from `seed_pk`, the same sequence for one key and a
+  different one for another key. This class cannot tell "public key" from "secret key"; the
+  Valgrind experiment in section 1 does, and shows that the flag is only ever computed on public
+  data and on the message hash. The site is still sampled (the first 4,096 of 0.38–37.5 million
+  calls per operation are logged, i.e. between 0.01 % and 1.1 %; the call counts are printed);
+- rank bit `qruov_common.c:131`: no evidence of key dependence where the event is frequent enough
+  to test (q = 7: z = −0.01 for 1q7L10 with 426 values, −0.80 for 5q7L10 with 73 values). For
+  q = 127 and q = 31 a resample happened 1 to 4 times in 120–360 signatures, too rare for a
+  statistic; there the evidence is the argument in the code comment plus the review.
 
-ML-DSA-44/65/87 and SLH-DSA-SHA2/SHAKE-128f (2026-12-18): every P claim (ρ, pk, σ, PK.seed‖PK.root,
-R) found in the output 100 %; c̃, w0/w1 and the SLH-DSA tree roots hash-like; all rejection flags
-(z, r0/ct0, RejBoundedPoly) without evidence of key dependence (|z| ≤ 1.93). ML-KEM's only markings
-are upstream's and concern public data: the rejection sampling of the public matrix A in keygen, and
-the public seed ρ in the encryption routine (`indcpa.c`). The latter hides nothing: strict mode is 0
-for encaps and decaps.
+**HQC.** `vector.c:173` (sampling complete after the fixed number of draws) has the single value 1
+in every key generation and decapsulation of all three parameter sets (121 + 480 calls each); the
+completion loop (`vector.c:177`) was never entered. The draw count that the old code exposed
+(`vector.c:120`) no longer exists.
+
+**New markings.**
+- Ascon `nc_ascon.c:247` and `:57`, wGCM `nc_wgcm.c:255`: one value for all accepted and one for
+  all rejected decryptions (1,200 each), identical for the fixed and the random keys.
+- ML-DSA-65 `pk_from_sk`: `sign.c:1764` (validity bit) single value; `sign.c:1776` (public key)
+  found in the output 300/300. The three other new entry points show the same sites and classes as
+  `sign`: ρ, pk, σ in the output 100 %, c̃ and w0/w1 hash-like, rejection flags in signing z between
+  −1.32 and 0.34.
+- FAEST `faest_128f.c:84` / `:98` (validate_keypair): one value per case (valid pair, wrong public
+  key, malformed key) in both key classes.
+- SQIsign `sqisign.c:67` (secret-key validity): single value; `sqisign.c:84` (encoded signature) and
+  `:85` (public-key part of the secret key): in the public output 180/180; `keygen.c:47`: single
+  value.
+
+**The two SQIsign "KEY-DEPENDENT?" lines are public-key data.** `basis.c:354` and `:355` (z = 4.02
+and 5.83, signing phase) are the two halves of the basis *hint*, read in
+`ec_curve_to_basis_2f_from_hint`. Before the audit that function only ran in verification. Signing
+now verifies its own signature before returning it, so the function runs three times per signature
+(540 values in 180 signatures): once with `hint_pk`, a byte of the public key, and twice with
+`hint_chall` and `hint_aux`, bytes of the signature (`verify.c:52`, `:102`, `:105`). With one fixed
+key a third of the values is the same public-key byte every time, which is what the statistic
+sees. The audit compares "fixed key" with "random keys" and cannot separate the public from the
+secret part of a key (the same limitation as in section 5 for ML-KEM). The values are one byte
+long, below the 8-byte minimum of the containment test, so the tool cannot confirm this by itself;
+the attribution rests on the call sites. `ct_audit all` still exits with code 0: the flag is a
+report line, not a failure.
+
+SQIsign `ideal.c:825` / `:835` (the two rejection flags that the first review left open): signing
+z = −0.36 and 0.86 over 35,760 and 13,915 values, key generation z = 1.10 at `:825`. No evidence of
+key dependence at this sample size; see the residual table for the argument.
+
+Other D sites: SNOVA `nc_snova_api.c:56` (H(pk) inside the secret key, a function of the public
+key) for all four SNOVA sets.
+
+Carried over (harness properties established on 2026-12-18 before the audit, unchanged code in
+`src/common/nc_ct_audit.c`): the log is capped per call site (4,096 records per operation, all
+calls counted), sampled sites are labelled, a lost record makes `ct_audit` fail.
 
 ## 4. Independent review of every marking
 
-Fresh reviewers, not given the original justifications, checked all 103 active marking sites
-(`docs/ct_review/group_A.md`, `group_B.md`): **0 wrong (X)**.
-Fixed as a result:
+Fresh reviewers, not given the original justifications, checked the marking sites that existed
+before the audit (`docs/ct_review/group_A.md`, `group_B.md`): **0 wrong (X)**. That review covered
+104 active sites (earlier versions of this file said 103; the group-B table has 35 active rows,
+not 34).
+
+State after the audit and this re-measurement (`docs/CT_DECLASSIFICATIONS.md`): **134 active sites**
+in the two review groups, i.e. 68 distinct values (FAEST repeats six lines in 12 generated files),
+plus 31 in ML-KEM / ML-DSA / SLH-DSA (upstream hooks, justified in the scheme READMEs). Eight
+values are new and have **not** been through the independent review: the six added by the audit
+(Ascon `_ex` verdict, HQC completion-loop flag, SQIsign keygen `found`, SQIsign secret-key
+validity, encoded signature and public-key part of the secret key) and the two FAEST
+`validate_keypair` verdict bits added in this session. Each has a written argument in the addenda
+of the review files and passed sections 1–3.
+
+Fixed as a result of the first review (carried over):
 - UOV `blas_u32.h` (8 sites, inactive in this build): a too-broad marking that also declared copied
   secret bytes public → replaced by zero-initialisation.
 - MAYO: declassified the OR of the secret last matrix row → now only the 0/1 restart bit; salt with
@@ -129,9 +266,7 @@ Fixed as a result:
 - MQOM/SDitH `picnic_declassify`, FAEST, SQIsign, MAYO, UOV hooks: all routed through `nc_ct.h`.
 - **QR-UOV rank** (user decision): the "rank leaks anyway via the number of salts" argument was
   circular. Signing now never uses a rank-deficient system (resample vinegar, only the bit
-  `rank == m` is public). Verified: 9 of 10 parameter sets produce different signatures from the
-  official KATs (the resampling path is exercised), all of them verify with the unchanged spec
-  verifier; a separate spec-exact build still reproduces all official KATs.
+  `rank == m` is public). A separate spec-exact build still reproduces all official KATs.
 - ML-DSA `w0` marking: checked mathematically – at that point the variable holds
   `w − c·s2 + c·t0 = A·z − c·t1·2^d`, which the verifier computes from (pk, sig).
 
@@ -139,7 +274,38 @@ Fixed as a result:
 
 `ct_dudect` (MinGW GCC 13.2 production build): Welch t-test of execution time, fixed vs. random
 secret, classes randomly interleaved; |t| > 10 = strong evidence, < 4.5 = no evidence at this
-sample size. Run on 2026-12-18.
+sample size.
+
+**Measured after the audit (2026-12-19), changed targets only.** The harness has 27 targets (19
+before); the new ones are wGCM decryption, Ascon `_ex` encryption and decryption, HQC-1 key
+generation (the randomness is the secret: the RNG hook replays a fixed or a random seed), QR-UOV
+1q7L10 signing and the three new ML-DSA-65 signing entry points. Binary: `tests/ct/dudect.c`
+compiled with MinGW GCC 13.2 `-O3` and linked against the static libraries of the release build of
+the audited source. Sample level `normal`, which is **smaller** than the first measurement
+(20,000 instead of 100,000 for the symmetric targets), on a machine that was running other jobs:
+
+| Target | Samples | max\|t\| | Result |
+|---|---|---|---|
+| wGCM encrypt / **decrypt** | 20,000 | 1.07 / 1.47 | no evidence |
+| Ascon-AEAD128 encrypt | 20,000 | 1.27 | no evidence |
+| **Ascon-AEAD128 `_ex` encrypt / decrypt** (32-byte key, 8-byte tag) | 20,000 | 0.51 / 0.57 | no evidence |
+| Rijndael-256 | 20,000 | 1.67 | no evidence |
+| HQC-1 decaps | 2,000 | 2.66 | no evidence |
+| **HQC-1 keygen** | 2,000 | 0.59 | no evidence |
+| ML-DSA-65 sign | 2,000 | 1.03 | no evidence |
+| **ML-DSA-65 hash_sign_digest / sign_extmu / sign_ctx_deterministic** | 2,000 | 1.53 / 1.29 / 1.26 | no evidence |
+| QR-UOV 1q127L3 sign | 400 | 0.80 | no evidence |
+| **QR-UOV 1q7L10 sign** | 400 | 0.92 | no evidence |
+
+Bold = new target. 400 to 2,000 samples can only show a large effect; these rows say "nothing
+gross", not more. **Owed:** the other 13 targets (ML-KEM ×4, SLH-DSA, MAYO, SNOVA, UOV, FAEST,
+MQOM, SDitH, SQIsign, HCTR2) were not run again after the audit, and no target was run at the
+`thorough` level on a quiet machine.
+
+**All numbers in the following table are carried over from 2026-12-18, before the audit.** They
+describe the old code. For the targets whose code the audit changed (HQC, QR-UOV, wGCM, Ascon,
+ML-DSA entry points, and to a smaller degree every scheme that got wipes or heap workspaces) they
+are history, not evidence for the current binary.
 
 | Target | Samples | max\|t\| | Result |
 |---|---|---|---|
@@ -156,7 +322,7 @@ sample size. Run on 2026-12-18.
 | ML-KEM-768 decaps, whole key varies (incl. public ρ) | 50,000 | 115 | depends on PUBLIC data (see below) |
 | ML-KEM-768 decaps, valid ciphertexts, whole key varies (`mlkem_768_decaps_valid`) | 500,000 | 136 | same PUBLIC-data effect (see below) |
 
-Two lessons about the test itself:
+Two lessons about the test itself (carried over):
 - **Cache artefact (fixed):** the first version let class 0 reuse one cache-hot key while class 1
   cycled through 16 keys; HCTR2 (7.75) and UOV (7.45; 16 × 278 KB keys) looked "suspicious". Now every
   measurement first copies the selected secret into one fixed working buffer outside the timed
@@ -173,18 +339,21 @@ Two lessons about the test itself:
   the secret alone (`_secret`) and the success/rejection path alone (`_reject`) show nothing.
 
 Because of these two public-data targets `ct_dudect all` exits with a non-zero code; that is expected.
-
-Independent re-run (2026-12-18, fresh build, "normal" sample level, machine under heavy load):
-all 17 other targets max|t| 0.56 – 2.81; `_secret` 1.05 and `_reject` 2.59 at 500,000 samples.
+The same kind of public-data effect is possible for the signature targets of schemes that re-expand
+public matrices by rejection sampling while signing (QR-UOV, see section 3); at 400 samples it did
+not show.
 
 ## Residual leakage (known, documented)
 
 | Item | Status |
 |---|---|
-| SQIsign big-integer / quaternion layers | not constant-time (~14,200 contexts); upstream states this; field and curve layers are clean. Treat signing as not side-channel hardened. |
-| SQIsign `ideal.c:825/835` rejection flags | reviewer UNSURE: rejection frequency depends on the secret ideal; no published argument |
-| QR-UOV secret-key re-expansion rejection count | seed-determined count, FIPS 204-style argument (see 3) |
-| HQC decaps `vector.c:120`, draw count of the secret-key re-expansion | same class: the number of draws is a fixed function of the secret seed; reviewed as acceptable (`ct_review/group_B.md` #28), not removed; audit shows no statistical key dependence (z = −1.47) |
-| QR-UOV rank bit `qruov_common.c:131`, q = 127 parameter set | too rare to test statistically (4 events in 360 signatures); covered by argument and review only |
+| SQIsign big-integer / quaternion / id2iso layers | not constant-time (14,221 contexts with GCC 12.5 in this session; first frame in `mp.c` 11,024, `modqx.c` 1,824, `primality_test.h` 389, the rest in `memmove` and 128-bit division helpers called from those files and in `ideal.c`, `qlapoty.c`, `dim2.c`, `lattice.c` and a few others); upstream states this; field and curve arithmetic is clean. Treat signing as not side-channel hardened. |
+| SQIsign secret-key validation in signing (`secret_key_from_bytes_checked`, new) | runs the same variable-time big-integer code on the secret ideal and branches between its individual checks (8 contexts in `encode_secret.c` / `ec.c:181`); every check is true for an honestly generated key. Part of the count above. Not fixed. |
+| SQIsign `ideal.c:825/835` rejection flags | **accepted with argument** (was: reviewer UNSURE). Both flags are functions of a freshly drawn candidate that is discarded on rejection, so only the acceptance *rate* can leak. At `:825` the rate depends on the secret basis only through the slight non-uniformity of [−m, m] modulo 2; at `:835` only through the logarithm of the size of the norm (about 1 % relative variation). The audit statistic shows no key dependence (z between −0.36 and 1.10). This is an argument, not a proof; there is no published analysis. |
+| QR-UOV secret-key re-expansion rejection count | **removed.** Secret seeds are expanded by a constant-time sampler; Valgrind 0 and, with the remaining marking removed, findings only in the message hash (section 1). |
+| HQC draw count of the secret-key re-expansion (`vector.c:120`) | **removed.** Fixed number of draws; the only marking is the completion flag at `vector.c:173/177`, which is 1 except with probability below 2^-256 per call (argument in the code and in `src/hqc/README.md`; observed: always 1). |
+| QR-UOV rank bit `qruov_common.c:131`, q = 127 and q = 31 parameter sets | too rare to test statistically (1 to 4 events in 120–360 signatures); covered by argument and review only |
+| Eight marking values added after the independent review | written argument and mechanical checks only (section 4) |
+| Parameter sets not run under Valgrind | FAEST 192/256, SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
 | Valgrind does not model variable-latency instructions | division/modulo on secrets reviewed per scheme |
 | Power / EM side channels | out of scope |

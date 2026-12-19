@@ -8,3 +8,7 @@ publish = false
 
 [dependencies]
 nc_common = { path = "../nc_common" }
+
+[dev-dependencies]
+# reference Rijndael-256 for the unit test of src/rijndael.rs
+nc_rijndael256 = { path = "../nc_rijndael256" }

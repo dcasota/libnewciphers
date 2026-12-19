@@ -136,9 +136,8 @@ pub fn quat_represent_integer(gamma: &mut QuatAlgElem, n_gamma: &Ibz, prng_domai
         ibz_copy(&mut gamma.coord.v[2], &coeffs.v[2]);
         ibz_copy(&mut gamma.coord.v[3], &coeffs.v[3]);
         ibz_set(&mut gamma.denom, 1, 2);
-    } else {
-        eprintln!("RepresentInteger found no solution. This should never happen.");
     }
+    // no diagnostics on stderr from library code; `found` is returned
 
     found
 }

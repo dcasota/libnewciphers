@@ -670,14 +670,17 @@ gluing_start_chain(theta_gluing_t *first_step,
         ec_copy_point(&K2_8.P1, &T_21[current].P1);
         ec_copy_point(&K2_8.P2, &T_22[current].P1);
 
+        // libnewciphers: upstream returned 0 on failure here and below, which is also the legitimate value of
+        // 'current' after a successful start; its caller could not tell the two apart and went on with an unset
+        // first_step / thetaQ1 / thetaQ2 / pts (uninitialised stack data) on attacker-controlled input.
         if (!gluing_compute(first_step, E12, &K1_8, &K2_8, 0, (mode == -1)))
-            return 0;
+            return GLUING_START_CHAIN_FAILED;
 
         // evaluate special points
         for (int j = 0; j < numP; ++j) {
             assert(ec_is_zero(&P12[j].P1) || ec_is_zero(&P12[j].P2));
             if (!gluing_eval_point_special_case(&pts[j], &P12[j], first_step, 0))
-                return 0;
+                return GLUING_START_CHAIN_FAILED; // libnewciphers: see above
         }
 
         // push kernel points through gluing isogeny

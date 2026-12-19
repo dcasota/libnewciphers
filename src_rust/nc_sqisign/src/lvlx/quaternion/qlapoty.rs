@@ -213,7 +213,7 @@ pub fn quat_qlapoty_initialize_bounds(
     ibz_mul(&mut r, &li, &Ba);
     ibz_mul_2exp(&mut tmp, &B.v[0], 1);
     if ibz_cmp(&r, &tmp) <= 0 {
-        eprintln!("Too low norm in Qlapoty. This should never happen.");
+        // no diagnostics on stderr from library code; the failure is returned
         return 0;
     }
     // a = B[0]/li
@@ -737,7 +737,7 @@ pub fn quat_qlapoty_normeq(
     // find lambda
     found = quat_qlapoty_loop_two(&mut lambda, &mut s, &mut t, &mut sc, &mut tc, &alpha0, &r, &st0, &small.norm, &twoe);
     if found == 0 {
-        eprintln!("Qlapoty loop2 found no solution. This should never happen.");
+        // no diagnostics on stderr from library code; the failure is returned
         return found;
     }
 

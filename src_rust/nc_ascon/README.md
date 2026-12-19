@@ -40,8 +40,8 @@ The upstream LWC known-answer files in `../../tests/kat/ascon/`, all vectors:
 | File | Algorithm | Vectors |
 |---|---|---|
 | `LWC_AEAD_KAT_128_128.txt` | Ascon-AEAD128 (encrypt, decrypt, one modified byte is rejected) | 1089 of 1089 |
-| `LWC_HASH_KAT_128_256.txt` | Ascon-Hash256 | 257 of 257 |
-| `LWC_XOF_KAT_128_512.txt` | Ascon-XOF128 (64-byte output and a shorter prefix) | 257 of 257 |
+| `LWC_HASH_KAT_128_256.txt` | Ascon-Hash256 | 1025 of 1025 |
+| `LWC_XOF_KAT_128_512.txt` | Ascon-XOF128 (64-byte output and a shorter prefix) | 1025 of 1025 |
 | `LWC_CXOF_KAT_128_512.txt` | Ascon-CXOF128 (64-byte output and a shorter prefix) | 1089 of 1089 |
 
 Also: 200 random round trips with a modified ciphertext, every tag byte, AD, nonce and key;
@@ -49,5 +49,18 @@ length checks; zero-length outputs.
 
 ## Not ported
 
-Nothing is missing. Like the C library, the crate offers one-shot functions only (no incremental
-interface).
+Nothing is missing.
+
+## Options and incremental interface
+
+- `ascon_aead128_encrypt_ex` / `ascon_aead128_decrypt_ex` (C: `nc_ascon_aead128_encrypt_ex` /
+  `_decrypt_ex`): the implementation options of SP 800-232 Sec. 4.2. `taglen` 4..=16 truncates the
+  tag to its leftmost bytes; a 32-byte key `K1 || K2` selects nonce masking (Ascon-AEAD128 under
+  `K1` with the nonce `npub ^ K2`).
+- `AsconHash256` (`new`, `update`, `finalize`), `AsconXof128` and `AsconCxof128` (`new`, `absorb`,
+  `squeeze`, repeatable): incremental interfaces; `Clone`; wiped on drop.
+- The AEAD functions are one-shot. The caller's duties from SP 800-232 Sec. 4.3 (unique nonces, at
+  most 2^54 bytes per key, tag-length rules) are listed in `src/ascon/README.md`.
+
+The KAT files are the complete upstream files. Every Hash/XOF/CXOF vector also runs through the
+incremental types with several chunk sizes, and every AEAD vector through the options.

@@ -106,7 +106,7 @@ foreach(ps ${SQ_PARAMS})
     target_compile_definitions(${t} PRIVATE ENABLE_CT_TESTING)
   endif()
   target_include_directories(${t} PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
+    ${NC_ROOT_DIR}/include
     ${SQ_UP}/include
     ${SQ_SRC}/common/generic/include
     ${SQ_SRC}/mp/ref/include
@@ -126,7 +126,7 @@ foreach(ps ${SQ_PARAMS})
 endforeach()
 
 add_library(nc_sqisign STATIC ${SQ_OBJS})
-target_include_directories(nc_sqisign PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(nc_sqisign PUBLIC ${NC_ROOT_DIR}/include)
 target_link_libraries(nc_sqisign PUBLIC nc_common)
 if(NOT WIN32)
   target_link_libraries(nc_sqisign PUBLIC m)
@@ -135,7 +135,7 @@ endif()
 if(NC_BUILD_TESTS)
   # Test-only NIST AES-256 CTR_DRBG from upstream (src/common/ref), renamed to nc_sqisign_kat_*
   add_executable(test_sqisign
-    ${CMAKE_SOURCE_DIR}/tests/test_sqisign.c
+    ${NC_ROOT_DIR}/tests/test_sqisign.c
     ${SQ_SRC}/common/ref/randombytes_ctrdrbg.c
     ${SQ_SRC}/common/ref/aes_c.c)
   target_include_directories(test_sqisign PRIVATE ${SQ_UP}/include ${SQ_SRC}/common/ref/include ${SQ_SRC}/common/generic/include)
@@ -147,6 +147,6 @@ if(NC_BUILD_TESTS)
     AES256_CTR_DRBG_Update=nc_sqisign_kat_AES256_CTR_DRBG_Update)
   target_link_libraries(test_sqisign PRIVATE nc_sqisign)
   # run inside the KAT dir: fopen() cannot take the UTF-8 (non-ASCII) absolute path on Windows
-  add_test(NAME sqisign COMMAND test_sqisign WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests/kat/sqisign)
+  add_test(NAME sqisign COMMAND test_sqisign WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/sqisign)
   set_tests_properties(sqisign PROPERTIES TIMEOUT 1500)
 endif()

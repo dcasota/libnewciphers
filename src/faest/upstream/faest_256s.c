@@ -75,7 +75,14 @@ int FAEST_CALLING_CONVENTION faest_256s_validate_keypair(const uint8_t* pk, cons
     return -1;
   }
 
-  if ((ptr_get_bit(SK_KEY(sk), 0) & ptr_get_bit(SK_KEY(sk), 1)) != 0) {
+  // libnewciphers: the two results of this function are public by design (they are its return
+  // value: 1 = malformed OWF key, 2 = pk does not belong to sk). Both are computed without
+  // branching on other secret data and marked public for the constant-time checker right before
+  // the branch. "malformed" is the key-generation rule that keygen already declassifies as "done"
+  // (constant false for every generated key).
+  bool malformed = (ptr_get_bit(SK_KEY(sk), 0) & ptr_get_bit(SK_KEY(sk), 1)) != 0;
+  faest_declassify(&malformed, sizeof(malformed));
+  if (malformed) {
     return 1;
   }
 
@@ -83,7 +90,13 @@ int FAEST_CALLING_CONVENTION faest_256s_validate_keypair(const uint8_t* pk, cons
   faest_256s_owf(SK_KEY(sk), SK_INPUT(sk), PK_OUTPUT(pk_check));
   memcpy(PK_INPUT(pk_check), SK_INPUT(sk), 16);
 
-  return faest_timingsafe_bcmp(pk_check, pk, sizeof(pk_check)) == 0 ? 0 : 2;
+  // libnewciphers: verdict of the constant-time comparison (see above). The comparison may return
+  // the OR of all byte differences; it is reduced to one bit without branching before it is
+  // marked public, so nothing but equal / not equal is declassified. pk_check itself stays secret.
+  unsigned int diff = (unsigned int)faest_timingsafe_bcmp(pk_check, pk, sizeof(pk_check));
+  unsigned int differ = ((diff | (0u - diff)) >> (sizeof(unsigned int) * 8 - 1)) & 1u;
+  faest_declassify(&differ, sizeof(differ));
+  return differ == 0 ? 0 : 2;
 }
 
 int FAEST_CALLING_CONVENTION faest_256s_sign_with_randomness(const uint8_t* sk, const uint8_t* message, size_t message_len, const uint8_t* rho, size_t rho_len, uint8_t* signature, size_t* signature_len) {

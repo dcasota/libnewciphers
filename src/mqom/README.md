@@ -23,19 +23,31 @@ process (NIST IR 8610).
 
 ## Parameter sets included
 
-All six NIST category 1 instances, each built from the same sources with its own compile-time
-parameters and its own symbol prefix `nc_mqom_<ps>_`:
+All 18 instances of the specification (MQOM v3.0.0 defines exactly these: NIST security
+category 1 / 3 / 5 x {gf16-fast, gf16-short, gf2-shorter} x {correlated trees, one tree}; the
+round-2 base fields GF(256) and the 3-/5-round variants no longer exist in v3). Each instance is
+built from the same sources with its own compile-time parameters and its own symbol prefix
+`nc_mqom_<ps>_`:
 
-| ps                    | field  | trade-off | BLC          | pk | sk | sig  |
-|-----------------------|--------|-----------|--------------|----|----|------|
-| `cat1_gf16_fast_ct`   | GF(16) | fast      | correlated trees | 64 | 96 | 3316 |
-| `cat1_gf16_fast_ot`   | GF(16) | fast      | one tree     | 64 | 96 | 3316 |
-| `cat1_gf16_short_ct`  | GF(16) | short     | correlated trees | 64 | 96 | 2932 |
-| `cat1_gf16_short_ot`  | GF(16) | short     | one tree     | 64 | 96 | 2932 |
-| `cat1_gf2_shorter_ct` | GF(2)  | shorter   | correlated trees | 52 | 72 | 2492 |
-| `cat1_gf2_shorter_ot` | GF(2)  | shorter   | one tree     | 52 | 72 | 2492 |
+| ps (`_ct` / `_ot`)        | cat | field  | trade-off | cipher / XOF            | pk  | sk  | sig `_ct` / `_ot` |
+|---------------------------|-----|--------|-----------|-------------------------|-----|-----|-------------------|
+| `cat1_gf16_fast_{ct,ot}`  | 1   | GF(16) | fast      | AES-128 / SHAKE128      | 64  | 96  | 3316 / 3316       |
+| `cat1_gf16_short_{ct,ot}` | 1   | GF(16) | short     | AES-128 / SHAKE128      | 64  | 96  | 2932 / 2932       |
+| `cat1_gf2_shorter_{ct,ot}`| 1   | GF(2)  | shorter   | AES-128 / SHAKE128      | 52  | 72  | 2492 / 2492       |
+| `cat3_gf16_fast_{ct,ot}`  | 3   | GF(16) | fast      | Rijndael-256* / SHAKE256| 96  | 144 | 7564 / 7660       |
+| `cat3_gf16_short_{ct,ot}` | 3   | GF(16) | short     | Rijndael-256* / SHAKE256| 96  | 144 | 6556 / 6556       |
+| `cat3_gf2_shorter_{ct,ot}`| 3   | GF(2)  | shorter   | Rijndael-256* / SHAKE256| 78  | 108 | 5932 / 5890       |
+| `cat5_gf16_fast_{ct,ot}`  | 5   | GF(16) | fast      | Rijndael-256 / SHAKE256 | 128 | 192 | 13540 / 13380     |
+| `cat5_gf16_short_{ct,ot}` | 5   | GF(16) | short     | Rijndael-256 / SHAKE256 | 128 | 192 | 12100 / 11716     |
+| `cat5_gf2_shorter_{ct,ot}`| 5   | GF(2)  | shorter   | Rijndael-256 / SHAKE256 | 104 | 144 | 10836 / 10804     |
+
+`_ct` = Correlated-Trees batch line commitment, `_ot` = One-Tree. Rijndael-256 = 256-bit block,
+256-bit key; (*) category 3 pads its 192-bit keys and plaintexts with 64 zero bits and truncates
+the ciphertext (`enc_local.h`).
 
 Public API: `include/nc_mqom.h` (`nc_mqom_<ps>_keypair/sign/verify`, detached signatures).
+The parameter headers `mqom3_parameters_cat{1,3,5}_*.h` are unmodified copies of upstream's
+`parameters/` directory.
 
 ## Build configuration
 
@@ -48,7 +60,7 @@ No AVX2/AVX-512/AES-NI/NEON code is compiled.
 ## Changes vs. upstream
 
 - Copied only the files needed for the portable build (no benchmark/, generator/, Makefiles,
-  SIMD/AES-NI/VAES/ARM/external Rijndael backends, non-opt64 Keccak backends, times8 Keccak, L3/L5 params).
+  SIMD/AES-NI/VAES/ARM/external Rijndael backends, non-opt64 Keccak backends, times8 Keccak).
 - `common.h`: removed the weak dummy `alloc_peak_usage` variable (unused outside benchmarks;
   MinGW emits un-prefixed `.weak.*` symbols for it).
 - Added `nc_mqom_namespace.h` (force-included): sets upstream's `MQOM_NAMESPACE` /
@@ -59,6 +71,10 @@ No AVX2/AVX-512/AES-NI/NEON code is compiled.
 - `mqom_cleanse` (`common.h`) and `rijndael_cleanse` (`rijndael/rijndael_common.h`) now call
   `nc_memzero()`; the remaining plain `memset` wipes (signature/key buffers on error, table/ref
   Rijndael state) go through them, so no wipe can be elided as a dead store.
+- `mqom_free(ptr, size)` (`common.h`) wipes the buffer with `nc_memzero()` before `free()`.
+  Upstream wipes the buffers it considers secret by hand before releasing them; the wrapper makes
+  "every heap buffer is wiped before it is released" independent of the call sites (the size
+  passed to `mqom_free` is the allocation size at every call site; cross-checked).
 - `NC_CT_DECLASSIFY` annotations for public-by-design values (see "Constant-time").
 
 ## Constant-time
@@ -90,15 +106,73 @@ Hardening ported from upstream `2b0780e`: `RIJNDAEL_TABLE` (table AES as the *pr
 `USE_GF256_TABLE_MULT` / `USE_GF256_TABLE_LOG_EXP` with `FIELDS_REF` now refuse to compile unless
 `NON_CONSTANT_TIME_LUT` is defined. None of these is enabled in this build.
 
-Residual risks: memcheck only covers the executed configuration (portable C, `-O2`, x86-64 gcc);
-other compilers/flags or the not-checked `_ot` variants and `SIGN_MEMOPT`/pre-signature paths
-(same code families, `sig_id` declassified there too) are not dynamically verified. The
-bitsliced key schedule is the non-CT variant (`RIJNDAEL_CT64_CT_KEYSCHED` unset) as upstream,
-which is fine only because all AES keys are public salts/seeds.
+### Which Rijndael and field back ends are on the call path
+
+Checked on the built objects (`nm` on the archive members), not only from the build flags:
+
+- Every cipher call that can see secret data (the `enc_*` functions without `_pub`: GGM
+  expansion, SeedCommit and SeedExpand of the signer) resolves to `aes128_ct64_*` (category 1) or
+  `rijndael256_ct64_*` (categories 3 and 5): the BearSSL-derived **bitsliced, table-free**
+  implementation of `rijndael/rijndael_ct64.c`.
+- The `enc_*_pub` functions resolve to `*_table_*` (`rijndael/rijndael_table.c`, T-tables). They
+  are called only with public keys *and* public plaintexts: the PRG of ExpandEquations (public
+  `seed_eq`, counters), the grinding (keys and plaintexts derived from the public `sig_id`), and
+  the verifier's GGM / SeedCommit / SeedExpand. This is upstream's default split.
+- `rijndael/rijndael_ref.c` is compiled but empty in this configuration (it is the body of the
+  `RIJNDAEL_CONSTANT_TIME_REF` back end, which is not selected).
+- Fields: `fields/fields_ref.h` (mask based). The table variants (`USE_GF256_TABLE_*`) are not
+  defined; their tables are not in the library.
+
+### Resolved / remaining risks
+
+- *Key schedule.* The bitsliced key schedule is the non-constant-time variant
+  (`RIJNDAEL_CT64_CT_KEYSCHED` unset), as upstream. This is not a leak: every one of the 53
+  `enc_key_sched*` call sites in the tree was read, and each key is a tweaked salt (public salt,
+  public tree / repetition index), the public `seed_eq`, or a grinding key derived from the
+  public `sig_id`. No secret value is ever used as a cipher key in MQOM v3; secrets are
+  plaintexts only.
+- *Heap.* All heap buffers are wiped before release (see "Changes vs. upstream"); every
+  allocation result is checked and an allocation failure makes sign / verify return an error.
+- *Not resolvable here:* memcheck only covers the executed configuration (portable C, `-O2`,
+  x86-64 gcc, the two `_ct` targets named above). Other compilers / flags and the 16 other
+  parameter sets (same code families; `sig_id` is declassified in their code paths too) are not
+  dynamically verified; the harness needs Linux/Valgrind.
+
+## Robustness
+
+- **No global state.** The library has no writable static data and no lazily initialised
+  tables: all functions are re-entrant and may be called from several threads at once.
+- **Stack.** Large buffers (GGM trees, leaf seeds and commitments, the BLC key, PIOP caches) are
+  heap-allocated by upstream. Measured: the largest single frame on the public call path is
+  about 20 KB (`-fstack-usage`; the 100-158 KB frames of the `*_memopt` functions are not on
+  it), and keypair + sign + verify of all 18 sets complete on a thread with a 128 KB stack
+  (16 of the 18 on 64 KB; the two `cat3_gf2_shorter` sets need between 64 and 128 KB). A 1 MB
+  thread stack therefore leaves a margin of more than 8x.
+- **Errors.** No `abort`/`assert`/`exit` and no printing on the public call path: the only
+  `abort()` calls in the library are in XKCP's `ODDuplexingFast*` functions (never called by
+  SHAKE) and the only `printf` calls in the `*_BLC_PrintConfig_*` diagnostics (never called).
+  RNG failure, allocation failure and NULL arguments are returned as errors; on a signing error the signature buffer is wiped
+  and `*siglen` is 0. A message length whose bit count does not fit in a `size_t` is rejected
+  before the message is read.
+- **Malformed signatures.** The signature has a fixed length and fixed field offsets; `verify`
+  rejects any other length before touching the buffer. For One-Tree sets the set of revealed
+  GGM nodes is recomputed from the challenge and bounded by `T_open` before any node is read.
+- Dead code: the memory-optimised sign/verify paths (`*_memopt`), the pre-signature API
+  (`sign_pre.c`) and the streaming verifier (`verify_stream_*.c`) are compiled, as upstream
+  does, but are not reachable from `nc_mqom.h`.
 
 ## KAT status
 
 `tests/test_mqom.c` re-implements the NIST AES-256 CTR_DRBG (portable AES, no OpenSSL) and
-reproduces the first 3 vectors (pk, sk, signature) of the official round-3
-`KAT/mqom3_cat1_*/PQCsignKAT_*.rsp` for all six parameter sets (trimmed copies in
-`tests/kat/mqom/`). Status: **all match**.
+reproduces pk, sk and signature of the official round-3 `KAT/mqom3_<ps>/PQCsignKAT_*.rsp` for
+all 18 parameter sets. `tests/kat/mqom/PQCsignKAT_<ps>.rsp` holds the first 10 of the 100
+official vectors of each set (byte-identical prefixes of the official files, 61-286 KB each);
+the test runs every vector found in a file, so the complete official files can be checked by
+running the test binary in a directory that contains them. Status: **all 18 x 10 vectors
+match**; in addition the complete official files were run once during the audit: all
+18 x 100 vectors match.
+
+Negative tests (every set): one bit flipped in every signature field, truncated / halved /
+empty / extended signatures, all-zero, all-ones and pseudo-random signatures, valid header with
+a pseudo-random opening or tail, wrong public key, modified and extended message, NULL
+arguments, over-long message length, failing RNG (keypair and sign must fail, `*siglen == 0`).

@@ -7,20 +7,20 @@
 use crate::field::{
     base_lift_at, evaluation_point, ext_mul, ext_parse, ext_serialize, SecBytes, SecExt,
 };
-use crate::params::{Params, DIGEST, SALT, SEED};
+use crate::params::Params;
 use crate::sym::{
-    index_identifier, lin_ortho, seed_derive_level, tweaked_aes, xof, xor16, DS_COM1,
+    index_identifier, lin_ortho, seed_derive_level, tweaked_cipher, xof, xor_seed, DS_COM1,
     SEL_BLC_LEFT, SEL_BLC_RIGHT, SEL_GGM, SEL_SEED_EXPAND,
 };
 
 /// Signer state kept between BLC.Commit and BLC.Open.
 pub struct BlcKey {
-    /// CT: tau trees of 2N nodes each (node k of tree e at `(e * 2N + k) * 16`).
+    /// CT: tau trees of 2N nodes each (node k of tree e at `(e * 2N + k) * seed`).
     /// OT: one tree of 2 * tau * N nodes.
     nodes: SecBytes,
     /// tau * N leaf commitments.
     ls_com: SecBytes,
-    /// tau serialized delta_x (CT: without its first 16 bytes).
+    /// tau serialized delta_x (CT: without its first seed-size bytes).
     delta_x: Vec<u8>,
 }
 
@@ -37,7 +37,7 @@ fn delta_x_bytes(p: &Params) -> usize {
     if p.ot {
         p.x_bytes()
     } else {
-        p.x_bytes() - SEED
+        p.x_bytes() - p.seed()
     }
 }
 
@@ -65,16 +65,18 @@ fn fold_leaves(
 ) -> Folded {
     let n_ev = p.nb_evals();
     let row = p.row_bytes();
+    let (sd, dg) = (p.seed(), p.digest());
+    let mut lo = SecBytes::new(sd);
 
     // SeedCommit: Enc_{left}(s) ^ Psi(s) || Enc_{right}(s) ^ Psi(s)
     let mut enc = SecBytes::new(lseed.len());
     for (half, sel) in [SEL_BLC_LEFT, SEL_BLC_RIGHT].into_iter().enumerate() {
-        let aes = tweaked_aes(p, salt, sel, e as u32);
+        let aes = tweaked_cipher(p, salt, sel, e as u32);
         enc.copy_from_slice(lseed);
         aes.encrypt_blocks(&mut enc);
         for i in 0..n_ev {
-            let lo = lin_ortho(&lseed[i * SEED..]);
-            xor16(&enc[i * SEED..], &lo, &mut ls_com[i * DIGEST + half * SEED..]);
+            lin_ortho(sd, &lseed[i * sd..], &mut lo);
+            xor_seed(sd, &enc[i * sd..], &lo, &mut ls_com[i * dg + half * sd..]);
         }
     }
 
@@ -82,36 +84,36 @@ fn fold_leaves(
     // CT: row = seed || (Enc_1(s) ^ Enc_0(s)) || (Enc_2(s) ^ Enc_0(s)) ...
     // OT: row = (Enc_0(s) ^ Psi(s)) || (Enc_1(s) ^ Psi(s)) ...
     let mut rows = SecBytes::new(n_ev * row);
-    let (prefix, first_idx) = if p.ot { (0, 0) } else { (SEED, 1) };
+    let (prefix, first_idx) = if p.ot { (0, 0) } else { (p.seed(), 1) };
     let mut mask = SecBytes::new(lseed.len());
     if p.ot {
         for i in 0..n_ev {
-            mask[i * SEED..(i + 1) * SEED].copy_from_slice(&lin_ortho(&lseed[i * SEED..]));
+            lin_ortho(sd, &lseed[i * sd..], &mut mask[i * sd..(i + 1) * sd]);
         }
     } else {
-        let aes = tweaked_aes(p, salt, SEL_SEED_EXPAND, index_identifier(e, 0));
+        let aes = tweaked_cipher(p, salt, SEL_SEED_EXPAND, index_identifier(e, 0));
         mask.copy_from_slice(lseed);
         aes.encrypt_blocks(&mut mask);
         for i in 0..n_ev {
-            rows[i * row..i * row + SEED].copy_from_slice(&lseed[i * SEED..(i + 1) * SEED]);
+            rows[i * row..i * row + p.seed()].copy_from_slice(&lseed[i * p.seed()..(i + 1) * p.seed()]);
         }
     }
-    let nblocks = (row - prefix).div_ceil(SEED);
+    let nblocks = (row - prefix).div_ceil(p.seed());
     for blk in 0..nblocks {
-        let aes = tweaked_aes(p, salt, SEL_SEED_EXPAND, index_identifier(e, first_idx + blk));
+        let aes = tweaked_cipher(p, salt, SEL_SEED_EXPAND, index_identifier(e, first_idx + blk));
         enc.copy_from_slice(lseed);
         aes.encrypt_blocks(&mut enc);
-        let off = prefix + blk * SEED;
-        let len = SEED.min(row - off);
+        let off = prefix + blk * p.seed();
+        let len = p.seed().min(row - off);
         for i in 0..n_ev {
             for b in 0..len {
-                rows[i * row + off + b] = enc[i * SEED + b] ^ mask[i * SEED + b];
+                rows[i * row + off + b] = enc[i * p.seed() + b] ^ mask[i * p.seed() + b];
             }
         }
     }
     if let Some((i_star, com)) = hidden {
         // public: i_star is the Fiat-Shamir challenge
-        ls_com[i_star * DIGEST..(i_star + 1) * DIGEST].copy_from_slice(&com[..DIGEST]);
+        ls_com[i_star * p.digest()..(i_star + 1) * p.digest()].copy_from_slice(&com[..p.digest()]);
         rows[i_star * row..(i_star + 1) * row].fill(0);
     }
 
@@ -152,8 +154,7 @@ fn combine_folding(p: &Params, folded: &Folded, x_out: &mut [u16], u_out: &mut [
 }
 
 fn hash_com1(p: &Params, salt: &[u8], e: usize, ls_com: &[u8], delta_x: &[u8], out: &mut [u8]) {
-    let _ = p;
-    xof(DS_COM1, &[&[e as u8], &salt[..SALT], ls_com, delta_x], out);
+    xof(p, DS_COM1, &[&[e as u8], &salt[..p.salt()], ls_com, delta_x], out);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -247,16 +248,16 @@ fn nodes_in_path(p: &Params, hidden_nodes: &[usize]) -> Option<Vec<usize>> {
 
 /// Derives both children of big-tree node `k` in place (key = TweakSalt(salt, GGM, k)).
 fn ot_derive_children(p: &Params, salt: &[u8], nodes: &mut [u8], k: usize) {
-    let aes = tweaked_aes(p, salt, SEL_GGM, k as u32);
-    let (parents, children) = nodes.split_at_mut(2 * k * SEED);
-    seed_derive_level(&aes, &parents[k * SEED..(k + 1) * SEED], &mut children[..2 * SEED]);
+    let aes = tweaked_cipher(p, salt, SEL_GGM, k as u32);
+    let (parents, children) = nodes.split_at_mut(2 * k * p.seed());
+    seed_derive_level(p, &aes, &parents[k * p.seed()..(k + 1) * p.seed()], &mut children[..2 * p.seed()]);
 }
 
 /// Copies the leaves of repetition `e` out of the leaf list of the big tree.
 fn ot_extract_lseed(p: &Params, nodes: &[u8], e: usize, lseed: &mut [u8]) {
     for i in 0..p.nb_evals() {
         let k = leaf_position(p, p.tau * i + e);
-        lseed[i * SEED..(i + 1) * SEED].copy_from_slice(&nodes[k * SEED..(k + 1) * SEED]);
+        lseed[i * p.seed()..(i + 1) * p.seed()].copy_from_slice(&nodes[k * p.seed()..(k + 1) * p.seed()]);
     }
 }
 
@@ -270,48 +271,48 @@ pub fn commit(p: &Params, mseed: &[u8], salt: &[u8], x: &[u8]) -> Commitment {
     let (tau, n, eta) = (p.tau, p.n, p.eta());
     let xb = p.x_bytes();
     let dxb = delta_x_bytes(p);
-    let tree_bytes = 2 * n_ev * SEED;
+    let tree_bytes = 2 * n_ev * p.seed();
 
     let mut nodes = SecBytes::new(tau * tree_bytes);
     if p.ot {
-        nodes[SEED..2 * SEED].copy_from_slice(&mseed[..SEED]);
+        nodes[p.seed()..2 * p.seed()].copy_from_slice(&mseed[..p.seed()]);
         for k in 1..p.ot_leaves() {
             ot_derive_children(p, salt, &mut nodes, k);
         }
     } else {
-        // delta = first 16 bytes of x
+        // delta = first seed-size bytes of x
         for e in 0..tau {
             let tree = &mut nodes[e * tree_bytes..(e + 1) * tree_bytes];
-            let aes = tweaked_aes(p, salt, SEL_GGM, index_identifier(e, 0));
-            let mut first = SecBytes::new(2 * SEED);
-            seed_derive_level(&aes, &mseed[..SEED], &mut first);
-            tree[2 * SEED..3 * SEED].copy_from_slice(&first[..SEED]);
-            let (n2, n3) = tree[2 * SEED..4 * SEED].split_at_mut(SEED);
-            xor16(n2, &x[..SEED], n3);
+            let aes = tweaked_cipher(p, salt, SEL_GGM, index_identifier(e, 0));
+            let mut first = SecBytes::new(2 * p.seed());
+            seed_derive_level(p, &aes, &mseed[..p.seed()], &mut first);
+            tree[2 * p.seed()..3 * p.seed()].copy_from_slice(&first[..p.seed()]);
+            let (n2, n3) = tree[2 * p.seed()..4 * p.seed()].split_at_mut(p.seed());
+            xor_seed(p.seed(), n2, &x[..p.seed()], n3);
             for j in 1..p.nb_evals_log {
-                let aes = tweaked_aes(p, salt, SEL_GGM, index_identifier(e, j));
+                let aes = tweaked_cipher(p, salt, SEL_GGM, index_identifier(e, j));
                 let level = 1usize << j;
-                let (parents, children) = tree.split_at_mut(2 * level * SEED);
-                seed_derive_level(&aes, &parents[level * SEED..], &mut children[..2 * level * SEED]);
+                let (parents, children) = tree.split_at_mut(2 * level * p.seed());
+                seed_derive_level(p, &aes, &parents[level * p.seed()..], &mut children[..2 * level * p.seed()]);
             }
         }
     }
 
-    let mut ls_com = SecBytes::new(tau * n_ev * DIGEST);
+    let mut ls_com = SecBytes::new(tau * n_ev * p.digest());
     let mut delta_x = vec![0u8; tau * dxb];
-    let mut com1 = vec![0u8; tau * DIGEST];
+    let mut com1 = vec![0u8; tau * p.digest()];
     let mut x0 = SecExt::new(tau * n);
     let mut u0 = SecExt::new(tau * eta);
     let mut u1 = SecExt::new(tau * eta);
-    let mut lseed = SecBytes::new(n_ev * SEED);
+    let mut lseed = SecBytes::new(n_ev * p.seed());
     let mut full_dx = SecBytes::new(xb);
     for e in 0..tau {
         if p.ot {
             ot_extract_lseed(p, &nodes, e, &mut lseed);
         } else {
-            lseed.copy_from_slice(&nodes[e * tree_bytes + n_ev * SEED..(e + 1) * tree_bytes]);
+            lseed.copy_from_slice(&nodes[e * tree_bytes + n_ev * p.seed()..(e + 1) * tree_bytes]);
         }
-        let lsc = &mut ls_com[e * n_ev * DIGEST..(e + 1) * n_ev * DIGEST];
+        let lsc = &mut ls_com[e * n_ev * p.digest()..(e + 1) * n_ev * p.digest()];
         let folded = fold_leaves(p, salt, e, &lseed, None, lsc);
         combine_folding(
             p,
@@ -323,11 +324,11 @@ pub fn commit(p: &Params, mseed: &[u8], salt: &[u8], x: &[u8]) -> Commitment {
         for b in 0..xb {
             full_dx[b] = x[b] ^ folded.acc[b];
         }
-        // public: delta_x is published in the signature (CT omits its first 16 bytes, which
+        // public: delta_x is published in the signature (CT omits its first seed-size bytes, which
         // are zero by construction of the correlated tree)
         let dx = &mut delta_x[e * dxb..(e + 1) * dxb];
         dx.copy_from_slice(&full_dx[xb - dxb..]);
-        hash_com1(p, salt, e, lsc, dx, &mut com1[e * DIGEST..(e + 1) * DIGEST]);
+        hash_com1(p, salt, e, lsc, dx, &mut com1[e * p.digest()..(e + 1) * p.digest()]);
     }
     Commitment { com1, key: BlcKey { nodes, ls_com, delta_x }, x0, u0, u1 }
 }
@@ -341,8 +342,8 @@ pub fn open(p: &Params, key: &BlcKey, i_star: &[u16], alpha1: &[u16], opening: &
     let ab = p.alpha_bytes();
     let dxb = delta_x_bytes(p);
     let lsc = |e: usize| {
-        let off = (e * n_ev + i_star[e] as usize) * DIGEST;
-        &key.ls_com[off..off + DIGEST]
+        let off = (e * n_ev + i_star[e] as usize) * p.digest();
+        &key.ls_com[off..off + p.digest()]
     };
     if p.ot {
         let hidden_leaves: Vec<usize> =
@@ -350,20 +351,20 @@ pub fn open(p: &Params, key: &BlcKey, i_star: &[u16], alpha1: &[u16], opening: &
         let Some(path) = nodes_in_path(p, &sensitive_nodes(p, &hidden_leaves)) else {
             return false;
         };
-        let (path_out, rest) = opening.split_at_mut(p.t_open * SEED);
-        let (lsc_out, rest) = rest.split_at_mut(tau * DIGEST);
+        let (path_out, rest) = opening.split_at_mut(p.t_open * p.seed());
+        let (lsc_out, rest) = rest.split_at_mut(tau * p.digest());
         let (dx_out, alpha_out) = rest.split_at_mut(tau * dxb);
         for (pos, &k) in path.iter().enumerate() {
-            path_out[pos * SEED..(pos + 1) * SEED]
-                .copy_from_slice(&key.nodes[k * SEED..(k + 1) * SEED]);
+            path_out[pos * p.seed()..(pos + 1) * p.seed()]
+                .copy_from_slice(&key.nodes[k * p.seed()..(k + 1) * p.seed()]);
         }
         for e in 0..tau {
-            lsc_out[e * DIGEST..(e + 1) * DIGEST].copy_from_slice(lsc(e));
+            lsc_out[e * p.digest()..(e + 1) * p.digest()].copy_from_slice(lsc(e));
             ext_serialize(p, &alpha1[e * eta..(e + 1) * eta], &mut alpha_out[e * ab..(e + 1) * ab]);
         }
         dx_out.copy_from_slice(&key.delta_x);
     } else {
-        let tree_bytes = 2 * n_ev * SEED;
+        let tree_bytes = 2 * n_ev * p.seed();
         let chunk = p.ct_chunk();
         for e in 0..tau {
             let out = &mut opening[e * chunk..(e + 1) * chunk];
@@ -372,12 +373,12 @@ pub fn open(p: &Params, key: &BlcKey, i_star: &[u16], alpha1: &[u16], opening: &
             let mut i = n_ev + i_star[e] as usize;
             for j in 0..p.nb_evals_log {
                 let sib = i ^ 1;
-                out[j * SEED..(j + 1) * SEED].copy_from_slice(&tree[sib * SEED..(sib + 1) * SEED]);
+                out[j * p.seed()..(j + 1) * p.seed()].copy_from_slice(&tree[sib * p.seed()..(sib + 1) * p.seed()]);
                 i /= 2;
             }
-            let mut off = p.nb_evals_log * SEED;
-            out[off..off + DIGEST].copy_from_slice(lsc(e));
-            off += DIGEST;
+            let mut off = p.nb_evals_log * p.seed();
+            out[off..off + p.digest()].copy_from_slice(lsc(e));
+            off += p.digest();
             out[off..off + dxb].copy_from_slice(&key.delta_x[e * dxb..(e + 1) * dxb]);
             off += dxb;
             ext_serialize(p, &alpha1[e * eta..(e + 1) * eta], &mut out[off..off + ab]);
@@ -413,10 +414,10 @@ pub fn eval(p: &Params, salt: &[u8], opening: &[u8], i_star: &[u16]) -> Option<E
             (0..tau).map(|e| tau * i_star[e] as usize + e).collect();
         let path = nodes_in_path(p, &sensitive_nodes(p, &hidden_leaves))?;
         let m = p.ot_leaves();
-        ot_nodes = vec![0u8; 2 * m * SEED];
+        ot_nodes = vec![0u8; 2 * m * p.seed()];
         let mut assigned = vec![false; 2 * m];
         for (pos, &k) in path.iter().enumerate() {
-            ot_nodes[k * SEED..(k + 1) * SEED].copy_from_slice(&opening[pos * SEED..(pos + 1) * SEED]);
+            ot_nodes[k * p.seed()..(k + 1) * p.seed()].copy_from_slice(&opening[pos * p.seed()..(pos + 1) * p.seed()]);
             assigned[k] = true;
         }
         for k in 1..m {
@@ -430,32 +431,32 @@ pub fn eval(p: &Params, salt: &[u8], opening: &[u8], i_star: &[u16]) -> Option<E
     }
 
     let mut out = Evaluation {
-        com1: vec![0u8; tau * DIGEST],
+        com1: vec![0u8; tau * p.digest()],
         x_eval: vec![0u16; tau * n],
         u_eval: vec![0u16; tau * eta],
         alpha1: vec![0u16; tau * eta],
     };
-    let mut lseed = vec![0u8; n_ev * SEED];
-    let mut ls_com = vec![0u8; n_ev * DIGEST];
-    let mut tree = vec![0u8; 2 * n_ev * SEED];
+    let mut lseed = vec![0u8; n_ev * p.seed()];
+    let mut ls_com = vec![0u8; n_ev * p.digest()];
+    let mut tree = vec![0u8; 2 * n_ev * p.seed()];
     let mut delta_x = vec![0u8; xb];
     let mut acc_u = vec![0u16; eta];
     for e in 0..tau {
         let istar = i_star[e] as usize;
         let (lscom_e, dx_e, alpha1_e);
         if p.ot {
-            let base = p.t_open * SEED;
-            lscom_e = &opening[base + e * DIGEST..base + (e + 1) * DIGEST];
-            let base = base + tau * DIGEST;
+            let base = p.t_open * p.seed();
+            lscom_e = &opening[base + e * p.digest()..base + (e + 1) * p.digest()];
+            let base = base + tau * p.digest();
             dx_e = &opening[base + e * dxb..base + (e + 1) * dxb];
             let base = base + tau * dxb;
             alpha1_e = &opening[base + e * ab..base + (e + 1) * ab];
             ot_extract_lseed(p, &ot_nodes, e, &mut lseed);
         } else {
             let chunk = &opening[e * p.ct_chunk()..(e + 1) * p.ct_chunk()];
-            let mut off = p.nb_evals_log * SEED;
-            lscom_e = &chunk[off..off + DIGEST];
-            off += DIGEST;
+            let mut off = p.nb_evals_log * p.seed();
+            lscom_e = &chunk[off..off + p.digest()];
+            off += p.digest();
             dx_e = &chunk[off..off + dxb];
             off += dxb;
             alpha1_e = &chunk[off..off + ab];
@@ -463,26 +464,27 @@ pub fn eval(p: &Params, salt: &[u8], opening: &[u8], i_star: &[u16]) -> Option<E
             let mut i = n_ev + istar;
             for j in 0..p.nb_evals_log {
                 let sib = i ^ 1;
-                tree[sib * SEED..(sib + 1) * SEED].copy_from_slice(&chunk[j * SEED..(j + 1) * SEED]);
+                tree[sib * p.seed()..(sib + 1) * p.seed()].copy_from_slice(&chunk[j * p.seed()..(j + 1) * p.seed()]);
                 i /= 2;
             }
             for j in 1..p.nb_evals_log {
-                let aes = tweaked_aes(p, salt, SEL_GGM, index_identifier(e, j));
+                let aes = tweaked_cipher(p, salt, SEL_GGM, index_identifier(e, j));
                 let level = 1usize << j;
                 let hole = (n_ev + istar) >> (p.nb_evals_log - j);
                 for (start, end) in [(level, hole), (hole + 1, 2 * level)] {
                     if start < end {
-                        let (parents, children) = tree.split_at_mut(2 * level * SEED);
+                        let (parents, children) = tree.split_at_mut(2 * level * p.seed());
                         seed_derive_level(
+                            p,
                             &aes,
-                            &parents[start * SEED..end * SEED],
-                            &mut children[2 * (start - level) * SEED..2 * (end - level) * SEED],
+                            &parents[start * p.seed()..end * p.seed()],
+                            &mut children[2 * (start - level) * p.seed()..2 * (end - level) * p.seed()],
                         );
                     }
                 }
             }
-            lseed.copy_from_slice(&tree[n_ev * SEED..]);
-            lseed[istar * SEED..(istar + 1) * SEED].fill(0);
+            lseed.copy_from_slice(&tree[n_ev * p.seed()..]);
+            lseed[istar * p.seed()..(istar + 1) * p.seed()].fill(0);
         }
 
         let folded = fold_leaves(p, salt, e, &lseed, Some((istar, lscom_e)), &mut ls_com);
@@ -502,7 +504,7 @@ pub fn eval(p: &Params, salt: &[u8], opening: &[u8], i_star: &[u16]) -> Option<E
         for (u, a) in u_eval.iter_mut().zip(&acc_u) {
             *u ^= ext_mul(r, *a);
         }
-        hash_com1(p, salt, e, &ls_com, dx_e, &mut out.com1[e * DIGEST..(e + 1) * DIGEST]);
+        hash_com1(p, salt, e, &ls_com, dx_e, &mut out.com1[e * p.digest()..(e + 1) * p.digest()]);
         ext_parse(p, alpha1_e, &mut out.alpha1[e * eta..(e + 1) * eta]);
     }
     Some(out)

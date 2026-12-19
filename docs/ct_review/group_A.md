@@ -122,3 +122,49 @@ This report describes the code as it was when reviewed. Sites that moved or chan
 | In this report | Now | Change |
 |---|---|---|
 | `mayo/upstream/src/arithmetic.c:80` (byte OR of the last row) | `arithmetic.c:83` | NEEDS-FIX applied: only the 1-bit `rank_ok` is declassified |
+
+## Addendum 2 (2026-12-18, after the production-readiness audit): moved line numbers
+
+The audit added wipes, error paths and heap allocation around the reviewed code. It added **no**
+marking in this group and removed none (checked with `git diff HEAD -U0 -- src` filtered for the
+marking macros, and by a fresh `grep` of the tree). The 69 reviewed sites are the same values at
+the places listed below. The constant-time re-measurement after the audit then added two values
+in FAEST (24 lines), described at the end; the group now has 93 active sites.
+
+| In this report | Now | Change |
+|---|---|---|
+| FAEST `faest_*.c:42 / :46 / :51 / :65` (12 files), `faest_impl.c:469` | unchanged | none |
+| MQOM `crypto_sign.c:70 / :73`, `keygen.c:178`, `sign.c:189`, `sign_memopt.c:360`, `sign_pre.c:326` | unchanged | none; the same source files are compiled for all 18 parameter sets (12 of them new: cat 3 and cat 5), so the new sets add no site |
+| SDitH `rsd.c:68` (`reject`) | `rsd.c:69` | moved only |
+| SDitH `sdith_signature.c:353 / :380 / :426 / :490` | `:355 / :382 / :428 / :492` | moved only |
+| SNOVA `nc_snova_api.c:19` (public seed part) | `nc_snova_api.c:29` | moved only |
+| SNOVA `nc_snova_api.c:34 / :35` (pk_seed copy and H(pk) inside sk) | `:55 / :56` | moved only; the length of the second one is now written as `BYTES_SK - SEED_LENGTH_PUBLIC - SEED_LENGTH_PRIVATE`, the same number as before |
+| SNOVA `nc_snova_api.c:47` (`salt`) | `nc_snova_api.c:64` | now inside the `if` that checks the RNG return value; same value, same length |
+| SNOVA `upstream/snova_opt.c:1226` (`redo`) | `snova_opt.c:1276` | moved only |
+| MAYO `arithmetic.c:83` (`rank_ok`, see the first addendum) | unchanged | none |
+| MAYO `mayo.c:355` (`seed_pk` in `expand_sk_internal`) | `mayo.c:380` | moved only |
+| MAYO `mayo.c:452` (`salt`) | `mayo.c:477` | the length is now `param_salt_bytes` (was `SALT_BYTES_MAX`): the low-priority NEEDS-FIX of this report is applied |
+| MAYO `mayo.c:638` (`seed_pk` in keygen) | `mayo.c:677` | moved only |
+| `picnic_declassify` in `mqom/sha3/macros.h` and `sdith/upstream/lib/sha3/macros.h` (hygiene item) | `macros.h:242` in both | routed through `NC_CT_DECLASSIFY`; still no call site |
+
+The mechanical re-check of these sites after the audit (containment in the public output, key
+independence of the rejection flags) is in `docs/CT_EVIDENCE.md`, section 3.
+
+### New sites: FAEST `validate_keypair` (written by the measuring agent, not independently reviewed)
+
+The audit exposed upstream's `faest_<ps>_validate_keypair` as `nc_faest_<ps>_validate_keypair`.
+Under Valgrind (new target `faest_128f_ext`) it showed two secret-dependent branches: the early
+return on the key-generation rule (`faest_128f.c:78` before the change) and the mapping of the
+comparison result to the return code (seen in the caller, `nc_faest.c:203`). Both are the public
+result of the function, so they were marked instead of rewritten:
+
+| file:line | value | cat | argument | verdict |
+|---|---|---|---|---|
+| `src/faest/upstream/faest_{128,192,256}{f,s}.c:84`, `faest_em_*.c:84` (12 sites) | `malformed` = `(bit0 & bit1) != 0` of the OWF key | R (verdict) | The function returns 1 in this case, so the bit is its return value. It is the same rule whose negation keygen declassifies as `done` (`:42`), and it is false for every key that keygen produced. One `bool`. | OK |
+| same 12 files `:98` | `differ` = "recomputed public key ≠ `pk`", one bit | R (verdict) | The function returns 2 in this case. `faest_timingsafe_bcmp` may return the OR of all byte differences (`compat.c:120-124`), which would be up to 8 bits about the recomputed public key; the value is therefore reduced to one bit without branching (`(diff \| -diff) >> 31`) **before** the marking. `pk_check` itself is not marked. For a matching pair the bit is 0. | OK |
+
+Not changed: return values (0 / 1 / 2 / -1) and behaviour of the function; in a build without
+`NC_CT_TESTING` the markings compile to nothing. Checked after the change: Valgrind
+`faest_128f_ext` 0 contexts (valid pair and wrong public key), `ct_audit
+faest_128f_validate_keypair` (each bit a single value per case in both key classes), and the FAEST
+functional test including the known-answer vectors (Linux, GCC 12.5).

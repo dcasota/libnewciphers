@@ -5,6 +5,8 @@
 #include "printstate.h"
 #include "word.h"
 
+#include "nc_common.h" /* libnewciphers modification: nc_memzero() */
+
 /* libnewciphers modification (2026-12-17): the upstream ref code squeezes a
  * fixed CRYPTO_BYTES output inside crypto_hash(). It has been generalized to
  * crypto_xof() with a caller-chosen output length; crypto_hash() keeps the
@@ -50,6 +52,9 @@ int crypto_xof(unsigned char* out, unsigned long long outlen,
   STOREBYTES(out, s.x[0], len);
   printstate("squeeze output", &s);
   printbytes("h", out + len - outlen, outlen);
+
+  /* libnewciphers modification: wipe the state (the input may be secret) */
+  nc_memzero(&s, sizeof s);
 
   return 0;
 }

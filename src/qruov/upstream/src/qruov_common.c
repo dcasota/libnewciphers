@@ -52,7 +52,7 @@ static void sign_build_system(uint8_t eqn_out[QRUOV_m * QRUOV_m],
                               uint8_t u_out[QRUOV_m],
                               const uint8_t sdt[QRUOV_M * QRUOV_V * QRUOV_L],
                               const uint8_t y[QRUOV_V * QRUOV_L],
-                              const SEED_PK seed_pk)
+                              const SEED_PK seed_pk, qruov_ws *ws)
 {
     const int perm0 = QRUOV_perm(0);
     prg pk_prg;
@@ -63,9 +63,9 @@ static void sign_build_system(uint8_t eqn_out[QRUOV_m * QRUOV_m],
     uint8_t y_fi2[QRUOV_M * QRUOV_L];
     prg_init(&pk_prg, seed_pk);
     for (int eq = 0; eq < QRUOV_m; eq++) {
-        uint8_t pi1[QRUOV_V * QRUOV_V * QRUOV_L];
+        uint8_t *pi1 = ws->pi1;   /* libnewciphers: heap, see qruov_ws */
         uint8_t pi2t[QRUOV_M * QRUOV_V * QRUOV_L];
-        prepare_pi1_from_prg(pi1, &pk_prg, (uint16_t)eq);
+        prepare_pi1_from_prg(pi1, &pk_prg, (uint16_t)eq, ws->pi1_coeffs);
         prepare_pi2t_from_prg(pi2t, &pk_prg, (uint16_t)eq);
         fql_mul_VxV_V(pi1_y, pi1, y);
         fql_dot_V(y_pi1_y, y, pi1_y);
@@ -180,10 +180,15 @@ int qruov_common_sign_scalar(const SEED_PK seed_pk, const SEED_SK seed_sk,
     uint8_t y[QRUOV_V * QRUOV_L];   // vinegar
     uint8_t eqn[QRUOV_m * QRUOV_m]; // L
     uint8_t u[QRUOV_m];
-    prepare_sd_from_seed(sd, seed_sk);
+    qruov_ws ws;
+    if (qruov_ws_alloc(&ws) != 0) {
+        return -1;   /* libnewciphers: out of memory is an error return */
+    }
+    prepare_sd_from_seed(sd, seed_sk, ws.work);
     prepare_sdt_from_sd(sdt, sd);
     prepare_y_from_seed(y, seed_y);
-    sign_build_system(eqn, u, sdt, y, seed_pk);
+    sign_build_system(eqn, u, sdt, y, seed_pk, &ws);
+    qruov_ws_free(&ws);
     uint8_t oil[QRUOV_m];
     int ret = qruov_common_sign_solve_oil(oil, sig_r, eqn, u, seed_pk, seed_r,
                                           seed_sol, msg, msg_len);

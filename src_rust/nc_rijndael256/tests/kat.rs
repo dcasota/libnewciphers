@@ -131,3 +131,25 @@ fn bad_key_lengths_are_rejected() {
     }
     assert!(Rijndael256::new(&key[..32]).is_ok());
 }
+
+/// The `try_` variants report a length that is not a multiple of the block size as an error
+/// (no panic, data unchanged) and otherwise equal the panicking variants.
+#[test]
+fn try_blocks_reject_partial_blocks() {
+    let ctx = Rijndael256::new(&[0x42u8; 32]).unwrap();
+    for len in [1usize, 31, 33, 63, 95] {
+        let mut d = vec![0x11u8; len];
+        assert_eq!(ctx.try_encrypt_blocks(&mut d), Err(nc_common::NcError::InvalidLength));
+        assert_eq!(ctx.try_decrypt_blocks(&mut d), Err(nc_common::NcError::InvalidLength));
+        assert!(d.iter().all(|&b| b == 0x11));
+    }
+    for len in [0usize, 32, 64, 160, 320] {
+        let src: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();
+        let (mut a, mut b) = (src.clone(), src.clone());
+        ctx.try_encrypt_blocks(&mut a).unwrap();
+        ctx.encrypt_blocks(&mut b);
+        assert_eq!(a, b);
+        ctx.try_decrypt_blocks(&mut a).unwrap();
+        assert_eq!(a, src);
+    }
+}

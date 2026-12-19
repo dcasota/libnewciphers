@@ -31,8 +31,9 @@ assert cat1_fast.verify(sig, b"message", pk)
 
 API per object: `keypair() -> (pk, sk)`, `sign(msg, sk) -> sig`, `verify(sig, msg, pk) -> bool`,
 constants `PUBLICKEYBYTES`, `SECRETKEYBYTES`, `BYTES`. `sdith.PARAMETER_SETS` maps the names to
-the objects. A key or signature of the wrong length raises `NcError`; a signature of the right
-length that does not verify returns `False`.
+the objects. A key of the wrong length raises `NcError`; an invalid signature, including one of
+the wrong length, makes `verify` return `False` (as the C functions do). A failing or short
+`randombytes` hook raises `NcError` from `keypair` / `sign`.
 
 Randomness: `keypair()` draws `2 * lambda/8` bytes in one `randombytes` call (public seed, then
 secret seed), `sign()` draws `2 * lambda/8` bytes in one call (salt, then GGM root seed). This is
@@ -83,15 +84,18 @@ position (with `common.aes.SBOX`), the other steps are a few big-integer operati
 - KAT: `../tests/kat/sdith/sdith_<set>.rsp`, seeded as in `tests/test_sdith.c` (NIST AES-256
   CTR_DRBG as randombytes hook). pk, sk and signature are compared byte for byte, the KAT signature
   is verified, and a modified message and a modified signature are rejected.
-  **All 12 sets match on every vector of the files**: 3 vectors each for the four category-1 sets,
-  1 vector each for the eight category-3/5 sets (20 vectors in total; the files in the repository
-  are already cut to these first records). All of them run by default (N = all); `NC_FULL_KAT=1`
-  does not add KAT vectors.
+  The files hold the first 10 official records of the four category-1 sets and the first 5 of
+  the eight category-3/5 sets (80 records). Default run: N = 3 records per category-1 set and
+  N = 1 record per category-3/5 set (20 records, every set has a bit-exact check);
+  `NC_FULL_KAT=1` runs all 80. **All 12 sets match on every record** (the full run of the 80
+  records takes about 6 minutes).
 - Sizes against the constants parsed from `include/nc_sdith.h`.
 - Round trip with the system RNG, a flipped bit in every signature field, wrong message, wrong
   public key: by default on `cat1_fast`, `cat1_fast_cipherpow`, `cat3_fast`, `cat5_fast_cipherpow`;
   on all 12 sets with `NC_FULL_KAT=1`.
-- Wrong lengths raise `NcError` (all sets); garbage signatures are rejected.
+- Wrong key lengths raise `NcError` and wrong signature lengths give `False` (all sets); garbage
+  signatures (constant, random, valid proof-of-work trailer with a random body) are rejected on
+  one set per cipher / proof-of-work family; a failing or short RNG hook raises `NcError`.
 - Batched AES-128 against `newciphers.common.aes`, batched counter mode against single blocks,
   field multiplication and inversion against a shift-and-add reference.
 
@@ -111,5 +115,6 @@ Measured with CPython 3.14 on a heavily loaded Windows machine (seconds per oper
 | cat5_fast / cat5_fast_cipherpow | 0.1 | 2.6 | 2.7 |
 | cat5_short / cat5_short_cipherpow | 0.2 | 7 | 6 |
 
-Whole test file: about 3 minutes by default (the 20 KAT vectors take about half of it), about
-6 minutes with `NC_FULL_KAT=1`.
+Whole test file: 23 tests, about 3 minutes by default (the 20 KAT vectors take about half of
+it). `NC_FULL_KAT=1` adds the other 60 KAT vectors and the round trip of the remaining sets;
+the 80 KAT vectors alone were measured at about 6 minutes.

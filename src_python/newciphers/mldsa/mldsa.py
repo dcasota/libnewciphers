@@ -4,6 +4,7 @@ Polynomials are lists of 256 integers in [0, q). Bit packing goes through Python
 integers (little-endian, FIPS 204 Algorithms 16 to 21).
 """
 
+import enum
 import hashlib
 
 from ..common import NcError, ct_eq, randombytes
@@ -14,6 +15,45 @@ D = 13
 SEEDBYTES = 32       # xi for keypair_internal
 RNDBYTES = 32        # rnd for sign_internal
 CTX_MAXBYTES = 255   # maximum context-string length
+MUBYTES = 64         # external mu
+
+
+class Prehash(enum.IntEnum):
+    """Pre-hash functions of HashML-DSA (values as ``NC_MLDSA_PH_*`` in the C header)."""
+
+    SHA2_224 = 1
+    SHA2_256 = 2
+    SHA2_384 = 3
+    SHA2_512 = 4
+    SHA2_512_224 = 5
+    SHA2_512_256 = 6
+    SHA3_224 = 7
+    SHA3_256 = 8
+    SHA3_384 = 9
+    SHA3_512 = 10
+    SHAKE_128 = 11   # 256-bit output
+    SHAKE_256 = 12   # 512-bit output
+
+
+# NIST CSOR hash-function OIDs 2.16.840.1.101.3.4.2.x, DER encoded
+_OID_PREFIX = bytes.fromhex("06096086480165030402")
+
+# Prehash -> (ACVP name, last OID byte, digest length in bytes)
+_PREHASH = {
+    Prehash.SHA2_224: ("SHA2-224", 0x04, 28),
+    Prehash.SHA2_256: ("SHA2-256", 0x01, 32),
+    Prehash.SHA2_384: ("SHA2-384", 0x02, 48),
+    Prehash.SHA2_512: ("SHA2-512", 0x03, 64),
+    Prehash.SHA2_512_224: ("SHA2-512/224", 0x05, 28),
+    Prehash.SHA2_512_256: ("SHA2-512/256", 0x06, 32),
+    Prehash.SHA3_224: ("SHA3-224", 0x07, 28),
+    Prehash.SHA3_256: ("SHA3-256", 0x08, 32),
+    Prehash.SHA3_384: ("SHA3-384", 0x09, 48),
+    Prehash.SHA3_512: ("SHA3-512", 0x0A, 64),
+    Prehash.SHAKE_128: ("SHAKE-128", 0x0B, 32),
+    Prehash.SHAKE_256: ("SHAKE-256", 0x0C, 64),
+}
+_PREHASH_BY_NAME = {v[0]: k for k, v in _PREHASH.items()}
 
 _HALF_Q = (Q - 1) // 2
 
@@ -331,10 +371,15 @@ class MLDSA:
         mprime = _as_bytes("mprime", mprime)
         rnd = _need_bytes("rnd", rnd, RNDBYTES)
         sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        # Algorithm 7 line 6: mu = H(tr || M', 64)
+        return self._sign_mu(hashlib.shake_256(sk[64:128] + mprime).digest(64), rnd, sk)
+
+    def _sign_mu(self, mu, rnd, sk):
+        """Algorithm 7 from line 7 on: sign the 64-byte message representative mu."""
         k, l, eta = self.k, self.l, self.eta
         gamma1, gamma2, beta = self.gamma1, self.gamma2, self.beta
         eb = 32 * self._eta_bits
-        rho, key, tr = sk[:32], sk[32:64], sk[64:128]
+        rho, key = sk[:32], sk[32:64]
         off = 128
         s1 = [_bit_unpack(sk[off + eb * i:off + eb * (i + 1)], eta, self._eta_bits)
               for i in range(l)]
@@ -348,11 +393,15 @@ class MLDSA:
         s2_hat = [_ntt(p) for p in s2]
         t0_hat = [_ntt(p) for p in t0]
         a = self._expand_a(rho)
-        mu = hashlib.shake_256(tr + mprime).digest(64)
         rho_pp = hashlib.shake_256(key + rnd + mu).digest(64)
         zb = self._z_bits
         kappa = 0
         while True:
+            if kappa + l > 0x10000:
+                # The 16-bit counter of ExpandMask is exhausted. For a valid key the
+                # probability is negligible (FIPS 204 Appendix C); a malformed secret key
+                # can make every attempt fail, and must end in an error, not in a loop.
+                raise NcError("%s: signing attempts exhausted" % self.name)
             # ExpandMask (Algorithm 34)
             y = [_bit_unpack(
                 hashlib.shake_256(rho_pp + (kappa + r).to_bytes(2, "little")).digest(32 * zb),
@@ -401,16 +450,124 @@ class MLDSA:
         sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
         return self.sign_internal(mprime, randombytes(RNDBYTES), sk)
 
+    def sign_ctx_deterministic(self, msg, ctx, sk):
+        """ML-DSA.Sign, deterministic variant (rnd = 0^32, FIPS 204 Algorithm 2 line 7)."""
+        mprime = self._format(msg, ctx)
+        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        return self.sign_internal(mprime, bytes(RNDBYTES), sk)
+
     def sign(self, msg, sk):
         """ML-DSA.Sign with the empty context string (hedged)."""
         return self.sign_ctx(msg, b"", sk)
+
+    # ---- HashML-DSA (pre-hash), FIPS 204 Algorithms 4 and 5 ----
+
+    def _format_prehash(self, ph, ctx, hashalg):
+        """M' = 0x01 || |ctx| || ctx || OID(PH) || PH(M) for a caller-computed digest."""
+        ph = _as_bytes("ph", ph)
+        ctx = _as_bytes("ctx", ctx)
+        if len(ctx) > CTX_MAXBYTES:
+            raise NcError("%s: context string longer than 255 bytes" % self.name)
+        if isinstance(hashalg, str):
+            hashalg = _PREHASH_BY_NAME.get(hashalg)
+        if isinstance(hashalg, bool) or hashalg not in _PREHASH:
+            raise NcError("%s: unknown pre-hash function" % self.name)
+        name, oid_last, length = _PREHASH[hashalg]
+        if len(ph) != length:
+            raise NcError("%s: a %s digest is %d bytes, got %d" % (self.name, name, length, len(ph)))
+        return bytes([1, len(ctx)]) + ctx + _OID_PREFIX + bytes([oid_last]) + ph
+
+    def hash_sign_digest(self, ph, ctx, hashalg, sk):
+        """HashML-DSA.Sign (Algorithm 4), hedged, on the digest ph = PH(M).
+
+        hashalg: a ``Prehash`` member (or its ACVP name); len(ph) must be its output length.
+        """
+        mprime = self._format_prehash(ph, ctx, hashalg)
+        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        return self.sign_internal(mprime, randombytes(RNDBYTES), sk)
+
+    def hash_sign_digest_deterministic(self, ph, ctx, hashalg, sk):
+        """HashML-DSA.Sign, deterministic variant (rnd = 0^32)."""
+        mprime = self._format_prehash(ph, ctx, hashalg)
+        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        return self.sign_internal(mprime, bytes(RNDBYTES), sk)
+
+    def hash_verify_digest(self, sig, ph, ctx, hashalg, pk):
+        """HashML-DSA.Verify (Algorithm 5) on the digest ph: True if the signature is valid."""
+        return self.verify_internal(sig, self._format_prehash(ph, ctx, hashalg), pk)
+
+    # ---- external mu (FIPS 204 Algorithm 7 line 6 done by the caller) ----
+
+    def compute_mu(self, msg, ctx, pk):
+        """mu = H(H(pk, 64) || 0x00 || |ctx| || ctx || M, 64) for pure ML-DSA."""
+        mprime = self._format(msg, ctx)
+        pk = _need_bytes("pk", pk, self.PUBLICKEYBYTES)
+        return hashlib.shake_256(hashlib.shake_256(pk).digest(64) + mprime).digest(MUBYTES)
+
+    def sign_extmu(self, mu, sk):
+        """ML-DSA.Sign_internal on a caller-computed mu (hedged)."""
+        mu = _need_bytes("mu", mu, MUBYTES)
+        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        return self._sign_mu(mu, randombytes(RNDBYTES), sk)
+
+    def sign_extmu_deterministic(self, mu, sk):
+        """ML-DSA.Sign_internal on a caller-computed mu, deterministic variant (rnd = 0^32)."""
+        mu = _need_bytes("mu", mu, MUBYTES)
+        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        return self._sign_mu(mu, bytes(RNDBYTES), sk)
+
+    def verify_extmu(self, sig, mu, pk):
+        """ML-DSA.Verify_internal on a caller-computed mu: True if the signature is valid."""
+        mu = _need_bytes("mu", mu, MUBYTES)
+        return self._verify_mu(sig, mu, pk)
+
+    # ---- secret-key validation ----
+
+    def pk_from_sk(self, sk):
+        """Validate a secret key and return its public key.
+
+        Checks that s1 and s2 are in [-eta, eta], recomputes t = A*s1 + s2 and compares the
+        stored t0 and tr = H(pk, 64). Raises ``NcError`` if sk is not a consistent ML-DSA
+        secret key (the counterpart of ``nc_mldsa_<ps>_pk_from_sk``).
+        """
+        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        k, l, eta = self.k, self.l, self.eta
+        bits = self._eta_bits
+        eb = 32 * bits
+        rho, tr = sk[:32], sk[64:128]
+        off = 128
+        raw1 = [_unpack(sk[off + eb * i:off + eb * (i + 1)], bits) for i in range(l)]
+        off += eb * l
+        raw2 = [_unpack(sk[off + eb * i:off + eb * (i + 1)], bits) for i in range(k)]
+        off += eb * k
+        ok = all(z <= 2 * eta for p in raw1 for z in p) and all(z <= 2 * eta for p in raw2 for z in p)
+        s1_hat = [_ntt([(eta - z) % Q for z in p]) for p in raw1]
+        s2 = [[(eta - z) % Q for z in p] for p in raw2]
+        a = self._expand_a(rho)
+        t = [_add(_intt(_dot(a[r], s1_hat)), s2[r]) for r in range(k)]
+        t1 = [[(x + (1 << (D - 1)) - 1) >> D for x in p] for p in t]
+        t0 = [[(x - (y << D)) % Q for x, y in zip(p, p1)] for p, p1 in zip(t, t1)]
+        pk = rho + b"".join(_pack([x & 0x3FF for x in p], 10) for p in t1)
+        t0_packed = b"".join(_bit_pack(p, 1 << (D - 1), D) for p in t0)
+        ok = ok and ct_eq(t0_packed, sk[off:])
+        ok = ok and ct_eq(hashlib.shake_256(pk).digest(64), tr)
+        if not ok:
+            raise NcError("%s: invalid secret key" % self.name)
+        return pk
 
     # ---- ML-DSA.Verify ----
 
     def verify_internal(self, sig, mprime, pk):
         """ML-DSA.Verify_internal (Algorithm 8) on the already formatted message M'."""
-        sig = _as_bytes("sig", sig)
         mprime = _as_bytes("mprime", mprime)
+        pk = _need_bytes("pk", pk, self.PUBLICKEYBYTES)
+        # Algorithm 8 lines 6 and 7: tr = H(pk, 64), mu = H(tr || M', 64)
+        mu = hashlib.shake_256(hashlib.shake_256(pk).digest(64) + mprime).digest(64)
+        return self._verify_mu(sig, mu, pk)
+
+    def _verify_mu(self, sig, mu, pk):
+        """Algorithm 8 for a given message representative mu."""
+        sig = _as_bytes("sig", sig)
         pk = _need_bytes("pk", pk, self.PUBLICKEYBYTES)
         if len(sig) != self.BYTES:
             return False
@@ -427,8 +584,6 @@ class MLDSA:
         if _inf_norm(z) >= gamma1 - self.beta:
             return False
         a = self._expand_a(rho)
-        tr = hashlib.shake_256(pk).digest(64)
-        mu = hashlib.shake_256(tr + mprime).digest(64)
         c_hat = _ntt(self._sample_in_ball(ctilde))
         z_hat = [_ntt(p) for p in z]
         w1 = []

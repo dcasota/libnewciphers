@@ -2,7 +2,9 @@
 
 A native port of `../../../src/slhdsa` (slhdsa-c behind `include/nc_slhdsa.h`), written from
 FIPS 205 and checked against the C library's vectors. Standard library only: `hashlib` for
-SHA-256, SHA-512 and SHAKE256, `hmac` for PRF_msg of the SHA-2 sets.
+SHA-256, SHA-512 and SHAKE256, `hmac` for PRF_msg of the SHA-2 sets. Nothing depends on the
+OpenSSL build behind `hashlib`: the two pre-hash functions CPython does not implement itself
+(SHA-512/224, SHA-512/256) have a pure-Python fallback in `sha512t.py`.
 
 ## Security statement
 
@@ -62,8 +64,12 @@ Differences from the C API (Python conventions of `PORTING.md`):
 - A key of the wrong length, a context longer than 255 bytes, an unknown pre-hash function, a
   seed or `addrnd` that is not n bytes, a non-bytes argument and an RNG failure raise `NcError`.
 - `Prehash.SHA2_512_224` and `Prehash.SHA2_512_256` use `hashlib.new("sha512_224")` /
-  `hashlib.new("sha512_256")`, which Python takes from OpenSSL. On a Python built without them
-  these two pre-hash functions raise an error; everything else is unaffected.
+  `hashlib.new("sha512_256")` when the Python build has them (they come from OpenSSL) and are
+  verified against a test input at import time. Otherwise `newciphers/slhdsa/sha512t.py`
+  computes them with its own SHA-512 compression function and the FIPS 180-4 section 5.3.6
+  initial values, so all 12 pre-hash functions are available on every Python build. The tests
+  check the pure code against FIPS 180-4 values, against `hashlib` over every padding case, and
+  reproduce the ACVP HashSLH-DSA vectors for both functions with `hashlib`'s versions disabled.
 
 Implementation note: an XMSS or FORS tree is built once in full and the authentication path is
 read from it, instead of calling `xmss_node` / `fors_node` once per path node as Algorithms 10
@@ -74,13 +80,15 @@ Not ported: nothing of the public API is missing.
 
 ## Tests
 
-`python -m unittest tests.test_slhdsa` (from `src_python`): 73 tests, **all pass**, about
-4.6 minutes for all 12 sets on a loaded machine.
+`python -m unittest tests.test_slhdsa` (from `src_python`): 101 tests (6 skipped without
+`NC_FULL_KAT=1`), **all pass**.
 
-NIST ACVP vectors from `../tests/kat/slhdsa/`, **all 146 run by default** (48 keyGen, 60
-sigGen, 38 sigVer). No parameter set needs more than about 45 s for its share, far below the
-2-minute limit of `PORTING.md`, so the "first N vectors" rule does not cut anything: N is the
-whole file for every set.
+NIST ACVP vectors from `../tests/kat/slhdsa/`: 48 keyGen, 60 + 46 sigGen, 38 + 7 sigVer.
+**175 of the 199 run by default**: everything except the 24 additional "s"-set sigGen vectors
+of `slhdsa_siggen_ext.txt` (5 to 15 s per signature in pure Python, about 4 more minutes),
+which run with `NC_FULL_KAT=1`. Every parameter set has bit-exact keyGen, sigGen and sigVer
+checks in the default run (table below), and the default run covers all 12 pre-hash functions
+(22 HashSLH-DSA sigGen vectors of the 128f sets from `slhdsa_siggen_ext.txt`).
 
 - keyGen: seeds -> pk, sk byte-exact.
 - sigGen: the file stores each expected signature as its length and SHA-256 digest; the
@@ -111,7 +119,9 @@ the empty message, 255-byte contexts, deterministic versus hedged signing, pre-h
 with two hash functions, and the internal interface with explicit randomness. For the "s"
 sets this second half (8 more signatures per set) runs only with `NC_FULL_KAT=1`; that is the
 only thing the variable changes here (the C test reduces the "s" round trips in the same way).
-Measured: default run 4.6 minutes, `NC_FULL_KAT=1` run 14.3 minutes (73 tests, all pass in both).
+Measured before the additional vector files were added: default run 4.6 minutes,
+`NC_FULL_KAT=1` run 14.3 minutes. The additional files add about 10 s to the default run (22
+"f"-set signatures, 7 verifications) and about 4 minutes to the `NC_FULL_KAT=1` run.
 
 Argument checks, all 12 sets: 256-byte context, bad pre-hash id, wrong key / seed / addrnd
 lengths, non-bytes input and RNG failure raise `NcError`.

@@ -68,7 +68,8 @@ macro_rules! slhdsa_module {
                 slh::keygen(&P)
             }
 
-            /// slh_keygen_internal from three `N`-byte seeds. For testing only.
+            /// slh_keygen_internal: the key pair determined by three `N`-byte seeds (which
+            /// must come from a cryptographic RNG if the key is to be used).
             pub fn keypair_internal(
                 sk_seed: &[u8],
                 sk_prf: &[u8],

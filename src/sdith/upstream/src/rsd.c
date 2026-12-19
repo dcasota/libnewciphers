@@ -5,6 +5,7 @@
 #include "sdith_rsd.h"
 #include "vole_private.h"
 #include "nc_ct.h"
+#include "nc_common.h" /* nc_memzero */
 
 EXPORT uint64_t rsd_generate_random_instance_tmp_bytes(const vole_parameters* vole_params,  //
                                                        uint64_t rsd_w, uint64_t rsd_n, uint64_t rsd_codim) {
@@ -69,7 +70,13 @@ EXPORT void rsd_generate_random_instance_ref(            //
     } while (reject);
     uint32_t quo;
     vole_params->ct.div_rem_u32(&quo, &solution[i], pos, npw);
+    // libnewciphers: the accepted draw and its quotient determine the secret position
+    nc_memzero(&quo, sizeof quo);
+    nc_memzero(&pos, sizeof pos);
   }
+  // libnewciphers: sk_rng holds the round keys of the secret-key seed and buffered key
+  // stream (future/unused secret draws); upstream left it on the stack.
+  nc_memzero(&sk_rng, sizeof sk_rng);
   // prepare the pk_rng to draw rows of h (row-wise matrix prng)
   matrix_rng_t pk_rng;
   vole_params->matrix_prg.matrix_rng_init(&pk_rng, pk_seed, rsd_codim);

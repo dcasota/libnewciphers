@@ -16,12 +16,22 @@ _Static_assert(NC_UOV_MACRO(_SECRETKEYBYTES) == CRYPTO_SECRETKEYBYTES, "sk size 
 _Static_assert(NC_UOV_MACRO(_BYTES) == CRYPTO_BYTES, "sig size mismatch");
 
 int NC_UOV_FN(_keypair)(uint8_t *pk, uint8_t *sk) {
+    if (pk == NULL || sk == NULL) {
+        return NC_ERR;
+    }
     return crypto_sign_keypair(pk, sk) == 0 ? NC_OK : NC_ERR;
 }
 
 int NC_UOV_FN(_sign)(uint8_t *sig, size_t *siglen, const uint8_t *m, size_t mlen, const uint8_t *sk) {
     unsigned long long sl = 0;
-    int r = crypto_sign_signature(sig, &sl, m, (unsigned long long)mlen, sk);
+    int r;
+    if (siglen) {
+        *siglen = 0;
+    }
+    if (sig == NULL || sk == NULL || (m == NULL && mlen != 0)) {
+        return NC_ERR;
+    }
+    r = crypto_sign_signature(sig, &sl, m, (unsigned long long)mlen, sk);
     if (siglen) {
         *siglen = (r == 0) ? (size_t)sl : 0;
     }

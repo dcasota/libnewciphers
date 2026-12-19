@@ -44,7 +44,11 @@ fn do_keypair(p: &Params, pkb: usize, skb: usize, sigb: usize) -> Result<(Vec<u8
         return Err(NcError::Internal);
     }
     let mut entropy = vec![0u8; 2 * e.lb];
-    randombytes(&mut entropy)?;
+    if let Err(e) = randombytes(&mut entropy) {
+        // the buffer content is unspecified after a failure: do not leave it behind
+        memzero(&mut entropy);
+        return Err(e);
+    }
     let keys = sign::keygen(&e, &entropy);
     memzero(&mut entropy);
     Ok(keys)
@@ -59,7 +63,10 @@ fn do_sign(p: &Params, skb: usize, sigb: usize, msg: &[u8], sk: &[u8]) -> Result
         return Err(NcError::InvalidLength);
     }
     let mut entropy = vec![0u8; 2 * e.lb];
-    randombytes(&mut entropy)?;
+    if let Err(e) = randombytes(&mut entropy) {
+        memzero(&mut entropy);
+        return Err(e);
+    }
     let sig = sign::sign(&e, msg, sk, &entropy);
     memzero(&mut entropy);
     sig.ok_or(NcError::Internal)

@@ -854,7 +854,9 @@ fn kat_vectors() -> Vec<(Vec<u8>, Vec<u8>)> {
             sms.push(nc_common::hex::decode(v.trim()));
         }
     }
-    pks.into_iter().zip(sms).collect()
+    // the C reference data in tests/data/ec_<variant>.txt was recorded with the first three vectors
+    // (the KAT files now hold all 100 upstream vectors)
+    pks.into_iter().zip(sms).take(3).collect()
 }
 
 fn reference_lines() -> Vec<String> {

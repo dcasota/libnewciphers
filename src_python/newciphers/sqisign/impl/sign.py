@@ -4,13 +4,13 @@ from .params import (TORSION_EVEN_POWER, CHALLENGE_BITS, CHALLENGE_BYTES, RESPON
 from . import prng
 from .ibz import (ibz_const_zero, ibz_const_one, ibz_const_two, ibz_set, ibz_sub, ibz_mul, ibz_gcd, ibz_is_one,
                   ibz_mul_2exp, ibz_mod2exp, ibz_invmod_2e, ibz_set_bound, ibz_get_bound, ibz_copy_digits,
-                  ibz_to_digits)
+                  ibz_to_digits, ibz_probab_prime)
 from .fp2 import FP2_ONE
 from .ec import (ECCurve, ECBasis, EC_POINT_INFINITY, ec_mul, ec_normalize_curve, ec_dbl_iter_basis,
-                 ec_curve_to_basis_2f_to_hint)
+                 ec_curve_to_basis_2f_to_hint, ec_curve_verify_A)
 from .hd import CoupleCurve, theta_copy_bases_to_kernel, theta_chain_compute_and_eval
 from .verify import (Signature, PublicKey, hash_to_challenge, public_key_to_bytes, public_key_from_bytes,
-                     signature_to_bytes)
+                     public_key_from_bytes_checked, signature_to_bytes)
 from .quaternion import (QuatIdeal, QUATALG_PINFTY, SEC_DEGREE, COM_DEGREE, ibz_mat_2x2_eval,
                          ibz_mat_2x2_normalize, quat_alg_mul, quat_random_ideal_O0_given_prime_norm,
                          quat_ideal_small_equivalent_coprime, quat_response_element,
@@ -71,27 +71,69 @@ def secret_key_from_bytes(enc):
     return sk, pk
 
 
+def secret_key_from_bytes_checked(enc):
+    """Decodes a secret key and validates its structure (C: secret_key_from_bytes_checked).
+    Returns (ok, sk, pk).
+
+    secret_key_from_bytes performs no validation; signing with a corrupted or malformed key then divides
+    by zero, loops forever or returns a signature that does not verify.  Checked here (everything that can
+    be checked without the secret isogeny): canonical public-key encoding and valid curve coefficient; the
+    ideal norm n is an odd (BPSW probable) prime below p; 0 <= x, y < n; (2x)^2 + (2y+1)^2 + p = 0 mod 4n
+    (i.e. (x, y, n) is a left O0-ideal of norm n in the inert form of QuatIdeal); the basis-change matrix
+    has an odd determinant.  No randomness is used.  A key that passes may still not belong to the public
+    key; the caller catches that by verifying the signature it produced."""
+    canonical, _ = public_key_from_bytes_checked(enc)
+    sk, pk = secret_key_from_bytes(enc)
+    ok = canonical and bool(ec_curve_verify_A(pk.curve.A))
+    n, x, y = sk.secret_ideal.norm.v, sk.secret_ideal.x.v, sk.secret_ideal.y.v
+    p = QUATALG_PINFTY.p.v
+    ok = ok and n & 1 == 1 and 3 <= n < p
+    ok = ok and 0 <= x < n and 0 <= y < n
+    ok = ok and ((2 * x) ** 2 + (2 * y + 1) ** 2 + p) % (4 * n) == 0
+    # BPSW only: reps <= 24 draws no random witnesses, so no PRNG is needed (and none is consumed)
+    ok = ok and ibz_probab_prime(sk.secret_ideal.norm, 1) != 0
+    if ok:
+        m = sk.mat_BAcan_to_BA0_two
+        ok = (m[0][0].v * m[1][1].v - m[0][1].v * m[1][0].v) & 1 == 1
+    return bool(ok), sk, pk
+
+
 # ------------------------------------------------------------------ keygen.c
+KEYGEN_MAX_ATTEMPTS = 64  # C: NC_SQISIGN_KEYGEN_MAX_ATTEMPTS
+
+
 def protocols_keygen():
     """Returns (found, pk, sk)."""
     pk = PublicKey()
     sk = SecretKey()
     prng.prng_seed()
+    try:
+        return _protocols_keygen(pk, sk)
+    finally:
+        prng.prng_clear()
+
+
+def _protocols_keygen(pk, sk):
     dom = prng.prng_domain_seed(prng.DS_KEYGEN_DOMAIN)
     found = 0
-    while not found:
+    # Bounded (upstream: while (!found)): an attempt fails only on negligible events, so honest runs succeed
+    # in the first iteration; after KEYGEN_MAX_ATTEMPTS failures key generation reports an error.
+    for _attempt in range(KEYGEN_MAX_ATTEMPTS):
+        if found:
+            break
         found, sk.secret_ideal = quat_random_ideal_O0_given_prime_norm(SEC_DEGREE, dom)
         if found:
             found, _, sk.secret_ideal = quat_ideal_small_equivalent_coprime(sk.secret_ideal, ibz_const_zero, dom, want_gen=False)
         if found:
             found, B_0_two, sk.curve = dim2id2iso_arbitrary_isogeny_evaluation(sk.secret_ideal)
+    if not found:
+        return 0, pk, sk
     f = CHALLENGE_BITS + EC_EXTRA_TORSION
     pk.hint_pk, sk.canonical_basis = ec_curve_to_basis_2f_to_hint(sk.curve, f, 0)
     mat = id2iso_change_of_basis_matrix_tate(sk.canonical_basis, B_0_two, sk.curve, f)
     mat = [[ibz_mod2exp(mat[0][0], CHALLENGE_BITS), ibz_mod2exp(mat[0][1], CHALLENGE_BITS)],
            [ibz_mod2exp(mat[1][0], CHALLENGE_BITS), ibz_mod2exp(mat[1][1], CHALLENGE_BITS)]]
     mat = ibz_mat_2x2_normalize(mat, CHALLENGE_BITS)
-    prng.prng_clear()
     pk.curve = sk.curve.copy()
     pk.curve.is_A24_computed_and_normalized = False
     b = 8 * FP_ENCODED_BYTES + 1
@@ -191,7 +233,9 @@ def protocols_sign(pk, sk, m):
             return 0, sig
         ideal_skchall_aux = quat_ideal_intersect_O0(aux_ideal, ideal_skchall, aux_split)
 
-        _, b1, d1, E_aux, B_aux = dim2id2iso_ideal_to_isogeny_qlapoty(ideal_skchall_aux)
+        qlapoty, b1, d1, E_aux, B_aux = dim2id2iso_ideal_to_isogeny_qlapoty(ideal_skchall_aux)
+        if not qlapoty:  # fail closed (upstream: assert only)
+            return 0, sig
         degree_resp_inv = _invmod_remain(ideal_skchall.norm, remain)
         c = aux_split.coord
         c[0] = _mod_remain(ibz_mul(c[0], degree_resp_inv), remain)

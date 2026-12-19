@@ -65,4 +65,21 @@ with Valgrind or dudect.
 - per profile: round trips for 16 lengths from 0 to 1100 bytes and the three tag lengths, in
   place and out of place; a modified ciphertext, AAD, tag, nonce or profile is rejected and the
   output is zeroed; wrong lengths are errors;
-- IV generators: deterministic layout, random IVs, the invocation limit.
+- IV generators: deterministic layout, random IVs, the invocation limit;
+- `ivgen_rng_failure`: a failing RNG (`nc_common::set_randombytes_try_hook`) makes the random IV
+  generator return `NcError::Rng` without issuing an IV or advancing its counter; the
+  deterministic generator and the AEAD never ask for randomness.
+
+## Interface properties (audit 2026-12)
+- **One-shot only.** There is no incremental interface: the whole message is passed in one call
+  (in place is supported). Decryption needs the complete ciphertext because the tag is verified
+  first.
+- **The tag is verified before anything is decrypted.** On a mismatch no keystream is applied and
+  the output buffer is zeroed; unverified plaintext never exists in the caller's buffer. (Earlier
+  revisions decrypted first and wiped afterwards.)
+- **Accepted sizes:** key 32 bytes, nonce exactly 24 bytes, tag 16, 24 or 32 bytes. Nothing else is
+  accepted; there are no short tags and no hashed nonces.
+- **Limits.** Per message: at most 2^64 - 2 blocks (enforced; the 64-bit counter cannot wrap).
+  Per key: the stateless calls cannot count invocations, so the limit of 2^64 - 1 invocations and
+  the uniqueness of nonces are enforced only when nonces come from the IV generator. A caller that
+  supplies its own nonces is responsible for both. No per-key data limit has been set by NIST.

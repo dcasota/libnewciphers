@@ -10,9 +10,15 @@ with SHAKE). Standard library only.
 | `snova_i_k` | `nc_snova_i_k_` | 29, 3, 16, 4, 8, 5 | 376 | 96 | 528 |
 | `snova_i_b` | `nc_snova_i_b_` | 27, 4, 16, 4, 6, 5 | 656 | 96 | 388 |
 | `snova_i_s` | `nc_snova_i_s_` | 27, 5, 16, 4, 4, 5 | 1016 | 96 | 272 |
+| `snova_iii_k` | `nc_snova_iii_k_` | 38, 4, 16, 4, 8, 7 | 912 | 96 | 688 |
+| `snova_iii_b` | `nc_snova_iii_b_` | 38, 5, 16, 4, 6, 7 | 1416 | 96 | 532 |
+| `snova_iii_s` | `nc_snova_iii_s_` | 38, 6, 16, 4, 5, 7 | 2032 | 96 | 456 |
+| `snova_v_k` | `nc_snova_v_k_` | 40, 4, 16, 5, 8, 6 | 1216 | 96 | 896 |
+| `snova_v_b` | `nc_snova_v_b_` | 40, 5, 16, 5, 6, 6 | 1891 | 96 | 691 |
+| `snova_v_s` | `nc_snova_v_s_` | 40, 6, 16, 5, 5, 6 | 2716 | 96 | 591 |
 
-All three parameter sets of `include/nc_snova.h`. The short names `i_k`, `i_b`, `i_s` and
-`PARAMETER_SETS` refer to the same objects.
+All nine parameter sets of `include/nc_snova.h` (the SHAKE sets of SNOVA v3.1, levels 1, 3, 5;
+l = 4 or 5). The short names `i_k` ... `v_s` and `PARAMETER_SETS` refer to the same objects.
 
 ```python
 from newciphers.snova import snova_i_s
@@ -28,7 +34,7 @@ assert snova_i_s.verify(sig, b"message", pk)  # -> bool
 - as in `nc_snova_api.c`: 48 random bytes for the key pair (16 public seed, 32 private seed),
   16 random bytes of salt per signature, message digest = SHAKE256(m, 64 bytes)
 
-Not ported: the `_AES` variants and levels III/V (not in the C library either), and upstream's
+Not ported: the `_AES` variants (not in the C library either), and upstream's
 expanded-key API (`sk_expand`, `pk_expand` are done inside `sign` and `verify`).
 
 ## How it is done
@@ -49,11 +55,15 @@ produced by a script that also checked `q12[a][b] = q1[a] * q2[b]` against the C
 
 `python -m unittest tests.test_snova` (from `src_python`): **all pass**.
 
-- Known-answer test: `../tests/kat/snova/PQCsignKAT_SNOVA_I_{K,B,S}_first3.rsp`, read and
-  seeded as `tests/test_snova.c` does (NIST AES-256 CTR_DRBG per vector, `keypair` then
-  `sign`). The files hold 3 vectors per set; N = 3 = the full set, so `NC_FULL_KAT=1` runs the
-  same vectors. pk, sk and sm = sig || msg are compared byte for byte, then the signature is
-  verified. Result: 3/3 for SNOVA_I_K, SNOVA_I_B, SNOVA_I_S.
+- Known-answer test, default run: `../tests/kat/snova/PQCsignKAT_<name>_first3.rsp` for all nine
+  sets, read and seeded as `tests/test_snova.c` does (NIST AES-256 CTR_DRBG per vector, `keypair`
+  then `sign`). pk, sk and sm = sig || msg are compared byte for byte, then the signature is
+  verified. Result: 3/3 for every set. (The level-I files are trimmed copies of the official
+  files; the level-III/V files were written by the C test from the build whose whole-file digests
+  match the official ones.)
+- `NC_FULL_KAT=1`: all 100 official vectors of every set; the complete `.rsp` text is regenerated
+  and its SHAKE256 digest (24 bytes) is compared with `../tests/kat/snova/KATs` (upstream
+  `dist/KATs`). About 1 to 3 minutes per set.
 - Round trip (3 key pairs per set), modified message / signature / salt / public key rejected,
   wrong signature length rejected, wrong key lengths raise `NcError`, empty message.
 

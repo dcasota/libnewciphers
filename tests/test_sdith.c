@@ -1,9 +1,12 @@
-/* libnewciphers - SDitH tests: round-trip + tamper checks, and NIST KAT reproduction.
+/* libnewciphers - SDitH tests: round-trip, negative tests (bit flips in every signature region,
+ * truncated / extended / all-zero / random signatures, wrong public key, NULL arguments, RNG
+ * failure) and NIST KAT reproduction.
  *
  * KAT: the first records of upstream's kat_r3/SDITH_<SET>/PQCsignKAT_*.rsp (trimmed copies in
  * tests/kat/sdith/, opened relative to the working directory) are regenerated with the NIST
  * AES-256 CTR_DRBG (port of the submission package's rng.c, with a portable AES-256 instead of
  * OpenSSL) installed through nc_randombytes_set_hook(), and compared byte for byte. */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -100,48 +103,124 @@ typedef struct {
   int (*keypair)(uint8_t *, uint8_t *);
   int (*sign)(uint8_t *, size_t *, const uint8_t *, size_t, const uint8_t *);
   int (*verify)(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *);
-  int roundtrips;
+  int roundtrips, min_vectors;
 } ps_t;
 
-#define PS(ps, PS_, n) \
+#define PS(ps, PS_, n, kv) \
   {#ps, "sdith_" #ps ".rsp", NC_SDITH_##PS_##_PUBLICKEYBYTES, NC_SDITH_##PS_##_SECRETKEYBYTES, \
-   NC_SDITH_##PS_##_BYTES, nc_sdith_##ps##_keypair, nc_sdith_##ps##_sign, nc_sdith_##ps##_verify, n}
+   NC_SDITH_##PS_##_BYTES, nc_sdith_##ps##_keypair, nc_sdith_##ps##_sign, nc_sdith_##ps##_verify, n, kv}
 
 static const ps_t SETS[] = {
-    PS(cat1_short, CAT1_SHORT, 3), PS(cat1_fast, CAT1_FAST, 3),
-    PS(cat1_short_cipherpow, CAT1_SHORT_CIPHERPOW, 1), PS(cat1_fast_cipherpow, CAT1_FAST_CIPHERPOW, 1),
-    PS(cat3_short, CAT3_SHORT, 1), PS(cat3_fast, CAT3_FAST, 1),
-    PS(cat3_short_cipherpow, CAT3_SHORT_CIPHERPOW, 1), PS(cat3_fast_cipherpow, CAT3_FAST_CIPHERPOW, 1),
-    PS(cat5_short, CAT5_SHORT, 1), PS(cat5_fast, CAT5_FAST, 1),
-    PS(cat5_short_cipherpow, CAT5_SHORT_CIPHERPOW, 1), PS(cat5_fast_cipherpow, CAT5_FAST_CIPHERPOW, 1),
+    PS(cat1_short, CAT1_SHORT, 2, 10), PS(cat1_fast, CAT1_FAST, 2, 10),
+    PS(cat1_short_cipherpow, CAT1_SHORT_CIPHERPOW, 2, 10), PS(cat1_fast_cipherpow, CAT1_FAST_CIPHERPOW, 2, 10),
+    PS(cat3_short, CAT3_SHORT, 1, 5), PS(cat3_fast, CAT3_FAST, 1, 5),
+    PS(cat3_short_cipherpow, CAT3_SHORT_CIPHERPOW, 1, 5), PS(cat3_fast_cipherpow, CAT3_FAST_CIPHERPOW, 1, 5),
+    PS(cat5_short, CAT5_SHORT, 1, 5), PS(cat5_fast, CAT5_FAST, 1, 5),
+    PS(cat5_short_cipherpow, CAT5_SHORT_CIPHERPOW, 1, 5), PS(cat5_fast_cipherpow, CAT5_FAST_CIPHERPOW, 1, 5),
 };
 
 /* ------------------------------------------------------------------ round trip */
+/* Deterministic filler for the negative tests (xorshift; not a security RNG). */
+static uint32_t fuzz_state = 0x9E3779B9u;
+static void fuzz_bytes(uint8_t *out, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    fuzz_state ^= fuzz_state << 13;
+    fuzz_state ^= fuzz_state >> 17;
+    fuzz_state ^= fuzz_state << 5;
+    out[i] = (uint8_t)(fuzz_state >> 11);
+  }
+}
+
+static int failing_randombytes(uint8_t *out, size_t n) {
+  (void)out; (void)n;
+  return NC_ERR;
+}
+
 static int roundtrip(const ps_t *p) {
-  uint8_t *pk = malloc(p->pkb), *sk = malloc(p->skb), *sig = malloc(p->sigb), msg[59];
+  /* sig has room for one extra byte (the "extended signature" test) */
+  uint8_t *pk = malloc(p->pkb), *sk = malloc(p->skb), *sig = malloc(p->sigb + 1), msg[59];
+  uint8_t *bad = malloc(p->sigb + 1), *pk2 = malloc(p->pkb);
   int fail = 0;
-  if (!pk || !sk || !sig) fail = 8;
+  if (!pk || !sk || !sig || !bad || !pk2) fail = 8;
   for (int it = 0; it < p->roundtrips && !fail; it++) {
-    size_t siglen = 0, mlen = (size_t)(it * 29) % sizeof msg;
+    /* first round: 29-byte message; second round (category 1 only): empty message */
+    size_t siglen = 0, mlen = (it == 0) ? 29 : 0;
     nc_randombytes(msg, sizeof msg);
     if (p->keypair(pk, sk)) { fail = 1; break; }
     if (p->sign(sig, &siglen, msg, mlen, sk) || siglen != p->sigb || siglen < 2) { fail = 2; break; }
     if (p->verify(sig, siglen, msg, mlen, pk)) { fail = 3; break; }
+    if (mlen == 0 && p->verify(sig, siglen, NULL, 0, pk)) { fail = 3; break; } /* NULL empty message */
     if (mlen) {
       msg[0] ^= 1;
       if (!p->verify(sig, siglen, msg, mlen, pk)) fail = 4;
       msg[0] ^= 1;
     }
-    sig[siglen / 2] ^= 0x10;
-    if (!p->verify(sig, siglen, msg, mlen, pk)) fail = 5;
-    sig[siglen / 2] ^= 0x10;
-    sig[siglen - 1] ^= 0x80;
-    if (!p->verify(sig, siglen, msg, mlen, pk)) fail = 6;
-    sig[siglen - 1] ^= 0x80;
+    if (!p->verify(sig, siglen, msg, mlen + 1, pk)) fail = 4;
+    /* one bit flipped in every region of the signature: salt, sibling path, hidden-leaf
+     * commitments, corrections, check values, hash_piop, proof-of-work counter */
+    {
+      const size_t pos[] = {0, siglen / 16, siglen / 8, siglen / 4, siglen / 2, 3 * siglen / 4,
+                            siglen - 40, siglen - 5, siglen - 4, siglen - 1};
+      for (size_t j = 0; j < sizeof pos / sizeof pos[0]; j++) {
+        sig[pos[j]] ^= (uint8_t)(1u << (j & 7));
+        if (!p->verify(sig, siglen, msg, mlen, pk)) fail = 5;
+        sig[pos[j]] ^= (uint8_t)(1u << (j & 7));
+      }
+    }
+    /* wrong lengths: truncated by 1, half, empty, extended by 1 */
     if (!p->verify(sig, siglen - 1, msg, mlen, pk)) fail = 7;
+    if (!p->verify(sig, siglen / 2, msg, mlen, pk)) fail = 7;
+    if (!p->verify(sig, 0, msg, mlen, pk)) fail = 7;
+    sig[siglen] = 0;
+    if (!p->verify(sig, siglen + 1, msg, mlen, pk)) fail = 7;
+    /* wrong public key (seed part, syndrome part) */
+    memcpy(pk2, pk, p->pkb);
+    pk2[0] ^= 1;
+    if (!p->verify(sig, siglen, msg, mlen, pk2)) fail = 9;
+    pk2[0] ^= 1;
+    pk2[p->pkb - 1] ^= 0x80;
+    if (!p->verify(sig, siglen, msg, mlen, pk2)) fail = 9;
+    /* garbage of the right length: all zero, all ones, pseudo-random; then a valid signature
+     * whose body is random but whose hash_piop/counter trailer is kept (so the proof of work
+     * still passes and the GGM opening / VOLE reconstruction run on garbage), and a valid
+     * signature with a random tail */
+    memset(bad, 0, p->sigb);
+    if (!p->verify(bad, p->sigb, msg, mlen, pk)) fail = 10;
+    memset(bad, 0xFF, p->sigb);
+    if (!p->verify(bad, p->sigb, msg, mlen, pk)) fail = 10;
+    for (int j = 0; j < 8 && !fail; j++) {
+      fuzz_bytes(bad, p->sigb);
+      if (!p->verify(bad, p->sigb, msg, mlen, pk)) fail = 10;
+    }
+    for (int j = 0; j < 6 && !fail; j++) {
+      const size_t trailer = 2 * (p->pkb >= 132 ? 32 : (p->pkb >= 98 ? 24 : 16)) + 4;
+      memcpy(bad, sig, p->sigb);
+      if (j < 3) fuzz_bytes(bad, (p->sigb - trailer) >> j); /* random prefix, PoW intact */
+      else fuzz_bytes(bad + p->sigb - (size_t)(j - 2) * 24, (size_t)(j - 2) * 24);
+      if (!p->verify(bad, p->sigb, msg, mlen, pk)) fail = 11;
+    }
   }
-  free(pk); free(sk); free(sig);
-  printf("  roundtrip %-22s x%d: %s", p->name, p->roundtrips, fail ? "FAIL" : "ok\n");
+  if (!fail) {
+    /* argument checks and RNG failure propagation */
+    size_t siglen = 12345;
+    if (!p->keypair(NULL, sk) || !p->keypair(pk, NULL)) fail = 12;
+    if (!p->sign(NULL, &siglen, msg, 1, sk) || !p->sign(sig, NULL, msg, 1, sk) ||
+        !p->sign(sig, &siglen, NULL, 1, sk) || !p->sign(sig, &siglen, msg, 1, NULL)) fail = 12;
+    if (!p->verify(NULL, p->sigb, msg, 1, pk) || !p->verify(sig, p->sigb, NULL, 1, pk) ||
+        !p->verify(sig, p->sigb, msg, 1, NULL)) fail = 12;
+    /* a message length whose bit count does not fit in a size_t is rejected before any byte
+     * of the message is read */
+    siglen = 12345;
+    if (!p->sign(sig, &siglen, msg, SIZE_MAX, sk) || siglen != 0 ||
+        !p->verify(sig, p->sigb, msg, SIZE_MAX, pk)) fail = 12;
+    nc_randombytes_set_hook(failing_randombytes);
+    if (!p->keypair(pk2, bad)) fail = 13;
+    siglen = 12345;
+    if (!p->sign(bad, &siglen, msg, 1, sk) || siglen != 0) fail = 13;
+    nc_randombytes_set_hook(NULL);
+  }
+  free(pk); free(sk); free(sig); free(bad); free(pk2);
+  printf("  roundtrip/negative %-22s x%d: %s", p->name, p->roundtrips, fail ? "FAIL" : "ok\n");
   if (fail) printf(" (stage %d)\n", fail);
   return fail != 0;
 }
@@ -251,7 +330,9 @@ static int kat(const ps_t *p) {
     if (fail) break;
     n++;
   }
-  if (!fail && n == 0) fail = 6;
+  /* the trimmed files hold the first 10 (cat1) or 5 (cat3/cat5) official vectors; the complete
+   * 100-vector files can be run by pointing the working directory at them */
+  if (!fail && n < p->min_vectors) fail = 6;
   free(pk); free(sk); free(sig); free(epk); free(esk); free(txt);
   printf("  KAT %-22s: %d vector(s) %s", p->name, n, fail ? "FAIL" : "match\n");
   if (fail) printf(" (stage %d at vector %d)\n", fail, n);

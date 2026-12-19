@@ -34,3 +34,9 @@ __all__ = [
     "rijndael256_decrypt_block",
     "rijndael256_clear",
 ]
+
+# Route the public operations of this package through the selected backend: the constant-time
+# C library by default, this pure-Python code only when it is asked for (see newciphers.backend).
+from .. import backend as _backend  # noqa: E402
+
+_backend.wire(__name__)

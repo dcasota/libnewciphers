@@ -63,3 +63,9 @@ mayo_5 = Mayo("MAYO-5", n=154, m=142, o=12, k=12, f_tail=_F_TAIL_142, whip_pos=_
 PARAMETER_SETS = {"mayo_1": mayo_1, "mayo_2": mayo_2, "mayo_3": mayo_3, "mayo_5": mayo_5}
 
 __all__ = ["Mayo", "mayo_1", "mayo_2", "mayo_3", "mayo_5", "PARAMETER_SETS"]
+
+# Route the public operations of this package through the selected backend: the constant-time
+# C library by default, this pure-Python code only when it is asked for (see newciphers.backend).
+from .. import backend as _backend  # noqa: E402
+
+_backend.wire(__name__)

@@ -9,20 +9,37 @@
 #define P3_CHUNK_COEFF_LEN (P3_CHUNK_EQS * P3_EQ_COEFF_LEN)
 
 void rejection_sample(uint8_t *dst, int tau, int length);
+void rejection_sample_secret(uint8_t *dst, int tau, int length, uint32_t *work);
+
+/*
+ * libnewciphers: heap workspace of keygen / sign / verify. Upstream keeps these buffers on
+ * the stack (pi1 alone is V*V*L bytes: 55 KB for 1q7L10, 222 KB for 5q7L10); together with
+ * the scratch space of the constant-time rejection sampler they are taken from the heap in
+ * one block, wiped and released by qruov_ws_free(). qruov_ws_alloc() returns 0 on success.
+ */
+typedef struct {
+    uint32_t *work;       /* QRUOV_tau_n2 words: scratch of rejection_sample_secret() */
+    uint8_t *pi1;         /* QRUOV_V * QRUOV_V * QRUOV_L */
+    uint8_t *pi1_coeffs;  /* QRUOV_tau_n1 */
+    void *block;
+    size_t len;
+} qruov_ws;
+int qruov_ws_alloc(qruov_ws *ws);
+void qruov_ws_free(qruov_ws *ws);
 void compute_mu_and_hash(uint8_t out[QRUOV_m], const SEED_PK seed_pk, const uint8_t *msg, size_t msg_len, const SALT sig_r);
 void compute_mu(uint8_t mu[64], const SEED_PK seed_pk, const uint8_t *msg, size_t msg_len);
 void compute_hash(uint8_t t[QRUOV_m], const uint8_t mu[64], const SALT sig_r);
 void prepare_seed_pk_from_seed(SEED_PK seed_pk, const SEED_SK seed_sk);
-void prepare_sd_from_seed(uint8_t sd[QRUOV_tau_n2], const SEED_SK seed_sk);
+void prepare_sd_from_seed(uint8_t sd[QRUOV_tau_n2], const SEED_SK seed_sk, uint32_t *work);
 void prepare_sdt_from_sd(uint8_t *sdt_MxV, const uint8_t sd[QRUOV_tau_n2]);
 void prepare_y_from_seed(uint8_t y[QRUOV_V * QRUOV_L], const SEED_SK seed_y);
 void prepare_sol_from_seed(uint8_t free_oil[QRUOV_m], const SEED_SK seed_sol);
-void prepare_sdt_from_seed(uint8_t *sdt_MxV, const SEED_SK seed_sk);
+void prepare_sdt_from_seed(uint8_t *sdt_MxV, const SEED_SK seed_sk, uint32_t *work);
 void prepare_pi1_raw_from_prg(uint8_t pi1_raw[QRUOV_tau_n1], prg *pk_prg, uint16_t eq);
 void prepare_pi2_raw_from_prg(uint8_t pi2_raw[QRUOV_tau_n2], prg *pk_prg, uint16_t eq);
 void prepare_pi1_coeffs_from_prg(uint8_t pi1_coeffs[QRUOV_tau_n1], prg *pk_prg, uint16_t eq);
 void prepare_pi2_coeffs_from_prg(uint8_t pi2_coeffs[QRUOV_tau_n2], prg *pk_prg, uint16_t eq);
-void prepare_pi1_from_prg(uint8_t *pi1_VxV, prg *pk_prg, uint16_t eq);
+void prepare_pi1_from_prg(uint8_t *pi1_VxV, prg *pk_prg, uint16_t eq, uint8_t *pi1_coeffs);
 void prepare_pi2t_from_prg(uint8_t *pi2t_MxV, prg *pk_prg, uint16_t eq);
 void p3_store_upper_MxM(uint8_t upper[P3_EQ_COEFF_LEN],
                         const uint8_t src[QRUOV_M * QRUOV_M * QRUOV_L]);

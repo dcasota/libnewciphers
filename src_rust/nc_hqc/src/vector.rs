@@ -1,9 +1,9 @@
 //! Vector sampling and utilities (`upstream/ref/vector.c`).
 //!
 //! Constant time (carried over from the C code, see the comments there):
-//! * [`vect_generate_random_support1`] (secret `x`, `y`; keygen and the expansion of the
-//!   decapsulation key in decaps) scans all `weight` slots with masks for every draw; only the
-//!   loop-exit flag is declassified, so only the total number of draws leaks.
+//! * [`vect_generate_random_supports1`] (secret `x`, `y`; keygen and the expansion of the
+//!   decapsulation key in decaps) scans all slots with masks for every draw and performs a
+//!   fixed number of draws; the completion loop behind it runs with probability < 2^-256.
 //! * [`vect_generate_random_support2`] (message-derived `r1`, `r2`, `e`) is the
 //!   fixed-iteration sampler of HQC v5 (Sendrier 2021, Algorithm 5).
 //! * [`vect_write_support_to_vector`] visits every word of the vector for every support
@@ -40,48 +40,80 @@ fn barrett_reduce(p: &Params, x: u32) -> u32 {
     r
 }
 
-/// Rejection sampler for `weight` distinct uniform indices in [0, n) (secret `x`, `y`).
+/// Number of draws that [`vect_generate_random_supports1`] performs beyond the minimum
+/// `count * weight` (same constant as `SUPPORT1_EXTRA_DRAWS` in the C code).
 ///
-/// Constant-time form of libnewciphers (same XOF consumption and the same output as upstream,
-/// so the KATs are unchanged): every pass touches all `weight` slots with masks, and only the
-/// loop-exit flag is declassified. Leakage = total number of draws = weight + #rejected +
-/// #duplicate draws. For i.i.d. uniform draws that count is statistically independent of the
-/// resulting support, the seed is the fixed secret-key seed, and no attacker-controllable
-/// input influences it.
-pub(crate) fn vect_generate_random_support1(p: &Params, ctx: &mut Shake256, support: &mut [u32], weight: usize) {
-    let weight32 = weight as u32;
+/// The sampler needs one more draw for every rejected or duplicate candidate. The exact
+/// distribution of the number of extra draws gives, for every HQC parameter set and for
+/// `count` = 1 and 2, `Pr[more than 54 extra draws] < 2^-256`; 64 leaves a margin.
+const SUPPORT1_EXTRA_DRAWS: usize = 64;
+
+/// One draw of the rejection sampler, in constant time: reads 3 bytes from the XOF and, if
+/// the candidate is accepted (below the rejection threshold and not yet present in the support
+/// that is being filled), stores it in slot `*i`. `*i` (number of accepted positions so far,
+/// over all supports) and `*base` (first slot of the support being filled) are secret; every
+/// slot is touched with masks. Once `*i == support.len()` the draw changes nothing.
+#[inline(always)]
+fn support1_draw(p: &Params, ctx: &mut Shake256, support: &mut [u32], weight: u32, i: &mut u32, base: &mut u32) {
     let mut rand_bytes = [0u8; 3];
-    let mut i: u32 = 0; // secret: number of accepted positions
-    let mut done = weight == 0;
+    ctx.squeeze(&mut rand_bytes);
+    let mut candidate = (rand_bytes[0] as u32) | ((rand_bytes[1] as u32) << 8) | ((rand_bytes[2] as u32) << 16);
 
-    while !done {
-        ctx.squeeze(&mut rand_bytes);
-        let mut candidate = (rand_bytes[0] as u32) | ((rand_bytes[1] as u32) << 8) | ((rand_bytes[2] as u32) << 16);
+    let mut accept = is_less(candidate, p.rejection_threshold);
+    candidate = barrett_reduce(p, candidate);
 
-        let mut accept = is_less(candidate, p.rejection_threshold);
-        candidate = barrett_reduce(p, candidate);
-
-        // jj hides the induction variable from the optimizer; otherwise a compiler may split
-        // these loops at the secret i (j < i / j == i), reintroducing a secret loop bound.
-        let mut found = 0u32;
-        for (j, s) in support[..weight].iter().enumerate() {
-            let jj = value_barrier_u32(j as u32);
-            found |= is_less(jj, i) & is_equal(*s, candidate);
-        }
-        accept &= found ^ 1;
-
-        for (j, s) in support[..weight].iter_mut().enumerate() {
-            let jj = value_barrier_u32(j as u32);
-            let mask = value_barrier_u32(is_equal(jj, i).wrapping_neg());
-            *s = (mask & candidate) | (!mask & *s);
-        }
-        i = i.wrapping_add(accept);
-
-        // public: only the loop-exit flag is declassified, i.e. only the total number of draws
-        // leaks (see above)
-        done = value_barrier_u32(is_equal(i, weight32)) == 1;
+    // jj hides the induction variable from the optimizer; otherwise a compiler may split
+    // these loops at the secret i (j < i / j == i), reintroducing a secret loop bound.
+    let mut found = 0u32;
+    for (j, s) in support.iter().enumerate() {
+        let jj = value_barrier_u32(j as u32);
+        // slot j belongs to the current support and is already filled: base <= j < i
+        found |= (is_less(jj, *base) ^ 1) & is_less(jj, *i) & is_equal(*s, candidate);
     }
+    // no duplicate, and the sampling is not complete yet (afterwards a draw changes nothing)
+    accept &= (found ^ 1) & is_less(*i, support.len() as u32);
+
+    for (j, s) in support.iter_mut().enumerate() {
+        let jj = value_barrier_u32(j as u32);
+        let mask = value_barrier_u32((is_equal(jj, *i) & accept).wrapping_neg());
+        *s = (mask & candidate) | (!mask & *s);
+    }
+    *i = i.wrapping_add(accept);
+    // the current support is complete: the next one starts at slot i
+    let next = value_barrier_u32(is_equal(*i, base.wrapping_add(weight)).wrapping_neg());
+    *base = base.wrapping_add(next & weight);
     wipe(&mut rand_bytes);
+}
+
+/// Rejection sampler for `count` supports of `weight` distinct uniform indices in [0, n)
+/// each, taken one after the other from the same XOF stream (secret `x`, `y`). Support number
+/// c is written to `support[c * weight..(c + 1) * weight]`; `support.len()` must be
+/// `count * weight`.
+///
+/// Constant-time form of libnewciphers with a FIXED number of draws (the accepted positions
+/// and their order are those of the upstream sampler, so keys and KATs are unchanged): every
+/// draw touches all slots with masks, and the number of draws is the constant
+/// `count * weight + SUPPORT1_EXTRA_DRAWS`. Draws after the last accepted position change
+/// nothing; they only read XOF output that no one uses, so **the XOF must not be used for
+/// anything else afterwards** and all supports of one XOF stream have to come from one call.
+/// The loop that follows completes the sampling if the fixed number of draws was not enough;
+/// its exit flag is the only declassified value, and for an honestly generated seed it is
+/// taken with probability < 2^-256. It keeps the function bit-identical to upstream for every
+/// possible seed.
+pub(crate) fn vect_generate_random_supports1(p: &Params, ctx: &mut Shake256, support: &mut [u32], weight: usize, count: usize) {
+    let total = weight * count;
+    debug_assert_eq!(support.len(), total);
+    let weight32 = weight as u32;
+    let mut i: u32 = 0; // secret: number of accepted positions
+    let mut base: u32 = 0; // secret: first slot of the support being filled
+
+    for _ in 0..total + SUPPORT1_EXTRA_DRAWS {
+        support1_draw(p, ctx, support, weight32, &mut i, &mut base);
+    }
+    // public: 1 except with probability < 2^-256 (see above)
+    while value_barrier_u32(is_equal(i, total as u32)) != 1 {
+        support1_draw(p, ctx, support, weight32, &mut i, &mut base);
+    }
 }
 
 /// `GenerateRandomSupport` of the specification: `weight` distinct indices with a fixed number
@@ -136,11 +168,23 @@ pub(crate) fn vect_write_support_to_vector(p: &Params, v: &mut [u64], support: &
     wipe(&mut bit_tab);
 }
 
-/// Uniform vector of weight `weight` by rejection sampling (key generation: `x`, `y`).
+/// Uniform vector of weight `weight` by rejection sampling (expansion of the decryption key
+/// seed into `y`). The XOF must not be used afterwards.
 pub(crate) fn vect_sample_fixed_weight1(p: &Params, ctx: &mut Shake256, v: &mut [u64], weight: usize) {
-    let mut support = vec![0u32; p.omega_r];
-    vect_generate_random_support1(p, ctx, &mut support, weight);
+    let mut support = vec![0u32; weight];
+    vect_generate_random_supports1(p, ctx, &mut support, weight, 1);
     vect_write_support_to_vector(p, v, &support, weight);
+    wipe(&mut support);
+}
+
+/// Two uniform vectors of weight `weight` from one XOF stream (key generation: `y` = `v1`,
+/// then `x` = `v2`). Same result as two consecutive runs of the upstream sampler, with a fixed
+/// number of XOF reads for both together. The XOF must not be used afterwards.
+pub(crate) fn vect_sample_fixed_weight1_pair(p: &Params, ctx: &mut Shake256, v1: &mut [u64], v2: &mut [u64], weight: usize) {
+    let mut support = vec![0u32; 2 * weight];
+    vect_generate_random_supports1(p, ctx, &mut support, weight, 2);
+    vect_write_support_to_vector(p, v1, &support[..weight], weight);
+    vect_write_support_to_vector(p, v2, &support[weight..], weight);
     wipe(&mut support);
 }
 

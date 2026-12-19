@@ -10,8 +10,9 @@ named like the C suffix (``nc_sdith_<name>_*``)::
 
 Every object offers ``keypair() -> (pk, sk)``, ``sign(msg, sk) -> sig``,
 ``verify(sig, msg, pk) -> bool`` and the constants ``PUBLICKEYBYTES``, ``SECRETKEYBYTES``
-and ``BYTES``. Signatures are detached and of fixed length. Wrong key or signature lengths
-raise ``NcError``; an invalid signature of the right length makes ``verify`` return False.
+and ``BYTES``. Signatures are detached and of fixed length. Wrong key lengths raise
+``NcError``; an invalid signature (including one of the wrong length) makes ``verify``
+return False.
 
 Not constant-time: for study, testing and interoperability only (see README.md).
 """
@@ -80,3 +81,9 @@ PARAMETER_SETS = {
         cat5_fast_cipherpow,
     )
 }
+
+# Route the public operations of this package through the selected backend: the constant-time
+# C library by default, this pure-Python code only when it is asked for (see newciphers.backend).
+from .. import backend as _backend  # noqa: E402
+
+_backend.wire(__name__)

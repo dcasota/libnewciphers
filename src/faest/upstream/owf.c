@@ -172,6 +172,11 @@ void owf_128(const uint8_t* key, const uint8_t* input, uint8_t* output) {
   (void)ret;
 
   ret = generic_aes_ecb_encrypt(&ctx, output, input, 1);
+  if (ret != 0) {
+    /* libnewciphers: assert() ends the call with an error (nc_compat/assert.h); release the AES
+     * context first */
+    generic_aes_ecb_free(&ctx);
+  }
   assert(ret == 0);
   (void)ret;
 
@@ -203,6 +208,11 @@ void owf_192(const uint8_t* key, const uint8_t* input, uint8_t* output) {
   buf[IV_SIZE] ^= 0x1;
 
   ret = generic_aes_ecb_encrypt(&ctx, output, buf, 2);
+  if (ret != 0) {
+    /* libnewciphers: assert() ends the call with an error (nc_compat/assert.h); release the AES
+     * context first */
+    generic_aes_ecb_free(&ctx);
+  }
   assert(ret == 0);
   (void)ret;
 
@@ -234,6 +244,11 @@ void owf_256(const uint8_t* key, const uint8_t* input, uint8_t* output) {
   buf[IV_SIZE] ^= 0x1;
 
   ret = generic_aes_ecb_encrypt(&ctx, output, buf, 2);
+  if (ret != 0) {
+    /* libnewciphers: assert() ends the call with an error (nc_compat/assert.h); release the AES
+     * context first */
+    generic_aes_ecb_free(&ctx);
+  }
   assert(ret == 0);
   (void)ret;
 

@@ -176,9 +176,22 @@ fn acvp_keygen() {
 
 /// Runs the sigGen vectors of the parameter sets selected by `filter` and returns their number.
 fn run_siggen(filter: impl Fn(&Ps) -> bool) -> usize {
+    run_siggen_file("slhdsa_siggen.txt", 60, true, filter).0
+}
+
+/// Runs the sigGen vectors of `file` (which must hold `total` records) for the parameter sets
+/// selected by `filter`. `need_all`: every selected set must have at least one vector.
+/// Returns the number of vectors run and the names of the pre-hash functions that occurred.
+fn run_siggen_file(
+    file: &str,
+    total: usize,
+    need_all: bool,
+    filter: impl Fn(&Ps) -> bool,
+) -> (usize, std::collections::BTreeSet<String>) {
     let sets = sets();
-    let recs = read_records("slhdsa_siggen.txt");
-    assert_eq!(recs.len(), 60);
+    let recs = read_records(file);
+    assert_eq!(recs.len(), total);
+    let mut hashes = std::collections::BTreeSet::new();
     let mut counts = [0usize; NSETS];
     let (mut n_pure, mut n_pre, mut n_int, mut n_det, mut n_hedged) = (0, 0, 0, 0, 0);
     for r in &recs {
@@ -221,6 +234,7 @@ fn run_siggen(filter: impl Fn(&Ps) -> bool) -> usize {
             "prehash" => {
                 let ctx = hex::decode(&r["ctx"]);
                 let ph = find_ph(&r["ph"]);
+                hashes.insert(r["ph"].clone());
                 let sig = match &addrnd {
                     None => (p.hash_sign_det)(&msg, &ctx, ph, &sk),
                     Some(a) => with_rnd(a.clone(), || (p.hash_sign)(&msg, &ctx, ph, &sk)),
@@ -245,9 +259,29 @@ fn run_siggen(filter: impl Fn(&Ps) -> bool) -> usize {
     print_counts("sigGen", &sets, &counts);
     println!("  pure={n_pure} prehash={n_pre} internal={n_int} deterministic={n_det} hedged={n_hedged}");
     for (p, &c) in sets.iter().zip(counts.iter()) {
-        assert!(!filter(p) || c > 0, "{}: no sigGen vectors", p.name);
+        assert!(!need_all || !filter(p) || c > 0, "{}: no sigGen vectors", p.name);
     }
-    counts.iter().sum()
+    (counts.iter().sum(), hashes)
+}
+
+// slhdsa_siggen_ext.txt: all 12 pre-hash functions on the 128f sets, and hedged / internal /
+// pre-hash signing (deterministic and hedged) for the "s" sets.
+#[test]
+fn acvp_siggen_ext_f() {
+    let (n, hashes) = run_siggen_file("slhdsa_siggen_ext.txt", 46, false, |p| !p.small);
+    assert_eq!(n, 22);
+    // together with slhdsa_siggen.txt (SHAKE-128f hedged SHAKE-128) both groups are complete
+    assert_eq!(hashes.len(), 12, "every pre-hash function must have a sigGen vector: {hashes:?}");
+}
+
+#[test]
+fn acvp_siggen_ext_sha2_s() {
+    assert_eq!(run_siggen_file("slhdsa_siggen_ext.txt", 46, false, |p| p.small && p.name.contains("SHA2")).0, 12);
+}
+
+#[test]
+fn acvp_siggen_ext_shake_s() {
+    assert_eq!(run_siggen_file("slhdsa_siggen_ext.txt", 46, false, |p| p.small && p.name.contains("SHAKE")).0, 12);
 }
 
 // The sigGen file is split over several tests so that the slow `s` sets run in parallel.
@@ -273,8 +307,19 @@ fn acvp_siggen_shake_s() {
 
 #[test]
 fn acvp_sigver() {
+    assert_eq!(run_sigver("slhdsa_sigver.txt", true), (38, 16, 22));
+}
+
+// HashSLH-DSA with SHA2-224, SHA3-224 and SHA3-384, which slhdsa_sigver.txt does not contain.
+#[test]
+fn acvp_sigver_ext() {
+    assert_eq!(run_sigver("slhdsa_sigver_ext.txt", false), (7, 1, 6));
+}
+
+/// Runs a sigVer file; returns (records, valid, invalid).
+fn run_sigver(file: &str, need_all: bool) -> (usize, usize, usize) {
     let sets = sets();
-    let recs = read_records("slhdsa_sigver.txt");
+    let recs = read_records(file);
     let mut counts = [0usize; NSETS];
     let (mut valid, mut invalid) = (0, 0);
     for r in &recs {
@@ -302,8 +347,8 @@ fn acvp_sigver() {
     }
     print_counts("sigVer", &sets, &counts);
     println!("  valid={valid} invalid={invalid}");
-    assert!(counts.iter().all(|&c| c > 0));
-    assert_eq!((recs.len(), valid, invalid), (38, 16, 22));
+    assert!(!need_all || counts.iter().all(|&c| c > 0));
+    (recs.len(), valid, invalid)
 }
 
 fn roundtrip(p: &Ps) {
@@ -382,6 +427,16 @@ fn roundtrip(p: &Ps) {
     assert_eq!((p.sign_internal)(&msg, &sk, Some(&ctx[..p.n + 1])), Err(NcError::InvalidLength));
     assert_eq!((p.keypair_internal)(&ctx[..p.n], &ctx[..p.n - 1], &ctx[..p.n]).err(), Some(NcError::InvalidLength));
 
+    // The deterministic functions never call randombytes (the hook would panic).
+    if !p.small {
+        set_randombytes_hook(Some(Box::new(|_buf: &mut [u8]| panic!("deterministic signing called randombytes"))));
+        let d = (p.sign_ctx_det)(&msg, &ctx[..3], &sk);
+        let h = (p.hash_sign_det)(&msg, &ctx[..3], Prehash::Sha2_512_224, &sk);
+        set_randombytes_hook(None);
+        assert!((p.verify_ctx)(&d.unwrap(), &msg, &ctx[..3], &pk));
+        assert!((p.hash_verify)(&h.unwrap(), &msg, &ctx[..3], Prehash::Sha2_512_224, &pk));
+    }
+
     // keypair() consumes SK.seed || SK.prf || PK.seed (3n bytes) from randombytes in one call
     let seeds: Vec<u8> = (0..3 * p.n).map(|i| (5 * i + 9) as u8).collect();
     let kp = with_rnd(seeds.clone(), || (p.keypair)()).unwrap();
@@ -411,3 +466,115 @@ roundtrip_tests!(
     roundtrip_shake_256s = 10,
     roundtrip_shake_256f = 11,
 );
+
+/// Runs `f` with a fallible `randombytes` hook on this thread: the first `good` requests are
+/// filled (deterministically, another stream for every request), every later one overwrites
+/// the buffer with a marker and fails. The hook is removed afterwards, also if `f` panics.
+/// Returns the result of `f` and the number of requests it made.
+fn with_failing_rng<T>(good: usize, f: impl FnOnce() -> T) -> (T, usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    struct Unhook;
+    impl Drop for Unhook {
+        fn drop(&mut self) {
+            nc_common::set_randombytes_try_hook(None);
+        }
+    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let _unhook = Unhook;
+    nc_common::set_randombytes_try_hook(Some(Box::new(move |buf: &mut [u8]| {
+        let n = seen.fetch_add(1, Ordering::Relaxed);
+        if n >= good {
+            buf.fill(0xA5);
+            return Err(NcError::Rng);
+        }
+        let mut x = 0x9E37_79B9_7F4A_7C15u64.wrapping_mul(n as u64 + 1);
+        for b in buf.iter_mut() {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *b = (x >> 24) as u8;
+        }
+        Ok(())
+    })));
+    let r = f();
+    (r, calls.load(Ordering::Relaxed))
+}
+
+/// RNG-failure check of one randomized operation. With a working RNG `op` succeeds and makes
+/// `expect_calls` requests; when request 0, 1, ... fails, `op` returns `Err(NcError::Rng)` and
+/// stops at the failing request. Returns the output of the successful run.
+fn check_rng_failure<T>(what: &str, expect_calls: usize, op: impl Fn() -> Result<T, NcError>) -> T {
+    let (ok, calls) = with_failing_rng(usize::MAX, &op);
+    let ok = ok.unwrap_or_else(|e| panic!("{what}: failed with a working RNG: {e:?}"));
+    assert_eq!(calls, expect_calls, "{what}: number of randombytes requests");
+    for k in 0..calls {
+        let (r, n) = with_failing_rng(k, &op);
+        assert_eq!(r.err(), Some(NcError::Rng), "{what}: request {k} failed, so the operation must fail");
+        assert_eq!(n, k + 1, "{what}: no request may follow the failed request {k}");
+    }
+    ok
+}
+
+/// Runs a deterministic operation under a failing RNG: it must not ask for randomness.
+fn check_no_rng<T>(what: &str, op: impl FnOnce() -> T) -> T {
+    let (r, calls) = with_failing_rng(0, op);
+    assert_eq!(calls, 0, "{what}: a deterministic function called randombytes");
+    r
+}
+
+/// A failing random number generator makes `keypair` and every hedged signing function return
+/// `Err(NcError::Rng)` (one request each, no panic, no output); the deterministic and internal
+/// functions never ask for randomness. All 12 sets for the failure itself (it comes before any
+/// hashing, so an arbitrary secret key of the right length will do), the two 128f sets for the
+/// complete check with real keys and signatures.
+#[test]
+fn rng_failure() {
+    let ctx = b"rng failure";
+    let msg = b"a failing RNG must fail the operation";
+    for (i, p) in sets().iter().enumerate() {
+        let n = p.name;
+        let fake_sk = vec![0x3Cu8; p.sklen];
+        let (r, calls) = with_failing_rng(0, || (p.keypair)());
+        assert_eq!((r.err(), calls), (Some(NcError::Rng), 1), "{n} keypair");
+        let (r, calls) = with_failing_rng(0, || (p.sign)(msg, &fake_sk));
+        assert_eq!((r, calls), (Err(NcError::Rng), 1), "{n} sign");
+        let (r, calls) = with_failing_rng(0, || (p.sign_ctx)(msg, ctx, &fake_sk));
+        assert_eq!((r, calls), (Err(NcError::Rng), 1), "{n} sign_ctx");
+        let (r, calls) = with_failing_rng(0, || (p.hash_sign)(msg, ctx, Prehash::Sha2_256, &fake_sk));
+        assert_eq!((r, calls), (Err(NcError::Rng), 1), "{n} hash_sign");
+        // argument errors are found before the RNG is asked
+        let (r, calls) = with_failing_rng(0, || (p.sign)(msg, &fake_sk[1..]));
+        assert_eq!((r, calls), (Err(NcError::InvalidLength), 0), "{n}");
+        let (r, calls) = with_failing_rng(0, || (p.sign_ctx)(msg, &[0u8; 256], &fake_sk));
+        assert_eq!((r, calls), (Err(NcError::InvalidInput), 0), "{n}");
+
+        if i != 1 && i != 7 {
+            continue;
+        }
+        let (pk, sk) = check_rng_failure(&format!("{n} keypair"), 1, || (p.keypair)());
+        assert_eq!((pk.len(), sk.len()), (p.pklen, p.sklen));
+        let sig = check_rng_failure(&format!("{n} sign"), 1, || (p.sign)(msg, &sk));
+        assert!((p.verify)(&sig, msg, &pk));
+        let sig = check_rng_failure(&format!("{n} sign_ctx"), 1, || (p.sign_ctx)(msg, ctx, &sk));
+        assert!((p.verify_ctx)(&sig, msg, ctx, &pk));
+        let sig = check_rng_failure(&format!("{n} hash_sign"), 1, || (p.hash_sign)(msg, ctx, Prehash::Shake256, &sk));
+        assert!((p.hash_verify)(&sig, msg, ctx, Prehash::Shake256, &pk));
+
+        // deterministic and internal functions: no request at all, and the usual result
+        let d = check_no_rng("sign_ctx_deterministic", || (p.sign_ctx_det)(msg, ctx, &sk)).unwrap();
+        assert!(check_no_rng("verify_ctx", || (p.verify_ctx)(&d, msg, ctx, &pk)));
+        let h = check_no_rng("hash_sign_deterministic", || (p.hash_sign_det)(msg, ctx, Prehash::Sha2_512, &sk)).unwrap();
+        assert!((p.hash_verify)(&h, msg, ctx, Prehash::Sha2_512, &pk));
+        let s = check_no_rng("sign_internal", || (p.sign_internal)(msg, &sk, Some(&[7u8; 32][..p.n]))).unwrap();
+        assert!((p.verify_internal)(&s, msg, &pk));
+        let s = check_no_rng("sign_internal", || (p.sign_internal)(msg, &sk, None)).unwrap();
+        assert!((p.verify_internal)(&s, msg, &pk));
+        let seeds = [0x21u8; 32];
+        assert!(check_no_rng("keypair_internal", || (p.keypair_internal)(&seeds[..p.n], &seeds[..p.n], &seeds[..p.n])).is_ok());
+    }
+    // the hook is gone: the system RNG works again on this thread
+    let p = &sets()[1];
+    assert_ne!((p.keypair)().unwrap(), (p.keypair)().unwrap());
+}

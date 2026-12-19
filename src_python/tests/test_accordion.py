@@ -85,6 +85,21 @@ def all_blocks_differ(a, b):
     return True
 
 
+class TestAccordionThirdPartyKat(unittest.TestCase):
+    """CHCTR2 known answers published by a third party: jedisct1/rust-hctr2 (crate hctr2-rs),
+    src/chctr2.rs, test ``test_chctr2_known_answers`` (see the header of the KAT files)."""
+
+    def test_chctr2_hctr2rs(self):
+        for name, count in (("chctr2_aes128", 2), ("chctr2_aes256", 1)):
+            vectors = read_kat(name + "_hctr2rs.txt")
+            self.assertEqual(len(vectors), count)
+            enc = getattr(acc, "accordion_%s_encrypt" % name)
+            dec = getattr(acc, "accordion_%s_decrypt" % name)
+            for key, tweak, pt, ct in vectors:
+                self.assertEqual(enc(key, tweak, pt), ct)
+                self.assertEqual(dec(key, tweak, ct), pt)
+
+
 class TestAccordionKat(unittest.TestCase):
     def _run(self, v):
         vectors = read_kat(v.kat)

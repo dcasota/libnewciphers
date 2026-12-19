@@ -50,12 +50,18 @@ on `std::hint::black_box`, which is best effort.
 
 ## Tests
 
-`CARGO_TARGET_DIR=target-mv cargo test -j 2 --release -p nc_mayo` (from `src_rust/`), about 8 s.
+`CARGO_TARGET_DIR=target-mv cargo test -j 2 --release -p nc_mayo` (from `src_rust/`), about 12 s.
 
 - KAT: `tests/kat/mayo/PQCsignKAT_{24_MAYO_1,24_MAYO_2,32_MAYO_3,40_MAYO_5}.rsp` (3 vectors each,
   the same files as `tests/test_mayo.c`): the NIST CTR_DRBG is seeded, the key pair and the
   signature are generated, and pk, sk and `sm = sig || msg` are compared byte for byte; the
   signature is verified. **All 4 sets pass, 3/3 vectors each.**
+- **Full KAT, all 4 sets, 100 vectors each**: the complete `.rsp` text is regenerated in memory and
+  its SHA-256 is compared with the SHA-256 of upstream's KAT file (`tests/kat/mayo/SHA256SUMS`).
+  **All 4 digests match.**
+- All sets on a thread with a 256 KB stack.
 - Round trip x5 per set with modified message, modified signature, short and long signature,
   wrong key lengths, wrong public key.
 - 48 signatures with one key per set (exercises the restart of the solver).
+- `rng_failure`, all 4 sets: a failing RNG (`nc_common::set_randombytes_try_hook`) makes `keypair` and
+  `sign` return `NcError::Rng` on their single request; `verify` never asks for randomness.

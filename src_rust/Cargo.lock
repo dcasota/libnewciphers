@@ -88,6 +88,7 @@ name = "nc_mqom"
 version = "0.1.0"
 dependencies = [
  "nc_common",
+ "nc_rijndael256",
 ]
 
 [[package]]

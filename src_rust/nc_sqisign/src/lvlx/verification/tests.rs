@@ -145,3 +145,41 @@ fn encodings_round_trip() {
         assert_eq!(&enc[..], &v.sm[..SIGNATURE_BYTES]);
     }
 }
+
+/// Strict decoding: a coordinate >= p is reported as non-canonical (the plain decoders replace it by 0),
+/// and `sqisign_verify` rejects such encodings.
+#[test]
+fn non_canonical_encodings_are_rejected() {
+    let kats = load_kats();
+    let v = &kats[0];
+    let (sig, msg) = v.sm.split_at(SIGNATURE_BYTES);
+    let mut pk = PublicKey::default();
+    let mut s = Signature::default();
+    assert!(public_key_from_bytes_checked(&mut pk, &v.pk));
+    assert!(signature_from_bytes_checked(&mut s, sig));
+    assert!(sqisign_verify(sig, msg, &v.pk));
+
+    for part in 0..2 {
+        let range = part * FP_ENCODED_BYTES..(part + 1) * FP_ENCODED_BYTES;
+        // public key
+        let mut enc = v.pk.clone();
+        enc[range.clone()].fill(0xff);
+        assert!(!public_key_from_bytes_checked(&mut pk, &enc));
+        assert!(!sqisign_verify(sig, msg, &enc));
+        // The plain decoder turns the coordinate into 0: the key decodes like the one with a zero coordinate.
+        let mut zero = v.pk.clone();
+        zero[range.clone()].fill(0);
+        let (mut a, mut b) = (PublicKey::default(), PublicKey::default());
+        public_key_from_bytes(&mut a, &enc);
+        public_key_from_bytes(&mut b, &zero);
+        let (mut ea, mut eb) = (vec![0u8; PUBLICKEY_BYTES], vec![0u8; PUBLICKEY_BYTES]);
+        public_key_to_bytes(&mut ea, &a);
+        public_key_to_bytes(&mut eb, &b);
+        assert_eq!(ea, eb, "the unchecked decoder maps a non-canonical coordinate to 0");
+        // signature
+        let mut enc = sig.to_vec();
+        enc[range].fill(0xff);
+        assert!(!signature_from_bytes_checked(&mut s, &enc));
+        assert!(!sqisign_verify(&enc, msg, &v.pk));
+    }
+}

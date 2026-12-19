@@ -1,9 +1,19 @@
-"""Symmetric building blocks of MQOM v3 (category 1): AES-128 helpers, SHAKE-128, salt tweaks.
+"""Symmetric building blocks of MQOM v3: block cipher helpers, SHAKE, salt tweaks.
 
-Every category-1 parameter set uses plain AES-128 (16-byte key, 16-byte block) as its block
-cipher and SHAKE-128 as XOF/hash, so no wide-block Rijndael is needed here.
+The block cipher ``Enc`` maps lambda bits to lambda bits under a lambda-bit key
+(``enc_local.h`` of the C code), and the XOF/hash follows the category:
 
-Two AES entry points are used by the scheme:
+- category 1 (lambda = 128): AES-128, SHAKE-128;
+- category 5 (lambda = 256): Rijndael-256-256 (256-bit block and key), SHAKE-256;
+- category 3 (lambda = 192): Rijndael-256-256 with the 192-bit key and the 192-bit plaintext
+  each padded with 64 zero bits and the ciphertext truncated to 192 bits, SHAKE-256.
+
+``Sym(seed_bytes)`` bundles the primitives of one category (``xof``, ``ecb``, ``ecb_multi``,
+``lin_ortho``, ``derive``, ``derive_multi``).  The Rijndael-256 paths use the byte-sliced
+batched implementation of ``newciphers.sdith.rijndael`` (many blocks and/or many keys per
+call), which SDitH needs for the same reason.
+
+Two AES-128 entry points are used by the category-1 sets:
 
 - ``ecb(key, data)``: many blocks under ONE key (delegates to ``newciphers.common.aes``);
 - ``ecb_multi(keys, data)``: block ``i`` is encrypted under key ``i``.  The One-Tree (OT)
@@ -18,6 +28,7 @@ Nothing here is constant-time.
 import hashlib
 
 from ..common import aes as _aes
+from ..sdith.rijndael import RIJNDAEL256 as _RIJ
 
 SBOX = _aes.SBOX
 _RCON = (0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36)
@@ -121,14 +132,15 @@ def ecb_multi(keys: bytes, data: bytes) -> bytes:
 _lo_hi_cache = {}
 
 
-def _lo_hi(n):
-    m = _lo_hi_cache.get(n)
+def _lo_hi(n, sd=16):
+    m = _lo_hi_cache.get((n, sd))
     if m is None:
-        hi = int.from_bytes((b"\xff" * 8 + b"\x00" * 8) * n, "big")
-        m = (hi, hi >> 64)
+        h = sd // 2
+        hi = int.from_bytes((b"\xff" * h + b"\x00" * h) * n, "big")
+        m = (hi, hi >> (8 * h))
         if len(_lo_hi_cache) >= 32:
             _lo_hi_cache.clear()
-        _lo_hi_cache[n] = m
+        _lo_hi_cache[(n, sd)] = m
     return m
 
 
@@ -136,13 +148,14 @@ def xor_bytes(a: bytes, b: bytes) -> bytes:
     return (int.from_bytes(a, "big") ^ int.from_bytes(b, "big")).to_bytes(len(a), "big")
 
 
-def lin_ortho(blocks: bytes) -> bytes:
-    """LinOrtho applied to every 16-byte block: (L, R) -> (L ^ R, L)."""
+def lin_ortho(blocks: bytes, sd: int = 16) -> bytes:
+    """LinOrtho applied to every ``sd``-byte block: (L, R) -> (L ^ R, L)."""
     size = len(blocks)
-    hi, lo = _lo_hi(size >> 4)
+    hi, lo = _lo_hi(size // sd, sd)
+    half = 4 * sd                                   # bits of one half block
     x = int.from_bytes(blocks, "big")
     xh = x & hi
-    return (((x & lo) << 64) ^ xh ^ (xh >> 64)).to_bytes(size, "big")
+    return (((x & lo) << half) ^ xh ^ (xh >> half)).to_bytes(size, "big")
 
 
 def derive(key: bytes, seeds: bytes) -> bytes:
@@ -168,3 +181,92 @@ def interleave(a: bytes, b: bytes, w: int = 16) -> bytes:
 def tweak_salt(salt: bytes, sel: int, v: int, dsb: int) -> bytes:
     """TweakSalt: the last ``dsb`` bytes of the salt are replaced by LE(sel + 4*v)."""
     return salt[:len(salt) - dsb] + ((sel + 4 * v) & ((1 << (8 * dsb)) - 1)).to_bytes(dsb, "little")
+
+
+# ------------------------------------------------------------------ Rijndael-256 (cat 3 / 5)
+_RIJ_CHUNK = 8192  # blocks per batch
+
+
+def _rij_chunk(key_vecs, data, sd, n, single):
+    """``n`` blocks of ``sd`` (24 or 32) bytes through Rijndael-256-256, zero padded/truncated."""
+    fb = int.from_bytes
+    st = [fb(data[j::sd], "little") for j in range(sd)] + [0] * (32 - sd)
+    if single:
+        rks = _RIJ.key_schedule_single(key_vecs, n)
+    else:
+        rks = _RIJ.key_schedule(key_vecs, n)
+    res = _RIJ.encrypt(st, rks, n)
+    out = bytearray(n * sd)
+    for j in range(sd):
+        out[j::sd] = res[j].to_bytes(n, "little")
+    return bytes(out)
+
+
+def rij_ecb(key: bytes, data: bytes, sd: int) -> bytes:
+    """Enc for lambda = 8*sd in {192, 256}: whole ``sd``-byte blocks under one key."""
+    size = len(data)
+    if len(key) != sd or size % sd:
+        raise ValueError("rij_ecb: bad key or data length")
+    if not size:
+        return b""
+    key32 = bytes(key) + bytes(32 - sd)
+    step = _RIJ_CHUNK * sd
+    return b"".join(
+        [_rij_chunk(key32, data[i:i + step], sd, len(data[i:i + step]) // sd, True)
+         for i in range(0, size, step)]
+    )
+
+
+def rij_ecb_multi(keys: bytes, data: bytes, sd: int) -> bytes:
+    """Enc for lambda = 8*sd in {192, 256}: block ``i`` under the ``sd``-byte key ``i``."""
+    size = len(data)
+    if size != len(keys) or size % sd:
+        raise ValueError("rij_ecb_multi: keys and data must be the same whole number of blocks")
+    if not size:
+        return b""
+    fb = int.from_bytes
+    step = _RIJ_CHUNK * sd
+    out = []
+    for i in range(0, size, step):
+        kc = keys[i:i + step]
+        n = len(kc) // sd
+        kv = [fb(kc[j::sd], "little") for j in range(sd)] + [0] * (32 - sd)
+        out.append(_rij_chunk(kv, data[i:i + step], sd, n, False))
+    return b"".join(out)
+
+
+class Sym:
+    """The symmetric primitives of one security category (``sd`` = lambda / 8 = 16, 24, 32)."""
+
+    def __init__(self, sd):
+        if sd not in (16, 24, 32):
+            raise ValueError("unsupported seed size")
+        self.sd = sd
+        self._shake = hashlib.shake_128 if sd == 16 else hashlib.shake_256
+
+    def xof(self, data: bytes, n: int) -> bytes:
+        """XOF / Hash: SHAKE-128 (category 1) or SHAKE-256 (categories 3 and 5)."""
+        return self._shake(data).digest(n)
+
+    def ecb(self, key: bytes, data: bytes) -> bytes:
+        """Enc of whole blocks under one key."""
+        if self.sd == 16:
+            return ecb(key, data)
+        return rij_ecb(key, data, self.sd)
+
+    def ecb_multi(self, keys: bytes, data: bytes) -> bytes:
+        """Enc where block ``i`` uses key ``i``."""
+        if self.sd == 16:
+            return ecb_multi(keys, data)
+        return rij_ecb_multi(keys, data, self.sd)
+
+    def lin_ortho(self, blocks: bytes) -> bytes:
+        return lin_ortho(blocks, self.sd)
+
+    def derive(self, key: bytes, seeds: bytes) -> bytes:
+        """SeedDerive for many seeds under one tweaked salt: Enc_key(seed) ^ LinOrtho(seed)."""
+        return xor_bytes(self.ecb(key, seeds), lin_ortho(seeds, self.sd))
+
+    def derive_multi(self, keys: bytes, seeds: bytes) -> bytes:
+        """SeedDerive where seed ``i`` uses key ``i``."""
+        return xor_bytes(self.ecb_multi(keys, seeds), lin_ortho(seeds, self.sd))

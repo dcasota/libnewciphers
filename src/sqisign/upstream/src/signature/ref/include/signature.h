@@ -86,6 +86,22 @@ void secret_key_to_bytes(unsigned char *enc, const secret_key_t *sk, const publi
  */
 void secret_key_from_bytes(secret_key_t *sk, public_key_t *pk, const unsigned char *enc);
 
+/**
+ * @brief libnewciphers: decodes a secret key and validates its structure.
+ *
+ * secret_key_from_bytes performs no validation at all; signing with a corrupted or malformed key then divides by
+ * zero, loops forever or returns a signature that does not verify. This variant checks everything that can be
+ * checked without the secret isogeny: canonical public-key encoding and valid curve coefficient; the ideal norm n
+ * is an odd (BPSW probable) prime different from and below p; 0 <= x, y < n; (2x)^2 + (2y+1)^2 + p = 0 mod 4n
+ * (the generator (2x + (2y+1)i + j)/2 has norm divisible by n, i.e. (x, y, n) is a left O0-ideal of norm n in the
+ * inert form of quat_ideal_t); the basis-change matrix is invertible modulo 2 (odd determinant). It uses no
+ * randomness. A key that passes may still not belong to the public key; sqisign_sign_signature catches that by
+ * verifying the signature it produced.
+ *
+ * @returns 1 if the key is structurally valid, 0 otherwise
+ */
+int secret_key_from_bytes_checked(secret_key_t *sk, public_key_t *pk, const unsigned char *enc);
+
 /** @}
  */
 

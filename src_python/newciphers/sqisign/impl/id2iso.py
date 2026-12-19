@@ -117,7 +117,9 @@ def dim2id2iso_ideal_to_isogeny_qlapoty(ideal):
     used_torsion = QUAT_qlapoty_used_power_of_two
     ret, beta1, d1, theta = quat_qlapoty(ideal)
     if not ret:
-        raise RuntimeError("Qlapoty failed. This should never happen.")
+        # Upstream C printed a message and called abort() here (the first version of this port raised
+        # RuntimeError).  The failure is reported instead: key generation retries, signing fails.
+        return 0, beta1, d1, None, None
     two_e = ibz_mul_2exp(ibz_const_one, TORSION_EVEN_POWER)
     _, d1_inv = ibz_invmod_2e(d1, TORSION_EVEN_POWER)
     d1_inv = ibz_set_bound(d1_inv, ibz_get_bound(two_e))

@@ -3,7 +3,7 @@
 
 use crate::gf::*;
 use crate::linsys::Echelon;
-use crate::params::{perm, Params, SALT_LEN, SEED_PK_LEN, SEED_SK_LEN};
+use crate::params::{perm, Params, SEED_PK_LEN, SEED_SK_LEN};
 use nc_common::aes::Aes;
 use nc_common::ct::memzero;
 use nc_common::keccak::{Shake128, Shake256};
@@ -15,17 +15,21 @@ const MAX_VINEGAR_ATTEMPTS: usize = 64;
 
 // ---- sampling and packing -----------------------------------------------------------------
 
-/// `1` if the (masked) raw byte equals `q` and must be rejected.
+/// `1` if the (masked) raw byte equals `q` and must be rejected. Public data only.
 #[inline(always)]
 fn rejected<P: Params>(b: u8) -> bool {
-    // public: only the 1-bit rejection flag is declassified, never a sampled value. Given any
-    // rejection pattern the accepted coefficients are still i.i.d. uniform in [0, q).
+    // public: this function is only reached with data derived from the public seed or from
+    // the message hash (see `rejection_sample`).
     black_box(ct_eq_mask(b as u32, P::Q) & 1) == 1
 }
 
 /// Turns `tau` raw bytes into `length` coefficients in `[0, q)`: bytes are masked to
 /// `q = 2^k - 1`; a value equal to `q` is replaced by the next accepted byte of the tail
 /// `dst[length..tau]` (or by 0 when the tail is exhausted).
+///
+/// This is the branching algorithm of the specification. It is used on **public** data only
+/// (public-key expansion, message hash); everything derived from a secret seed goes through
+/// [`rejection_sample_ct`], which gives the same bytes.
 pub(crate) fn rejection_sample<P: Params>(dst: &mut [u8], tau: usize, length: usize) {
     for b in dst[..tau].iter_mut() {
         *b &= P::Q as u8;
@@ -47,6 +51,108 @@ pub(crate) fn rejection_sample<P: Params>(dst: &mut [u8], tau: usize, length: us
             }
         }
     }
+}
+
+/// Constant-time compare-exchange of two words below `2^31`: afterwards `a <= b`.
+#[inline(always)]
+fn ct_minmax(x: &mut [u32], i: usize, j: usize) {
+    let (a, b) = (x[i], x[j]);
+    let swap = ct_barrier(0u32.wrapping_sub(b.wrapping_sub(a) >> 31)); // b < a ? !0 : 0
+    let t = (a ^ b) & swap;
+    x[i] = a ^ t;
+    x[j] = b ^ t;
+}
+
+/// Constant-time ascending sort of words below `2^31` (Batcher's merge exchange for
+/// arbitrary `n`, the comparator sequence of djbsort's portable `int32_sort`). The sequence
+/// of compared positions depends only on `x.len()`.
+pub(crate) fn ct_sort(x: &mut [u32]) {
+    let n = x.len();
+    if n < 2 {
+        return;
+    }
+    let mut top = 1;
+    while top < n - top {
+        top += top;
+    }
+    let mut p = top;
+    while p > 0 {
+        for i in 0..n - p {
+            if i & p == 0 {
+                ct_minmax(x, i, i + p);
+            }
+        }
+        let mut i = 0;
+        let mut q = top;
+        while q > p {
+            while i < n - q {
+                if i & p == 0 {
+                    // the C code keeps x[i + p] in a register across the inner loop; comparing
+                    // in place performs the same exchanges
+                    let mut r = q;
+                    while r > p {
+                        ct_minmax(x, i + p, i + r);
+                        r >>= 1;
+                    }
+                }
+                i += 1;
+            }
+            q >>= 1;
+        }
+        p >>= 1;
+    }
+}
+
+/// Constant-time rejection sampling with the output of [`rejection_sample`]; used for
+/// everything derived from a secret seed (the secret matrix, the vinegar, the free oil
+/// variables). No branch, index or loop count depends on the data.
+///
+/// Method (`fastop_rejection_sample_ct` of the C library), with words
+/// `flag << 30 | position << 8 | value`:
+/// 1. spares (`dst[length..tau]`): flag = rejected; a sort moves the accepted spares to the
+///    front, in order;
+/// 2. outputs: flag = not rejected, value 0 for a rejected byte; a sort moves the holes to
+///    the front, in order, so the k-th hole is word k and receives spare k (masked);
+/// 3. the flag is cleared and a sort by position restores the order.
+pub(crate) fn rejection_sample_ct<P: Params>(dst: &mut [u8], tau: usize, length: usize) {
+    debug_assert!(tau < 1 << 22 && length <= tau);
+    let aux_n = tau - length;
+    let mut work = vec![0u32; tau];
+    for b in dst[..tau].iter_mut() {
+        *b &= P::Q as u8;
+    }
+    {
+        let (out, aux) = work.split_at_mut(length);
+        for (i, a) in aux.iter_mut().enumerate() {
+            let v = dst[length + i] as u32;
+            let rej = ct_eq_mask(v, P::Q) & 1;
+            *a = (rej << 30) | ((i as u32) << 8) | v;
+        }
+        ct_sort(aux);
+        for (i, o) in out.iter_mut().enumerate() {
+            let v = dst[i] as u32;
+            let rej = ct_eq_mask(v, P::Q); // !0 when rejected
+            *o = ((!rej & 1) << 30) | ((i as u32) << 8) | (v & !rej);
+        }
+        ct_sort(out);
+        for (i, o) in out.iter_mut().enumerate() {
+            let w = *o;
+            let hole = 0u32.wrapping_sub(((w >> 30) & 1) ^ 1); // !0 when word i is a hole
+            let mut fill = 0u32;
+            if i < aux_n {
+                // public bound
+                let a = aux[i];
+                let ok = 0u32.wrapping_sub(((a >> 30) & 1) ^ 1); // !0 when spare i was accepted
+                fill = a & 0xff & ok;
+            }
+            *o = (w & 0x3fff_ffff) | (fill & ct_barrier(hole));
+        }
+        ct_sort(out);
+        for (i, o) in out.iter().enumerate() {
+            dst[i] = *o as u8;
+        }
+    }
+    nc_common::ct::wipe(&mut work);
 }
 
 /// Packs coefficients (`q_log` bits each, little-endian bit order).
@@ -222,7 +328,7 @@ fn compute_mu(seed_pk: &[u8], msg: &[u8]) -> [u8; 64] {
 /// The target `t` (`m` coefficients) of a message digest `mu` and a salt. Public data.
 fn compute_hash<P: Params>(t: &mut [u8], mu: &[u8; 64], sig_r: &[u8]) {
     let mut sampled = vec![0u8; P::TAU_M];
-    shake256_parts(&[mu, &sig_r[..SALT_LEN]], &mut sampled);
+    shake256_parts(&[mu, &sig_r[..P::SALT_LEN]], &mut sampled);
     rejection_sample::<P>(&mut sampled, P::TAU_M, P::MQ);
     t[..P::MQ].copy_from_slice(&sampled[..P::MQ]);
 }
@@ -239,7 +345,7 @@ fn seed_pk_from_seed(seed_sk: &[u8]) -> [u8; SEED_PK_LEN] {
 fn sd_from_seed<P: Params>(seed_sk: &[u8]) -> Vec<u8> {
     let mut sd = vec![0u8; P::TAU_N2];
     shake256_parts(&[&seed_sk[..SEED_SK_LEN], &0u16.to_be_bytes()], &mut sd);
-    rejection_sample::<P>(&mut sd, P::TAU_N2, P::N2);
+    rejection_sample_ct::<P>(&mut sd, P::TAU_N2, P::N2);
     sd
 }
 
@@ -247,7 +353,7 @@ fn sd_from_seed<P: Params>(seed_sk: &[u8]) -> Vec<u8> {
 fn coeffs_from_seed<P: Params>(seed: &[u8], tau: usize, length: usize) -> Vec<u8> {
     let mut buf = vec![0u8; tau];
     shake256_parts(&[&seed[..SEED_SK_LEN]], &mut buf);
-    rejection_sample::<P>(&mut buf, tau, length);
+    rejection_sample_ct::<P>(&mut buf, tau, length);
     let out = buf[..length].to_vec();
     memzero(&mut buf);
     out
@@ -283,7 +389,11 @@ fn canonicalize_s<P: Params>(sig_s: &mut [u8]) {
 /// Generates a key pair `(pk, sk)`: `pk = seed_pk || P3`, `sk = seed_sk`.
 pub fn keypair<P: Params>() -> Result<(Vec<u8>, Vec<u8>), NcError> {
     let mut seed_sk = [0u8; SEED_SK_LEN];
-    randombytes(&mut seed_sk)?;
+    if let Err(e) = randombytes(&mut seed_sk) {
+        // the buffer content is unspecified after a failure: do not leave it behind
+        memzero(&mut seed_sk);
+        return Err(e);
+    }
     let seed_pk = seed_pk_from_seed(&seed_sk);
     let mut pk = vec![0u8; P::PK_LEN];
     pk[..SEED_PK_LEN].copy_from_slice(&seed_pk);
@@ -361,7 +471,7 @@ fn keygen<P: Params>(seed_pk: &[u8], seed_sk: &[u8], pk_p3: &mut [u8]) {
 /// Outcome of one signing attempt with a given vinegar seed.
 enum Attempt {
     /// Salt and signature vector.
-    Signed([u8; SALT_LEN], Vec<u8>),
+    Signed(Vec<u8>, Vec<u8>),
     /// Leak-free mode: the oil system is rank-deficient, draw a fresh vinegar.
     ResampleVinegar,
     /// Spec-exact mode: the rank is below `m - delta`.
@@ -433,7 +543,7 @@ fn sign_once<P: Params>(
     let mut rhs = vec![0u8; mq];
     let mut consistency_rhs = vec![0u8; mq];
     let mut oil = vec![0u8; mq];
-    let mut salt = [0u8; SALT_LEN];
+    let mut salt = vec![0u8; P::SALT_LEN];
     let mut echelon = Echelon::<P>::lu_decompose(eqn);
 
     let outcome = 'solve: {
@@ -517,8 +627,8 @@ fn sign_impl<P: Params>(msg: &[u8], sk: &[u8], spec_compat: bool) -> Result<Vec<
             match sign_once::<P>(&seed_pk, sk, &seed_y, &seed_r, &seed_sol, msg, spec_compat) {
                 Attempt::Signed(salt, mut sig_s) => {
                     let mut sig = vec![0u8; P::SIG_LEN];
-                    sig[..SALT_LEN].copy_from_slice(&salt);
-                    store_fq::<P>(&mut sig[SALT_LEN..], &sig_s);
+                    sig[..P::SALT_LEN].copy_from_slice(&salt);
+                    store_fq::<P>(&mut sig[P::SALT_LEN..], &sig_s);
                     memzero(&mut sig_s);
                     return Ok(sig);
                 }
@@ -563,9 +673,9 @@ pub fn verify<P: Params>(sig: &[u8], msg: &[u8], pk: &[u8]) -> bool {
     }
     let (l, v, m, mq) = (P::L, P::V, P::M, P::MQ);
     let seed_pk = &pk[..SEED_PK_LEN];
-    let sig_r = &sig[..SALT_LEN];
+    let sig_r = &sig[..P::SALT_LEN];
     let mut sig_s = vec![0u8; P::SIG_S_COEFF_LEN];
-    if !load_fq_checked::<P>(&mut sig_s, &sig[SALT_LEN..]) {
+    if !load_fq_checked::<P>(&mut sig_s, &sig[P::SALT_LEN..]) {
         return false;
     }
     if canonical_mask::<P>(&sig_s) & 1 == 0 {
@@ -607,4 +717,89 @@ pub fn verify<P: Params>(sig: &[u8], msg: &[u8], pk: &[u8]) -> bool {
         ok &= lhs == t[eq];
     }
     ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::params::{Q127L3Aes, Q31L3Aes, Q7L10Aes};
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u32 {
+            // xorshift64*, test data only
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            (self.0.wrapping_mul(0x2545f4914f6cdd1d) >> 32) as u32
+        }
+    }
+
+    #[test]
+    fn sorting_network_sorts() {
+        let mut rng = Rng(0x9e3779b97f4a7c15);
+        let sizes: Vec<usize> = (0..100).chain([127, 128, 129, 1000, 2916, 4097]).collect();
+        for (k, &n) in sizes.iter().enumerate() {
+            let mut a: Vec<u32> =
+                (0..n).map(|_| if k & 1 == 1 { rng.next() & 0x7fff_ffff } else { rng.next() % 7 }).collect();
+            let mut b = a.clone();
+            ct_sort(&mut a);
+            b.sort_unstable();
+            assert_eq!(a, b, "n = {}", n);
+        }
+    }
+
+    fn fill<P: Params>(rng: &mut Rng, n: usize, rate: u32) -> Vec<u8> {
+        (0..n)
+            .map(|_| {
+                let r = rng.next();
+                let mut v = (r >> 8) as u8;
+                if r & 0xff < rate {
+                    v |= P::Q as u8;
+                } else if v & P::Q as u8 == P::Q as u8 {
+                    v &= !1;
+                }
+                v
+            })
+            .collect()
+    }
+
+    /// The constant-time sampler gives exactly the bytes of the reference sampler, for
+    /// rejection rates from 0 to 1 (including "spares exhausted") and every small shape.
+    fn sampler_matches<P: Params>() {
+        let mut rng = Rng(0x0123456789abcdef ^ P::Q as u64);
+        for rate in [0u32, 2, 8, 32, 128, 230, 256] {
+            let mut shapes: Vec<(usize, usize)> = Vec::new();
+            for tau in 0..=64 {
+                for length in 0..=tau {
+                    shapes.push((tau, length));
+                }
+            }
+            for _ in 0..5 {
+                shapes.push((P::TAU_N2, P::N2));
+                shapes.push((P::TAU_V, P::VQ));
+                shapes.push((P::TAU_M, P::MQ));
+            }
+            for (tau, length) in shapes {
+                let mut a = fill::<P>(&mut rng, tau, rate);
+                let mut b = a.clone();
+                rejection_sample::<P>(&mut a, tau, length);
+                rejection_sample_ct::<P>(&mut b, tau, length);
+                assert_eq!(a, b, "q = {}, tau = {}, length = {}, rate = {}/256", P::Q, tau, length, rate);
+            }
+        }
+    }
+
+    #[test]
+    fn ct_sampler_matches_reference_q7() {
+        sampler_matches::<Q7L10Aes>();
+    }
+    #[test]
+    fn ct_sampler_matches_reference_q31() {
+        sampler_matches::<Q31L3Aes>();
+    }
+    #[test]
+    fn ct_sampler_matches_reference_q127() {
+        sampler_matches::<Q127L3Aes>();
+    }
 }

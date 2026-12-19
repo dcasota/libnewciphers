@@ -1,15 +1,17 @@
 # libnewciphers
 
-**The newest NIST cryptography in one portable C library.**
+**The newest NIST cryptography in one portable C library, with Python and Rust ports.**
 
 libnewciphers collects the post-quantum and symmetric schemes that NIST has standardised
 recently or is still evaluating, and puts them behind one small, uniform C API. Every scheme
 is a separate static library, and all of them can be linked into the same program.
 
 > [!WARNING]
-> **Research and evaluation code. Do not use it to protect real data.**
+> **Know what you are deploying.**
 > Only ML-KEM, ML-DSA, SLH-DSA and Ascon are final standards. Everything else is a candidate
-> or a pre-draft that can still change or be broken. See [Security notes](#security-notes).
+> or a pre-draft that can still change or be broken; do not protect long-lived data with it.
+> The code has been tested and checked for timing leaks as described below, but it has had
+> no independent external security audit. See [Security notes](#security-notes).
 
 ## Contents
 
@@ -39,20 +41,20 @@ is a separate static library, and all of them can be linked into the same progra
 
 | Scheme | Library | What it does | Status |
 |---|---|---|---|
-| **HQC** | `nc_hqc` | Key exchange (code-based KEM) | Selected by NIST in March 2025; draft FIPS in progress |
+| **HQC** | `nc_hqc` | Key exchange (code-based KEM), HQC-1, -3, -5 | Selected by NIST in March 2025; draft FIPS in progress |
 
 ### Round-3 signature candidates (NIST IR 8610)
 
-| Scheme | Library | Family |
-|---|---|---|
-| **FAEST** | `nc_faest` | VOLE-in-the-head over AES |
-| **MAYO** | `nc_mayo` | Multivariate |
-| **UOV** | `nc_uov` | Multivariate |
-| **QR-UOV** | `nc_qruov` | Multivariate |
-| **SNOVA** | `nc_snova` | Multivariate |
-| **MQOM** | `nc_mqom` | MPC-in-the-head |
-| **SDitH** | `nc_sdith` | Code-based VOLE-in-the-head |
-| **SQIsign** | `nc_sqisign` | Isogenies |
+| Scheme | Library | Family | Parameter sets |
+|---|---|---|---|
+| **FAEST** | `nc_faest` | VOLE-in-the-head over AES | all 12 |
+| **MAYO** | `nc_mayo` | Multivariate | all 4 |
+| **UOV** | `nc_uov` | Multivariate | all 12 (classic, compressed public key, both keys compressed) |
+| **QR-UOV** | `nc_qruov` | Multivariate | all 30 |
+| **SNOVA** | `nc_snova` | Multivariate | the 9 SHAKE sets of 18 |
+| **MQOM** | `nc_mqom` | MPC-in-the-head | all 18 |
+| **SDitH** | `nc_sdith` | Code-based VOLE-in-the-head | all 12 |
+| **SQIsign** | `nc_sqisign` | Isogenies | levels 1, 3, 5 |
 
 ### Symmetric proposals (NIST pre-drafts)
 
@@ -61,12 +63,6 @@ is a separate static library, and all of them can be linked into the same progra
 | **Rijndael-256** | `nc_rijndael256` | Block cipher with a 256-bit block | SP 800-197 pre-draft |
 | **wGCM** | `nc_wgcm` | AEAD over Rijndael-256 | SP 800-38D Rev. 1 pre-draft. **Provisional** |
 | **Accordion** | `nc_accordion` | Tweakable wide-block encryption (for example for storage): HCTR2, CHCTR2, HCTR2 over Rijndael-256 | SP 800-197A pre-draft. HCTR2-Rijndael-256 is **experimental** |
-
-### Not built by default
-
-| Scheme | Library | Why |
-|---|---|---|
-| HAWK | `nc_hawk` | Withdrawn by its authors on 2026-07-29 after a key-recovery attack. Kept for research only (`-DNC_ENABLE_WITHDRAWN=ON`). |
 
 Each scheme has its own page, `src/<scheme>/README.md`, with the exact upstream version, the
 parameter sets, key and signature sizes, the test vectors used and every change made to the
@@ -91,14 +87,17 @@ upstream code.
 | SDitH | SDitH v3.0.0 | Apache-2.0 |
 | SQIsign | the-sqisign `nist-v3` (no GMP) | Apache-2.0 |
 | Rijndael-256, wGCM, Accordion | Written for this library (HCTR2 checked against Google's vectors) | see [Licences](#licences) |
-| HAWK | Round-2 submission | see `src/hawk/LICENSE.txt` |
 
 </details>
 
 <details>
 <summary>What is deliberately not included</summary>
 
+- HAWK. Its authors withdrew it on 2026-07-29 after a key-recovery attack, so it was removed
+  from this library in all three languages.
 - Round-2 signature candidates that did not advance: CROSS, LESS, Mirath, PERK, RYDE.
+- The nine AES variants of SNOVA. They differ from the nine included SHAKE variants only in
+  how the public matrices are expanded.
 - Areas where NIST runs no evaluation rounds yet: format-preserving encryption (SP 800-38G
   revision), fully homomorphic encryption, multi-party and threshold schemes (IR 8214C),
   zero-knowledge proofs, private set intersection.
@@ -118,15 +117,16 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The full test run takes about 8 minutes. Most of that is the QR-UOV known-answer test.
+The build compiles about 1,600 files, because every parameter set is compiled separately.
+The full test run takes about 15 minutes; UOV, QR-UOV and FAEST take most of it.
 
 Tested with:
 
 | Platform | Compiler |
 |---|---|
 | Windows 11 | MinGW-w64 GCC 13.2 |
-| Linux (Ubuntu) | GCC 13.4, GCC 15.2 |
 | Linux (Photon OS 5) | GCC 12.5, clang 22 |
+| Linux (Ubuntu) | GCC 13.4, GCC 15.2 (before the latest changes; since then only the common code) |
 
 MSVC is not supported.
 
@@ -134,23 +134,51 @@ MSVC is not supported.
 
 ### Add it to your CMake project
 
+As a subdirectory of your project:
+
 ```cmake
 add_subdirectory(libnewciphers)
-target_link_libraries(my_app PRIVATE nc_mlkem nc_mldsa)   # only what you need
+target_link_libraries(my_app PRIVATE newciphers::nc_mlkem newciphers::nc_mldsa)   # only what you need
 ```
+
+Or installed once and found as a package:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/opt/newciphers
+cmake --build build && cmake --install build
+```
+
+```cmake
+find_package(newciphers 0.1 REQUIRED COMPONENTS mlkem mldsa)
+target_link_libraries(my_app PRIVATE newciphers::nc_mlkem newciphers::nc_mldsa)
+```
+
+`-DNC_BUILD_SHARED=ON` additionally builds one shared library `libnewciphers` (`.dll`, `.so`
+or `.dylib`) that contains every scheme, for use from other languages.
 
 Each scheme has exactly one public header, `include/nc_<scheme>.h`. Every exported symbol
 starts with `nc_<scheme>_`, so schemes never clash with each other or with your code.
 
 ### The rules that hold everywhere
 
-- Every function returns `0` on success and non-zero on failure.
+- Every function returns `0` on success and non-zero on failure. No function terminates the
+  process or prints anything; a failing random generator, a failed allocation or a malformed
+  key is reported as an error.
+- Verification functions accept arbitrary bytes. A malformed or wrong-length signature is
+  simply "not valid".
 - Sizes are compile-time constants: `NC_<SCHEME>_<SET>_PUBLICKEYBYTES`, `_SECRETKEYBYTES`,
   `_CIPHERTEXTBYTES`, and `_BYTES` (shared-secret size for a KEM, maximum signature size for
   a signature scheme).
 - Signatures are detached: the signature is returned separately from the message.
-- Randomness comes from the operating system (`BCryptGenRandom` on Windows, `getrandom` on
-  Linux) through `nc_randombytes()`.
+- Randomness comes from the operating system through `nc_randombytes()`: `BCryptGenRandom`
+  on Windows, `getrandom` on Linux, `arc4random_buf` on macOS and the BSDs.
+  `nc_randombytes_set_hook()` replaces it for the whole process, for example with a hardware
+  generator; the replacement must be thread-safe.
+- The library shares no mutable state between threads, so different threads can use it at the same
+  time. Input and output buffers must not overlap unless the header of the scheme says so.
+- Some schemes need a large stack or heap: MAYO-5 needs a thread stack of at least 512 KB,
+  HQC-5 about 210 KB, and SDitH and FAEST allocate up to 4 MB and 14 MB per signature. The
+  page of each scheme gives the numbers.
 - `nc_memzero()` wipes secrets in a way the compiler cannot remove.
 
 ### Key exchange (KEM): ML-KEM, HQC
@@ -190,6 +218,15 @@ Every signature scheme follows the same pattern, `nc_<scheme>_<set>_{keypair,sig
 For example `nc_mayo_mayo_1_sign`, `nc_faest_128f_sign`, `nc_slhdsa_sha2_128f_sign`,
 `nc_sqisign_lvl1_sign`. The header of each scheme lists its parameter sets.
 
+The standards define more than the basic pattern, and the headers expose it:
+
+| Scheme | Additional functions |
+|---|---|
+| ML-KEM | Key generation and encapsulation from a seed (`_keypair_derand`, `_encaps_derand`), for seed-based key storage |
+| ML-DSA | Context strings, deterministic signing, pre-hash signing (HashML-DSA, the caller passes the digest), external mu, `_pk_from_sk` to validate a secret key |
+| SLH-DSA | Context strings, deterministic signing, pre-hash signing with 12 hash functions |
+| FAEST | `_sign_with_randomness`, `_validate_keypair` for imported keys |
+
 ### Authenticated encryption: Ascon, wGCM
 
 ```c
@@ -208,9 +245,14 @@ if (nc_wgcm_decrypt(key, sizeof key, nonce, sizeof nonce,
 }
 ```
 
-`nc_wgcm_ivgen_*` produces nonces safely (counter-based or random). Ascon offers
-`nc_ascon_aead128_encrypt` / `_decrypt`, `nc_ascon_hash256`, `nc_ascon_xof128` and
-`nc_ascon_cxof128`.
+`nc_wgcm_ivgen_*` produces nonces safely (counter-based or random). The tag is checked before
+anything is decrypted.
+
+Ascon offers `nc_ascon_aead128_encrypt` / `_decrypt`, `nc_ascon_hash256`, `nc_ascon_xof128`
+and `nc_ascon_cxof128`. For data that arrives in pieces there are incremental forms:
+`nc_ascon_hash256_init` / `_update` / `_final`, and `_init` / `_absorb` / `_squeeze` for the
+two XOFs. `nc_ascon_aead128_encrypt_ex` / `_decrypt_ex` add the two options of SP 800-232:
+truncated tags and nonce masking with a 32-byte key.
 
 ### Wide-block encryption: Accordion
 
@@ -239,10 +281,12 @@ inputs than the limit are rejected with an error.
 
 | Option | Default | Effect |
 |---|---|---|
-| `-DNC_ONLY=<scheme>` | empty | Build only one scheme, for example `-DNC_ONLY=mlkem` |
+| `-DNC_ONLY="a;b"` | empty | Build only the listed schemes, for example `-DNC_ONLY=mlkem` |
 | `-DNC_EXCLUDE="a;b"` | empty | Skip the listed schemes |
 | `-DNC_BUILD_TESTS=OFF` | `ON` | Do not build the tests |
-| `-DNC_ENABLE_WITHDRAWN=ON` | `OFF` | Also build HAWK (broken, research only) |
+| `-DNC_BUILD_SHARED=ON` | `OFF` | Also build one shared library with all schemes (GCC and clang) |
+| `-DNC_INSTALL=OFF` | `ON` | Do not create install rules (off by default as a subproject) |
+| `-DNC_MLKEM_KEYGEN_PCT=ON`, `-DNC_MLDSA_KEYGEN_PCT=ON` | `OFF` | Pairwise consistency test after key generation, as FIPS 140-3 modules need it |
 | `-DNC_QRUOV_SPEC_COMPAT=ON` | `OFF` | QR-UOV signing exactly as specified, with its timing leak (see [Security notes](#security-notes)) |
 | `-DNC_CT_TESTING=ON` | `OFF` | Build the timing-check tools (Linux with Valgrind) |
 | `-DNC_CT_MODE=normal\|strict\|audit` | `normal` | Mode of the timing check |
@@ -258,16 +302,26 @@ answers and then runs round-trip and tamper tests.
 | HQC, FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH, SQIsign | Official known-answer tests of the submissions, reproduced with the NIST CTR_DRBG |
 | Ascon | Official ascon-c vectors |
 | Accordion, HCTR2 over AES | Google's HCTR2 vectors |
-| Accordion, CHCTR2 and HCTR2 over Rijndael-256 | Vectors from an independent model written for this library |
+| Accordion, CHCTR2 | Three third-party vectors (hctr2-rs) plus vectors from an independent model written for this library |
+| Accordion, HCTR2 over Rijndael-256 | Vectors from an independent model written for this library only. No specification exists |
 | Rijndael-256 | One published third-party vector plus 576 vectors from an independent reference |
 | wGCM | Vectors from an independent model, plus published hash-level vectors for two profiles. **No NIST vectors exist yet** |
 
 Further tests:
 
-- `all_link` links all 16 schemes into one program and uses each of them.
-- `accordion_caps` checks that over-long inputs are rejected.
-- `qruov` tests the default leak-free signing; `qruov_spec_kat` reproduces the official
-  QR-UOV vectors with the specification-exact build.
+- `common` tests the random generator interface and the secure wipe.
+- `all_link` links all 16 schemes into one program, uses each of them, and checks that each
+  one reports a failing random generator as an error.
+- `accordion_caps` checks that over-long inputs are rejected. The limits are a policy taken
+  from the data volumes NIST names for its accordion targets, not a technical limit.
+- `qruov` tests the default leak-free signing and checks key generation against the official
+  vectors; `qruov_spec_kat` reproduces the official QR-UOV signatures with the
+  specification-exact build; `qruov_sampler_*` prove that the constant-time sampler gives
+  the same output as the specified one.
+- Signature schemes are tested with damaged and wrong-length signatures,
+  and the schemes with large buffers run once on a small thread stack.
+- `NC_FULL_KAT=1` in the environment makes several tests run every official vector instead
+  of the first ones.
 
 The test vectors are in `tests/kat/`. Tests replace the system random generator with the NIST
 CTR_DRBG through `nc_randombytes_set_hook()`.
@@ -283,14 +337,14 @@ check it. The full results are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 | **Valgrind** | Marks keys and random numbers as "secret" and reports every branch or memory access that depends on them | `tests/ct/ct_check.c`, `tools/ct/` |
 | **Strict mode** | The same, but ignores every "this value is public" marking in the code | `-DNC_CT_MODE=strict` |
 | **Marking audit** | Records every value that the code marks as public, checks that it really appears in the public output, and tests rejection decisions for key dependence | `tests/ct/ct_audit.c` |
-| **Review** | Written justification for all 103 markings by independent reviewers | `docs/CT_DECLASSIFICATIONS.md`, `docs/ct_review/` |
+| **Review** | Written justification for every marking. 104 sites were checked by independent reviewers; 8 values added since then carry a written argument and the mechanical checks only | `docs/CT_DECLASSIFICATIONS.md`, `docs/ct_review/` |
 | **dudect** | Measures real running times with fixed and random secrets and compares them statistically | `tests/ct/dudect.c` |
 
 Run the Valgrind check on Linux:
 
 ```sh
 CC=gcc tools/ct/ct_build.sh /tmp/ct       # copies and builds the library in /tmp/ct
-CT_JOBS=2 tools/ct/ct_run.sh /tmp/ct      # all 38 targets; prints a summary
+CT_JOBS=2 tools/ct/ct_run.sh /tmp/ct      # all 55 targets; prints a summary
 ```
 
 Set `CC=clang` to test another compiler, and `NC_CT_MODE=strict` or `NC_CT_MODE=audit` for
@@ -304,15 +358,25 @@ build/ct_dudect all normal                # levels: quick, normal, thorough, ext
 
 `ct_dudect all` exits with a non-zero code because of two ML-KEM targets whose running time
 depends on *public* key data. This is expected and explained in the evidence document.
+`ct_audit all` prints two "KEY-DEPENDENT?" lines for SQIsign; they concern hint bytes that
+are part of the public key and the signature.
 
-**Result in short:** with GCC 12, 13 and 15 and clang 22, Valgrind reports nothing for any
-scheme except SQIsign. Testing several compilers mattered: clang turned one masked operation
-in the Accordion code into a secret-dependent jump, which was found this way and fixed.
+**Result in short:** with GCC 12 and clang 22, Valgrind reports nothing for 54 of the 55
+targets. The exception is SQIsign signing (about 14,200 reports with GCC, 9,550 with clang),
+which is known not to be constant-time. The last measurement, on 2026-12-19, confirmed that
+the QR-UOV and HQC samplers no longer leak how often the secret key made them reject or
+draw, and it found two unmarked result branches in FAEST's key-pair validation.
+
+Limits of that measurement: GCC 13 and 15 were measured only before the latest changes.
+Valgrind covers one or two parameter sets per scheme, not all of them. The dudect timing
+measurement was repeated only for the changed functions and with small sample sizes.
+Testing several compilers matters: clang once turned a masked operation in the Accordion
+code into a secret-dependent jump, which was found this way and fixed.
 
 ## Security notes
 
 - **Most schemes are not standards.** Only ML-KEM, ML-DSA, SLH-DSA and Ascon are final. The
-  round-3 candidates can still be changed or broken, as HAWK was.
+  round-3 candidates can still be changed or broken, as HAWK was (it has been removed).
 - **SQIsign signing is not constant-time.** Its big-integer and quaternion code leaks through
   timing; the upstream authors say so. Treat it as not hardened against side channels.
 - **QR-UOV signs differently from the specification, on purpose.** The specified signing
@@ -328,28 +392,76 @@ in the Accordion code into a secret-dependent jump, which was found this way and
   defined yet. HCTR2 and CHCTR2 follow their published specifications; HCTR2 over
   Rijndael-256 is this library's own experiment.
 - **Rijndael-256 has no official test vectors yet.**
-- **Portable code only.** No AVX2, AES-NI or assembly. The library is slower than the
-  optimised upstream versions.
+- **Portable code.** No assembly and no mandatory CPU extensions, so the library is slower
+  than the optimised upstream versions. The one exception is FAEST, whose upstream code uses
+  AES-NI and AVX2 by itself when the CPU has them.
 - **Only timing was examined.** Power and electromagnetic side channels, and fault attacks,
   are out of scope. The timing checks are evidence, not a formal proof.
-- **If the system random generator fails,** UOV and QR-UOV abort the process. All other
-  schemes return an error.
+- **If the system random generator fails,** every scheme returns an error from key
+  generation, signing or encapsulation. No function terminates the process.
+- **SQIsign verification is stricter than the reference code.** It rejects field elements
+  that are not in canonical form. A few bits of a valid SQIsign signature can still be
+  changed without making it invalid; this follows from the specification, which does not
+  claim strong unforgeability.
 
 Known remaining timing-related items are listed at the end of
 [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 
 ## Python and Rust ports
 
-All 16 schemes are also available as native ports, with every parameter set of the C library.
-Both ports reproduce the same test vectors as the C code, bit for bit.
+All 16 schemes are also available in Python and Rust, with every parameter set and function of
+the C library. Both reproduce the same test vectors as the C code, bit for bit.
 
-| Port | Where | Run the tests | Notes |
-|---|---|---|---|
-| **Python** | [`src_python/`](src_python/README.md) | `cd src_python && python -m unittest discover -s tests` | Pure Python 3.11+, standard library only. Slow, and **not constant-time**: for study, testing and interoperability only. The full run takes roughly 20 minutes. |
-| **Rust** | [`src_rust/`](src_rust/README.md) | `cd src_rust && cargo test --release` | One crate per scheme, no `unsafe`, one external dependency (`getrandom`). Keeps the constant-time structure of the C code, but has **not** been checked with Valgrind or dudect. |
+| Port | Where | Notes |
+|---|---|---|
+| **Python** | [`src_python/`](src_python/README.md) | Package `newciphers`, Python 3.11+, no third-party packages. Two backends behind one API, see below. |
+| **Rust** | [`src_rust/`](src_rust/README.md) | One crate per scheme, no `unsafe`, one external dependency (`getrandom`). Run `cargo test --release` in `src_rust`. |
+
+### Python: two backends
+
+Pure Python cannot hide secret keys from timing attacks, and no change to Python code can fix
+that: integer arithmetic takes a time that depends on the value, every intermediate value is
+a new object, and objects that held a key cannot be wiped. The package therefore does what
+established Python cryptography libraries do. The secret-dependent work runs in the C library.
+
+| Backend | What runs | Use it for |
+|---|---|---|
+| `native` (default) | The C library, loaded as one shared library through `ctypes` | Real keys |
+| `pure` | The pure-Python port | Study, testing, interoperability checks |
+
+```sh
+cd src_python
+python native/build.py --build-dir /some/build/dir --install    # builds the shared library once
+python -c "from newciphers import backend; backend.require_native(); print(backend.info())"
+```
+
+- **No silent fall-back.** If the shared library is missing or was built from other headers,
+  every operation raises an error. Pure Python runs only when you select it by name
+  (`NEWCIPHERS_BACKEND=pure` or `backend.select("pure")`).
+- **The binding is generated from the C headers** and checked by the C compiler and by a hash
+  at load time, so a wrong prototype or buffer size stops the build or the import.
+- **Run the tests** with `NEWCIPHERS_BACKEND=native+reference python -m unittest discover -s tests`
+  (about 5 minutes), or with `NEWCIPHERS_BACKEND=pure` for the pure port alone (about 20
+  minutes).
+
+What the native backend cannot do:
+
+- Keys, shared secrets and plaintexts come back as immutable Python `bytes`. They cannot be
+  wiped and are not locked in memory.
+- It is exactly as constant-time as the C library. SQIsign key generation and signing are
+  not.
+- It was built and tested on Windows with MinGW-w64 GCC 13.2 only. The Linux and macOS
+  builds are written but untested, and the Valgrind check has not been run through the
+  Python binding.
+
+### Rust
+
+The Rust port keeps the constant-time structure of the C code, but it has **not** been checked
+with Valgrind or dudect, and wiping memory is best-effort because the port uses no `unsafe`.
+If memory allocation fails, Rust aborts the process, where the C library returns an error.
 
 Both ports read their test vectors from `tests/kat/` and some reference values from the C test
-sources, so they need the whole repository. HAWK is not ported.
+sources, so they need the whole repository.
 
 ## Repository layout
 
@@ -357,11 +469,11 @@ sources, so they need the whole repository. HAWK is not ported.
 include/            public headers, one per scheme: nc_<scheme>.h
 src/<scheme>/       sources, CMake file, README and upstream licence of each scheme
 src/common/         random numbers, secure wipe, audit recorder
-tests/              one test program per scheme, plus test_all.c
+tests/              one test program per scheme, plus test_all.c and test_common.c
 tests/kat/          known-answer test vectors
 tests/ct/           timing-check programs: ct_check, ct_audit, dudect
 tools/ct/           scripts that build and run the Valgrind check
-src_python/         pure-Python port: package newciphers, tests, porting rules
+src_python/         Python package newciphers: native backend, pure port, tests, porting rules
 src_rust/           Rust port: Cargo workspace with one crate per scheme
 docs/               timing evidence, list of markings, reviewer reports, conventions
 ```
@@ -378,5 +490,5 @@ Accordion, the common code, the tests and the tools).
 ## Acknowledgements
 
 This library builds on the work of the ML-KEM, ML-DSA and SLH-DSA teams of the
-pq-code-package project, and of the Ascon, HQC, FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH,
-SQIsign and HAWK teams, and on Google's HCTR2 reference vectors.
+pq-code-package project, and of the Ascon, HQC, FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH
+and SQIsign teams, and on Google's HCTR2 reference vectors.

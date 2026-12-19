@@ -9,10 +9,16 @@
 
 #include <stdlib.h>
 
+#include "nc_common.h"
+
 #define ov_malloc malloc
 
+/* libnewciphers: every buffer released through ov_free() is an expanded key (sk_t or pk_t);
+ * wipe it before it goes back to the allocator (upstream ignored len). */
 static inline void ov_free(void *ptr, size_t len){
-    (void) len;
+    if (ptr != NULL) {
+        nc_memzero(ptr, len);
+    }
     free(ptr);
 }
 

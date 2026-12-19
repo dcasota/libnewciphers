@@ -12,7 +12,25 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <stdlib.h> /* libnewciphers: malloc/free for the workspaces below */
+
 #include "nc_ct.h" /* libnewciphers: constant-time verification hooks (no-op unless NC_CT_TESTING) */
+
+/*
+ * libnewciphers: heap workspaces.
+ *
+ * Upstream declares every working array of genkeys_impl(), sk_expand_impl(), sign_impl(),
+ * gen_gauss(), pk_expand() and verify() as an automatic variable (and the raw public-key bytes in
+ * expand_public()). With the expanded key that the caller also kept on its stack this is
+ * 0.43 MB of stack for the level-I sets, 0.77 MB for level III and 1.3 MB for level V - more
+ * than the 1 MB default stack of a Windows thread. Here each of these functions takes its
+ * arrays from one malloc() block: the arrays are the members of a struct nc_<function>_ws
+ * with their upstream names and dimensions, and every use `name` became `ws->name`
+ * (mechanical change, no arithmetic touched; the official known answers of all nine sets
+ * are reproduced). The blocks of the functions that handle secrets are wiped with
+ * snova_secure_clear() before free(); upstream's stack clearing stays in place for what is
+ * left on the stack (NC_STACK_*). A failed allocation is an error return (-1).
+ */
 #include "snova.h"
 #include "symmetric.h"
 
@@ -92,9 +110,8 @@ static inline void compress_gf(uint8_t *byte_array, const uint8_t *gf_array, siz
 /**
  * Expand the public key from a seed.
  */
-static inline void expand_public(uint8_t *P_matrix, const uint8_t *seed) {
-	uint8_t pk_bytes[NUM_GEN_PUB_BYTES];
-
+/* libnewciphers: pk_bytes (NUM_GEN_PUB_BYTES bytes, public data) is caller-provided scratch. */
+static inline void expand_public(uint8_t *P_matrix, const uint8_t *seed, uint8_t *pk_bytes) {
 	snova_pk_expand(pk_bytes, NUM_GEN_PUB_BYTES, seed, SEED_LENGTH_PUBLIC);
 
 	convert_bytes_to_GF(P_matrix, (uint8_t *)pk_bytes, NUM_GEN_PUB_GF);
@@ -599,101 +616,105 @@ static void apply_E(uint8_t *res, const uint64_t *sum_t1, const uint8_t *A, cons
 /**
  * Optimized version of genkey.
  */
-SNOVA_NOINLINE int genkeys_impl(uint8_t *pk, uint8_t *sk, const uint8_t *seed) {
+typedef struct {
+	uint8_t pk_bytes[NUM_GEN_PUB_BYTES];
 	uint64_t T12p[SNOVA_vl * OL_W];
 	uint64_t T12tab[SNOVA_vl * OL_W * 16];
 	uint64_t T12b[KAR * OL_B * SNOVA_vl];
-	{
-		uint8_t T12[SNOVA_o * SNOVA_v * SNOVA_l2];
+	uint8_t T12[SNOVA_o * SNOVA_v * SNOVA_l2];
+	uint64_t planes[4 * MOL_B];
+	uint8_t P_matrix[NUM_PUB_GF];
+	uint64_t F12[SNOVA_m1 * SNOVA_vl * OL_W];
+	uint8_t coef[SNOVA_vl];
+	uint64_t F12b[KAR * MOL_B * SNOVA_vl];
+	uint64_t P22b[KAR * SNOVA_ol * MOL_B];
+	uint8_t P22[SNOVA_m1 * SNOVA_o * SNOVA_o * SNOVA_l2];
+	uint64_t row[OL_W];
+} nc_genkeys_ws;
 
-		expand_T12(T12, seed + SEED_LENGTH_PUBLIC);
-		pack_vo(T12p, T12);
+SNOVA_NOINLINE int genkeys_impl(uint8_t *pk, uint8_t *sk, const uint8_t *seed, nc_genkeys_ws *ws) {
+	{
+
+		expand_T12(ws->T12, seed + SEED_LENGTH_PUBLIC);
+		pack_vo(ws->T12p, ws->T12);
 	}
 
-	uint64_t planes[4 * MOL_B];
 
 	for (int x = 0; x < SNOVA_vl; x++) {
-		memset(planes, 0, sizeof(planes));
+		memset(ws->planes, 0, sizeof(ws->planes));
 		for (int w = 0; w < OL_W; w++) {
-			make_multiples(&T12tab[(x * OL_W + w) * 16], T12p[x * OL_W + w]);
-			put_planes(planes, OL_B, w * OL_BLK * SNOVA_l, T12p[x * OL_W + w]);
+			make_multiples(&ws->T12tab[(x * OL_W + w) * 16], ws->T12p[x * OL_W + w]);
+			put_planes(ws->planes, OL_B, w * OL_BLK * SNOVA_l, ws->T12p[x * OL_W + w]);
 		}
 		for (int d = 0; d < OL_B; d++) {
-			kar_expand(&T12b[d * SNOVA_vl + x], OL_B * SNOVA_vl, planes[d], planes[OL_B + d], planes[2 * OL_B + d],
-			           planes[3 * OL_B + d]);
+			kar_expand(&ws->T12b[d * SNOVA_vl + x], OL_B * SNOVA_vl, ws->planes[d], ws->planes[OL_B + d], ws->planes[2 * OL_B + d],
+			           ws->planes[3 * OL_B + d]);
 		}
 	}
 
 	/**
 	 * Gen Public matrix but not ABQ
 	 */
-	uint8_t P_matrix[NUM_PUB_GF];
 
-	expand_public(P_matrix, seed);
+	expand_public(ws->P_matrix, seed, ws->pk_bytes);
 
 	/**
-	 * Calculate F12 = P11 * T12 + P12
+	 * Calculate ws->F12 = P11 * ws->T12 + P12
 	 */
-	uint8_t *P11 = P_matrix;
-	uint8_t *P12 = P_matrix + SNOVA_m1 * SNOVA_v * SNOVA_v * SNOVA_l2;
-	uint8_t *P21 = P_matrix + SNOVA_m1 * SNOVA_v * SNOVA_n * SNOVA_l2;
-	uint64_t F12[SNOVA_m1 * SNOVA_vl * OL_W];
-	uint8_t coef[SNOVA_vl];
+	uint8_t *P11 = ws->P_matrix;
+	uint8_t *P12 = ws->P_matrix + SNOVA_m1 * SNOVA_v * SNOVA_v * SNOVA_l2;
+	uint8_t *P21 = ws->P_matrix + SNOVA_m1 * SNOVA_v * SNOVA_n * SNOVA_l2;
 
 	for (int mi = 0; mi < SNOVA_m1; mi++) {
-		uint64_t *F12m = &F12[mi * SNOVA_vl * OL_W];
+		uint64_t *F12m = &ws->F12[mi * SNOVA_vl * OL_W];
 		pack_vo(F12m, &P12[mi * SNOVA_v * SNOVA_o * SNOVA_l2]);
 
 		for (int nj = 0; nj < SNOVA_v; nj++)
 			for (int i1 = 0; i1 < SNOVA_l; i1++) {
-				gather_row(coef, &P11[(mi * SNOVA_v + nj) * SNOVA_v * SNOVA_l2], i1, SNOVA_v);
-				lookup_row(&F12m[(nj * SNOVA_l + i1) * OL_W], T12tab, coef, SNOVA_vl, OL_W);
+				gather_row(ws->coef, &P11[(mi * SNOVA_v + nj) * SNOVA_v * SNOVA_l2], i1, SNOVA_v);
+				lookup_row(&F12m[(nj * SNOVA_l + i1) * OL_W], ws->T12tab, ws->coef, SNOVA_vl, OL_W);
 			}
 	}
 
 	/**
-	 * Calculate T12^t * F12. Note that the blocks of T12 are symmetric
+	 * Calculate ws->T12^t * ws->F12. Note that the blocks of ws->T12 are symmetric
 	 */
-	uint64_t F12b[KAR * MOL_B * SNOVA_vl];
-	uint64_t P22b[KAR * SNOVA_ol * MOL_B];
 
 	for (int x = 0; x < SNOVA_vl; x++) {
-		memset(planes, 0, sizeof(planes));
+		memset(ws->planes, 0, sizeof(ws->planes));
 		for (int mi = 0; mi < SNOVA_m1; mi++)
 			for (int w = 0; w < OL_W; w++) {
-				put_planes(planes, MOL_B, mi * SNOVA_ol + w * OL_BLK * SNOVA_l, F12[(mi * SNOVA_vl + x) * OL_W + w]);
+				put_planes(ws->planes, MOL_B, mi * SNOVA_ol + w * OL_BLK * SNOVA_l, ws->F12[(mi * SNOVA_vl + x) * OL_W + w]);
 			}
 		for (int d = 0; d < MOL_B; d++) {
-			kar_expand(&F12b[d * SNOVA_vl + x], MOL_B * SNOVA_vl, planes[d], planes[MOL_B + d], planes[2 * MOL_B + d],
-			           planes[3 * MOL_B + d]);
+			kar_expand(&ws->F12b[d * SNOVA_vl + x], MOL_B * SNOVA_vl, ws->planes[d], ws->planes[MOL_B + d], ws->planes[2 * MOL_B + d],
+			           ws->planes[3 * MOL_B + d]);
 		}
 	}
-	bs_matmul(P22b, T12b, SNOVA_ol, F12b, MOL_B, SNOVA_vl);
+	bs_matmul(ws->P22b, ws->T12b, SNOVA_ol, ws->F12b, MOL_B, SNOVA_vl);
 
 	/**
-	 * Calculate P22. Uses P21
+	 * Calculate ws->P22. Uses P21
 	 */
-	uint8_t P22[SNOVA_m1 * SNOVA_o * SNOVA_o * SNOVA_l2];
 
 	for (int nk = 0; nk < SNOVA_o; nk++)
 		for (int i1 = 0; i1 < SNOVA_l; i1++) {
 			for (int d = 0; d < MOL_B; d++) {
-				kar_reduce(&planes[d], MOL_B, &P22b[(nk * SNOVA_l + i1) * MOL_B + d], SNOVA_ol * MOL_B);
+				kar_reduce(&ws->planes[d], MOL_B, &ws->P22b[(nk * SNOVA_l + i1) * MOL_B + d], SNOVA_ol * MOL_B);
 			}
 
 			for (int mi = 0; mi < SNOVA_m1; mi++) {
-				uint64_t row[OL_W];
 				for (int w = 0; w < OL_W; w++) {
-					row[w] = get_planes(planes, MOL_B, mi * SNOVA_ol + w * OL_BLK * SNOVA_l, OL_LANES(w));
+					ws->row[w] = get_planes(ws->planes, MOL_B, mi * SNOVA_ol + w * OL_BLK * SNOVA_l, OL_LANES(w));
 				}
 
-				gather_row(coef, &P21[(mi * SNOVA_o + nk) * SNOVA_v * SNOVA_l2], i1, SNOVA_v);
-				lookup_row(row, T12tab, coef, SNOVA_vl, OL_W);
+				gather_row(ws->coef, &P21[(mi * SNOVA_o + nk) * SNOVA_v * SNOVA_l2], i1, SNOVA_v);
+				lookup_row(ws->row, ws->T12tab, ws->coef, SNOVA_vl, OL_W);
 
 				for (int ni = 0; ni < SNOVA_o; ni++)
 					for (int j1 = 0; j1 < SNOVA_l; j1++) {
-						P22[((mi * SNOVA_o + nk) * SNOVA_o + ni) * SNOVA_l2 + i1 * SNOVA_l + j1] =
-						    (row[ni / OL_BLK] >> (4 * ((ni % OL_BLK) * SNOVA_l + j1))) & 0xf;
+						ws->P22[((mi * SNOVA_o + nk) * SNOVA_o + ni) * SNOVA_l2 + i1 * SNOVA_l + j1] =
+						    (ws->row[ni / OL_BLK] >> (4 * ((ni % OL_BLK) * SNOVA_l + j1))) & 0xf;
 					}
 			}
 		}
@@ -702,7 +723,7 @@ SNOVA_NOINLINE int genkeys_impl(uint8_t *pk, uint8_t *sk, const uint8_t *seed) {
 	 * Output public and secret keys
 	 */
 	memcpy(pk, seed, SEED_LENGTH_PUBLIC);
-	compress_gf(pk + SEED_LENGTH_PUBLIC, P22, NUMGF_PK);
+	compress_gf(pk + SEED_LENGTH_PUBLIC, ws->P22, NUMGF_PK);
 	memcpy(sk, seed, SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE);
 
 	shake256(sk + SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE, BYTES_PK_HASH, pk, BYTES_PK);
@@ -723,10 +744,19 @@ SNOVA_NOINLINE int genkeys_impl(uint8_t *pk, uint8_t *sk, const uint8_t *seed) {
 	 SNOVA_o * SNOVA_v * SNOVA_l2 + NUM_PUB_GF + SNOVA_vl + SNOVA_m1 * SNOVA_o * SNOVA_o * SNOVA_l2 + STACK_EXPAND_T12 + \
 	 STACK_EXPAND_PUBLIC + STACK_BS_MATMUL)
 
-DEFINE_CLEAR_STACK(clear_stack_genkeys, STACK_GENKEYS)
+/* libnewciphers: the arrays of genkeys_impl are in nc_genkeys_ws (heap, wiped by the caller);
+ * on the stack remain the arrays of the functions it calls. */
+#define NC_STACK_GENKEYS (STACK_EXPAND_T12 + STACK_BS_MATMUL + 16384)
+DEFINE_CLEAR_STACK(clear_stack_genkeys, NC_STACK_GENKEYS)
 
 int SNOVA_NAMESPACE(genkeys)(uint8_t *pk, uint8_t *sk, const uint8_t *seed) {
-	int res = genkeys_impl(pk, sk, seed);
+	nc_genkeys_ws *ws = (nc_genkeys_ws *)malloc(sizeof(nc_genkeys_ws));
+	if (ws == NULL) {
+		return -1;
+	}
+	int res = genkeys_impl(pk, sk, seed, ws);
+	snova_secure_clear(ws, sizeof(nc_genkeys_ws));
+	free(ws);
 	clear_stack_genkeys();
 
 	return res;
@@ -744,55 +774,60 @@ int SNOVA_NAMESPACE(genkeys)(uint8_t *pk, uint8_t *sk, const uint8_t *seed) {
 /**
  * SK expansion.
  */
-SNOVA_NOINLINE int sk_expand_impl(expanded_SK *skx, const uint8_t *sk) {
+typedef struct {
+	uint8_t pk_bytes[NUM_GEN_PUB_BYTES];
+	uint64_t T12tab[SNOVA_vl * OL_W * 16];
+	uint8_t T12[SNOVA_o * SNOVA_v * SNOVA_l2];
+	uint64_t T12p[SNOVA_vl * OL_W];
+	uint64_t T12b[4 * VL_B * SNOVA_ol];
+	uint8_t P_matrix[NUM_PUB_GF];
+	uint64_t F12[SNOVA_vl * OL_W];
+	uint64_t F21[SNOVA_vl * OL_W];
+	uint64_t planes[4 * SF_B];
+	uint8_t P11t[SNOVA_vl * SNOVA_vl];
+} nc_sk_expand_ws;
+
+SNOVA_NOINLINE int sk_expand_impl(expanded_SK *skx, const uint8_t *sk, nc_sk_expand_ws *ws) {
 	memcpy(skx->pk_seed, sk, SEED_LENGTH_PUBLIC);
 	memcpy(skx->sk_seed, sk + SEED_LENGTH_PUBLIC, SEED_LENGTH_PRIVATE);
 	memcpy(skx->pk_hash, sk + SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE, BYTES_PK_HASH);
 
-	uint64_t T12tab[SNOVA_vl * OL_W * 16];
 	{
-		uint8_t T12[SNOVA_o * SNOVA_v * SNOVA_l2];
-		uint64_t T12p[SNOVA_vl * OL_W];
-		uint64_t T12b[4 * VL_B * SNOVA_ol] = {0};
+		memset(ws->T12b, 0, sizeof(ws->T12b));
 
-		expand_T12(T12, skx->sk_seed);
-		pack_vo(T12p, T12);
+		expand_T12(ws->T12, skx->sk_seed);
+		pack_vo(ws->T12p, ws->T12);
 
 		for (int idx = 0; idx < SNOVA_vl * OL_W; idx++) {
-			make_multiples(&T12tab[idx * 16], T12p[idx]);
+			make_multiples(&ws->T12tab[idx * 16], ws->T12p[idx]);
 		}
 
 		for (int x = 0; x < SNOVA_vl; x++)
 			for (int y = 0; y < SNOVA_ol; y++) {
-				uint64_t val = T12p[x * OL_W + y / (OL_BLK * SNOVA_l)] >> (4 * (y % (OL_BLK * SNOVA_l)));
+				uint64_t val = ws->T12p[x * OL_W + y / (OL_BLK * SNOVA_l)] >> (4 * (y % (OL_BLK * SNOVA_l)));
 				for (int k = 0; k < 4; k++) {
-					T12b[(k * VL_B + x / 64) * SNOVA_ol + y] |= ((val >> k) & 1) << (x % 64);
+					ws->T12b[(k * VL_B + x / 64) * SNOVA_ol + y] |= ((val >> k) & 1) << (x % 64);
 				}
 			}
-		memcpy(skx->T12, T12b, sizeof(T12b));
+		memcpy(skx->T12, ws->T12b, sizeof(ws->T12b));
 	}
 
-	uint8_t P_matrix[NUM_PUB_GF];
 
-	expand_public(P_matrix, skx->pk_seed);
+	expand_public(ws->P_matrix, skx->pk_seed, ws->pk_bytes);
 
 	/**
-	 * Calculate F12, F21
+	 * Calculate ws->F12, ws->F21
 	 */
-	uint8_t *P11 = P_matrix;
-	uint8_t *P12 = P_matrix + SNOVA_m1 * SNOVA_v * SNOVA_v * SNOVA_l2;
-	uint8_t *P21 = P_matrix + SNOVA_m1 * SNOVA_v * SNOVA_n * SNOVA_l2;
+	uint8_t *P11 = ws->P_matrix;
+	uint8_t *P12 = ws->P_matrix + SNOVA_m1 * SNOVA_v * SNOVA_v * SNOVA_l2;
+	uint8_t *P21 = ws->P_matrix + SNOVA_m1 * SNOVA_v * SNOVA_n * SNOVA_l2;
 	uint8_t *P11x = (uint8_t *)skx->P11;
 	sk_word *F01 = (sk_word *)skx->F12;
 	sk_word *F23 = (sk_word *)skx->F21;
 
-	uint64_t F12[SNOVA_vl * OL_W];
-	uint64_t F21[SNOVA_vl * OL_W];
-	uint64_t planes[4 * SF_B];
 
 	for (int mi = 0; mi < SNOVA_m1; mi++) {
 		uint8_t *P11m = &P11x[mi * SNOVA_vl * SNOVA_vl];
-		uint8_t P11t[SNOVA_vl * SNOVA_vl];
 
 		for (int ni = 0; ni < SNOVA_v; ni++)
 			for (int i1 = 0; i1 < SNOVA_l; i1++) {
@@ -801,27 +836,27 @@ SNOVA_NOINLINE int sk_expand_impl(expanded_SK *skx, const uint8_t *sk) {
 			}
 		for (int x = 0; x < SNOVA_vl; x++)
 			for (int y = 0; y < SNOVA_vl; y++) {
-				P11t[y * SNOVA_vl + x] = P11m[x * SNOVA_vl + y];
+				ws->P11t[y * SNOVA_vl + x] = P11m[x * SNOVA_vl + y];
 			}
 
-		pack_vo(F12, &P12[mi * SNOVA_v * SNOVA_o * SNOVA_l2]);
-		pack_ov_transposed(F21, &P21[mi * SNOVA_v * SNOVA_o * SNOVA_l2]);
+		pack_vo(ws->F12, &P12[mi * SNOVA_v * SNOVA_o * SNOVA_l2]);
+		pack_ov_transposed(ws->F21, &P21[mi * SNOVA_v * SNOVA_o * SNOVA_l2]);
 
 		for (int x = 0; x < SNOVA_vl; x++) {
-			lookup_row(&F12[x * OL_W], T12tab, &P11m[x * SNOVA_vl], SNOVA_vl, OL_W);
-			lookup_row(&F21[x * OL_W], T12tab, &P11t[x * SNOVA_vl], SNOVA_vl, OL_W);
+			lookup_row(&ws->F12[x * OL_W], ws->T12tab, &P11m[x * SNOVA_vl], SNOVA_vl, OL_W);
+			lookup_row(&ws->F21[x * OL_W], ws->T12tab, &ws->P11t[x * SNOVA_vl], SNOVA_vl, OL_W);
 
-			memset(planes, 0, sizeof(planes));
+			memset(ws->planes, 0, sizeof(ws->planes));
 			for (int w = 0; w < OL_W; w++) {
-				put_planes(planes, SF_B, SNOVA_lr + w * OL_BLK * SNOVA_l, F12[x * OL_W + w]);
-				put_planes(planes, SF_B, SNOVA_lr + SNOVA_ol + w * OL_BLK * SNOVA_l, F21[x * OL_W + w]);
+				put_planes(ws->planes, SF_B, SNOVA_lr + w * OL_BLK * SNOVA_l, ws->F12[x * OL_W + w]);
+				put_planes(ws->planes, SF_B, SNOVA_lr + SNOVA_ol + w * OL_BLK * SNOVA_l, ws->F21[x * OL_W + w]);
 			}
 			for (int d = 0; d < SF_B; d++) {
 				size_t pos = (mi * SF_B + d) * SNOVA_vl + x;
-				F01[pos] = planes[d];
-				F01[SNOVA_m1 * SF_B * SNOVA_vl + pos] = planes[SF_B + d];
-				F23[pos] = planes[2 * SF_B + d];
-				F23[SNOVA_m1 * SF_B * SNOVA_vl + pos] = planes[3 * SF_B + d];
+				F01[pos] = ws->planes[d];
+				F01[SNOVA_m1 * SF_B * SNOVA_vl + pos] = ws->planes[SF_B + d];
+				F23[pos] = ws->planes[2 * SF_B + d];
+				F23[SNOVA_m1 * SF_B * SNOVA_vl + pos] = ws->planes[3 * SF_B + d];
 			}
 		}
 	}
@@ -833,10 +868,18 @@ SNOVA_NOINLINE int sk_expand_impl(expanded_SK *skx, const uint8_t *sk) {
 	(8 * (SNOVA_vl * OL_W * 16 + SNOVA_vl * OL_W + 4 * VL_B * SNOVA_ol + 2 * SNOVA_vl * OL_W + 4 * SF_B) +              \
 	 SNOVA_o * SNOVA_v * SNOVA_l2 + NUM_PUB_GF + SNOVA_vl * SNOVA_vl + STACK_EXPAND_T12 + STACK_EXPAND_PUBLIC)
 
-DEFINE_CLEAR_STACK(clear_stack_sk_expand, STACK_SK_EXPAND)
+/* libnewciphers: see NC_STACK_GENKEYS */
+#define NC_STACK_SK_EXPAND (STACK_EXPAND_T12 + 16384)
+DEFINE_CLEAR_STACK(clear_stack_sk_expand, NC_STACK_SK_EXPAND)
 
 int SNOVA_NAMESPACE(sk_expand)(expanded_SK *skx, const uint8_t *sk) {
-	int res = sk_expand_impl(skx, sk);
+	nc_sk_expand_ws *ws = (nc_sk_expand_ws *)malloc(sizeof(nc_sk_expand_ws));
+	if (ws == NULL) {
+		return -1;
+	}
+	int res = sk_expand_impl(skx, sk, ws);
+	snova_secure_clear(ws, sizeof(nc_sk_expand_ws));
+	free(ws);
 	clear_stack_sk_expand();
 
 	return res;
@@ -903,30 +946,35 @@ static inline void mul_AB(uint64_t *res, const size_t res_stride, const uint64_t
  *
  * G12, G21 are the whipped F12 and F21, [m1][l * r][OL_W]
  */
-static void gen_gauss(uint64_t (*gauss)[GAUSS_W + 1], const uint64_t *G12, const uint64_t *G21, const uint8_t *A,
-                      const uint8_t *B, const uint8_t *q12) {
-	// Multiples of S^b * G12 and S^a * G21
+typedef struct {
 	uint64_t tabS12[SNOVA_l2][16];
 	uint64_t tabS21[SNOVA_l2][16];
-	// After applying q1, q2, Q1 and Q2
 	uint64_t K12[SNOVA_oa][OL_W][SNOVA_r];
 	uint64_t K21[SNOVA_oa][OL_W][SNOVA_r];
-	// Multiples of the above after applying A or B
 	uint64_t tabA[SNOVA_r][OL_W][SNOVA_alpha * 16];
 	uint64_t tabB[SNOVA_l][OL_W][SNOVA_alpha * 16];
+	uint8_t At[SNOVA_r2][SNOVA_alpha];
+	uint8_t Bt[SNOVA_lr][SNOVA_alpha];
+} nc_gen_gauss_ws;
+
+static void gen_gauss(uint64_t (*gauss)[GAUSS_W + 1], const uint64_t *G12, const uint64_t *G21, const uint8_t *A,
+                      const uint8_t *B, const uint8_t *q12, nc_gen_gauss_ws *ws) {
+	// Multiples of S^b * G12 and S^a * G21
+	// After applying q1, q2, Q1 and Q2
+	// Multiples of the above after applying A or B
 
 	for (int mp = 0; mp < SNOVA_m1; mp++)
 		for (int k1 = 0; k1 < SNOVA_r; k1++)
 			for (int w = 0; w < OL_W; w++) {
 				for (int c1 = 0; c1 < SNOVA_l; c1++) {
-					uint64_t *tab12 = tabS12[c1 * SNOVA_l];
-					uint64_t *tab21 = tabS21[c1];
+					uint64_t *tab12 = ws->tabS12[c1 * SNOVA_l];
+					uint64_t *tab21 = ws->tabS21[c1];
 
 					make_multiples(tab12, G12[((mp * SNOVA_l + c1) * SNOVA_r + k1) * OL_W + w]);
 					make_multiples(tab21, G21[((mp * SNOVA_l + c1) * SNOVA_r + k1) * OL_W + w]);
 					for (int ab = 1; ab < SNOVA_l; ab++) {
-						make_multiples(tabS12[c1 * SNOVA_l + ab], mul_S(tab12, ab));
-						make_multiples(tabS21[ab * SNOVA_l + c1], mul_S(tab21, ab));
+						make_multiples(ws->tabS12[c1 * SNOVA_l + ab], mul_S(tab12, ab));
+						make_multiples(ws->tabS21[ab * SNOVA_l + c1], mul_S(tab21, ab));
 					}
 				}
 
@@ -940,17 +988,15 @@ static void gen_gauss(uint64_t (*gauss)[GAUSS_W + 1], const uint64_t *G12, const
 						uint64_t s21 = 0;
 						for (int ab = 0; ab < SNOVA_l2; ab++) {
 							int val = q12[idx * SNOVA_l2 + ab];
-							s12 ^= tabS12[ab][val];
-							s21 ^= tabS21[ab][val];
+							s12 ^= ws->tabS12[ab][val];
+							s21 ^= ws->tabS21[ab][val];
 						}
-						K12[idx][w][k1] = s12;
-						K21[idx][w][k1] = s21;
+						ws->K12[idx][w][k1] = s12;
+						ws->K21[idx][w][k1] = s21;
 					}
 			}
 
 	for (int mi = 0; mi < SNOVA_o; mi++) {
-		uint8_t At[SNOVA_r2][SNOVA_alpha];
-		uint8_t Bt[SNOVA_lr][SNOVA_alpha];
 
 		for (int alpha = 0; alpha < SNOVA_alpha; alpha++) {
 			int idx = mi * SNOVA_alpha + alpha;
@@ -958,15 +1004,15 @@ static void gen_gauss(uint64_t (*gauss)[GAUSS_W + 1], const uint64_t *G12, const
 			const uint8_t *Bi = &B[idx * SNOVA_lr];
 
 			for (int i1 = 0; i1 < SNOVA_r2; i1++) {
-				At[i1][alpha] = Ai[i1];
+				ws->At[i1][alpha] = Ai[i1];
 			}
 			for (int i1 = 0; i1 < SNOVA_lr; i1++) {
-				Bt[i1][alpha] = Bi[i1];
+				ws->Bt[i1][alpha] = Bi[i1];
 			}
 
 			for (int w = 0; w < OL_W; w++) {
-				mul_AB(&tabA[0][w][alpha * 16], OL_W * SNOVA_alpha * 16, K12[idx][w], Ai, SNOVA_r, SNOVA_r, 1);
-				mul_AB(&tabB[0][w][alpha * 16], OL_W * SNOVA_alpha * 16, K21[idx][w], Bi, SNOVA_l, 1, SNOVA_l);
+				mul_AB(&ws->tabA[0][w][alpha * 16], OL_W * SNOVA_alpha * 16, ws->K12[idx][w], Ai, SNOVA_r, SNOVA_r, 1);
+				mul_AB(&ws->tabB[0][w][alpha * 16], OL_W * SNOVA_alpha * 16, ws->K21[idx][w], Bi, SNOVA_l, 1, SNOVA_l);
 			}
 		}
 
@@ -975,8 +1021,8 @@ static void gen_gauss(uint64_t (*gauss)[GAUSS_W + 1], const uint64_t *G12, const
 				for (int tj2 = 0; tj2 < SNOVA_r; tj2++)
 					for (int w = 0; w < OL_W; w++) {
 						uint64_t val = 0;
-						lookup_row(&val, tabB[ti2][w], At[ti1 * SNOVA_r + tj2], SNOVA_alpha, 1);
-						lookup_row(&val, tabA[ti1][w], Bt[tj2 * SNOVA_l + ti2], SNOVA_alpha, 1);
+						lookup_row(&val, ws->tabB[ti2][w], ws->At[ti1 * SNOVA_r + tj2], SNOVA_alpha, 1);
+						lookup_row(&val, ws->tabA[ti1][w], ws->Bt[tj2 * SNOVA_l + ti2], SNOVA_alpha, 1);
 						put_elems(gauss[mi * SNOVA_lr + ti1 * SNOVA_l + ti2], tj2 * SNOVA_ol + w * OL_BLK * SNOVA_l, val);
 					}
 	}
@@ -1089,8 +1135,33 @@ static int solve_gauss(uint8_t *solution, uint64_t (*gauss)[GAUSS_W + 1]) {
 /**
  * Optimized version of Sign. Deterministic using the salt provided
  */
+typedef struct {
+	nc_gen_gauss_ws gg;
+	uint8_t hash_in_GF16[GF16_HASH];
+	uint8_t sign_hashb[BYTES_HASH];
+	uint8_t signature_in_GF[SNOVA_n * SNOVA_lr];
+	uint8_t vinegar_in_byte[NUM_GEN_SEC_BYTES];
+	uint8_t solution[SNOVA_olr];
+	uint8_t Fvv[SNOVA_olr];
+	uint64_t whipped_sig[SNOVA_vl * LR_W];
+	uint64_t whipped_tab[SNOVA_vl * LR_W * 16];
+	uint64_t whipped_b[KAR * SNOVA_vl];
+	uint64_t sum_t0[LR_W];
+	uint64_t sf[KAR * SNOVA_m1 * SF_B * SNOVA_vl];
+	uint64_t whipped_sf[KAR * SNOVA_lr * SNOVA_m1 * SF_B];
+	uint64_t sum_t1[SNOVA_m1 * SNOVA_lr * LR_W];
+	uint64_t G12[SNOVA_m1 * SNOVA_lr * OL_W];
+	uint64_t G21[SNOVA_m1 * SNOVA_lr * OL_W];
+	uint64_t gauss[SNOVA_olr][GAUSS_W + 1];
+	uint64_t planes[4 * SF_B];
+	uint64_t solution_b[KAR * SNOVA_ol];
+	uint64_t T12k[KAR * VL_B * SNOVA_ol];
+	uint64_t delta_b[KAR * SNOVA_r * VL_B];
+	uint64_t delta[4 * VL_B];
+} nc_sign_ws;
+
 SNOVA_NOINLINE int sign_impl(const expanded_SK *skx, uint8_t *sig, const uint8_t *digest, const size_t len_digest,
-                             const uint8_t *salt) {
+                             const uint8_t *salt, nc_sign_ws *ws) {
 	const uint8_t *Am = fixedAm;
 	const uint8_t *Bm = fixedBm;
 	const uint8_t *q12 = fixedq12;
@@ -1101,40 +1172,19 @@ SNOVA_NOINLINE int sign_impl(const expanded_SK *skx, uint8_t *sig, const uint8_t
 	const sk_word *F23 = (const sk_word *)skx->F21;
 
 	// Calculate message hash of size o * l * r
-	uint8_t hash_in_GF16[GF16_HASH];
 
-	uint8_t sign_hashb[BYTES_HASH];
-	hash_combined(sign_hashb, digest, len_digest, skx->pk_hash, salt);
-	convert_bytes_to_GF(hash_in_GF16, sign_hashb, GF16_HASH);
+	hash_combined(ws->sign_hashb, digest, len_digest, skx->pk_hash, salt);
+	convert_bytes_to_GF(ws->hash_in_GF16, ws->sign_hashb, GF16_HASH);
 
-	uint8_t signature_in_GF[SNOVA_n * SNOVA_lr];
 	uint8_t num_sign = 0;
 	int res = -1;
 
 	/**
 	 * All variables that may contain secrets
 	 */
-	uint8_t vinegar_in_byte[NUM_GEN_SEC_BYTES];
-	uint8_t solution[SNOVA_olr];
-	uint8_t Fvv[SNOVA_olr];
 
-	uint64_t whipped_sig[SNOVA_vl * LR_W];
-	uint64_t whipped_tab[SNOVA_vl * LR_W * 16];
-	uint64_t whipped_b[KAR * SNOVA_vl];
 
-	uint64_t sum_t0[LR_W];
-	uint64_t sf[KAR * SNOVA_m1 * SF_B * SNOVA_vl];
-	uint64_t whipped_sf[KAR * SNOVA_lr * SNOVA_m1 * SF_B];
-	uint64_t sum_t1[SNOVA_m1 * SNOVA_lr * LR_W];
-	uint64_t G12[SNOVA_m1 * SNOVA_lr * OL_W];
-	uint64_t G21[SNOVA_m1 * SNOVA_lr * OL_W];
-	uint64_t gauss[SNOVA_olr][GAUSS_W + 1];
 
-	uint64_t planes[4 * SF_B];
-	uint64_t solution_b[KAR * SNOVA_ol];
-	uint64_t T12k[KAR * VL_B * SNOVA_ol];
-	uint64_t delta_b[KAR * SNOVA_r * VL_B];
-	uint64_t delta[4 * VL_B];
 
 	shake_t v_instance;
 
@@ -1147,19 +1197,19 @@ SNOVA_NOINLINE int sign_impl(const expanded_SK *skx, uint8_t *sig, const uint8_t
 		shake_absorb(&v_instance, salt, BYTES_SALT);
 		shake_absorb(&v_instance, &num_sign, 1);
 		shake_finalize(&v_instance);
-		shake_squeeze(vinegar_in_byte, NUM_GEN_SEC_BYTES, &v_instance);
+		shake_squeeze(ws->vinegar_in_byte, NUM_GEN_SEC_BYTES, &v_instance);
 
-		convert_bytes_to_GF(signature_in_GF, vinegar_in_byte, SNOVA_v * SNOVA_lr);
+		convert_bytes_to_GF(ws->signature_in_GF, ws->vinegar_in_byte, SNOVA_v * SNOVA_lr);
 
-		whip_signature(whipped_sig, signature_in_GF, SNOVA_v);
+		whip_signature(ws->whipped_sig, ws->signature_in_GF, SNOVA_v);
 
 		for (int x = 0; x < SNOVA_vl; x++) {
-			memset(planes, 0, sizeof(planes));
+			memset(ws->planes, 0, sizeof(ws->planes));
 			for (int w = 0; w < LR_W; w++) {
-				make_multiples(&whipped_tab[(x * LR_W + w) * 16], whipped_sig[x * LR_W + w]);
-				put_planes(planes, 1, 16 * w, whipped_sig[x * LR_W + w]);
+				make_multiples(&ws->whipped_tab[(x * LR_W + w) * 16], ws->whipped_sig[x * LR_W + w]);
+				put_planes(ws->planes, 1, 16 * w, ws->whipped_sig[x * LR_W + w]);
 			}
-			kar_expand(&whipped_b[x], SNOVA_vl, planes[0], planes[1], planes[2], planes[3]);
+			kar_expand(&ws->whipped_b[x], SNOVA_vl, ws->planes[0], ws->planes[1], ws->planes[2], ws->planes[3]);
 		}
 
 		/**
@@ -1168,61 +1218,61 @@ SNOVA_NOINLINE int sign_impl(const expanded_SK *skx, uint8_t *sig, const uint8_t
 		// Right. P11 is public
 		for (int mi = 0; mi < SNOVA_m1; ++mi)
 			for (int x = 0; x < SNOVA_vl; x++) {
-				memset(sum_t0, 0, sizeof(sum_t0));
-				lookup_row(sum_t0, whipped_tab, &P11[(mi * SNOVA_vl + x) * SNOVA_vl], SNOVA_vl, LR_W);
+				memset(ws->sum_t0, 0, sizeof(ws->sum_t0));
+				lookup_row(ws->sum_t0, ws->whipped_tab, &P11[(mi * SNOVA_vl + x) * SNOVA_vl], SNOVA_vl, LR_W);
 
 				// Combine with F12 and F21
 				for (int d = 0; d < SF_B; d++) {
 					size_t pos = (mi * SF_B + d) * SNOVA_vl + x;
-					planes[d] = F01[pos];
-					planes[SF_B + d] = F01[SNOVA_m1 * SF_B * SNOVA_vl + pos];
-					planes[2 * SF_B + d] = F23[pos];
-					planes[3 * SF_B + d] = F23[SNOVA_m1 * SF_B * SNOVA_vl + pos];
+					ws->planes[d] = F01[pos];
+					ws->planes[SF_B + d] = F01[SNOVA_m1 * SF_B * SNOVA_vl + pos];
+					ws->planes[2 * SF_B + d] = F23[pos];
+					ws->planes[3 * SF_B + d] = F23[SNOVA_m1 * SF_B * SNOVA_vl + pos];
 				}
 				for (int w = 0; w < LR_W; w++) {
-					put_planes(planes, SF_B, 16 * w, sum_t0[w]);
+					put_planes(ws->planes, SF_B, 16 * w, ws->sum_t0[w]);
 				}
 				for (int d = 0; d < SF_B; d++) {
-					kar_expand(&sf[(mi * SF_B + d) * SNOVA_vl + x], SNOVA_m1 * SF_B * SNOVA_vl, planes[d],
-					           planes[SF_B + d], planes[2 * SF_B + d], planes[3 * SF_B + d]);
+					kar_expand(&ws->sf[(mi * SF_B + d) * SNOVA_vl + x], SNOVA_m1 * SF_B * SNOVA_vl, ws->planes[d],
+					           ws->planes[SF_B + d], ws->planes[2 * SF_B + d], ws->planes[3 * SF_B + d]);
 				}
 			}
 
-		// Left, transposed whipped_sig. Also whips F12 and F21
-		bs_matmul(whipped_sf, whipped_b, SNOVA_lr, sf, SNOVA_m1 * SF_B, SNOVA_vl);
+		// Left, transposed ws->whipped_sig. Also whips F12 and F21
+		bs_matmul(ws->whipped_sf, ws->whipped_b, SNOVA_lr, ws->sf, SNOVA_m1 * SF_B, SNOVA_vl);
 
 		for (int mi = 0; mi < SNOVA_m1; ++mi)
 			for (int s = 0; s < SNOVA_lr; s++) {
 				for (int d = 0; d < SF_B; d++) {
-					kar_reduce(&planes[d], SF_B, &whipped_sf[(s * SNOVA_m1 + mi) * SF_B + d], SNOVA_lr * SNOVA_m1 * SF_B);
+					kar_reduce(&ws->planes[d], SF_B, &ws->whipped_sf[(s * SNOVA_m1 + mi) * SF_B + d], SNOVA_lr * SNOVA_m1 * SF_B);
 				}
 				for (int w = 0; w < LR_W; w++) {
-					sum_t1[(mi * SNOVA_lr + s) * LR_W + w] =
-					    get_planes(planes, SF_B, 16 * w, w < LR_W - 1 ? 16 : SNOVA_lr - 16 * (LR_W - 1));
+					ws->sum_t1[(mi * SNOVA_lr + s) * LR_W + w] =
+					    get_planes(ws->planes, SF_B, 16 * w, w < LR_W - 1 ? 16 : SNOVA_lr - 16 * (LR_W - 1));
 				}
 				for (int w = 0; w < OL_W; w++) {
 					int pos = SNOVA_lr + w * OL_BLK * SNOVA_l;
-					G12[(mi * SNOVA_lr + s) * OL_W + w] = get_planes(planes, SF_B, pos, OL_LANES(w));
-					G21[(mi * SNOVA_lr + s) * OL_W + w] = get_planes(planes, SF_B, pos + SNOVA_ol, OL_LANES(w));
+					ws->G12[(mi * SNOVA_lr + s) * OL_W + w] = get_planes(ws->planes, SF_B, pos, OL_LANES(w));
+					ws->G21[(mi * SNOVA_lr + s) * OL_W + w] = get_planes(ws->planes, SF_B, pos + SNOVA_ol, OL_LANES(w));
 				}
 			}
 
 		// Apply A, B, q1 and q2, aka E matrix
-		apply_E(Fvv, sum_t1, Am, Bm, q12);
+		apply_E(ws->Fvv, ws->sum_t1, Am, Bm, q12);
 
 		/**
 		 * Solve for the oil variables
 		 */
-		memset(gauss, 0, sizeof(gauss));
-		gen_gauss(gauss, G12, G21, Am, Bm, q12);
+		memset(ws->gauss, 0, sizeof(ws->gauss));
+		gen_gauss(ws->gauss, ws->G12, ws->G21, Am, Bm, q12, &ws->gg);
 		for (int i1 = 0; i1 < SNOVA_olr; i1++) {
-			put_elems(gauss[i1], SNOVA_olr, hash_in_GF16[i1] ^ Fvv[i1]);
+			put_elems(ws->gauss[i1], SNOVA_olr, ws->hash_in_GF16[i1] ^ ws->Fvv[i1]);
 		}
 
 		/* libnewciphers: the "singular system, retry with the next vinegar counter" flag is public by
 		 * design (it only says that a discarded vinegar choice was unusable, probability ~1/16 per try;
 		 * standard UOV-family rejection sampling). Declassify only this one bit. */
-		int redo = solve_gauss(solution, gauss);
+		int redo = solve_gauss(ws->solution, ws->gauss);
 		NC_CT_DECLASSIFY(&redo, sizeof redo);
 		if (redo) {
 			continue;
@@ -1230,34 +1280,34 @@ SNOVA_NOINLINE int sign_impl(const expanded_SK *skx, uint8_t *sig, const uint8_t
 
 		// Establish signature using T12. Undo the permutation of the variables
 		for (int y = 0; y < SNOVA_ol; y++) {
-			memset(planes, 0, sizeof(planes));
+			memset(ws->planes, 0, sizeof(ws->planes));
 			for (int j1 = 0; j1 < SNOVA_r; j1++) {
-				uint64_t val = solution[j1 * SNOVA_ol + y];
-				signature_in_GF[SNOVA_v * SNOVA_lr + y * SNOVA_r + j1] = val;
+				uint64_t val = ws->solution[j1 * SNOVA_ol + y];
+				ws->signature_in_GF[SNOVA_v * SNOVA_lr + y * SNOVA_r + j1] = val;
 				for (int k = 0; k < 4; k++) {
-					planes[k] |= ((val >> k) & 1) << j1;
+					ws->planes[k] |= ((val >> k) & 1) << j1;
 				}
 			}
-			kar_expand(&solution_b[y], SNOVA_ol, planes[0], planes[1], planes[2], planes[3]);
+			kar_expand(&ws->solution_b[y], SNOVA_ol, ws->planes[0], ws->planes[1], ws->planes[2], ws->planes[3]);
 
 			for (int d = 0; d < VL_B; d++) {
 				const sk_word *T12d = &T12b[d * SNOVA_ol + y];
-				kar_expand(&T12k[d * SNOVA_ol + y], VL_B * SNOVA_ol, T12d[0], T12d[VL_B * SNOVA_ol],
+				kar_expand(&ws->T12k[d * SNOVA_ol + y], VL_B * SNOVA_ol, T12d[0], T12d[VL_B * SNOVA_ol],
 				           T12d[2 * VL_B * SNOVA_ol], T12d[3 * VL_B * SNOVA_ol]);
 			}
 		}
 
-		bs_matmul(delta_b, solution_b, SNOVA_r, T12k, VL_B, SNOVA_ol);
+		bs_matmul(ws->delta_b, ws->solution_b, SNOVA_r, ws->T12k, VL_B, SNOVA_ol);
 
 		for (int j1 = 0; j1 < SNOVA_r; j1++) {
 			for (int d = 0; d < VL_B; d++) {
-				kar_reduce(&delta[d], VL_B, &delta_b[j1 * VL_B + d], SNOVA_r * VL_B);
+				kar_reduce(&ws->delta[d], VL_B, &ws->delta_b[j1 * VL_B + d], SNOVA_r * VL_B);
 			}
 			for (int x = 0; x < SNOVA_vl; x += 16) {
 				int num = SNOVA_vl - x < 16 ? SNOVA_vl - x : 16;
-				uint64_t val = get_planes(delta, VL_B, x, num);
+				uint64_t val = get_planes(ws->delta, VL_B, x, num);
 				for (int i1 = 0; i1 < num; i1++) {
-					signature_in_GF[(x + i1) * SNOVA_r + j1] ^= (val >> (4 * i1)) & 0xf;
+					ws->signature_in_GF[(x + i1) * SNOVA_r + j1] ^= (val >> (4 * i1)) & 0xf;
 				}
 			}
 		}
@@ -1271,7 +1321,7 @@ SNOVA_NOINLINE int sign_impl(const expanded_SK *skx, uint8_t *sig, const uint8_t
 		return res;
 	}
 
-	compress_gf(sig, signature_in_GF, SNOVA_n * SNOVA_lr);
+	compress_gf(sig, ws->signature_in_GF, SNOVA_n * SNOVA_lr);
 	memcpy(sig + BYTES_SIGNATURE - BYTES_SALT, salt, BYTES_SALT);
 
 	return 0;
@@ -1291,11 +1341,22 @@ SNOVA_NOINLINE int sign_impl(const expanded_SK *skx, uint8_t *sig, const uint8_t
 	      SNOVA_olr * (GAUSS_W + 1) + 4 * SF_B + KAR * SNOVA_ol + KAR * VL_B * SNOVA_ol + KAR * SNOVA_r * VL_B + 4 * VL_B) + \
 	 STACK_WHIP_SIGNATURE + STACK_BS_MATMUL + STACK_APPLY_E + STACK_GEN_GAUSS + STACK_SOLVE_GAUSS)
 
-DEFINE_CLEAR_STACK(clear_stack_sign, STACK_SIGN)
+/* libnewciphers: the arrays of sign_impl and gen_gauss are in nc_sign_ws (heap, wiped by the
+ * caller); on the stack remain the SHAKE states and the arrays of the other callees. */
+#define NC_STACK_SIGN                                                                                         \
+	(2 * sizeof(shake_t) + STACK_WHIP_SIGNATURE + STACK_BS_MATMUL + STACK_APPLY_E + STACK_SOLVE_GAUSS + \
+	 8 * 4 * SNOVA_r + 16384)
+DEFINE_CLEAR_STACK(clear_stack_sign, NC_STACK_SIGN)
 
 int SNOVA_NAMESPACE(sign)(const expanded_SK *skx, uint8_t *sig, const uint8_t *digest, const size_t len_digest,
                           const uint8_t *salt) {
-	int res = sign_impl(skx, sig, digest, len_digest, salt);
+	nc_sign_ws *ws = (nc_sign_ws *)malloc(sizeof(nc_sign_ws));
+	if (ws == NULL) {
+		return -1;
+	}
+	int res = sign_impl(skx, sig, digest, len_digest, salt, ws);
+	snova_secure_clear(ws, sizeof(nc_sign_ws));
+	free(ws);
 	clear_stack_sign();
 
 	return res;
@@ -1304,22 +1365,31 @@ int SNOVA_NAMESPACE(sign)(const expanded_SK *skx, uint8_t *sig, const uint8_t *d
 /**
  * PK expansion. The array P is used as uint8_t [m1][n * l][n * l], the rows of P
  */
+typedef struct {
+	uint8_t pk_bytes[NUM_GEN_PUB_BYTES];
+	uint8_t P_matrix[NUM_PUB_GF];
+	uint8_t P22[SNOVA_m1 * SNOVA_o * SNOVA_o * SNOVA_l2];
+} nc_pk_expand_ws;
+
 int SNOVA_NAMESPACE(pk_expand)(expanded_PK *pkx, const uint8_t *pk) {
+	/* libnewciphers: public data, taken from the heap only because of its size */
+	nc_pk_expand_ws *ws = (nc_pk_expand_ws *)malloc(sizeof(nc_pk_expand_ws));
+	if (ws == NULL) {
+		return -1;
+	}
 	memcpy(pkx->pk_seed, pk, SEED_LENGTH_PUBLIC);
 	shake256(pkx->pk_hash, BYTES_PK_HASH, pk, BYTES_PK);
 
 	/**
 	 * Create P matrix
 	 */
-	uint8_t P_matrix[NUM_PUB_GF];
-	uint8_t P22[SNOVA_m1 * SNOVA_o * SNOVA_o * SNOVA_l2];
 
-	uint8_t *P11 = P_matrix;
-	uint8_t *P12 = P_matrix + SNOVA_m1 * SNOVA_v * SNOVA_v * SNOVA_l2;
-	uint8_t *P21 = P_matrix + SNOVA_m1 * SNOVA_v * SNOVA_n * SNOVA_l2;
+	uint8_t *P11 = ws->P_matrix;
+	uint8_t *P12 = ws->P_matrix + SNOVA_m1 * SNOVA_v * SNOVA_v * SNOVA_l2;
+	uint8_t *P21 = ws->P_matrix + SNOVA_m1 * SNOVA_v * SNOVA_n * SNOVA_l2;
 
-	convert_bytes_to_GF(P22, pk + SEED_LENGTH_PUBLIC, NUMGF_PK);
-	expand_public(P_matrix, pk);
+	convert_bytes_to_GF(ws->P22, pk + SEED_LENGTH_PUBLIC, NUMGF_PK);
+	expand_public(ws->P_matrix, pk, ws->pk_bytes);
 
 	uint8_t *row = (uint8_t *)pkx->P;
 
@@ -1333,40 +1403,52 @@ int SNOVA_NAMESPACE(pk_expand)(expanded_PK *pkx, const uint8_t *pk) {
 		for (int ni = 0; ni < SNOVA_o; ++ni)
 			for (int i1 = 0; i1 < SNOVA_l; i1++) {
 				gather_row(row, &P21[(mi * SNOVA_o + ni) * SNOVA_v * SNOVA_l2], i1, SNOVA_v);
-				gather_row(row + SNOVA_vl, &P22[(mi * SNOVA_o + ni) * SNOVA_o * SNOVA_l2], i1, SNOVA_o);
+				gather_row(row + SNOVA_vl, &ws->P22[(mi * SNOVA_o + ni) * SNOVA_o * SNOVA_l2], i1, SNOVA_o);
 				row += SNOVA_nl;
 			}
 	}
 
+	free(ws);
 	return 0;
 }
 
 /**
  * Optimized version of verify. All data is public
  */
-int SNOVA_NAMESPACE(verify)(const expanded_PK *pkx, const uint8_t *sig, const uint8_t *digest, const size_t len_digest) {
+typedef struct {
+	uint8_t signature_in_GF[NUMGF_SIGNATURE];
+	uint64_t whipped_sig[SNOVA_nl * LR_W];
+	uint64_t whipped_tab[SNOVA_nl * LR_W * 16];
+	uint8_t whipped_col[SNOVA_lr][SNOVA_nl];
+	uint64_t sum_t0_tab[SNOVA_nl * LR_W * 16];
+	uint64_t sum_t1[SNOVA_m1 * SNOVA_lr * LR_W];
+	uint64_t sum_t0[LR_W];
+	uint8_t hash_in_GF[SNOVA_olr];
+	uint8_t signed_bytes[BYTES_HASH];
+	uint8_t signed_gf[GF16_HASH];
+} nc_verify_ws;
+
+/* libnewciphers: verify with its arrays in a heap workspace, see the wrapper below */
+static int verify_impl(const expanded_PK *pkx, const uint8_t *sig, const uint8_t *digest, const size_t len_digest,
+                       nc_verify_ws *ws) {
 	const uint8_t *Am = fixedAm;
 	const uint8_t *Bm = fixedBm;
 	const uint8_t *q12 = fixedq12;
 
-	uint8_t signature_in_GF[NUMGF_SIGNATURE];
-	convert_bytes_to_GF(signature_in_GF, sig, NUMGF_SIGNATURE);
+	convert_bytes_to_GF(ws->signature_in_GF, sig, NUMGF_SIGNATURE);
 
 	/**
 	 * Whip signature
 	 */
-	uint64_t whipped_sig[SNOVA_nl * LR_W];
-	uint64_t whipped_tab[SNOVA_nl * LR_W * 16];
-	uint8_t whipped_col[SNOVA_lr][SNOVA_nl];
 
-	whip_signature(whipped_sig, signature_in_GF, SNOVA_n);
+	whip_signature(ws->whipped_sig, ws->signature_in_GF, SNOVA_n);
 
 	for (int x = 0; x < SNOVA_nl; x++) {
 		for (int w = 0; w < LR_W; w++) {
-			make_multiples(&whipped_tab[(x * LR_W + w) * 16], whipped_sig[x * LR_W + w]);
+			make_multiples(&ws->whipped_tab[(x * LR_W + w) * 16], ws->whipped_sig[x * LR_W + w]);
 		}
 		for (int s = 0; s < SNOVA_lr; s++) {
-			whipped_col[s][x] = GET_ELEM(&whipped_sig[x * LR_W], s);
+			ws->whipped_col[s][x] = GET_ELEM(&ws->whipped_sig[x * LR_W], s);
 		}
 	}
 
@@ -1374,44 +1456,52 @@ int SNOVA_NAMESPACE(verify)(const expanded_PK *pkx, const uint8_t *sig, const ui
 	 * Evaluate whipped central map
 	 */
 	const uint8_t *P = (const uint8_t *)pkx->P;
-	uint64_t sum_t0_tab[SNOVA_nl * LR_W * 16];
-	uint64_t sum_t1[SNOVA_m1 * SNOVA_lr * LR_W] = {0};
+	memset(ws->sum_t1, 0, sizeof(ws->sum_t1));
 
 	for (int mi = 0; mi < SNOVA_m1; ++mi) {
 		// Right
 		for (int x = 0; x < SNOVA_nl; x++) {
-			uint64_t sum_t0[LR_W] = {0};
-			lookup_row(sum_t0, whipped_tab, &P[(mi * SNOVA_nl + x) * SNOVA_nl], SNOVA_nl, LR_W);
+			memset(ws->sum_t0, 0, sizeof(ws->sum_t0));
+			lookup_row(ws->sum_t0, ws->whipped_tab, &P[(mi * SNOVA_nl + x) * SNOVA_nl], SNOVA_nl, LR_W);
 			for (int w = 0; w < LR_W; w++) {
-				make_multiples(&sum_t0_tab[(x * LR_W + w) * 16], sum_t0[w]);
+				make_multiples(&ws->sum_t0_tab[(x * LR_W + w) * 16], ws->sum_t0[w]);
 			}
 		}
 
-		// Left, transposed whipped_sig
+		// Left, transposed ws->whipped_sig
 		for (int s = 0; s < SNOVA_lr; s++) {
-			lookup_row(&sum_t1[(mi * SNOVA_lr + s) * LR_W], sum_t0_tab, whipped_col[s], SNOVA_nl, LR_W);
+			lookup_row(&ws->sum_t1[(mi * SNOVA_lr + s) * LR_W], ws->sum_t0_tab, ws->whipped_col[s], SNOVA_nl, LR_W);
 		}
 	}
 
 	// Apply A, B, q1 and q2, aka E matrix
-	uint8_t hash_in_GF[SNOVA_olr];
-	apply_E(hash_in_GF, sum_t1, Am, Bm, q12);
+	apply_E(ws->hash_in_GF, ws->sum_t1, Am, Bm, q12);
 
 	/**
 	 * Check hashes
 	 */
-	uint8_t signed_bytes[BYTES_HASH];
-	uint8_t signed_gf[GF16_HASH] = {0};
+	memset(ws->signed_gf, 0, sizeof(ws->signed_gf));
 	const uint8_t *salt = sig + BYTES_SIGNATURE - BYTES_SALT;
 
-	hash_combined(signed_bytes, digest, len_digest, pkx->pk_hash, salt);
-	convert_bytes_to_GF(signed_gf, signed_bytes, GF16_HASH);
+	hash_combined(ws->signed_bytes, digest, len_digest, pkx->pk_hash, salt);
+	convert_bytes_to_GF(ws->signed_gf, ws->signed_bytes, GF16_HASH);
 
 	for (int i = 0; i < GF16_HASH; ++i) {
-		if (hash_in_GF[i] != signed_gf[i]) {
+		if (ws->hash_in_GF[i] != ws->signed_gf[i]) {
 			return -1;
 		}
 	}
 
 	return 0;
+}
+
+int SNOVA_NAMESPACE(verify)(const expanded_PK *pkx, const uint8_t *sig, const uint8_t *digest, const size_t len_digest) {
+	/* libnewciphers: public data, taken from the heap only because of its size */
+	nc_verify_ws *ws = (nc_verify_ws *)malloc(sizeof(nc_verify_ws));
+	if (ws == NULL) {
+		return -1;
+	}
+	int res = verify_impl(pkx, sig, digest, len_digest, ws);
+	free(ws);
+	return res;
 }

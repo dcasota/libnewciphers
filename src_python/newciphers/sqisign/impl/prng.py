@@ -8,6 +8,7 @@ default domain ("def") is created by ``prng_seed()`` itself.
 offset and re-digests with a doubling cache.
 """
 import hashlib
+import threading
 
 from ...common import NcError, randombytes
 
@@ -44,36 +45,37 @@ class PrngDomain:
         return out
 
 
-_root_seed = None
-_default = None
+# The root seed and the default domain are per thread, as in C (_Thread_local) and Rust (thread_local!).
+# They used to be plain module globals: two threads signing at the same time then shared one root seed,
+# i.e. the same commitment randomness for two different challenges, which reveals the secret key.
+_state = threading.local()
 
 
 def prng_seed():
-    """(Re)seeds the root from randombytes() and derives the default domain. Returns 0."""
-    global _root_seed, _default
-    _root_seed = None
-    _default = None
+    """(Re)seeds the root of this thread from randombytes() and derives the default domain. Returns 0."""
+    _state.root_seed = None
+    _state.default = None
     seed = randombytes(PRNG_SEED_BYTES)
     if len(seed) != PRNG_SEED_BYTES:
         raise NcError("sqisign prng: randombytes returned a wrong length")
-    _root_seed = bytes(seed)
-    _default = PrngDomain(_root_seed, DS_DEFAULT_DOMAIN)
+    _state.root_seed = bytes(seed)
+    _state.default = PrngDomain(_state.root_seed, DS_DEFAULT_DOMAIN)
     return 0
 
 
 def prng_clear():
-    """Forgets the root seed and the default domain."""
-    global _root_seed, _default
-    _root_seed = None
-    _default = None
+    """Forgets the root seed and the default domain of this thread."""
+    _state.root_seed = None
+    _state.default = None
 
 
 def prng_domain_seed(domain):
     """Returns a fresh stream for the given 3-character separator, derived from the root seed.
     Two contexts for the same domain and root yield the same stream (as in C)."""
-    if _root_seed is None:
+    root = getattr(_state, "root_seed", None)
+    if root is None:
         raise NcError("sqisign prng: domain derived before prng_seed()")
-    return PrngDomain(_root_seed, domain)
+    return PrngDomain(root, domain)
 
 
 def prng_domain_clear(ctx):
@@ -83,9 +85,10 @@ def prng_domain_clear(ctx):
 
 def default_domain():
     """The DS_DEFAULT_DOMAIN stream (C: PRNG_default_domain)."""
-    if _default is None:
+    default = getattr(_state, "default", None)
+    if default is None:
         raise NcError("sqisign prng: used before prng_seed()")
-    return _default
+    return default
 
 
 def prng_random_bytes(ctx, n):

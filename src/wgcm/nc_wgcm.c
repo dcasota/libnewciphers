@@ -38,6 +38,16 @@ static void wgcm_store(int profile, uint8_t b[32], const wgcm_fe *a)
             b[8 * i + j] = (uint8_t)(a->w[i] >> (profile == NC_WGCM_PROFILE_WGHASH ? 56 - 8 * j : 8 * j));
 }
 
+/* Optimization barrier: hides a mask's value from the optimizer.  A compiler that knows that
+ * m = 0 - bit is 0 or all-ones may compile `z ^= m & y` into a branch on a bit of H or of the
+ * data (seen with clang 22 -O2 on the same pattern in src/accordion/nc_accordion.c).  The Rust
+ * port uses value_barrier_u64 at the same places. */
+#if defined(__GNUC__) || defined(__clang__)
+#define WGCM_CT_OPAQUE(v) __asm__("" : "+r"(v))
+#else
+#define WGCM_CT_OPAQUE(v) ((void)0)
+#endif
+
 /* WGHASH: X * Y mod f, f = x^256 + x^10 + x^5 + x^2 + 1, GCM bit order (SP 800-38D
  * Algorithm 1 with R = 1 + x^2 + x^5 + x^10 -> bits 0,2,5,10 -> 0xA420 0000 ...). */
 static wgcm_fe wgcm_mul_gcm(const wgcm_fe *x, const wgcm_fe *y)
@@ -47,6 +57,8 @@ static wgcm_fe wgcm_mul_gcm(const wgcm_fe *x, const wgcm_fe *y)
     for (i = 0; i < 256; i++) {
         uint64_t m = 0 - ((x->w[i >> 6] >> (63 - (i & 63))) & 1u);
         uint64_t lsb = 0 - (v.w[3] & 1u);
+        WGCM_CT_OPAQUE(m);
+        WGCM_CT_OPAQUE(lsb);
         z.w[0] ^= m & v.w[0]; z.w[1] ^= m & v.w[1];
         z.w[2] ^= m & v.w[2]; z.w[3] ^= m & v.w[3];
         v.w[3] = (v.w[3] >> 1) | (v.w[2] << 63);
@@ -66,6 +78,8 @@ static wgcm_fe wgcm_mul_le(const wgcm_fe *x, const wgcm_fe *y)
     for (i = 255; i >= 0; i--) {
         uint64_t top = 0 - (z.w[3] >> 63);
         uint64_t m = 0 - ((x->w[i >> 6] >> (i & 63)) & 1u);
+        WGCM_CT_OPAQUE(top);
+        WGCM_CT_OPAQUE(m);
         z.w[3] = (z.w[3] << 1) | (z.w[2] >> 63);
         z.w[2] = (z.w[2] << 1) | (z.w[1] >> 63);
         z.w[1] = (z.w[1] << 1) | (z.w[0] >> 63);
@@ -86,9 +100,11 @@ static wgcm_fe wgcm_mul_mont(const wgcm_fe *x, const wgcm_fe *y)
     int i;
     for (i = 0; i < 256; i++) {
         uint64_t m = 0 - ((x->w[i >> 6] >> (i & 63)) & 1u), odd;
+        WGCM_CT_OPAQUE(m);
         z.w[0] ^= m & y->w[0]; z.w[1] ^= m & y->w[1];
         z.w[2] ^= m & y->w[2]; z.w[3] ^= m & y->w[3];
         odd = 0 - (z.w[0] & 1u);
+        WGCM_CT_OPAQUE(odd);
         z.w[0] ^= odd & 1u;                               /* + p: constant term ...  */
         z.w[3] ^= odd & WGCM_P_W3;                        /* ... x^246, x^251, x^254 */
         z.w[0] = (z.w[0] >> 1) | (z.w[1] << 63);
@@ -166,18 +182,25 @@ static int wgcm_lengths_ok(size_t aadlen, size_t len)
     return 1;
 }
 
-/* Common core.  Computes the full 32-byte tag value E_K(J0) ^ S over (aad, c).
- * If dec == 0: in = plaintext, out = ciphertext, hash over out.
- * If dec == 1: in = ciphertext, hash over in first, then decrypt into out. */
+/* Common core.
+ * dec == 0: in = plaintext, out = ciphertext; the hash runs over out; the full 32-byte tag
+ *           value E_K(J0) ^ S is written to fulltag (tag/taglen unused).
+ * dec == 1: in = ciphertext.  The hash runs over in and the first taglen bytes of
+ *           E_K(J0) ^ S are compared with tag BEFORE any keystream is applied: on a mismatch
+ *           the function returns WGCM_BAD_TAG and out has not been written at all, so
+ *           unverified plaintext never exists in the caller's buffer.
+ * Returns NC_OK, NC_ERR (invalid parameters) or WGCM_BAD_TAG. */
+#define WGCM_BAD_TAG 1
 static int wgcm_core(int profile, const uint8_t *key, size_t keylen, const uint8_t *iv, size_t ivlen,
                      const uint8_t *aad, size_t aadlen, const uint8_t *in, size_t len,
-                     uint8_t *out, uint8_t fulltag[32], int dec)
+                     uint8_t *out, uint8_t fulltag[32], int dec, const uint8_t *tag, size_t taglen)
 {
     nc_rijndael256_ctx ctx;
     wgcm_ghash g;
     uint8_t blk[32], cb[32], ks[32];
     uint64_t ctr;
     size_t i, j;
+    int pass, rc = NC_OK;
 
     if (!wgcm_profile_ok(profile)) return NC_ERR;
     if (key == NULL || iv == NULL || (aad == NULL && aadlen) || ((in == NULL || out == NULL) && len))
@@ -189,40 +212,56 @@ static int wgcm_core(int profile, const uint8_t *key, size_t keylen, const uint8
     memset(blk, 0, 32);
     nc_rijndael256_encrypt_block(&ctx, blk, blk);   /* H = E_K(0^256) */
     wgcm_ghash_init(&g, profile, blk);
-
     wgcm_ghash_data(&g, aad, aadlen);
-    if (dec) wgcm_ghash_data(&g, in, len);
-
-    /* GCTR from inc64(J0); J0 = IV || [1]_64 (big-endian counter in all profiles) */
     memcpy(cb, iv, 24);
-    for (i = 0, ctr = 2; i < len; i += 32, ctr++) {
-        size_t m = (len - i < 32) ? len - i : 32;
-        wgcm_put_be(cb + 24, 8, 0, ctr);
-        nc_rijndael256_encrypt_block(&ctx, ks, cb);
-        for (j = 0; j < m; j++) out[i + j] = (uint8_t)(in[i + j] ^ ks[j]);
-    }
-    if (!dec) wgcm_ghash_data(&g, out, len);
 
-    /* length block, bit lengths: WGHASH [len(A)]_128 || [len(C)]_128 big-endian;
-     * DGGP/AVANZI LE128(len(A)) || LE128(len(C)) */
-    if (profile == NC_WGCM_PROFILE_WGHASH) {
-        wgcm_put_be(blk, 16, (uint64_t)aadlen >> 61, (uint64_t)aadlen << 3);
-        wgcm_put_be(blk + 16, 16, (uint64_t)len >> 61, (uint64_t)len << 3);
-    } else {
-        wgcm_put_le128(blk, (uint64_t)aadlen >> 61, (uint64_t)aadlen << 3);
-        wgcm_put_le128(blk + 16, (uint64_t)len >> 61, (uint64_t)len << 3);
-    }
-    wgcm_ghash_block(&g, blk);
+    /* Two steps, GCTR and tag; encryption runs GCTR first, decryption the tag first. */
+    for (pass = 0; pass < 2 && rc == NC_OK; pass++) {
+        if (pass == dec) {
+            /* GCTR from inc64(J0); J0 = IV || [1]_64 (big-endian counter in all profiles).
+             * The counter cannot wrap: wgcm_lengths_ok() limits len to 2^64 - 2 blocks. */
+            for (i = 0, ctr = 2; i < len; i += 32, ctr++) {
+                size_t m = (len - i < 32) ? len - i : 32;
+                wgcm_put_be(cb + 24, 8, 0, ctr);
+                nc_rijndael256_encrypt_block(&ctx, ks, cb);
+                for (j = 0; j < m; j++) out[i + j] = (uint8_t)(in[i + j] ^ ks[j]);
+            }
+        } else {
+            /* hash over the ciphertext, then the length block (bit lengths): WGHASH
+             * [len(A)]_128 || [len(C)]_128 big-endian; DGGP/AVANZI LE128(len(A)) || LE128(len(C)) */
+            wgcm_ghash_data(&g, dec ? in : out, len);
+            if (profile == NC_WGCM_PROFILE_WGHASH) {
+                wgcm_put_be(blk, 16, (uint64_t)aadlen >> 61, (uint64_t)aadlen << 3);
+                wgcm_put_be(blk + 16, 16, (uint64_t)len >> 61, (uint64_t)len << 3);
+            } else {
+                wgcm_put_le128(blk, (uint64_t)aadlen >> 61, (uint64_t)aadlen << 3);
+                wgcm_put_le128(blk + 16, (uint64_t)len >> 61, (uint64_t)len << 3);
+            }
+            wgcm_ghash_block(&g, blk);
 
-    wgcm_put_be(cb + 24, 8, 0, 1);                   /* J0 */
-    nc_rijndael256_encrypt_block(&ctx, ks, cb);
-    wgcm_store(profile, blk, &g.y);
-    for (j = 0; j < 32; j++) fulltag[j] = (uint8_t)(ks[j] ^ blk[j]);
+            wgcm_put_be(cb + 24, 8, 0, 1);                   /* J0 */
+            nc_rijndael256_encrypt_block(&ctx, ks, cb);
+            wgcm_store(profile, blk, &g.y);
+            for (j = 0; j < 32; j++) fulltag[j] = (uint8_t)(ks[j] ^ blk[j]);
+
+            if (dec) {
+                /* Constant-time comparison (no early exit), reduced to one bit without
+                 * branching.  Only that verdict is declassified: accept/reject is public by
+                 * design (it is the return value). */
+                uint8_t diff = 0;
+                unsigned int ok;
+                for (j = 0; j < taglen; j++) diff |= (uint8_t)(fulltag[j] ^ tag[j]);
+                ok = (unsigned int)((((unsigned int)diff) - 1u) >> 8) & 1u;
+                NC_CT_DECLASSIFY(&ok, sizeof ok);
+                if (!ok) rc = WGCM_BAD_TAG;
+            }
+        }
+    }
 
     nc_rijndael256_clear(&ctx);
     nc_memzero(&g, sizeof g);
     nc_memzero(blk, 32); nc_memzero(cb, 32); nc_memzero(ks, 32);
-    return NC_OK;
+    return rc;
 }
 
 static int wgcm_taglen_ok(size_t t) { return t == 16 || t == 24 || t == 32; }
@@ -234,7 +273,7 @@ int nc_wgcm_encrypt_profile(int profile, const uint8_t *key, size_t keylen,
 {
     uint8_t full[32];
     if (tag == NULL || !wgcm_taglen_ok(taglen)) return NC_ERR;
-    if (wgcm_core(profile, key, keylen, nonce, noncelen, aad, aadlen, pt, len, ct, full, 0) != NC_OK)
+    if (wgcm_core(profile, key, keylen, nonce, noncelen, aad, aadlen, pt, len, ct, full, 0, NULL, 0) != NC_OK)
         return NC_ERR;
     memcpy(tag, full, taglen);
     nc_memzero(full, 32);
@@ -246,21 +285,13 @@ int nc_wgcm_decrypt_profile(int profile, const uint8_t *key, size_t keylen,
                             const uint8_t *aad, size_t aadlen, const uint8_t *ct, size_t len,
                             uint8_t *pt, const uint8_t *tag, size_t taglen)
 {
-    uint8_t full[32], diff = 0;
-    size_t i;
+    uint8_t full[32];
     int rc = NC_ERR;
     if (tag != NULL && wgcm_taglen_ok(taglen) &&
-        wgcm_core(profile, key, keylen, nonce, noncelen, aad, aadlen, ct, len, pt, full, 1) == NC_OK) {
-        for (i = 0; i < taglen; i++) diff |= (uint8_t)(full[i] ^ tag[i]);
-        /* The comparison above is constant time (no early exit). Only the final verdict is
-         * declassified: accept/reject is public by design (it is the return value). */
-        {
-            /* reduce diff to one bit without branching, then declassify only that bit */
-            unsigned int ok = (unsigned int)((((unsigned int)diff) - 1u) >> 8) & 1u;
-            NC_CT_DECLASSIFY(&ok, sizeof ok);
-            rc = ok ? NC_OK : NC_ERR;
-        }
-    }
+        wgcm_core(profile, key, keylen, nonce, noncelen, aad, aadlen, ct, len, pt, full, 1, tag, taglen) == NC_OK)
+        rc = NC_OK;
+    /* documented behaviour: pt is zeroed on every failure (with pt == ct this erases the
+     * rejected ciphertext) */
     if (rc != NC_OK && pt != NULL) nc_memzero(pt, len);
     nc_memzero(full, 32);
     return rc;

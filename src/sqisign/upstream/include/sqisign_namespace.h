@@ -287,7 +287,11 @@
 #undef public_key_to_bytes
 #undef signature_from_bytes
 #undef signature_to_bytes
+#undef public_key_from_bytes_checked /* libnewciphers */
+#undef signature_from_bytes_checked /* libnewciphers */
 
+#define public_key_from_bytes_checked                   SQISIGN_NAMESPACE(public_key_from_bytes_checked) /* libnewciphers */
+#define signature_from_bytes_checked                    SQISIGN_NAMESPACE(signature_from_bytes_checked) /* libnewciphers */
 #define public_key_from_bytes                           SQISIGN_NAMESPACE(public_key_from_bytes)
 #define public_key_to_bytes                             SQISIGN_NAMESPACE(public_key_to_bytes)
 #define signature_from_bytes                            SQISIGN_NAMESPACE(signature_from_bytes)
@@ -296,7 +300,9 @@
 // Namespacing symbols exported from encode_secret.c:
 #undef secret_key_from_bytes
 #undef secret_key_to_bytes
+#undef secret_key_from_bytes_checked /* libnewciphers */
 
+#define secret_key_from_bytes_checked                   SQISIGN_NAMESPACE(secret_key_from_bytes_checked) /* libnewciphers */
 #define secret_key_from_bytes                           SQISIGN_NAMESPACE(secret_key_from_bytes)
 #define secret_key_to_bytes                             SQISIGN_NAMESPACE(secret_key_to_bytes)
 
@@ -735,6 +741,9 @@
 #undef ibz_to_digits
 #undef ibz_to_digits_n /* libnewciphers */
 #undef ibz_invmod_2e /* libnewciphers */
+#undef ibz_fault_clear /* libnewciphers */
+#undef ibz_fault_get /* libnewciphers */
+#undef ibz_fault_set /* libnewciphers */
 #undef ibz_two_adic
 #undef ibz_xgcd
 
@@ -811,6 +820,9 @@
 #define ibz_to_digits                                   SQISIGN_NAMESPACE_GENERIC(ibz_to_digits)
 #define ibz_to_digits_n                                 SQISIGN_NAMESPACE_GENERIC(ibz_to_digits_n) /* libnewciphers */
 #define ibz_invmod_2e                                   SQISIGN_NAMESPACE_GENERIC(ibz_invmod_2e) /* libnewciphers */
+#define ibz_fault_clear                                 SQISIGN_NAMESPACE_GENERIC(ibz_fault_clear) /* libnewciphers */
+#define ibz_fault_get                                   SQISIGN_NAMESPACE_GENERIC(ibz_fault_get) /* libnewciphers */
+#define ibz_fault_set                                   SQISIGN_NAMESPACE_GENERIC(ibz_fault_set) /* libnewciphers */
 #define ibz_two_adic                                    SQISIGN_NAMESPACE_GENERIC(ibz_two_adic)
 #define ibz_xgcd                                        SQISIGN_NAMESPACE_GENERIC(ibz_xgcd)
 

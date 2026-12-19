@@ -242,6 +242,69 @@ fn randomness_requests() {
     }
 }
 
+/// A failing random number generator makes `keypair` and `encaps` fail (first and second
+/// request); no key, ciphertext or shared secret is returned.
+#[test]
+fn rng_failure() {
+    for p in [&HQC1, &HQC3, &HQC5] {
+        let (pk, _) = (p.keypair)().unwrap();
+        for good_calls in 0..2usize {
+            let mut left = good_calls;
+            nc_common::set_randombytes_try_hook(Some(Box::new(move |buf: &mut [u8]| {
+                if left == 0 {
+                    return Err(NcError::Rng);
+                }
+                left -= 1;
+                buf.fill(0x42);
+                Ok(())
+            })));
+            let kp = (p.keypair)();
+            let enc = (p.encaps)(&pk);
+            nc_common::set_randombytes_hook(None);
+            if good_calls == 0 {
+                assert_eq!(kp.unwrap_err(), NcError::Rng, "{}", p.name);
+            } else {
+                assert!(kp.is_ok(), "{}: keypair needs one request only", p.name);
+            }
+            // the hook state was used up by keypair when good_calls == 1: encaps fails on its
+            // first request then, and on its first request for good_calls == 0 as well
+            assert_eq!(enc.unwrap_err(), NcError::Rng, "{}", p.name);
+        }
+        // encaps: the second request (the salt) fails
+        let mut left = 1usize;
+        nc_common::set_randombytes_try_hook(Some(Box::new(move |buf: &mut [u8]| {
+            if left == 0 {
+                return Err(NcError::Rng);
+            }
+            left -= 1;
+            buf.fill(0x42);
+            Ok(())
+        })));
+        let enc = (p.encaps)(&pk);
+        nc_common::set_randombytes_hook(None);
+        assert_eq!(enc.unwrap_err(), NcError::Rng, "{}", p.name);
+    }
+}
+
+/// HQC-5 (the largest set) on a thread with a 128 KiB stack: the port keeps its vectors on the
+/// heap (a Windows thread has 1 MiB by default; the C reference code needs about 200 KiB).
+#[test]
+fn small_stack() {
+    let handle = std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(|| {
+            for p in [&HQC1, &HQC3, &HQC5] {
+                let (pk, sk) = (p.keypair)().unwrap();
+                let (mut ct, ss) = (p.encaps)(&pk).unwrap();
+                assert_eq!((p.decaps)(&ct, &sk).unwrap(), ss);
+                ct[5] ^= 1;
+                assert_ne!((p.decaps)(&ct, &sk).unwrap(), ss);
+            }
+        })
+        .expect("spawn");
+    handle.join().expect("HQC failed on a 128 KiB stack");
+}
+
 // ---------------- internals ----------------
 
 /// Strips C comments and returns every integer literal between the first `{` after `start`

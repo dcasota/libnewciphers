@@ -49,6 +49,9 @@ lambda with AES-128-ECB over explicit counter blocks, as in the C code.
   hold 3 vectors per set; N = 3 = the full set, so `NC_FULL_KAT=1` runs the same vectors.
   pk, sk and sm = sig || msg are compared byte for byte, then the signature is verified.
   Result: 3/3 for MAYO-1, MAYO-2, MAYO-3, MAYO-5.
+- All 100 official vectors: the complete `.rsp` text is regenerated and its SHA-256 is compared
+  with the SHA-256 of upstream's KAT file (`../tests/kat/mayo/SHA256SUMS`). MAYO-1 and MAYO-2 run
+  in the default run (about 25 s each), MAYO-3 and MAYO-5 with `NC_FULL_KAT=1`.
 - Round trip, modified message / signature / salt rejected, wrong signature length rejected,
   wrong key lengths raise `NcError`, empty message.
 

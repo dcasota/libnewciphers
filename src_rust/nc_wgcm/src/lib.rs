@@ -286,29 +286,10 @@ fn taglen_ok(t: usize) -> bool {
     t == 16 || t == 24 || t == 32
 }
 
-/// Common core, in place. Computes the full 32-byte tag value `E_K(J0) ^ S` over (aad, c).
-/// `dec == false`: `data` = plaintext, becomes the ciphertext, hash over the result.
-/// `dec == true`: `data` = ciphertext, hashed first, then decrypted.
-fn core(profile: Profile, key: &[u8], iv: &[u8], aad: &[u8], data: &mut [u8], dec: bool) -> Result<[u8; 32], NcError> {
-    if key.len() != KEYBYTES || iv.len() != NONCEBYTES {
-        return Err(NcError::InvalidLength);
-    }
-    if !lengths_ok(aad.len() as u64, data.len() as u64) {
-        return Err(NcError::InvalidLength);
-    }
-    let ctx = Rijndael256::new(key)?;
-
-    let mut blk = [0u8; 32];
-    ctx.encrypt_block(&mut blk); // H = E_K(0^256)
-    let mut g = Ghash::new(profile, &blk);
-
-    g.data(aad);
-    if dec {
-        g.data(data);
-    }
-
-    // GCTR from inc64(J0); J0 = IV || [1]_64 (big-endian counter in all profiles).
-    // Four counter blocks per pass of the bitsliced cipher.
+/// GCTR from inc64(J0); J0 = IV || [1]_64 (big-endian counter in all profiles). Four counter
+/// blocks per pass of the bitsliced cipher. The counter cannot wrap: `lengths_ok` limits the
+/// data to 2^64 - 2 blocks.
+fn gctr(ctx: &Rijndael256, iv: &[u8], data: &mut [u8]) {
     let mut ks = [0u8; 4 * 32];
     let mut ctr: u64 = 2;
     for chunk in data.chunks_mut(4 * 32) {
@@ -323,14 +304,18 @@ fn core(profile: Profile, key: &[u8], iv: &[u8], aad: &[u8], data: &mut [u8], de
             *d ^= k;
         }
     }
-    if !dec {
-        g.data(data);
-    }
+    memzero(&mut ks);
+}
 
+/// Absorbs the ciphertext and the length block and returns the full 32-byte tag value
+/// `E_K(J0) ^ S`.
+fn finish_tag(profile: Profile, ctx: &Rijndael256, g: &mut Ghash, iv: &[u8], aadlen: usize, c: &[u8]) -> [u8; 32] {
+    g.data(c);
     // length block, bit lengths: WGHASH [len(A)]_128 || [len(C)]_128 big-endian;
     // DGGP/AVANZI LE128(len(A)) || LE128(len(C))
-    let abits = (aad.len() as u128) << 3;
-    let cbits = (data.len() as u128) << 3;
+    let abits = (aadlen as u128) << 3;
+    let cbits = (c.len() as u128) << 3;
+    let mut blk = [0u8; 32];
     if profile == Profile::Wghash {
         blk[..16].copy_from_slice(&abits.to_be_bytes());
         blk[16..].copy_from_slice(&cbits.to_be_bytes());
@@ -349,11 +334,56 @@ fn core(profile: Profile, key: &[u8], iv: &[u8], aad: &[u8], data: &mut [u8], de
     for j in 0..32 {
         fulltag[j] = j0[j] ^ blk[j];
     }
-
     memzero(&mut blk);
     memzero(&mut j0);
-    memzero(&mut ks);
-    Ok(fulltag)
+    fulltag
+}
+
+/// Common core, in place.
+/// `tag == None` (encryption): `data` = plaintext, becomes the ciphertext; the hash runs over
+/// the result; returns the full 32-byte tag value `E_K(J0) ^ S`.
+/// `tag == Some(t)` (decryption): `data` = ciphertext. The hash runs over it and the first
+/// `t.len()` bytes of the tag value are compared with `t` BEFORE any keystream is applied: on a
+/// mismatch the result is [`NcError::VerificationFailed`] and `data` has not been touched, so
+/// unverified plaintext never exists in the caller's buffer.
+fn core(profile: Profile, key: &[u8], iv: &[u8], aad: &[u8], data: &mut [u8], tag: Option<&[u8]>) -> Result<[u8; 32], NcError> {
+    if key.len() != KEYBYTES || iv.len() != NONCEBYTES {
+        return Err(NcError::InvalidLength);
+    }
+    if !lengths_ok(aad.len() as u64, data.len() as u64) {
+        return Err(NcError::InvalidLength);
+    }
+    let ctx = Rijndael256::new(key)?;
+
+    let mut blk = [0u8; 32];
+    ctx.encrypt_block(&mut blk); // H = E_K(0^256)
+    let mut g = Ghash::new(profile, &blk);
+    memzero(&mut blk);
+    g.data(aad);
+
+    match tag {
+        None => {
+            gctr(&ctx, iv, data);
+            Ok(finish_tag(profile, &ctx, &mut g, iv, aad.len(), data))
+        }
+        Some(t) => {
+            let mut full = finish_tag(profile, &ctx, &mut g, iv, aad.len(), data);
+            let mut diff = 0u8;
+            for (a, b) in full.iter().zip(t.iter()) {
+                diff |= a ^ b;
+            }
+            memzero(&mut full);
+            // The comparison above is constant time (no early exit). Reduce diff to one bit
+            // without branching, then declassify only that bit.
+            let ok = value_barrier_u32((diff as u32).wrapping_sub(1) >> 8) & 1;
+            // public: accept/reject is public by design (it is the return value)
+            if ok != 1 {
+                return Err(NcError::VerificationFailed);
+            }
+            gctr(&ctx, iv, data);
+            Ok([0u8; 32])
+        }
+    }
 }
 
 /// Encrypts `data` in place with an explicit profile and writes the tag (`tag.len()` must be
@@ -362,34 +392,17 @@ pub fn wgcm_encrypt_profile_in_place(profile: Profile, key: &[u8], nonce: &[u8],
     if !taglen_ok(tag.len()) {
         return Err(NcError::InvalidLength);
     }
-    let mut full = core(profile, key, nonce, aad, data, false)?;
+    let mut full = core(profile, key, nonce, aad, data, None)?;
     tag.copy_from_slice(&full[..tag.len()]);
     memzero(&mut full);
     Ok(())
 }
 
-/// Verifies the tag and decrypts `data` in place with an explicit profile. On a tag mismatch
-/// ([`NcError::VerificationFailed`]) or invalid parameters ([`NcError::InvalidLength`]) the
-/// buffer is zeroed, as in the C library.
+/// Verifies the tag and decrypts `data` in place with an explicit profile. The tag is checked
+/// before anything is decrypted. On a tag mismatch ([`NcError::VerificationFailed`]) or invalid
+/// parameters ([`NcError::InvalidLength`]) the buffer is zeroed, as in the C library.
 pub fn wgcm_decrypt_profile_in_place(profile: Profile, key: &[u8], nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &[u8]) -> Result<(), NcError> {
-    let mut rc = Err(NcError::InvalidLength);
-    if taglen_ok(tag.len()) {
-        match core(profile, key, nonce, aad, data, true) {
-            Ok(mut full) => {
-                let mut diff = 0u8;
-                for (a, b) in full.iter().zip(tag.iter()) {
-                    diff |= a ^ b;
-                }
-                // The comparison above is constant time (no early exit). Reduce diff to one bit
-                // without branching, then declassify only that bit.
-                let ok = value_barrier_u32((diff as u32).wrapping_sub(1) >> 8) & 1;
-                // public: accept/reject is public by design (it is the return value)
-                rc = if ok == 1 { Ok(()) } else { Err(NcError::VerificationFailed) };
-                memzero(&mut full);
-            }
-            Err(e) => rc = Err(e),
-        }
-    }
+    let rc = if taglen_ok(tag.len()) { core(profile, key, nonce, aad, data, Some(tag)).map(|_| ()) } else { Err(NcError::InvalidLength) };
     if rc.is_err() {
         memzero(data);
     }

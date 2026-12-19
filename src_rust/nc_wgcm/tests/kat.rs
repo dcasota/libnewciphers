@@ -251,3 +251,97 @@ fn profiles_and_iv_generators() {
     g.count = MAX_INVOCATIONS;
     assert_eq!(g.next(), Err(NcError::InvalidInput), "random ivgen limit");
 }
+
+/// Only 32-byte keys, 24-byte nonces and 16/24/32-byte tags exist; every tag byte is compared;
+/// a rejected decryption leaves nothing but zeros (the tag is checked before decrypting).
+#[test]
+fn parameter_space_and_tag_bytes() {
+    let e = Err(NcError::InvalidLength);
+    let (k, n, pt) = ([9u8; 64], [7u8; 32], [0x33u8; 40]);
+    let mut ct = [0u8; 40];
+    let mut dt = [0u8; 40];
+    let mut t = [0u8; 64];
+    for tl in [0usize, 1, 4, 8, 12, 15, 17, 23, 25, 31, 33, 64] {
+        assert_eq!(wgcm_encrypt(&k[..32], &n[..24], b"", &pt, &mut ct, &mut t[..tl]), e, "taglen {tl}");
+        dt = [0xAA; 40];
+        assert_eq!(wgcm_decrypt(&k[..32], &n[..24], b"", &ct, &mut dt, &t[..tl]), e, "decrypt taglen {tl}");
+        assert!(is_zero(&dt));
+    }
+    for nl in [0usize, 8, 12, 16, 23, 25, 32] {
+        assert_eq!(wgcm_encrypt(&k[..32], &n[..nl], b"", &pt, &mut ct, &mut t[..32]), e, "noncelen {nl}");
+        assert_eq!(wgcm_decrypt(&k[..32], &n[..nl], b"", &ct, &mut dt, &t[..32]), e, "noncelen {nl}");
+    }
+    for kl in [0usize, 16, 24, 31, 33, 64] {
+        assert_eq!(wgcm_encrypt(&k[..kl], &n[..24], b"", &pt, &mut ct, &mut t[..32]), e, "keylen {kl}");
+        assert_eq!(wgcm_decrypt(&k[..kl], &n[..24], b"", &ct, &mut dt, &t[..32]), e, "keylen {kl}");
+    }
+    // empty message and empty AAD
+    wgcm_encrypt(&k[..32], &n[..24], b"", b"", &mut [], &mut t[..16]).unwrap();
+    wgcm_decrypt(&k[..32], &n[..24], b"", b"", &mut [], &t[..16]).unwrap();
+    t[0] ^= 1;
+    assert_eq!(wgcm_decrypt(&k[..32], &n[..24], b"", b"", &mut [], &t[..16]), Err(NcError::VerificationFailed));
+    for prof in PROFILES {
+        for tl in [16usize, 24, 32] {
+            let mut t32 = [0u8; 32];
+            wgcm_encrypt_profile(prof, &k[..32], &n[..24], &pt[..7], &pt, &mut ct, &mut t[..tl]).unwrap();
+            wgcm_encrypt_profile(prof, &k[..32], &n[..24], &pt[..7], &pt, &mut dt, &mut t32).unwrap();
+            assert!(t[..tl] == t32[..tl] && ct == dt, "a shorter tag is a prefix of the 32-byte tag");
+            for j in 0..tl {
+                t[j] ^= 0x04;
+                dt = ct;
+                assert_eq!(
+                    wgcm_decrypt_profile_in_place(prof, &k[..32], &n[..24], &pt[..7], &mut dt, &t[..tl]),
+                    Err(NcError::VerificationFailed),
+                    "{prof:?} taglen {tl}: bad tag byte {j} accepted"
+                );
+                assert!(is_zero(&dt));
+                t[j] ^= 0x04;
+            }
+            wgcm_decrypt_profile(prof, &k[..32], &n[..24], &pt[..7], &ct, &mut dt, &t[..tl]).unwrap();
+            assert_eq!(dt, pt);
+        }
+    }
+}
+
+/// A failing random number generator makes the random IV generator return `Err(NcError::Rng)`:
+/// no IV, no panic, and the invocation counter does not advance. The deterministic generator
+/// and the AEAD itself never ask for randomness.
+#[test]
+fn ivgen_rng_failure() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    struct Unhook;
+    impl Drop for Unhook {
+        fn drop(&mut self) {
+            nc_common::set_randombytes_try_hook(None);
+        }
+    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    {
+        let _unhook = Unhook; // removes the hook also if an assertion below fails
+        nc_common::set_randombytes_try_hook(Some(Box::new(move |buf: &mut [u8]| {
+            seen.fetch_add(1, Ordering::Relaxed);
+            buf.fill(0xA5);
+            Err(NcError::Rng)
+        })));
+        let mut g = wgcm_ivgen_init_random();
+        assert_eq!(g.next(), Err(NcError::Rng));
+        assert_eq!(wgcm_ivgen_next(&mut g), Err(NcError::Rng));
+        assert_eq!((g.count, calls.load(Ordering::Relaxed)), (0, 2), "a failed request issues no IV");
+        // the invocation limit is checked before the RNG is asked
+        g.count = MAX_INVOCATIONS;
+        assert_eq!(g.next(), Err(NcError::InvalidInput));
+        // deterministic generator and AEAD: no request
+        let mut d = wgcm_ivgen_init_deterministic(&[0xb0; 12]);
+        let iv = d.next().unwrap();
+        let (mut ct, mut pt, mut tag) = ([0u8; 5], [0u8; 5], [0u8; 16]);
+        wgcm_encrypt(&[1u8; 32], &iv, b"aad", b"hello", &mut ct, &mut tag).unwrap();
+        wgcm_decrypt(&[1u8; 32], &iv, b"aad", &ct, &mut pt, &tag).unwrap();
+        assert_eq!((&pt, d.count, calls.load(Ordering::Relaxed)), (b"hello", 1, 2));
+    }
+    // the hook is gone: the system RNG works again on this thread
+    let mut g = wgcm_ivgen_init_random();
+    assert_ne!(g.next().unwrap(), g.next().unwrap());
+    assert_eq!((g.count, calls.load(Ordering::Relaxed)), (2, 2));
+}

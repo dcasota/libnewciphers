@@ -4,12 +4,19 @@ wrong lengths.
 The reference of the C test is not a list of vectors but the SHA-256 of the complete
 ``PQCsignKAT_*.rsp`` text (100 vectors), listed in ``../tests/kat/uov/SHA256SUMS``.  The text is
 regenerated here with the NIST CTR_DRBG and hashed, so a match proves all 100 public keys,
-secret keys and signatures bit-exact.  A prefix of the vectors cannot be checked against a
-hash of the whole file, therefore all 100 vectors are always run (about one minute per set).
+secret keys and signatures bit-exact.
+
+Level 1 (``ip``, ``is``): all 100 vectors are always run (about one minute per set).
+Levels 3 and 5 (``iii``, ``v``) are 5 to 15 times slower in pure Python.  By default their first
+vectors are checked bit-exactly against ``../tests/kat/uov/nc_uov_first_vectors.h`` (SHA-256 of
+pk, sk and sm of the first three official vectors per set; the C test checks that table in the
+same run that reproduces the official whole-file digest).  ``NC_FULL_KAT=1`` runs all 100
+vectors of these sets too and compares the whole-file digest.
 """
 
 import hashlib
 import os
+import re
 import time
 import unittest
 
@@ -28,7 +35,26 @@ SETS = {
     "is": ("KAT/Is", 412160, 348704, 96),
     "is_pkc": ("KAT/Is-pkc", 66576, 348704, 96),
     "is_pkc_skc": ("KAT/Is-pkc-skc", 66576, 32, 96),
+    "iii": ("KAT/III", 1347912, 1167440, 209),
+    "iii_pkc": ("KAT/III-pkc", 189232, 1167440, 209),
+    "iii_pkc_skc": ("KAT/III-pkc-skc", 189232, 32, 209),
+    "v": ("KAT/V", 3232320, 2801024, 275),
+    "v_pkc": ("KAT/V-pkc", 446992, 2801024, 275),
+    "v_pkc_skc": ("KAT/V-pkc-skc", 446992, 32, 275),
 }
+FULL = os.environ.get("NC_FULL_KAT") == "1"
+# number of first vectors checked by default for the slow sets (all sets: at most 3 are stored)
+FIRST_DEFAULT = {"iii": 3, "iii_pkc": 3, "iii_pkc_skc": 3, "v": 3, "v_pkc": 3, "v_pkc_skc": 3}
+
+
+def read_first_vectors():
+    """nc_uov_first_vectors.h: FV("set", count, "sha256(pk)", "sha256(sk)", "sha256(sm)")."""
+    with open(os.path.join(KAT_DIR, "nc_uov_first_vectors.h"), "r") as f:
+        text = f.read()
+    out = {}
+    for m in re.finditer(r'FV\("(\w+)",\s*(\d+),\s*"([0-9a-f]{64})",\s*"([0-9a-f]{64})",\s*"([0-9a-f]{64})"\)', text):
+        out[(m.group(1), int(m.group(2)))] = (m.group(3), m.group(4), m.group(5))
+    return out
 
 
 def read_sha256sums():
@@ -61,6 +87,9 @@ class TestUov(unittest.TestCase):
     def _kat(self, suffix):
         ps = PARAMETER_SETS[suffix]
         want = read_sha256sums()[SETS[suffix][0]]
+        first = read_first_vectors()
+        nvec = NVEC if (FULL or suffix not in FIRST_DEFAULT) else FIRST_DEFAULT[suffix]
+        checked_first = 0
         # the .req pass of NIST's PQCgenKAT_sign
         drbg = NistCtrDrbg(bytes(range(48)))
         seeds, msgs = [], []
@@ -70,7 +99,7 @@ class TestUov(unittest.TestCase):
         h = hashlib.sha256()
         h.update(("# %s\n\n" % ps.ALGNAME).encode())
         t0 = time.perf_counter()
-        for i in range(NVEC):
+        for i in range(nvec):
             msg = msgs[i]
             set_randombytes_hook(NistCtrDrbg(seeds[i]).random_bytes)
             pk, sk = ps.keypair()
@@ -80,8 +109,17 @@ class TestUov(unittest.TestCase):
             h.update(("count = %d\nseed = %s\nmlen = %d\nmsg = %s\npk = %s\nsk = %s\nsmlen = %d\nsm = %s\n\n"
                       % (i, hx(seeds[i]), len(msg), hx(msg), hx(pk), hx(sk), len(sm), hx(sm))).encode())
             self.assertTrue(ps.verify(sig, msg, pk), "%s count %d verify" % (suffix, i))
-        self.assertEqual(h.hexdigest(), want, "%s: SHA-256 of the regenerated .rsp" % suffix)
-        print("\nuov %s KAT: %d/%d vectors, rsp sha256 ok, %.1f s" % (suffix, NVEC, NVEC, time.perf_counter() - t0))
+            if (suffix, i) in first:
+                got = tuple(hashlib.sha256(x).hexdigest() for x in (pk, sk, sm))
+                self.assertEqual(got, first[(suffix, i)], "%s count %d: pk / sk / sm digests" % (suffix, i))
+                checked_first += 1
+        self.assertEqual(checked_first, min(nvec, 3), "%s: first-vector table incomplete" % suffix)
+        if nvec == NVEC:
+            self.assertEqual(h.hexdigest(), want, "%s: SHA-256 of the regenerated .rsp" % suffix)
+            print("\nuov %s KAT: %d/%d vectors, rsp sha256 ok, %.1f s" % (suffix, NVEC, NVEC, time.perf_counter() - t0))
+        else:
+            print("\nuov %s KAT: first %d of %d vectors bit-exact (pk, sk, sm digests), %.1f s; "
+                  "NC_FULL_KAT=1 runs all" % (suffix, nvec, NVEC, time.perf_counter() - t0))
 
     def test_kat_ip(self):
         self._kat("ip")
@@ -101,10 +139,28 @@ class TestUov(unittest.TestCase):
     def test_kat_is_pkc_skc(self):
         self._kat("is_pkc_skc")
 
+    def test_kat_iii(self):
+        self._kat("iii")
+
+    def test_kat_iii_pkc(self):
+        self._kat("iii_pkc")
+
+    def test_kat_iii_pkc_skc(self):
+        self._kat("iii_pkc_skc")
+
+    def test_kat_v(self):
+        self._kat("v")
+
+    def test_kat_v_pkc(self):
+        self._kat("v_pkc")
+
+    def test_kat_v_pkc_skc(self):
+        self._kat("v_pkc_skc")
+
     def test_roundtrip_and_tamper(self):
         for suffix, ps in PARAMETER_SETS.items():
             with self.subTest(ps=suffix):
-                for it in range(2):
+                for it in range(1 if suffix in FIRST_DEFAULT else 2):
                     pk, sk = ps.keypair()
                     self.assertEqual(len(pk), ps.PUBLICKEYBYTES)
                     self.assertEqual(len(sk), ps.SECRETKEYBYTES)
@@ -124,7 +180,7 @@ class TestUov(unittest.TestCase):
 
     def test_variants_agree(self):
         """classic / pkc / pkc_skc are three encodings of the same key pair and signature."""
-        for fam in ("ip", "is"):
+        for fam in ("ip", "is", "iii"):
             seed = os.urandom(48)
             res = []
             for suffix in (fam, fam + "_pkc", fam + "_pkc_skc"):

@@ -44,3 +44,9 @@ The Rust port has NOT been checked with Valgrind or dudect.
 Nothing is missing. The generic Rijndael core of the C code also runs AES (Nb = 4) for
 `nc_accordion`; the Rust accordion uses the bitsliced AES of `nc_common` instead, so this crate
 implements Nb = 8, Nk = 8 only.
+
+## Block-length errors (audit 2026-12)
+`encrypt_blocks` / `decrypt_blocks` panic if the length is not a multiple of 32 bytes (a
+programming error in the caller). `try_encrypt_blocks` / `try_decrypt_blocks` return
+`NcError::InvalidLength` instead and are the ones to use when the length comes from outside the
+program.

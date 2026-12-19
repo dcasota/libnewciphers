@@ -64,24 +64,36 @@ wiped with `nc_common::ct::memzero`. AES in `nc_common` is bitsliced and uses no
 writes, so wiping memory and hiding values from the optimizer rely on `std::hint::black_box`, which
 is a best-effort barrier. SQIsign is not constant-time in the C library either.
 
+## Random numbers and errors
+
+`nc_common::randombytes` uses the operating system. Two things can replace it:
+`set_global_randombytes` installs a generator for the whole process (for example a hardware
+generator; it must be `Send + Sync`), and `set_randombytes_try_hook` installs one for the current
+thread, which is what the tests use. Both can report failure. When the generator fails, every
+scheme returns `Err(NcError::Rng)`; there is no fall-back to another source, and every crate has a
+test for this.
+
+Verification functions return "not valid" for malformed or wrong-length signatures. If memory
+allocation fails, safe Rust aborts the process, where the C library returns an error.
+
 ## Status
 
 | Crate | Status |
 |---|---|
-| `nc_common` | done |
+| `nc_common` | done; hashes checked for every length 0 to 600 and for long messages, 6000 AES key schedules |
 | `nc_mlkem` | complete: 512/768/1024, 240 ACVP vectors |
-| `nc_mldsa` | complete: 44/65/87, 84 ACVP vectors |
-| `nc_slhdsa` | complete: all 12 sets, 146 ACVP vectors |
-| `nc_ascon` | complete: all official vectors |
+| `nc_mldsa` | complete: 44/65/87 with HashML-DSA, external mu and secret-key validation, 228 ACVP vectors |
+| `nc_slhdsa` | complete: all 12 sets and all 12 pre-hash functions, 199 ACVP vectors |
+| `nc_ascon` | complete: all official vectors, incremental hashing, truncated tags and nonce masking |
 | `nc_hqc` | complete: HQC-1/3/5, 100 vectors per set (5 field by field, the rest by checksum) |
 | `nc_rijndael256` | complete: 576 vectors |
 | `nc_wgcm` | complete: 3 profiles, 45 AEAD and 32 hash vectors |
-| `nc_accordion` | complete: 6 modes, 780 vectors |
-| `nc_faest` | complete: all 12 sets, 2 official records per set by checksum |
-| `nc_mayo` | complete: 4 sets, 3 vectors per set |
-| `nc_uov` | complete: 6 sets, 100 vectors per set by checksum |
-| `nc_qruov` | complete: 10 sets, leak-free signing by default, spec-exact via `sign_spec_compat` or the `spec-compat` feature; 100 vectors per set by checksum |
-| `nc_snova` | complete: 3 sets, 3 vectors per set |
-| `nc_mqom` | complete: 6 sets, 3 vectors per set |
-| `nc_sdith` | complete: 12 sets, 20 vectors |
-| `nc_sqisign` | complete: levels 1/3/5 (keygen, sign, verify), 3 vectors per level, plus layer-by-layer comparison with C |
+| `nc_accordion` | complete: 6 modes, 780 vectors plus 3 third-party CHCTR2 vectors |
+| `nc_faest` | complete: all 12 sets, 5 official records per set field by field; all 100 per set with `cargo test -- --ignored` |
+| `nc_mayo` | complete: 4 sets, 100 vectors per set by checksum |
+| `nc_uov` | complete: 12 sets, 100 vectors per set by checksum |
+| `nc_qruov` | complete: 30 sets, leak-free signing by default, spec-exact via `sign_spec_compat` or the `spec-compat` feature; 100 vectors per level-1 set by default, all 3000 with `NC_FULL_KAT=1` |
+| `nc_snova` | complete: the 9 SHAKE sets, 100 vectors per set by checksum |
+| `nc_mqom` | complete: 18 sets, 10 vectors per set |
+| `nc_sdith` | complete: 12 sets, 80 vectors (10 per category-1 set, 5 per category-3/5 set) |
+| `nc_sqisign` | complete: levels 1/3/5; 300 stored signatures verified, key generation and signing for 100/50/30 vectors by default and all with `NC_FULL_KAT=1`; layer-by-layer comparison with C |

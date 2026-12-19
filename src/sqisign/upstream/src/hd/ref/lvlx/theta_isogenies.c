@@ -138,6 +138,11 @@ theta_chain_compute_impl(uint16_t n,
 
     int8_t current = 0;
     current = gluing_start_chain(&first_step, thetaQ1, thetaQ2, pts, todo, space, numP, E12, P12, ker, mode);
+    // libnewciphers: reject at once if the gluing step failed. Upstream's helper returned 0 both for failure and
+    // for the valid position 0, so the chain continued on uninitialised stack data (first_step, thetaQ1,
+    // thetaQ2, pts). This is reachable from verification with a malformed signature.
+    if (current == GLUING_START_CHAIN_FAILED)
+        return 0;
 
     //-------------- GENERIC STEPS --------------------
     theta_isogeny_t step;

@@ -20,9 +20,13 @@
 #define MLK_CONFIG_INTERNAL_API_QUALIFIER static
 #define MLK_CONFIG_EXTERNAL_API_QUALIFIER static
 
-/* Pairwise consistency test is a FIPS 140-3 module requirement, not a FIPS 203 one;
- * left off (default) to keep keygen at its specified cost. */
-/* #define MLK_CONFIG_KEYGEN_PCT */
+/* Pairwise consistency test (encaps + decaps with the fresh key, MLK_ERR_PCT_FAIL on a
+ * mismatch). It is a FIPS 140-3 module requirement (IG 10.3.A), not a FIPS 203 one, so it
+ * is off by default to keep keygen at its specified cost; the CMake option
+ * NC_MLKEM_KEYGEN_PCT turns it on for deployments that want the self-check. */
+#if defined(NC_MLKEM_KEYGEN_PCT)
+#define MLK_CONFIG_KEYGEN_PCT
+#endif
 
 /* Constant-time testing: route upstream secret/declassify markings through
  * include/nc_ct.h (see the small patch in upstream/mlkem/src/common.h). */

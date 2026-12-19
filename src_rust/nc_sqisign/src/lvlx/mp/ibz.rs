@@ -3,7 +3,7 @@
 use super::ct::*;
 use super::modqx::*;
 use super::primality::{probprime_bpsw_internal, qlapoty_find_jacobi_minus_one};
-use super::{Ibz, IBZ_CONST_ONE, IBZ_CONST_TWO, IBZ_CONST_ZERO};
+use super::{Ibz, IBZ_CONST_ONE, IBZ_CONST_THREE, IBZ_CONST_TWO, IBZ_CONST_ZERO};
 use crate::prng::{with_default_domain, PrngDomain};
 
 use super::super::params::IBZ_NLIMBS;
@@ -11,6 +11,40 @@ use super::super::params::IBZ_NLIMBS;
 const NBL: i32 = 64; // NUM_BITS_LIMB
 const MAX_BITS: i32 = (IBZ_NLIMBS as i32) * NBL;
 const WIDE: usize = 2 * IBZ_NLIMBS + 1;
+
+// Fail-closed fault flag of the big-integer layer (C: `ibz_fault_*`, mp.h group ibz_fault).
+//
+// An `Ibz` has a fixed capacity of `IBZ_NLIMBS * 64` bits. The preconditions of this layer (results
+// that fit the capacity, non-zero divisors, moduli that fit the Montgomery mod-q layer, sampling
+// ranges) are only `assert`ed upstream; a violation would silently wrap, index out of bounds
+// (a panic in Rust), divide by zero or loop forever. Every such precondition is checked here: a
+// violation sets this sticky per-thread flag and the operation returns a well-defined (but
+// meaningless) value. Key generation and signing clear the flag on entry and fail if it is set on
+// exit. For honest inputs the flag is never set and no output changes.
+thread_local! {
+    static IBZ_FAULT: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// C: `ibz_fault_clear`.
+pub fn ibz_fault_clear() {
+    IBZ_FAULT.with(|f| f.set(false));
+}
+
+/// C: `ibz_fault_get`. True if a precondition of the big-integer layer was violated since the last clear.
+pub fn ibz_fault_get() -> bool {
+    IBZ_FAULT.with(|f| f.get())
+}
+
+/// C: `ibz_fault_set`.
+pub fn ibz_fault_set() {
+    IBZ_FAULT.with(|f| f.set(true));
+}
+
+// The modulus fits the Montgomery mod-q layer and is odd and positive (C: `ibz_modq_modulus_ok`).
+fn ibz_modq_modulus_ok(p: &Ibz) -> bool {
+    let numwords = (p.bitlen + MODQRADIX + 1) / MODQRADIX;
+    numwords >= 1 && (numwords as usize) < MODQLIMBS && ibz_is_positive(p) != 0 && ibz_is_odd(p) != 0
+}
 
 // C: NUM_LIMBS(bits)
 #[inline(always)]
@@ -167,6 +201,12 @@ pub fn ibz_set_bound(a: &mut Ibz, bitlen: i32) {
 /// C: `ibz_copy_bits`. Imports a non-negative little-endian digit array of `bitlen` bits; the
 /// target gets bound `bitlen + 1`.
 pub fn ibz_copy_bits(target: &mut Ibz, source: &[u64], bitlen: i32) {
+    // fail closed instead of indexing past the limbs (the sign bit needs bitlen + 1 <= capacity)
+    if bitlen < 0 || bitlen + 1 > MAX_BITS {
+        ibz_fault_set();
+        ibz_set(target, 0, 1);
+        return;
+    }
     let n = nl(bitlen);
     target.limbs[..n].copy_from_slice(&source[..n]);
     target.bitlen = bitlen + 1;
@@ -342,6 +382,7 @@ pub fn ibz_add(sum: &mut Ibz, a: &Ibz, b: &Ibz) {
     let b_hi = neg_mask(b);
 
     let mut n = int_max(a.bitlen, b.bitlen) + 1;
+    let capped = n > MAX_BITS;
     n = int_min(n, MAX_BITS);
     sum.bitlen = n;
 
@@ -353,6 +394,14 @@ pub fn ibz_add(sum: &mut Ibz, a: &Ibz, b: &Ibz) {
         sum.limbs[i] = s;
         carry = c;
     }
+    // The bound was clamped to the capacity, so the sum may have wrapped: it did iff both operands
+    // have the same sign and the result has the other one.
+    if capped {
+        let s_hi = 0u64.wrapping_sub(sum.limbs[IBZ_NLIMBS - 1] >> 63);
+        if (!(a_hi ^ b_hi) & (a_hi ^ s_hi)) != 0 {
+            ibz_fault_set();
+        }
+    }
 }
 
 /// C: `ibz_sub`. diff = a - b, bound max(bounds) + 1 (capped at the capacity).
@@ -363,6 +412,7 @@ pub fn ibz_sub(diff: &mut Ibz, a: &Ibz, b: &Ibz) {
     let b_hi = neg_mask(b);
 
     let mut n = int_max(a.bitlen, b.bitlen) + 1;
+    let capped = n > MAX_BITS;
     n = int_min(n, MAX_BITS);
     diff.bitlen = n;
 
@@ -373,6 +423,13 @@ pub fn ibz_sub(diff: &mut Ibz, a: &Ibz, b: &Ibz) {
         let (s, c) = subc(a_limb, b_limb, carry);
         diff.limbs[i] = s;
         carry = c;
+    }
+    // wrap detection as in ibz_add (a - b wraps iff the signs differ and the result's sign is not a's)
+    if capped {
+        let d_hi = 0u64.wrapping_sub(diff.limbs[IBZ_NLIMBS - 1] >> 63);
+        if ((a_hi ^ b_hi) & (a_hi ^ d_hi)) != 0 {
+            ibz_fault_set();
+        }
     }
 }
 
@@ -388,6 +445,11 @@ pub fn ibz_mul(prod: &mut Ibz, a: &Ibz, b: &Ibz) {
 
     let mut res = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
     let mut n = a.bitlen + b.bitlen - 1;
+    // The product is truncated to the capacity below. If the bound had to be clamped, check the actual
+    // sizes: |a*b| < 2^(bitsize(a) + bitsize(b)) must stay below 2^(capacity - 1), else fail closed.
+    if n > MAX_BITS && ibz_bitsize(&m1) + ibz_bitsize(&m2) > MAX_BITS - 1 {
+        ibz_fault_set();
+    }
     n = int_min(n, MAX_BITS);
     res.bitlen = n;
 
@@ -825,6 +887,13 @@ fn mp_div_qlen(ulen: usize, vlen: usize) -> usize {
 /// |remainder| < |b|, remainder has the sign of a. Bounds: quotient gets `a.bitlen`,
 /// remainder `b.bitlen`.
 pub fn ibz_div(quotient: &mut Ibz, remainder: &mut Ibz, a: &Ibz, b: &Ibz) {
+    // division by zero fails closed (C upstream: assert only)
+    if ibz_is_zero(b) != 0 {
+        ibz_fault_set();
+        ibz_set(quotient, 0, 1);
+        ibz_set(remainder, 0, 1);
+        return;
+    }
     let n = int_max(a.bitlen, b.bitlen);
     let l = nl(n);
 
@@ -984,6 +1053,13 @@ pub fn ibz_mul_2exp(product: &mut Ibz, a: &Ibz, exp: u32) {
     let iexp = if exp < MAX_BITS as u32 { exp as i32 } else { MAX_BITS };
 
     let mut bitlen_out = a.bitlen + iexp;
+    // the shift truncates at the capacity; fail closed if significant bits would be shifted out
+    if bitlen_out > MAX_BITS {
+        let sz = ibz_bitsize(a);
+        if sz != 0 && sz + iexp > MAX_BITS - 1 {
+            ibz_fault_set();
+        }
+    }
     bitlen_out = int_min(bitlen_out, MAX_BITS);
     ibz_set_bound(product, bitlen_out);
 
@@ -1033,6 +1109,12 @@ pub fn ibz_two_adic(pow: &Ibz) -> i32 {
 
 /// C: `ibz_mod`. r = a mod b, always non-negative (the sign of b is ignored).
 pub fn ibz_mod(r: &mut Ibz, a: &Ibz, b: &Ibz) {
+    // reduction modulo zero fails closed (C upstream: assert only)
+    if ibz_is_zero(b) != 0 {
+        ibz_fault_set();
+        ibz_set(r, 0, 1);
+        return;
+    }
     let n = int_max(a.bitlen, b.bitlen);
     let l = nl(n);
 
@@ -1197,6 +1279,12 @@ pub fn ibz_pow_mod(res: &mut Ibz, x: &Ibz, e: &Ibz, p: &Ibz) {
     let mut table = [[0u64; MODQLIMBS]; TABLE_SIZE];
     let pbitlen = p.bitlen;
     let numwords = (p.bitlen + MODQRADIX + 1) / MODQRADIX;
+    // fail closed if the modulus does not fit the Montgomery mod-q layer or is not odd and positive
+    if !ibz_modq_modulus_ok(p) || ibz_is_positive(x) == 0 || ibz_is_positive(e) == 0 {
+        ibz_fault_set();
+        ibz_set(res, 0, 1);
+        return;
+    }
     ibz_to_modq(&mut pp, p);
     modqx_modcpy(&pp, &mut two_p, numwords);
     modqx_modshl(1, &mut two_p, numwords);
@@ -1255,14 +1343,28 @@ pub fn ibz_sqrt_m1_mod(res: &mut Ibz, p: &Ibz) {
     let mut two_p = [0u64; MODQLIMBS];
     let mut one = [0u64; MODQLIMBS];
 
+    // fail closed on a modulus outside the function's domain
+    if !ibz_modq_modulus_ok(p) || (ibz_get(p) & 3) != 1 {
+        ibz_fault_set();
+        ibz_set(res, 0, 1);
+        return;
+    }
     ibz_to_modq(&mut pp, p);
     modqx_modcpy(&pp, &mut two_p, numwords);
     modqx_modshl(1, &mut two_p, numwords);
     ibz_div_2exp(&mut e, p, 2);
     let ndash = modqx_getndash(pp[0]);
     modqx_modone(&mut one, &two_p, numwords);
+    // Bounded: for a prime p = 1 mod 4 every draw succeeds with probability 1/2, so 256 failures mean
+    // that p is not such a prime (or that the PRNG failed): fail closed instead of looping forever.
+    let mut tries = 0;
     loop {
-        ibz_rand_interval(&mut x, &IBZ_CONST_ZERO, p);
+        if tries >= 256 || ibz_rand_interval(&mut x, &IBZ_CONST_ZERO, p) == 0 {
+            ibz_fault_set();
+            ibz_set(res, 0, 1);
+            return;
+        }
+        tries += 1;
         ibz_to_modq(&mut xx, &x);
         let t = xx;
         modxpowe_non_ct(&mut xx, &t, &e, &pp, &two_p, ndash, numwords, window);
@@ -1284,6 +1386,12 @@ fn ibz_sqrt_mod_p_1mod4(sqrt: &mut Ibz, a: &Ibz, p: &Ibz) -> i32 {
     let pbitlen = p.bitlen;
     let numwords = (p.bitlen + MODQRADIX + 1) / MODQRADIX;
     let window = if ibz_bitsize(p) <= 160 { 4 } else { 6 };
+    // fail closed on arguments outside the function's domain
+    if !ibz_modq_modulus_ok(p) || ibz_is_positive(a) == 0 || ibz_cmp(p, &IBZ_CONST_THREE) <= 0 {
+        ibz_fault_set();
+        ibz_set(sqrt, 0, 1);
+        return 0;
+    }
 
     // Factor p-1 = q * 2^s with q odd
     let mut pm1 = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
@@ -1298,8 +1406,15 @@ fn ibz_sqrt_mod_p_1mod4(sqrt: &mut Ibz, a: &Ibz, p: &Ibz) -> i32 {
     ibz_div_2exp(&mut qp1o2, &t, 1);
 
     // Find a fixed quadratic non-residue z
+    // bounded (a prime p has (p-1)/2 non-residues: 256 failures mean p is not prime or the PRNG failed)
+    let mut tries = 0;
     loop {
-        ibz_rand_interval(&mut z, &IBZ_CONST_ONE, &pm1);
+        if tries >= 256 || ibz_rand_interval(&mut z, &IBZ_CONST_ONE, &pm1) == 0 {
+            ibz_fault_set();
+            ibz_set(sqrt, 0, 1);
+            return 0;
+        }
+        tries += 1;
         if ibz_legendre(&z, p) == -1 {
             break;
         }
@@ -1370,6 +1485,12 @@ fn ibz_sqrt_mod_p_3mod4(sqrt: &mut Ibz, a: &Ibz, p: &Ibz) -> i32 {
     let pbitlen = p.bitlen;
     let numwords = (p.bitlen + MODQRADIX + 1) / MODQRADIX;
     let window = if ibz_bitsize(p) <= 160 { 4 } else { 6 };
+    // fail closed on arguments outside the function's domain
+    if !ibz_modq_modulus_ok(p) || ibz_is_positive(a) == 0 {
+        ibz_fault_set();
+        ibz_set(sqrt, 0, 1);
+        return 0;
+    }
 
     // e = (p+1)/4
     let mut e = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
@@ -1493,6 +1614,12 @@ pub fn ibz_rand_interval_with_domain(rand: &mut Ibz, a: &Ibz, b: &Ibz, domain: &
     let tmp = bma;
     ibz_add(&mut bma, &tmp, &IBZ_CONST_ONE);
     let numbits = b.bitlen + 64; // Add 64 bits to reduce bias
+    // Fail closed (C upstream: assert only): an empty interval would divide by zero below, and an upper
+    // bound within 64 bits of the capacity does not leave room for the sampled value.
+    if numbits >= MAX_BITS || ibz_cmp(&bma, &IBZ_CONST_ZERO) <= 0 {
+        ibz_fault_set();
+        return 0;
+    }
     let numbytes = ((numbits + 7) / 8) as usize;
     let numwords = (numbits / NBL + 1) as usize;
     let padlen = numbits - (numwords as i32 - 1) * NBL;
@@ -2070,6 +2197,11 @@ pub fn ibz_legendre(a: &Ibz, p: &Ibz) -> i32 {
     if ibz_is_zero(a) != 0 {
         return 0;
     }
+    // fail closed outside the domain (the binary algorithm below needs p odd and positive, a >= 0)
+    if ibz_is_positive(a) == 0 || ibz_is_positive(p) == 0 || ibz_is_even(p) != 0 {
+        ibz_fault_set();
+        return 0;
+    }
 
     let mut u = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
     let mut v = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
@@ -2078,6 +2210,11 @@ pub fn ibz_legendre(a: &Ibz, p: &Ibz) -> i32 {
 
     let mut sym = true;
     while ibz_is_one(&u) == 0 {
+        // u reaches zero exactly when gcd(a, p) != 1, where the Jacobi symbol is 0. (C upstream only
+        // asserted this away and then divided 0 by 4 forever.)
+        if ibz_is_zero(&u) != 0 {
+            return 0;
+        }
         let u4 = (u.limbs[0] % 4) as u32;
 
         if u4 == 0 {
@@ -2225,6 +2362,12 @@ pub fn ibz_invmod(inv: &mut Ibz, a: &Ibz, mod_: &Ibz) -> i32 {
 /// C: `ibz_invmod_2e`. Inverse of a modulo 2^e by Newton-Hensel lifting; inv in [0, 2^e) with
 /// bound e + 1. Returns -1 if a is odd, 0 otherwise.
 pub fn ibz_invmod_2e(inv: &mut Ibz, a: &Ibz, e: i32) -> i32 {
+    // fail closed (C upstream: assert only)
+    if e < 0 || e + 1 > MAX_BITS {
+        ibz_fault_set();
+        ibz_set(inv, 0, 1);
+        return 0;
+    }
     if e == 0 {
         ibz_set(inv, 0, 1);
         return -1;
@@ -2355,6 +2498,12 @@ fn mp_bitlen_non_ct(x: &[u64], nwords: usize) -> i32 {
 
 /// C: `ibz_sqrt_floor`. sqrt = floor(sqrt(a)) for a >= 0; bound `(bitsize(a) + 1) / 2 + 1`.
 pub fn ibz_sqrt_floor(sqrt: &mut Ibz, a: &Ibz) {
+    // fail closed on a negative argument (C upstream: assert only)
+    if ibz_is_positive(a) == 0 {
+        ibz_fault_set();
+        ibz_set(sqrt, 0, 1);
+        return;
+    }
     let b_eff = mp_bitlen_non_ct(&a.limbs, nl(a.bitlen));
 
     if b_eff == 0 {
@@ -2444,6 +2593,12 @@ pub fn ibz_sqrt_floor(sqrt: &mut Ibz, a: &Ibz) {
 /// plus max(reps - 24, 0) random Miller-Rabin rounds (those draw from the default PRNG domain).
 /// Returns -1 if n is probably prime, 0 if composite.
 pub fn ibz_probab_prime(n: &Ibz, reps: i32) -> i32 {
+    // Fail closed (C upstream: assert only). The witness sampling needs 64 spare bits and the Montgomery
+    // layer two; a candidate that large is reported as "not prime" and the fault flag is set.
+    if n.bitlen > MODQBITS - 2 || n.bitlen + 65 >= MAX_BITS {
+        ibz_fault_set();
+        return 0;
+    }
     let mut tight = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
     let mut arg = n;
 
@@ -2468,6 +2623,11 @@ pub fn ibz_probab_prime(n: &Ibz, reps: i32) -> i32 {
 /// one modular exponentiation. Returns -1 if a verified root was stored in `res` (bound
 /// `n.bitlen`), 0 otherwise.
 pub fn ibz_sqrt_m1_mod_verified(res: &mut Ibz, n: &Ibz) -> i32 {
+    // fail closed on a modulus outside the function's domain
+    if !ibz_modq_modulus_ok(n) || (n.limbs[0] & 3) != 1 {
+        ibz_fault_set();
+        return 0;
+    }
     let window = if ibz_bitsize(n) <= 160 { 4 } else { 6 };
 
     // Step 0. Small Jacobi-base selection: find a small prime a such that (a/n) = -1.

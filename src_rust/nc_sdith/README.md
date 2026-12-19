@@ -47,9 +47,9 @@ circuits), `sign.rs` (keygen / sign / verify).
   operands and reduce once. The field inverse (verifier only, public input) is computed as
   `a^(2^lambda - 2)` instead of the extended Euclid of the C code.
 - The bit-matrix transposition uses the naive definition (fixed access pattern).
-- If the proof of work ever returned an all-zero `delta0`, the C code would retry with the
-  same counter forever; this port returns `NcError::Internal` instead. This cannot be
-  reached in practice.
+- If the 32-bit proof-of-work counter space is exhausted, `sign` returns `NcError::Internal`
+  (the C library returns an error as well; upstream aborted the process). An all-zero
+  `delta0` advances the counter, as in the C library. Neither is reached in practice.
 - The 4-way Keccak of upstream is not needed: the per-repetition commitment hashes are
   independent SHAKE instances.
 
@@ -74,11 +74,14 @@ to be constant time on the target, as in the C library.
 
 `tests/kat.rs`, run with `cargo test --release -p nc_sdith`:
 
-- KAT: the vectors of `../../tests/kat/sdith/*.rsp` (first 3 records of the NIST KAT files
-  for category 1, first record for categories 3 and 5), with the NIST AES-256 CTR_DRBG:
+- KAT: the vectors of `../../tests/kat/sdith/*.rsp` (first 10 records of the NIST KAT files
+  for category 1, first 5 records for categories 3 and 5), with the NIST AES-256 CTR_DRBG:
   pk, sk and signature are compared byte for byte and the KAT signature is verified.
-  Status: all 12 parameter sets match (4 x 3 + 8 x 1 = 20 vectors).
+  Status: all 12 parameter sets match (4 x 10 + 8 x 5 = 80 vectors).
 - Per set: round trip, empty message, tampered message / signature / public key, wrong
-  lengths, foreign key.
+  lengths (truncated, halved, empty, extended), foreign key; malformed signatures (all-zero,
+  all-ones, pseudo-random, valid proof-of-work trailer with a pseudo-random body) are
+  rejected without a panic; a failing RNG gives `NcError::Rng`; keypair / sign / verify run
+  on a thread with a 1 MB stack (all buffers of the scheme are heap `Vec`s; no global state).
 - Unit tests: AES-128 against FIPS-197 and `nc_common::aes`, batch consistency of
   Rijndael-256, field arithmetic against a bit-serial reference.

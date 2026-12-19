@@ -25,6 +25,8 @@ the repository path contains non-ASCII characters. If another crate in the works
 ## Common API (crate `nc_common`)
 - `randombytes(buf: &mut [u8]) -> Result<(), NcError>`   system RNG unless a hook is set
 - `set_randombytes_hook(Option<Box<dyn FnMut(&mut [u8]) + Send>>)`   thread-local; tests use it for KATs
+- `set_randombytes_try_hook(..)`   thread-local hook that can fail; tests use it for RNG-failure tests
+- `set_global_randombytes(Option<Arc<dyn Fn(&mut [u8]) -> Result<(), NcError> + Send + Sync>>)`   process-wide replacement for production use
 - `NistCtrDrbg::new(seed: &[u8; 48])`, `.fill(&mut [u8])`           the NIST AES-256 CTR_DRBG of the KAT files
 - `keccak`: `Shake128`, `Shake256` (`new()`, `absorb(&[u8])`, `finalize()`, `squeeze(&mut [u8])`, incremental),
   `sha3_256`, `sha3_384`, `sha3_512`, `keccak_f1600(&mut [u64; 25])`

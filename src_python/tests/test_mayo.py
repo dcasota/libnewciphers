@@ -64,6 +64,47 @@ class TestMayo(unittest.TestCase):
             self.assertTrue(ps.verify(sig, msg, pk))
         print("\n%s KAT: %d vectors ok, %.1f s" % (ps.name, len(vectors), time.perf_counter() - t0))
 
+    def _kat_full(self, ps, name, fname):
+        """All 100 official vectors: SHA-256 of the regenerated .rsp text against the digest of
+        upstream's file (../tests/kat/mayo/SHA256SUMS)."""
+        import hashlib
+        want = None
+        with open(os.path.join(KAT_DIR, "SHA256SUMS"), "r") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) == 2 and parts[1] == fname:
+                    want = parts[0]
+        self.assertIsNotNone(want)
+        drbg = NistCtrDrbg(bytes(range(48)))
+        reqs = [(drbg.random_bytes(48), drbg.random_bytes(33 * (i + 1))) for i in range(100)]
+        h = hashlib.sha256()
+        h.update(("# %s\n\n" % name).encode())
+        for i, (seed, msg) in enumerate(reqs):
+            set_randombytes_hook(NistCtrDrbg(seed).random_bytes)
+            pk, sk = ps.keypair()
+            sig = ps.sign(msg, sk)
+            set_randombytes_hook(None)
+            self.assertTrue(ps.verify(sig, msg, pk))
+            sm = sig + msg
+            h.update(("count = %d\nseed = %s\nmlen = %d\nmsg = %s\npk = %s\nsk = %s\nsmlen = %d\nsm = %s\n\n"
+                      % (i, seed.hex().upper(), len(msg), msg.hex().upper(), pk.hex().upper(), sk.hex().upper(),
+                         len(sm), sm.hex().upper())).encode())
+        self.assertEqual(h.hexdigest(), want, "%s: SHA-256 of the regenerated .rsp" % name)
+
+    def test_kat_full_mayo_1_100_vectors(self):
+        self._kat_full(mayo_1, "MAYO-1", "PQCsignKAT_24_MAYO_1.rsp")
+
+    def test_kat_full_mayo_2_100_vectors(self):
+        self._kat_full(mayo_2, "MAYO-2", "PQCsignKAT_24_MAYO_2.rsp")
+
+    @unittest.skipUnless(FULL, "the 100-vector KAT of MAYO-3 runs with NC_FULL_KAT=1")
+    def test_kat_full_mayo_3_100_vectors(self):
+        self._kat_full(mayo_3, "MAYO-3", "PQCsignKAT_32_MAYO_3.rsp")
+
+    @unittest.skipUnless(FULL, "the 100-vector KAT of MAYO-5 runs with NC_FULL_KAT=1")
+    def test_kat_full_mayo_5_100_vectors(self):
+        self._kat_full(mayo_5, "MAYO-5", "PQCsignKAT_40_MAYO_5.rsp")
+
     def test_kat_mayo_1(self):
         self._kat(*SETS[0][:2])
 

@@ -14,14 +14,35 @@ typedef char nc_mayo_chk_sk[(NC_CONST(SECRETKEYBYTES) == PARAM_NAME(csk_bytes)) 
 typedef char nc_mayo_chk_sig[(NC_CONST(BYTES) == PARAM_NAME(sig_bytes)) ? 1 : -1];
 
 int NC_FN(keypair)(uint8_t *pk, uint8_t *sk) {
+    if (pk == NULL || sk == NULL) {
+        return NC_ERR;
+    }
     return mayo_keypair(0, pk, sk) == MAYO_OK ? NC_OK : NC_ERR;
 }
 
 int NC_FN(sign)(uint8_t *sig, size_t *siglen, const uint8_t *m, size_t mlen, const uint8_t *sk) {
-    return mayo_sign_signature(0, sig, siglen, m, mlen, sk) == MAYO_OK ? NC_OK : NC_ERR;
+    size_t sl = 0;
+    int r;
+    if (siglen != NULL) {
+        *siglen = 0;
+    }
+    if (sig == NULL || sk == NULL || (m == NULL && mlen != 0)) {
+        return NC_ERR;
+    }
+    r = mayo_sign_signature(0, sig, &sl, m, mlen, sk);
+    if (r != MAYO_OK) {
+        return NC_ERR;
+    }
+    if (siglen != NULL) {
+        *siglen = sl;
+    }
+    return NC_OK;
 }
 
 int NC_FN(verify)(const uint8_t *sig, size_t siglen, const uint8_t *m, size_t mlen, const uint8_t *pk) {
+    if (sig == NULL || pk == NULL || (m == NULL && mlen != 0)) {
+        return NC_ERR;
+    }
     if (siglen != (size_t)NC_CONST(BYTES)) {
         return NC_ERR;
     }

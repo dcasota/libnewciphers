@@ -97,8 +97,10 @@ typedef struct theta_gluing
  * @param P12           Input : the additional points to be avaualted
  * @param ker           Input : the kernel of the 2D chain
  * @param mode          Input : the mode the chain is computed in
- * @return              a index indicating where we are in the strategy
+ * @return              a index indicating where we are in the strategy (>= -1), or
+ *                      GLUING_START_CHAIN_FAILED if the gluing isogeny could not be computed (libnewciphers)
  **/
+#define GLUING_START_CHAIN_FAILED (-2) /* libnewciphers: distinct from every valid strategy index */
 int gluing_start_chain(theta_gluing_t *first_step,
                        theta_point_t *thetaQ1,
                        theta_point_t *thetaQ2,

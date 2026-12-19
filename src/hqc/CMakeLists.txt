@@ -29,7 +29,7 @@ foreach(lvl 1 3 5)
   target_compile_definitions(${t} PRIVATE NC_HQC_LEVEL=${lvl} HQC_ARCH_REF=1)
   target_compile_options(${t} PRIVATE ${NC_HQC_NSOPT})
   target_include_directories(${t} PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
+    ${NC_ROOT_DIR}/include
     ${NC_HQC_UP}/common
     ${NC_HQC_UP}/common/hqc-${lvl}
     ${NC_HQC_UP}/ref
@@ -44,14 +44,14 @@ add_library(nc_hqc STATIC
   ${NC_HQC_OBJS}
 )
 target_compile_options(nc_hqc PRIVATE ${NC_HQC_NSOPT})
-target_include_directories(nc_hqc PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(nc_hqc PUBLIC ${NC_ROOT_DIR}/include)
 target_include_directories(nc_hqc PRIVATE ${NC_HQC_UP}/common ${NC_HQC_UP}/lib/fips202)
 target_link_libraries(nc_hqc PUBLIC nc_common)
 
 if(NC_BUILD_TESTS)
   enable_testing()
-  add_executable(test_hqc ${CMAKE_SOURCE_DIR}/tests/test_hqc.c)
+  add_executable(test_hqc ${NC_ROOT_DIR}/tests/test_hqc.c)
   target_link_libraries(test_hqc PRIVATE nc_hqc)
   # KAT files are opened by relative name from this working directory
-  add_test(NAME hqc COMMAND test_hqc WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests/kat/hqc)
+  add_test(NAME hqc COMMAND test_hqc WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/hqc)
 endif()

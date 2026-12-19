@@ -11,18 +11,29 @@ library vendors upstream's `OPT=OPT` implementation `snova_opt.c`). Safe Rust on
 | `i_k` | SNOVA_I_K | (29, 3, 16, 4, 8, 5) | 376 | 96 | 528 |
 | `i_b` | SNOVA_I_B | (27, 4, 16, 4, 6, 5) | 656 | 96 | 388 |
 | `i_s` | SNOVA_I_S | (27, 5, 16, 4, 4, 5) | 1016 | 96 | 272 |
+| `iii_k` | SNOVA_III_K | (38, 4, 16, 4, 8, 7) | 912 | 96 | 688 |
+| `iii_b` | SNOVA_III_B | (38, 5, 16, 4, 6, 7) | 1416 | 96 | 532 |
+| `iii_s` | SNOVA_III_S | (38, 6, 16, 4, 5, 7) | 2032 | 96 | 456 |
+| `v_k` | SNOVA_V_K | (40, 4, 16, 5, 8, 6) | 1216 | 96 | 896 |
+| `v_b` | SNOVA_V_B | (40, 5, 16, 5, 6, 6) | 1891 | 96 | 691 |
+| `v_s` | SNOVA_V_S | (40, 6, 16, 5, 5, 6) | 2716 | 96 | 591 |
 
 Every module offers the API of `include/nc_snova.h`: `keypair()`, `sign(msg, sk)`,
-`verify(sig, msg, pk)`, and the constants `PUBLICKEYBYTES`, `SECRETKEYBYTES`, `BYTES`. The three
-sets share one implementation driven by `snova::Params` (`v`, `o`, `r` and the fixed tables).
+`verify(sig, msg, pk)`, and the constants `PUBLICKEYBYTES`, `SECRETKEYBYTES`, `BYTES`. These are
+the nine SHAKE parameter sets of SNOVA v3.1 (the nine `_AES` variants are not ported, as in the C
+library). They share one implementation, `src/snova_core.rs`, driven by `Params` (`v`, `o`, `r`
+and the fixed tables); the file is compiled once per `(l, m1)` pair, as the modules
+`snova::l4m5` (level I), `snova::l4m7` (level III) and `snova::l5m6` (level V), because `l` and
+`m1` are compile-time constants of the code (array sizes, the powers of `S`).
 
 Ported as in the C wrapper `nc_snova_api.c`: a 48-byte seed and a 16-byte salt from
 `randombytes`, message digest `SHAKE256(m, 64)`, `sk = pk_seed || sk_seed || SHAKE256(pk, 48)`,
 public matrices from the SNOVA-SHAKE expander (block `b` = first 168 bytes of
 `SHAKE128(seed || b)`), round-3 options `FIXED_ABQ`, `HASH_PK`, `ABQ_ALG2`.
 
-`src/abq.rs` holds the fixed public tables `A`, `B`, `q1`, `q2` of the three sets. It was
-converted mechanically from `src/snova/upstream/abq/abq_snova_i_{k,b,s}.h`; the products
+`src/abq.rs` holds the fixed public tables `A`, `B`, `q1`, `q2` of the nine sets and the powers of
+`S` for `l = 5`. It was converted mechanically from
+`src/snova/upstream/abq/abq_snova_{i,iii,v}_{k,b,s}.h` and `abq_snova.h`; the products
 `q1[a] * q2[b]` (`abq_opt_*.h` in C) are computed at run time, and the conversion script checked
 that they equal the precomputed C tables.
 
@@ -63,12 +74,19 @@ on `std::hint::black_box`, which is best effort.
 
 ## Tests
 
-`CARGO_TARGET_DIR=target-mv cargo test -j 2 --release -p nc_snova` (from `src_rust/`), about 9 s.
+`CARGO_TARGET_DIR=target-mv cargo test -j 2 --release -p nc_snova` (from `src_rust/`), about 80 s on a loaded machine.
 
-- KAT: `tests/kat/snova/PQCsignKAT_SNOVA_I_{K,B,S}_first3.rsp` (3 vectors each, the same files
-  as `tests/test_snova.c`): the NIST CTR_DRBG is seeded, the key pair and the signature are
-  generated, and pk, sk and `sm = sig || msg` are compared byte for byte; the signature is
-  verified. **All 3 sets pass, 3/3 vectors each.**
+- **Full KAT, all 9 sets, 100 vectors each (900 vectors)**: the complete `PQCsignKAT_<name>.rsp` is
+  regenerated in memory (NIST CTR_DRBG, key generation, signing, `sm = sig || msg`,
+  verification) and its SHAKE256 digest (24 bytes) is compared with the official value in
+  `tests/kat/snova/KATs` (upstream `dist/KATs`). **All 9 digests match.** Because this port is
+  not a line-by-line port of the table-driven C code, these vectors are the evidence that it
+  computes the same function.
+- First 3 vectors of every set field by field (`tests/kat/snova/*_first3.rsp`, the same files as
+  `tests/test_snova.c`): pk, sk and `sm = sig || msg` byte for byte.
+- All sets on a thread with a 256 KB stack.
+- `rng_failure`, all 9 sets: a failing RNG (`nc_common::set_randombytes_try_hook`) makes `keypair` and
+  `sign` return `NcError::Rng` on their single request; `verify` never asks for randomness.
 - Round trip x8 per set with modified message, modified signature, modified salt, short
   signature, modified public key (seed and `P22`), wrong key lengths.
 - 64 signatures with one key per set (exercises the "singular system" restart).

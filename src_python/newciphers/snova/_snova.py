@@ -1,4 +1,4 @@
-"""SNOVA (round 3, v3.1; q = 16, l = 4), pure Python.
+"""SNOVA (round 3, v3.1; q = 16, l = 4 or 5), pure Python.
 
 Port of ``src/snova/upstream/snova_opt.c`` (the C code is a bitsliced, table-driven
 implementation; this port computes the same maps with plain linear algebra over GF(16)).
@@ -40,7 +40,8 @@ def _mul_f(a, b):
 _MUL = [[_mul_f(a, b) for b in range(16)] for a in range(16)]
 _INV = [0] + [_MUL[a].index(1) for a in range(1, 16)]
 _TAB = [(_MUL[a][1], _MUL[a][2], _MUL[a][4], _MUL[a][8]) for a in range(16)]
-_LOW = int.from_bytes(b"\x11" * 64, "little")         # 128 nibbles, enough for every row here
+_LOW = int.from_bytes(b"\x11" * 256, "little")        # 512 nibbles, enough for every row here
+_LOW_NIBBLES = 512
 _LO_T = bytes(i & 15 for i in range(256))
 _HI_T = bytes(i >> 4 for i in range(256))
 
@@ -101,8 +102,8 @@ class Snova:
     """One SNOVA parameter set: ``keypair()``, ``sign(msg, sk)``, ``verify(sig, msg, pk)``."""
 
     def __init__(self, name, v, o, r, A_hex, B_hex, q12_hex, l=4, m1=5):
-        if l != 4:
-            raise ValueError("only l = 4 is supported")
+        if l not in (4, 5):
+            raise ValueError("only l = 4 and l = 5 are supported")
         self.name = name
         self.v, self.o, self.l, self.r, self.m1 = v, o, l, r, m1
         self.n = n = v + o
@@ -128,7 +129,9 @@ class Snova:
         self.Bn = [[B[i * self.lr + k * l:i * self.lr + (k + 1) * l] for k in range(r)] for i in range(oa)]
         self.Bp = [[_pack(row) for row in rows] for rows in self.Bn]
         self.q12 = [q12[i * self.l2:(i + 1) * self.l2] for i in range(oa)]
-        S = bytes.fromhex("".join("0" + c for c in _tables.GF_S_L4))
+        # the widest nibble-packed row handled by _vec_mul / _lincomb (a Gauss row: o*l*r + 1)
+        assert max(n * l, o * l * r + 1, l * r * l) <= _LOW_NIBBLES
+        S = bytes.fromhex("".join("0" + c for c in (_tables.GF_S_L4 if l == 4 else _tables.GF_S_L5)))
         # S^a as l rows of l elements
         self.S = [[S[a * self.l2 + i * l:a * self.l2 + (i + 1) * l] for i in range(l)] for a in range(l)]
 

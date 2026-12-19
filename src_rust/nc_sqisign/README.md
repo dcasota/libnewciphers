@@ -57,25 +57,42 @@ signed-message form; `sqisign_open` exists internally but is not part of the pub
 
 ## Tests
 
-`cargo test --release -p nc_sqisign` (51 tests + 1 doc test; about 40 s of test run time in release mode on
-the development machine under load, most of it in the per-layer comparisons with C)
+`cargo test -p nc_sqisign` (the workspace builds tests with `opt-level = 2`; about 5 minutes of test run
+time on the development machine under load)
 
-- `tests/kat.rs` (public API, vectors read from `../../tests/kat/sqisign/`, 3 vectors per level as in the C
-  test): with the NIST AES-256 CTR_DRBG seeded from the vector, `keypair()` and `sign()` reproduce **pk, sk
-  and the signature of all 9 vectors bit for bit**, and all 9 signatures verify. It also checks rejection of
-  modified signatures, messages and public keys, wrong lengths, and round trips with the system RNG (3x
-  level 1, 1x level 3, 1x level 5, including an empty message), following `tests/test_sqisign.c`.
+- `tests/kat.rs` (public API, vectors read from `../../tests/kat/sqisign/`, complete copies of the upstream
+  files with 100 vectors per level): all 300 stored signatures verify; with the NIST AES-256 CTR_DRBG seeded
+  from the vector, `keypair()` and `sign()` reproduce **pk, sk and the signature bit for bit** for the first
+  100 / 50 / 30 vectors of lvl1 / lvl3 / lvl5 (all 100 per level with `NC_FULL_KAT=1`). It also checks
+  rejection of modified and malformed signatures and public keys (a flipped bit in every byte at lvl1, every
+  2nd / 3rd byte at lvl3 / lvl5, hint values, constant fillings, non-canonical coordinates, singular curves),
+  wrong lengths, signing with malformed or corrupted secret keys (`Err`, no panic), a failing randomness
+  source (`NcError::Rng`), three concurrent workers on 512 KiB stacks, and round trips with the system RNG.
 - Unit tests inside the layers compare the Rust code with the C library on deterministic inputs: vector
   files in `tests/data/` were produced by C harnesses linked against the C code (the harness sources are
   stored next to them as `*_harness*.txt`). They cover the big-integer layer (every public function,
   values and `bitlen` bounds, random sampling), the quaternion layer (base functions, lattice reduction, and
   the complete quaternion part of key generation and signing for several seeds), field, curve, pairing and
   theta-chain functions, and the accept/reject decision of the verifier for single-bit modifications of a
-  signature. All of them run for all three levels.
+  signature. All of them run for all three levels. `mp::tests::fault_flag` exercises every fail-closed check
+  of the big-integer layer.
 
-Like the C verifier, the verifier accepts a few modifications of a valid signature that only touch the top
-bits of entries of the response matrix (they do not change the value that is used); the bit-flip comparison
-with C covers this, and the tamper tests of `tests/kat.rs` use other positions.
+Like the C verifier (and the specification), the verifier accepts a few modifications of a valid signature
+that only touch the top two bits of entries of the response matrix (they add a point of order <= 4 that the
+isogeny kernel does not see); see "Verification strictness" in `../../src/sqisign/README.md`.
+
+## Robustness (same fixes as in the C library, see `../../src/sqisign/README.md`, "Robustness")
+
+- No panic on caller-controlled input: the one `panic!` of the first port (where upstream C calls `abort()`
+  on a failed Qlapoty step) and three `eprintln!` diagnostics are gone; the failure is returned.
+- `sign` validates the secret key (`secret_key_from_bytes_checked`, `NcError::InvalidInput`), fails if the
+  big-integer layer saw a violated precondition (`ibz_fault_*`: overflow of the fixed capacity, division by
+  zero, modulus or sampling range out of the domain - in Rust these would otherwise be index panics, wrapped
+  values or endless loops), and verifies the signature before returning it (`NcError::Internal` otherwise).
+- `verify` decodes strictly (non-canonical field coordinates are rejected).
+- Key generation makes at most 64 attempts; a failing randomness source gives `NcError::Rng`.
+- The PRNG state and the fault flag are thread-local. Key generation, signing and verification of every level
+  run on a 512 KiB stack (tested).
 
 ## Constant time
 
@@ -95,8 +112,10 @@ with C covers this, and the tamper tests of `tests/kat.rs` use other positions.
 
 - The Cargo features (`lvl1`, `lvl3`, `lvl5`, `mp`, `ec`, `quat`, `quat2`, `sign`; all on by default) exist
   only to build single layers or levels while developing. The public API needs all of them.
-- Internal failures that the C code treats as "should never happen" (for example a failed Qlapoty search)
-  are returned as errors, except the one case where C calls `abort()`: there the port panics.
+- Internal failures that the upstream C code treats as "should never happen" (for example a failed Qlapoty
+  search, where upstream calls `abort()`) are returned as errors; nothing in the library panics on them.
+- A dependent crate must keep the default features: with `default-features = false` only the selected
+  layers are compiled and the level modules lack `keypair` / `sign` / `verify`.
 - On Windows with the GNU toolchain (`x86_64-pc-windows-gnu`) the test binary fails to link when the path
   of the target directory contains non-ASCII characters (MinGW `ld` cannot open the object files listed in
   the linker response file). Either set `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` or use a `CARGO_TARGET_DIR`

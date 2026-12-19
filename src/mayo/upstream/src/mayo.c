@@ -324,6 +324,31 @@ static void eval_public_map(const mayo_params_t *p, const unsigned char *s, cons
 
 // Public API
 
+/*
+ * libnewciphers: expanded keys live on the heap.
+ *
+ * Upstream keeps the expanded secret key (sk_t: P1, P2, O) of mayo_sign_signature(), the
+ * P1||P2 buffer of mayo_keypair_compact() and the expanded public key of mayo_verify() /
+ * mayo_open() in automatic arrays: 0.12 MB for MAYO-2, 0.16 MB for MAYO-1, 0.39 MB for MAYO-3
+ * and 0.85 MB for MAYO-5. A Windows thread has a 1 MB stack by default, so MAYO-5 could not
+ * be used from a thread at all. These four buffers are now taken from malloc() (64-byte
+ * aligned, as the automatic arrays were), wiped and freed; an allocation failure is an error
+ * return. Everything else stays on the stack (tens of KB).
+ */
+#include <stdlib.h>
+static void *nc_mayo_alloc64(size_t size, void **raw) {
+    unsigned char *r = (unsigned char *) malloc(size + 64);
+    *raw = r;
+    if (r == NULL) {
+        return NULL;
+    }
+    return r + (64 - ((uintptr_t) r & 63));
+}
+
+static void nc_mayo_free64(void *raw, size_t size) {
+    mayo_secure_free(raw, size + 64);   /* wipes, then frees; NULL is accepted */
+}
+
 int mayo_keypair(const mayo_params_t *p, unsigned char *pk, unsigned char *sk) {
     return mayo_keypair_compact(p, pk, sk);
 }
@@ -532,18 +557,18 @@ int mayo_sign_signature(const mayo_params_t *p, unsigned char *sig,
               size_t *siglen, const unsigned char *m,
               size_t mlen, const unsigned char *csk) {
     const int use_l = 0; // all backends expand without L and sign implicitly
-    alignas(32) sk_t sk;
-    int ret = expand_sk_internal(p, csk, &sk, use_l);
-    if (ret == MAYO_OK) {
-        ret = sign_signature_internal(p, sig, siglen, m, mlen, &sk, use_l);
+    // libnewciphers: the expanded key is on the heap (see nc_mayo_alloc64)
+    void *sk_raw;
+    sk_t *sk = (sk_t *) nc_mayo_alloc64(sizeof(sk_t), &sk_raw);
+    if (sk == NULL) {
+        return MAYO_ERR;
     }
-    // sk.p holds P1 and P2, expanded from the public seed; secret are O, the seed and,
-    // with MAYO_SIGN_HALF_L, the L' = P1 * O + P2 that replaced P2
-#ifdef MAYO_SIGN_HALF_L
-    mayo_secure_clear(sk.p + PARAM_P1_limbs(p), PARAM_P2_limbs(p) * sizeof(uint64_t));
-#endif
-    mayo_secure_clear(sk.O, sizeof(sk.O));
-    mayo_secure_clear(sk.sk_seed, sizeof(sk.sk_seed));
+    int ret = expand_sk_internal(p, csk, sk, use_l);
+    if (ret == MAYO_OK) {
+        ret = sign_signature_internal(p, sig, siglen, m, mlen, sk, use_l);
+    }
+    // secret are O, the seed and, with MAYO_SIGN_HALF_L, L'; the whole block is wiped
+    nc_mayo_free64(sk_raw, sizeof(sk_t));
     return ret;
 }
 
@@ -584,11 +609,19 @@ int mayo_open(const mayo_params_t *p, unsigned char *m,
     if (smlen < (size_t) PARAM_sig_bytes(p)) {
         return MAYO_ERR;
     }
-    alignas(64) uint64_t epk[P1_LIMBS_MAX + P2_LIMBS_MAX + P3_LIMBS_MAX + MAYO_MVEC_SLACK];
-    if (mayo_expand_pk(p, pk, epk) != MAYO_OK) {
+    // libnewciphers: the expanded key is on the heap (see nc_mayo_alloc64)
+    const size_t epk_size = sizeof(uint64_t) * (P1_LIMBS_MAX + P2_LIMBS_MAX + P3_LIMBS_MAX + MAYO_MVEC_SLACK);
+    void *epk_raw;
+    uint64_t *epk = (uint64_t *) nc_mayo_alloc64(epk_size, &epk_raw);
+    if (epk == NULL) {
         return MAYO_ERR;
     }
-    return mayo_open_epk(p, m, mlen, sm, smlen, epk);
+    int ret = mayo_expand_pk(p, pk, epk);
+    if (ret == MAYO_OK) {
+        ret = mayo_open_epk(p, m, mlen, sm, smlen, epk);
+    }
+    nc_mayo_free64(epk_raw, epk_size);
+    return ret == MAYO_OK ? MAYO_OK : MAYO_ERR;
 }
 
 int mayo_keypair_compact(const mayo_params_t *p, unsigned char *cpk,
@@ -596,7 +629,13 @@ int mayo_keypair_compact(const mayo_params_t *p, unsigned char *cpk,
     int ret = MAYO_OK;
     unsigned char *seed_sk = csk;
     unsigned char S[PK_SEED_BYTES_MAX + O_BYTES_MAX];
-    uint64_t P[P1_LIMBS_MAX + P2_LIMBS_MAX + MAYO_MVEC_SLACK];
+    // libnewciphers: P1 || P2 is on the heap (see nc_mayo_alloc64)
+    const size_t P_size = sizeof(uint64_t) * (P1_LIMBS_MAX + P2_LIMBS_MAX + MAYO_MVEC_SLACK);
+    void *P_raw;
+    uint64_t *P = (uint64_t *) nc_mayo_alloc64(P_size, &P_raw);
+    if (P == NULL) {
+        return MAYO_ERR;
+    }
     uint64_t P3[O_MAX*O_MAX*M_VEC_LIMBS_MAX + MAYO_MVEC_SLACK] = {0};
 
     unsigned char *seed_pk;
@@ -659,7 +698,7 @@ int mayo_keypair_compact(const mayo_params_t *p, unsigned char *cpk,
 #endif
     mayo_secure_clear(S, PK_SEED_BYTES_MAX + O_BYTES_MAX);
     mayo_secure_clear(O, sizeof(O));
-    mayo_secure_clear(P2, PARAM_P2_limbs(p)*sizeof(uint64_t));
+    nc_mayo_free64(P_raw, P_size);   // wipes P1 || P2 (P2 was overwritten with secret-dependent data)
     mayo_secure_clear(P3, sizeof(P3));
     return ret;
 }
@@ -764,12 +803,18 @@ int mayo_open_epk(const mayo_params_t *p, unsigned char *m,
 int mayo_verify(const mayo_params_t *p, const unsigned char *m,
                 size_t mlen, const unsigned char *sig,
                 const unsigned char *cpk) {
-    alignas(64) uint64_t pk[P1_LIMBS_MAX + P2_LIMBS_MAX + P3_LIMBS_MAX + MAYO_MVEC_SLACK];
-
-    int ret = mayo_expand_pk(p, cpk, pk);
-    if (ret != MAYO_OK) {
+    // libnewciphers: the expanded key is on the heap (see nc_mayo_alloc64)
+    const size_t pk_size = sizeof(uint64_t) * (P1_LIMBS_MAX + P2_LIMBS_MAX + P3_LIMBS_MAX + MAYO_MVEC_SLACK);
+    void *pk_raw;
+    uint64_t *pk = (uint64_t *) nc_mayo_alloc64(pk_size, &pk_raw);
+    if (pk == NULL) {
         return MAYO_ERR;
     }
 
-    return mayo_verify_epk(p, m, mlen, sig, pk);
+    int ret = mayo_expand_pk(p, cpk, pk);
+    if (ret == MAYO_OK) {
+        ret = mayo_verify_epk(p, m, mlen, sig, pk);
+    }
+    nc_mayo_free64(pk_raw, pk_size);
+    return ret == MAYO_OK ? MAYO_OK : MAYO_ERR;
 }

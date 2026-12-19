@@ -35,10 +35,10 @@ dim2id2iso_ideal_to_isogeny_qlapoty(quat_alg_elem_t *beta1,
     ret = quat_qlapoty(beta1, d1, &theta, ideal);
     assert(ibz_is_odd(d1));
 
-    if (!ret) {
-        fprintf(stderr, "Qlapoty failed. This should never happen. Please report this failure to the developers.\n");
-        abort();
-    }
+    // libnewciphers: upstream printed to stderr and called abort() here. A library must not terminate the
+    // process: report the failure (key generation retries, signing returns an error).
+    if (!ret)
+        return 0;
 
     if (ret) {
         // Evalaute theta over basis of E0

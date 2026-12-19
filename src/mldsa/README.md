@@ -19,12 +19,32 @@ API (`include/nc_mldsa.h`), per set:
   (rnd = 32 bytes from `nc_randombytes()`); detached, fixed-length signatures; `verify` rejects any
   other signature length (FIPS 204 §3.6.2).
 - `sign_ctx` / `verify_ctx` — same with a context string of 0..255 bytes; `ctxlen > 255` → error.
-- `keypair_internal(pk, sk, xi)`, `sign_internal(sig, siglen, M', M'len, rnd, sk)`,
-  `verify_internal(sig, siglen, M', M'len, pk)` — Alg. 6–8 for ACVP/KAT testing (all-zero rnd =
-  deterministic variant). M' is passed pre-formatted (pure: `0x00 || ctxlen || ctx || M`).
-- Errors (RNG failure, bad lengths, `MLD_ERR_*` from upstream) return `NC_ERR`; failed signing
-  leaves an all-zero signature and `*siglen = 0`; failed keygen zeroizes pk and sk.
-Not exposed: HashML-DSA (pre-hash), external-mu, `pk_from_sk`.
+- `sign_ctx_deterministic` — the FIPS 204 deterministic variant (rnd = 0^32); uses no RNG.
+- `hash_sign_digest` / `hash_sign_digest_deterministic` / `hash_verify_digest` — **HashML-DSA**
+  (Alg. 4/5, pre-hash). The caller hashes the message with one of the 12 approved functions
+  (`NC_MLDSA_PH_SHA2_224` ... `NC_MLDSA_PH_SHAKE_256`, same numbering as `nc_slhdsa_prehash`) and
+  passes the digest; the library adds `0x01 || ctxlen || ctx || OID` and rejects a digest whose
+  length does not match the function. (mldsa-native contains SHA-3/SHAKE only, so the library does
+  not hash the message itself; this is also the interface a hash-then-sign deployment needs.)
+- `compute_mu` / `sign_extmu` / `sign_extmu_deterministic` / `verify_extmu` — **external mu**:
+  `mu = H(H(pk) || 0x00 || ctxlen || ctx || M)` is computed from public data (possibly in another
+  module) and signed / verified as a 64-byte value. Such a signature is an ordinary ML-DSA signature.
+- `pk_from_sk(pk, sk)` — **key-format check** for an imported secret key (s1/s2 range, stored t0 and
+  tr consistent with the recomputed public key) and recovery of pk. FIPS 204 mandates no check on sk
+  beyond its length, so the signing functions do not run it on every call; a malformed sk cannot
+  hang them (upstream bounds the number of signing attempts by the 16-bit ExpandMask counter).
+- `keypair_internal(pk, sk, xi)` — Alg. 6: the key pair determined by the 32-byte seed ξ. This is
+  the supported way to store only the seed as private key and re-expand it.
+- `sign_internal(sig, siglen, M', M'len, rnd, sk)`, `verify_internal(sig, siglen, M', M'len, pk)` —
+  Alg. 7/8 for ACVP/KAT testing (all-zero rnd = deterministic variant). M' is passed pre-formatted
+  (pure: `0x00 || ctxlen || ctx || M`).
+- Errors (RNG failure, bad lengths, unknown pre-hash id, `MLD_ERR_*` from upstream) return `NC_ERR`;
+  failed signing leaves an all-zero signature and `*siglen = 0`; failed keygen zeroizes pk and sk.
+- Key-pair consistency test: off by default (FIPS 204 does not require it; it is a FIPS 140-3
+  IG 10.3.A module requirement and roughly triples keygen cost). `-DNC_MLDSA_KEYGEN_PCT=ON`
+  compiles upstream's PCT (sign + verify with the fresh key) into `keypair` / `keypair_internal`.
+Not exposed: upstream's `signature_pre_hash_shake256` convenience (covered by `hash_*_digest` with
+`NC_MLDSA_PH_SHAKE_256`), the pausable-signing hooks and custom allocators.
 
 ## Build / what was changed
 
@@ -37,7 +57,7 @@ Not exposed: HashML-DSA (pre-hash), external-mu, `pk_from_sk`.
 - `nc_mldsa_config.h` (`MLD_CONFIG_FILE`): `MLD_CONFIG_MULTILEVEL_BUILD`, namespace prefix
   `nc_mldsa_up` (upstream's own namespace mechanism), `MLD_CONFIG_INTERNAL_API_QUALIFIER static` and
   `MLD_CONFIG_EXTERNAL_API_QUALIFIER static __attribute__((unused))` → **every upstream function is
-  static**; `libnc_mldsa.a` exports exactly the 24 `nc_mldsa_{44,65,87}_*` functions
+  static**; `libnc_mldsa.a` exports exactly the 51 `nc_mldsa_{44,65,87}_*` functions
   (`nm -g --defined-only build-mldsa/src/mldsa/libnc_mldsa.a | grep -v ' nc_mldsa_'` prints only the
   member header). Custom hooks: `mld_zeroize` → `nc_memzero()`, `mld_randombytes` → `nc_randombytes()`
   (failure → `MLD_ERR_RNG_FAIL` → `NC_ERR`). `MLD_CONFIG_CT_TESTING_ENABLED` iff `NC_CT_TESTING`.
@@ -66,11 +86,36 @@ Not exposed: HashML-DSA (pre-hash), external-mu, `pk_from_sk`.
      `sign_internal` on a locally formatted M'; every signature is also verified.
    - `mldsa_sigver.txt`: 30 vectors, per set and interface one valid + each failure reason
      (modified message / commitment / z / hint) → 6 valid, 24 invalid.
-   Not covered: HashML-DSA (`preHash`) and external-mu groups (not exposed by the API).
+   - `mldsa_siggen_ext.txt` (1.35 MB): 66 vectors from the same ACVP file, the **preHash** groups
+     (HashML-DSA: per set all 12 hash functions deterministic + 4 hedged) and the **externalMu**
+     groups (per set 3 deterministic + 3 hedged). Hedged vectors run through the public hedged API
+     with rnd delivered by the RNG hook; deterministic ones through the `_deterministic` API with a
+     failing RNG installed. The vectors carry no pk: it is recovered with `pk_from_sk` (which thereby
+     also validates 66 ACVP secret keys) and every signature is verified.
+   - `mldsa_sigver_ext.txt` (1.09 MB): 78 vectors, preHash (11 per set, every failure reason) and
+     externalMu (all 15 per set) → 16 valid, 62 invalid.
+   - For the preHash vectors the converter added `ph = PH(msg)` (Python `hashlib`); the C test signs
+     that digest. The Python port's test recomputes every digest from `msg` independently.
+   - Every deterministic external/pure vector is also reproduced through `sign_ctx_deterministic`
+     and through `compute_mu` + `sign_extmu_deterministic`; every keyGen vector also checks
+     `pk_from_sk(sk) == pk`.
    The parser validates every hex length against fixed buffer caps before decoding, and all
-   lengths against the parameter set before use. **Status: all 84 vectors pass.**
+   lengths against the parameter set before use. **Status: all 228 vectors pass.**
+3. Deterministic / HashML-DSA / external-mu / `pk_from_sk` behaviour per set: all 12 pre-hash ids
+   round trip; wrong OID, wrong digest length, unknown id (0, 13, -1), pure-vs-pre-hash and
+   internal domain separation, 256-byte context rejected; external-mu signatures verify as pure and
+   vice versa; `pk_from_sk` rejects a modified rho / tr / t0 and an out-of-range s1; RNG failure is
+   propagated by `hash_sign_digest` and `sign_extmu` with wiped outputs, and the deterministic
+   functions work with a failing RNG.
+4. The whole test also passes with `-DNC_MLDSA_KEYGEN_PCT=ON`.
 
 ## Constant time (`tests/ct/ct_check mldsa44|mldsa65|mldsa87`, keygen + sign)
+
+The functions added later (`sign_ctx_deterministic`, `hash_sign_digest*`, `sign_extmu*`,
+`pk_from_sk`) are not separate `ct_check` targets. The signing variants run the same
+`mld_sign_signature_internal` as `sign` (they differ only in how the public M' / mu and rnd are
+formed); `compute_mu` handles public data only; `pk_from_sk` adds the one declassification
+listed in the table. The results below were measured before these functions were exposed.
 
 Secrets: ξ (poisoned RNG) and sk; rnd for hedged signing is poisoned too. Upstream's own
 declassification hooks (routed through `NC_CT_DECLASSIFY`) mark as public only:
@@ -86,7 +131,7 @@ declassification hooks (routed through `NC_CT_DECLASSIFY`) mark as public only:
 | `sign.c` `sig` | σ, output of Alg. 7 line 33 |
 | `sign.c` verify `cmp` | Boolean output of Alg. 8 |
 | `poly_kl.c` `t_valid` | per-nibble rejection in RejBoundedPoly (Alg. 31/15) during keygen s1/s2 sampling | reveals which positions of the SHAKE256 stream were rejected, not accepted coefficients (upstream comment) |
-| (`sign.c` pk_from_sk `check`, pk) | unreachable from the `nc_mldsa_*` API | — |
+| `sign.c` pk_from_sk `check`, pk | Boolean result of the secret-key validation and the recomputed public key (`nc_mldsa_<ps>_pk_from_sk`) | the comparisons of t0 / tr and the range checks are accumulated without branching; only the verdict and pk (zeroized on failure) are public |
 
 No division/modulo on secrets (upstream uses Barrett/Montgomery and constant-time selects).
 Results (Valgrind memcheck, gcc 15.2 -O2, WSL Ubuntu): **normal mode 0 errors** for mldsa44/65/87.

@@ -66,7 +66,12 @@ static int keypair_internal(const slh_param_t *prm, size_t n, size_t sigbytes, u
     if (pk == NULL || sk == NULL || sk_seed == NULL || sk_prf == NULL || pk_seed == NULL ||
         !sizes_ok(prm, n, sigbytes))
         return NC_ERR;
-    return slh_keygen_internal(sk, pk, sk_seed, sk_prf, pk_seed, prm) == 0 ? NC_OK : NC_ERR;
+    if (slh_keygen_internal(sk, pk, sk_seed, sk_prf, pk_seed, prm) != 0) {
+        nc_memzero(sk, 4 * n);   /* never leave a partial key behind */
+        nc_memzero(pk, 2 * n);
+        return NC_ERR;
+    }
+    return NC_OK;
 }
 
 /* hedged: 1 = opt_rand from nc_randombytes, 0 = deterministic (opt_rand = PK.seed).

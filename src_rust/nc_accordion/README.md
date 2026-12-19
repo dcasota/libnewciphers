@@ -68,3 +68,19 @@ Also, per mode: round trips for 60 lengths from one block to 4096 bytes with twe
 bytes; diffusion (one flipped plaintext or tweak bit changes every ciphertext block);
 CHCTR2 = HCTR2 under K2 after HCTR2 under K1; wrong key and buffer lengths; the caps, including
 the exact boundaries with lowered caps.
+
+## Interface properties (audit 2026-12)
+- **One-shot only, by construction.** HCTR2 is a two-pass wide-block mode: every output byte
+  depends on every input byte, so there is no incremental interface and the whole message must be
+  in memory. In place is supported.
+- **Where the input caps come from.** They are not buffer sizes or 32-bit lengths: the code handles
+  any `size_t` length (128-bit tweak-length encoding, `size_t` block counter), and HCTR2 over
+  Rijndael-256 is capped by `size_t` only. The HCTR2 (2^48 bits) and CHCTR2 (2^64 bits) caps are a
+  deliberate policy: the data volume NIST names for Acc128 and BBBAcc, which is also what the
+  security proofs cover. The HCTR2 paper itself allows longer inputs, so the HCTR2 cap rejects
+  inputs above 2^45 bytes (32 TiB in one call) that the paper would accept. Such a call cannot
+  occur on current hardware.
+- **Third-party vectors for CHCTR2.** `tests/kat/accordion/chctr2_aes{128,256}_hctr2rs.txt` hold the
+  three known answers published in jedisct1/rust-hctr2 (`src/chctr2.rs`), copied unchanged.
+- The hidden `testing` module can lower a cap for the boundary tests; it cannot raise one above the
+  mode's default.

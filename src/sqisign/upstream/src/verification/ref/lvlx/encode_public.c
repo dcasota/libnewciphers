@@ -125,6 +125,16 @@ public_key_from_bytes(public_key_t *pk, const byte_t *enc)
     return enc;
 }
 
+// libnewciphers: strict variant, see verification.h
+int
+public_key_from_bytes_checked(public_key_t *pk, const byte_t *enc)
+{
+    fp2_t chk;
+    uint32_t canonical = fp2_decode(&chk, enc);
+    public_key_from_bytes(pk, enc);
+    return canonical == 0xFFFFFFFF;
+}
+
 void
 signature_to_bytes(byte_t *enc, const signature_t *sig)
 {
@@ -177,4 +187,14 @@ signature_from_bytes(signature_t *sig, const byte_t *enc)
     sig->hint_chall = *enc++;
 
     assert(enc - start == SIGNATURE_BYTES);
+}
+
+// libnewciphers: strict variant, see verification.h
+int
+signature_from_bytes_checked(signature_t *sig, const byte_t *enc)
+{
+    fp2_t chk;
+    uint32_t canonical = fp2_decode(&chk, enc);
+    signature_from_bytes(sig, enc);
+    return canonical == 0xFFFFFFFF;
 }

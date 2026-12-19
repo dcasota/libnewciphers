@@ -324,7 +324,11 @@ pub(crate) fn keygen_internal(
 pub(crate) fn keygen(p: &Params) -> Result<(Vec<u8>, Vec<u8>), NcError> {
     let n = p.n;
     let mut seeds = [0u8; 3 * MAX_N];
-    randombytes(&mut seeds[..3 * n])?;
+    if let Err(e) = randombytes(&mut seeds[..3 * n]) {
+        // the buffer content is unspecified after a failure: do not leave it behind
+        memzero(&mut seeds);
+        return Err(e);
+    }
     let r = keygen_internal(p, &seeds[..n], &seeds[n..2 * n], &seeds[2 * n..3 * n]);
     memzero(&mut seeds);
     r
@@ -432,7 +436,10 @@ pub(crate) fn sign(p: &Params, mode: Mode, hedged: bool, msg: &[u8], ctx: &[u8],
     }
     let mut rnd = [0u8; MAX_N];
     let addrnd = if hedged {
-        randombytes(&mut rnd[..p.n])?;
+        if let Err(e) = randombytes(&mut rnd[..p.n]) {
+            memzero(&mut rnd);
+            return Err(e);
+        }
         Some(&rnd[..p.n])
     } else {
         None

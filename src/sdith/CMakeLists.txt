@@ -39,7 +39,7 @@ target_link_libraries(nc_sdith PUBLIC nc_common)
 if(NOT WIN32)
   target_link_libraries(nc_sdith PRIVATE m)
 endif()
-target_include_directories(nc_sdith PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(nc_sdith PUBLIC ${NC_ROOT_DIR}/include)
 target_include_directories(nc_sdith PRIVATE
   ${SDITH_UP}/src ${SDITH_UP}/lib/sha3 ${SDITH_UP}/lib/sha3/opt64 ${SDITH_UP}/lib/aes)
 target_compile_definitions(nc_sdith PRIVATE ONLY_REF_IMPLEMENTATION NDEBUG)
@@ -49,9 +49,9 @@ target_compile_options(nc_sdith PRIVATE
 
 if(NC_BUILD_TESTS)
   enable_testing()
-  add_executable(test_sdith ${CMAKE_SOURCE_DIR}/tests/test_sdith.c)
+  add_executable(test_sdith ${NC_ROOT_DIR}/tests/test_sdith.c)
   target_link_libraries(test_sdith PRIVATE nc_sdith)
   # KAT files are opened with relative names (the source path is non-ASCII).
-  add_test(NAME sdith COMMAND test_sdith WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests/kat/sdith)
+  add_test(NAME sdith COMMAND test_sdith WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/sdith)
   set_tests_properties(sdith PROPERTIES TIMEOUT 1800)
 endif()

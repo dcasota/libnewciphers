@@ -313,6 +313,29 @@ impl Rijndael256 {
         }
     }
 
+    /// Like [`Rijndael256::encrypt_blocks`], but a length that is not a multiple of 32 gives
+    /// [`NcError::InvalidLength`] (and leaves `data` unchanged) instead of a panic. Use this
+    /// one when the length comes from outside the program.
+    pub fn try_encrypt_blocks(&self, data: &mut [u8]) -> Result<(), NcError> {
+        // public: the length is not secret
+        if data.len() % BLOCKBYTES != 0 {
+            return Err(NcError::InvalidLength);
+        }
+        self.encrypt_blocks(data);
+        Ok(())
+    }
+
+    /// Like [`Rijndael256::decrypt_blocks`], but with an error instead of a panic for a
+    /// length that is not a multiple of 32.
+    pub fn try_decrypt_blocks(&self, data: &mut [u8]) -> Result<(), NcError> {
+        // public: the length is not secret
+        if data.len() % BLOCKBYTES != 0 {
+            return Err(NcError::InvalidLength);
+        }
+        self.decrypt_blocks(data);
+        Ok(())
+    }
+
     /// Wipes the expanded key (`nc_rijndael256_clear`). The context must not be used afterwards
     /// (it then holds the all-zero round keys). Dropping the value wipes it as well.
     pub fn clear(&mut self) {

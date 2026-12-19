@@ -1,7 +1,7 @@
 //! ExpandEquations and the PIOP (ComputePAlpha / RecomputePAlpha).
 
 use crate::field::{evaluation_point, ext_dot, ext_mul, ext_parse, tri_inf_mat_mul, SecExt};
-use crate::params::{Params, DIGEST, SEED};
+use crate::params::{Params, MAX_SEED};
 use crate::sym::{prg, xof, DS_GAMMA, DS_SEEDEQ};
 
 /// The public MQ system: `a[i]` is a lower-triangular n x n matrix (row-major, n per row),
@@ -29,9 +29,10 @@ pub fn expand_equations(p: &Params, mseed_eq: &[u8]) -> Equations {
     let mut b = vec![0u16; p.m_mu() * n];
     let mut stream = vec![0u8; nb_eq];
     for i in 0..p.m_mu() {
-        let mut seed_eq = [0u8; SEED];
-        xof(DS_SEEDEQ, &[mseed_eq, &(i as u16).to_le_bytes()], &mut seed_eq);
-        prg(&seed_eq, &mut stream);
+        let mut seed_eq = [0u8; MAX_SEED];
+        let seed_eq = &mut seed_eq[..p.seed()];
+        xof(p, DS_SEEDEQ, &[mseed_eq, &(i as u16).to_le_bytes()], seed_eq);
+        prg(p, seed_eq, &mut stream);
         let mut k = 0;
         for j in 0..n {
             let row = &mut a[(i * n + j) * n..(i * n + j) * n + j + 1];
@@ -46,7 +47,7 @@ pub fn expand_equations(p: &Params, mseed_eq: &[u8]) -> Equations {
 /// Gamma = XOF_8(com1[e]): eta rows of M / mu extension-field elements.
 fn expand_batching_challenge(p: &Params, com: &[u8]) -> Vec<u16> {
     let mut stream = vec![0u8; p.eta() * p.y_bytes()];
-    xof(DS_GAMMA, &[&com[..DIGEST]], &mut stream);
+    xof(p, DS_GAMMA, &[&com[..p.digest()]], &mut stream);
     let mut gamma = vec![0u16; p.eta() * p.m_mu()];
     ext_parse(p, &stream, &mut gamma);
     gamma
@@ -80,7 +81,7 @@ pub fn compute_p_alpha(
     let mut z0 = SecExt::new(mm);
     let mut z1 = SecExt::new(mm);
     for e in 0..p.tau {
-        let gamma = expand_batching_challenge(p, &com1[e * DIGEST..]);
+        let gamma = expand_batching_challenge(p, &com1[e * p.digest()..]);
         let x0e = &x0[e * n..(e + 1) * n];
         for i in 0..mm {
             tri_inf_mat_mul(eq.a(p, i), x0e, &mut t0, n);
@@ -114,7 +115,7 @@ pub fn recompute_p_alpha(
     let mut v_t = vec![0u16; n];
     let mut v_z = vec![0u16; mm];
     for e in 0..p.tau {
-        let gamma = expand_batching_challenge(p, &com1[e * DIGEST..]);
+        let gamma = expand_batching_challenge(p, &com1[e * p.digest()..]);
         let r = evaluation_point(i_star[e]);
         let r2 = ext_mul(r, r);
         let v_x = &x_eval[e * n..(e + 1) * n];

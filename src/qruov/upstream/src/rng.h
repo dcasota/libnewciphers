@@ -50,7 +50,9 @@ randombytes_init(unsigned char *entropy_input,
                  unsigned char *personalization_string,
                  int security_strength);
 
-void
+/* libnewciphers: returns 0 on success and non-zero when the system RNG failed (NIST's
+ * prototype returns void, which leaves no way to report the failure except abort()). */
+int
 randombytes(unsigned char *x, unsigned long long xlen);
 
 #endif /* rng_h */

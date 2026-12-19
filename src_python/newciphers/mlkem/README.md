@@ -23,9 +23,9 @@ All three parameter sets, as the objects `mlkem_512`, `mlkem_768`, `mlkem_1024`:
 | Python | C (`nc_mlkem_<ps>_...`) | Notes |
 |---|---|---|
 | `keypair() -> (pk, sk)` | `keypair` | one 64-byte RNG request (d \|\| z) |
-| `keypair_derand(coins) -> (pk, sk)` | `keypair_derand` | coins = d \|\| z, 64 bytes; testing only |
+| `keypair_derand(coins) -> (pk, sk)` | `keypair_derand` | coins = d \|\| z, 64 bytes: the key pair determined by the seed (seed-based key storage) |
 | `encaps(pk) -> (ct, ss)` | `encaps` | one 32-byte RNG request (m) |
-| `encaps_derand(pk, m) -> (ct, ss)` | `encaps_derand` | testing only |
+| `encaps_derand(pk, m) -> (ct, ss)` | `encaps_derand` | m = 32 fresh random secret bytes; known-answer tests or a caller-supplied RNG |
 | `decaps(ct, sk) -> ss` | `decaps` | implicit rejection |
 | `check_pk(pk) -> bool` | `check_pk` | FIPS 203 section 7.2 modulus check |
 | `check_sk(sk) -> bool` | `check_sk` | FIPS 203 section 7.3 hash check |
@@ -54,7 +54,8 @@ Differences from the C API (Python conventions of `PORTING.md`):
   leaves the length check to the caller.
 
 Not ported: nothing of the public API is missing. The optional pairwise-consistency test of
-mlkem-native is switched off in the C build and does not exist here.
+mlkem-native (C build option `NC_MLKEM_KEYGEN_PCT`, off by default; a FIPS 140-3 module
+self-test that FIPS 203 does not require) does not exist here.
 
 ## Tests
 

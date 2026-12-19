@@ -198,6 +198,60 @@ static void run_misc(void)
           "random IVs");
     g.count = NC_WGCM_MAX_INVOCATIONS;
     CHECK(nc_wgcm_ivgen_next(&g, iv) != 0, "random ivgen limit");
+    { /* parameter space: only 32-byte keys, 24-byte nonces and 16/24/32-byte tags exist */
+        static const size_t badtag[] = {0, 1, 4, 8, 12, 15, 17, 23, 25, 31, 33, 64};
+        static const size_t badnonce[] = {0, 8, 12, 16, 23, 25, 32};
+        static const size_t badkey[] = {0, 16, 24, 31, 33, 64};
+        uint8_t pt[40], ct[40], dt[40], t[64], k[64] = {9}, n[32] = {7};
+        size_t j, tl;
+        int prof;
+        memset(pt, 0x33, sizeof pt);
+        memset(ct, 0, sizeof ct);
+        memset(t, 0, sizeof t);
+        for (j = 0; j < sizeof badtag / sizeof badtag[0]; j++) {
+            CHECK(nc_wgcm_encrypt(k, 32, n, 24, NULL, 0, pt, 40, ct, t, badtag[j]) != 0, "taglen %u accepted", (unsigned)badtag[j]);
+            memset(dt, 0xAA, sizeof dt);
+            CHECK(nc_wgcm_decrypt(k, 32, n, 24, NULL, 0, ct, 40, dt, t, badtag[j]) != 0 && is_zero(dt, 40),
+                  "decrypt taglen %u accepted", (unsigned)badtag[j]);
+        }
+        for (j = 0; j < sizeof badnonce / sizeof badnonce[0]; j++)
+            CHECK(nc_wgcm_encrypt(k, 32, n, badnonce[j], NULL, 0, pt, 40, ct, t, 32) != 0 &&
+                  nc_wgcm_decrypt(k, 32, n, badnonce[j], NULL, 0, ct, 40, dt, t, 32) != 0,
+                  "noncelen %u accepted", (unsigned)badnonce[j]);
+        for (j = 0; j < sizeof badkey / sizeof badkey[0]; j++)
+            CHECK(nc_wgcm_encrypt(k, badkey[j], n, 24, NULL, 0, pt, 40, ct, t, 32) != 0 &&
+                  nc_wgcm_decrypt(k, badkey[j], n, 24, NULL, 0, ct, 40, dt, t, 32) != 0,
+                  "keylen %u accepted", (unsigned)badkey[j]);
+        CHECK(nc_wgcm_encrypt(NULL, 32, n, 24, NULL, 0, pt, 40, ct, t, 32) != 0 &&
+              nc_wgcm_encrypt(k, 32, NULL, 24, NULL, 0, pt, 40, ct, t, 32) != 0 &&
+              nc_wgcm_encrypt(k, 32, n, 24, NULL, 0, NULL, 40, ct, t, 32) != 0 &&
+              nc_wgcm_encrypt(k, 32, n, 24, NULL, 0, pt, 40, NULL, t, 32) != 0 &&
+              nc_wgcm_encrypt(k, 32, n, 24, NULL, 0, pt, 40, ct, NULL, 32) != 0 &&
+              nc_wgcm_decrypt(k, 32, n, 24, NULL, 0, ct, 40, dt, NULL, 32) != 0, "NULL arguments accepted");
+        /* empty message and empty AAD with NULL pointers (a pure MAC over nothing) */
+        CHECK(nc_wgcm_encrypt(k, 32, n, 24, NULL, 0, NULL, 0, NULL, t, 16) == 0 &&
+              nc_wgcm_decrypt(k, 32, n, 24, NULL, 0, NULL, 0, NULL, t, 16) == 0, "empty message with NULL buffers");
+        t[0] ^= 1;
+        CHECK(nc_wgcm_decrypt(k, 32, n, 24, NULL, 0, NULL, 0, NULL, t, 16) != 0, "empty message, bad tag accepted");
+        /* every tag byte is compared, for every tag length and profile; a shorter tag is a
+         * prefix of the 32-byte tag; a rejected in-place decryption erases the buffer */
+        for (prof = 0; prof < 3; prof++)
+            for (tl = 16; tl <= 32; tl += 8) {
+                uint8_t t32[32];
+                CHECK(nc_wgcm_encrypt_profile(prof, k, 32, n, 24, pt, 7, pt, 40, ct, t, tl) == 0 &&
+                      nc_wgcm_encrypt_profile(prof, k, 32, n, 24, pt, 7, pt, 40, dt, t32, 32) == 0 &&
+                      memcmp(t, t32, tl) == 0 && memcmp(ct, dt, 40) == 0, "tag %u is not a prefix of the 32-byte tag", (unsigned)tl);
+                for (j = 0; j < tl; j++) {
+                    t[j] ^= 0x04;
+                    memcpy(dt, ct, 40);
+                    CHECK(nc_wgcm_decrypt_profile(prof, k, 32, n, 24, pt, 7, dt, 40, dt, t, tl) != 0 && is_zero(dt, 40),
+                          "profile %d taglen %u: bad tag byte %u accepted", prof, (unsigned)tl, (unsigned)j);
+                    t[j] ^= 0x04;
+                }
+                CHECK(nc_wgcm_decrypt_profile(prof, k, 32, n, 24, pt, 7, ct, 40, dt, t, tl) == 0 && memcmp(dt, pt, 40) == 0,
+                      "profile %d taglen %u round trip", prof, (unsigned)tl);
+            }
+    }
     printf("wgcm: profiles/IV generators %s\n", fails ? "FAILED" : "ok");
 }
 

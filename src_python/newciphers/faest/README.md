@@ -41,8 +41,10 @@ assert faest_128f.verify(sig, b"message", pk)
 
 Each object has `keypair() -> (pk, sk)`, `sign(msg, sk) -> sig`, `verify(sig, msg, pk) -> bool`
 and the constants `PUBLICKEYBYTES`, `SECRETKEYBYTES`, `BYTES`. `PARAMETER_SETS` maps the names
-to the objects. Extra: `sign_with_randomness(msg, sk, rho)`, the deterministic signing function
-of the reference code (`sign` calls it with `lambda/8` random bytes).
+to the objects. Also, as in C and Rust: `sign_with_randomness(msg, sk, rho)`, FAEST.Sign with
+caller-supplied randomness of any length (deterministic; `sign` calls it with `lambda/8` random
+bytes), and `validate_keypair(pk, sk) -> bool`, which checks the key-generation rule and that
+`pk` belongs to `sk`.
 
 Errors and edge cases:
 
@@ -53,7 +55,8 @@ Errors and edge cases:
   output buffer. Here `randombytes` raises `NcError`, the exception leaves `keypair` / `sign`
   and no key or signature is returned.
 - As in the C code, `sign` does not check that the secret key obeys the key-generation rule
-  (the two lowest bits of the OWF key must not both be 1).
+  (the two lowest bits of the OWF key must not both be 1). `validate_keypair` does; use it for
+  keys that come from storage.
 
 Random bytes are drawn in the same order as in C: in `keypair` the OWF key (`lambda/8` bytes,
 drawn again while its two lowest bits are both 1), then the OWF input; in `sign` the
@@ -75,7 +78,7 @@ Everything the C library uses, for all 12 parameter sets:
 | `_gen_tables.py` | the converter that wrote `_tables.py` | |
 
 Not ported, because the C library does not expose it: the unpacked-key API of the reference
-code (`faest_<ps>_unpack_private_key`, `..._validate_keypair`) and its AES-NI/AVX2 code paths.
+code (`faest_<ps>_unpack_private_key`, `..._unpacked_sign`) and its AES-NI/AVX2 code paths.
 
 Notes on the implementation:
 
@@ -96,21 +99,18 @@ Notes on the implementation:
 
 `python -m unittest tests.test_faest` from `src_python`.
 
-- **Known answers.** `../tests/kat/faest/` holds no files. Like the C test
-  (`../tests/test_faest.c`), the Python test regenerates the first N = 2 records of the
-  official `PQCsignKAT_faest_<ps>.rsp` with the NIST CTR_DRBG and compares the SHA-256 of the
-  text with the digest of the same prefix of the official file. The digests and N are read from
-  the C test at run time. **All 12 parameter sets match**, so keys and signatures are
-  bit-identical to the official ones for these records.
-  N = 2 is all the repository can check, so `NC_FULL_KAT=1` adds nothing unless official `.rsp`
-  files are placed in `../tests/kat/faest/`: then the first 2 records of each file are compared
-  field by field by default and all records with `NC_FULL_KAT=1`. (That code path was tried
-  with a self-generated file only; the 100-record official files were not available.)
+- **Known answers.** `../tests/kat/faest/PQCsignKAT_faest_<ps>.rsp` holds the first 5 records of
+  the official round-3 known-answer files. The test compares the SHA-256 of every stored file
+  with the reference digest in the C test (`../tests/test_faest.c`, read at run time), checks the
+  seeds and messages of all 5 records against the NIST master DRBG, and then, per record, seeds
+  the NIST CTR_DRBG, generates key pair and signature and compares public key, secret key and
+  signed message field by field with the file. The default run does this for the first 2 records
+  of each parameter set, `NC_FULL_KAT=1` for all 5. **All 12 parameter sets match.**
 - Round trip with fresh keys for every parameter set; a modified message, a modified
   signature, a modified counter, a set grinding bit, a wrong public key and wrong signature
   lengths are rejected; wrong key lengths raise `NcError`.
 - RNG failure raises `NcError`; key generation redraws rejected keys; `sign` is deterministic
-  for a fixed `rho`; sizes equal those of `include/nc_faest.h`; parameters, tables and field
+  for a fixed `rho`; `validate_keypair`; signing and verifying need no deep recursion; sizes equal those of `include/nc_faest.h`; parameters, tables and field
   constants equal the upstream C sources; field arithmetic and the PRG are checked against
   slow reference code.
 
@@ -137,6 +137,6 @@ signature and 5 full verifications. Key generation takes well under 10 ms.
 | `faest_em_256f` | 12.3 s | 18.6 s | 2.5 s / 2 s |
 
 `faest_256s` is the only set whose two tests together (about 148 s in that run) exceed the
-2-minute guideline of `PORTING.md`; nothing was cut, because N = 2 is already the minimum the
-C test uses. Most of the time goes into the AES PRG for the GGM tree leaves (the "s" sets
+2-minute guideline of `PORTING.md`; the default run keeps 2 records per set (the C and Rust
+tests check 5). Most of the time goes into the AES PRG for the GGM tree leaves (the "s" sets
 have 22528 to 61440 leaves, each expanded to `ell + 10*k` bits).

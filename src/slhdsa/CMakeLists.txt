@@ -14,7 +14,7 @@ add_library(nc_slhdsa STATIC
     ${NC_SLHDSA_UP}/slh_sha2.c
     ${NC_SLHDSA_UP}/slh_shake.c
     ${CMAKE_CURRENT_SOURCE_DIR}/nc_slhdsa_api.c)
-target_include_directories(nc_slhdsa PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(nc_slhdsa PUBLIC ${NC_ROOT_DIR}/include)
 target_include_directories(nc_slhdsa PRIVATE ${NC_SLHDSA_UP})
 # SLH_CONFIG_CUSTOM_ZEROIZE: slh_zeroize() is mapped to nc_memzero() by the namespace header
 target_compile_definitions(nc_slhdsa PRIVATE SLH_CONFIG_CUSTOM_ZEROIZE)
@@ -31,9 +31,9 @@ target_link_libraries(nc_slhdsa PUBLIC nc_common)
 
 if(NC_BUILD_TESTS)
   enable_testing()  # root calls it only after add_subdirectory()
-  add_executable(test_slhdsa ${CMAKE_SOURCE_DIR}/tests/test_slhdsa.c)
+  add_executable(test_slhdsa ${NC_ROOT_DIR}/tests/test_slhdsa.c)
   target_link_libraries(test_slhdsa PRIVATE nc_slhdsa)
   # ACVP vector files are opened by fixed basename from this working directory (no path arguments)
-  add_test(NAME slhdsa COMMAND test_slhdsa WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests/kat/slhdsa)
+  add_test(NAME slhdsa COMMAND test_slhdsa WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/slhdsa)
   set_tests_properties(slhdsa PROPERTIES TIMEOUT 600)
 endif()

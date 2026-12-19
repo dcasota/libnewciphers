@@ -1,7 +1,8 @@
 //! Known-answer and behaviour tests for `nc_sdith`.
 //!
 //! The KAT files are the trimmed NIST `PQCsignKAT_*.rsp` files of the C library
-//! (`tests/kat/sdith/`, 3 records for category 1, 1 record for categories 3 and 5). As in
+//! (`tests/kat/sdith/`, the first 10 official records for category 1 and the first 5 for
+//! categories 3 and 5). As in
 //! `tests/test_sdith.c`, the NIST AES-256 CTR_DRBG is seeded with the record's `seed`, then
 //! `keypair` and `sign` are called (one `randombytes` call each) and pk, sk and the signature
 //! are compared byte for byte; the KAT signature must also verify.
@@ -114,23 +115,97 @@ macro_rules! sdith_tests {
                 assert!(!verify(&long, msg, &pk));
                 assert!(!verify(&sig, msg, &pk[..PUBLICKEYBYTES - 1]));
                 assert_eq!(sign(msg, &sk[..SECRETKEYBYTES - 1]).unwrap_err(), NcError::InvalidLength);
+                assert!(!verify(&sig[..BYTES / 2], msg, &pk));
+                assert!(!verify(&[], msg, &pk));
+                assert!(!verify(&sig, msg, &[]));
+                assert_eq!(sign(msg, &[]).unwrap_err(), NcError::InvalidLength);
                 // another key pair does not verify
                 let (pk3, _) = keypair().unwrap();
                 assert!(!verify(&sig, msg, &pk3));
+            }
+
+            /// Malformed signatures of the right length never verify and never panic: all
+            /// zero, all ones, pseudo-random, and signatures whose trailer (hash_piop and the
+            /// proof-of-work counter) is valid, so that the GGM opening and the VOLE
+            /// reconstruction run on a random body.
+            #[test]
+            fn garbage_signatures() {
+                let (pk, sk) = keypair().unwrap();
+                let msg = b"garbage";
+                let sig = sign(msg, &sk).unwrap();
+                assert!(!verify(&vec![0u8; BYTES], msg, &pk));
+                assert!(!verify(&vec![0xffu8; BYTES], msg, &pk));
+                let mut state = 0x9E37_79B9u32;
+                let mut fill = |buf: &mut [u8]| {
+                    for b in buf.iter_mut() {
+                        state ^= state << 13;
+                        state ^= state >> 17;
+                        state ^= state << 5;
+                        *b = (state >> 11) as u8;
+                    }
+                };
+                let mut bad = vec![0u8; BYTES];
+                for _ in 0..10 {
+                    fill(&mut bad);
+                    assert!(!verify(&bad, msg, &pk));
+                }
+                // lambda / 8 from the public key size: 70 -> 16, 98 -> 24, 132 -> 32
+                let lb = match PUBLICKEYBYTES {
+                    70 => 16,
+                    98 => 24,
+                    _ => 32,
+                };
+                let trailer = 2 * lb + 4;
+                for j in 0..12usize {
+                    bad.copy_from_slice(&sig);
+                    if j < 6 {
+                        fill(&mut bad[..(BYTES - trailer) >> (j & 3)]);
+                    } else {
+                        fill(&mut bad[BYTES - (j - 5) * 24..]);
+                    }
+                    assert!(!verify(&bad, msg, &pk));
+                }
+            }
+
+            /// A failing random number generator makes keypair and sign fail.
+            #[test]
+            fn rng_failure() {
+                let (_, sk) = keypair().unwrap();
+                nc_common::set_randombytes_try_hook(Some(Box::new(|_buf: &mut [u8]| Err(NcError::Rng))));
+                let k = keypair();
+                let s = sign(b"m", &sk);
+                set_randombytes_hook(None);
+                assert_eq!(k.unwrap_err(), NcError::Rng);
+                assert_eq!(s.unwrap_err(), NcError::Rng);
+            }
+
+            /// The public functions run on a thread with a 1 MB stack (the default of a
+            /// Windows thread): large buffers live on the heap.
+            #[test]
+            fn small_stack() {
+                let handle = std::thread::Builder::new()
+                    .stack_size(1 << 20)
+                    .spawn(|| {
+                        let (pk, sk) = keypair().unwrap();
+                        let sig = sign(b"small stack", &sk).unwrap();
+                        assert!(verify(&sig, b"small stack", &pk));
+                    })
+                    .unwrap();
+                handle.join().unwrap();
             }
         }
     };
 }
 
-sdith_tests!(cat1_fast, "sdith_cat1_fast.rsp", 3);
-sdith_tests!(cat1_short, "sdith_cat1_short.rsp", 3);
-sdith_tests!(cat1_fast_cipherpow, "sdith_cat1_fast_cipherpow.rsp", 3);
-sdith_tests!(cat1_short_cipherpow, "sdith_cat1_short_cipherpow.rsp", 3);
-sdith_tests!(cat3_fast, "sdith_cat3_fast.rsp", 1);
-sdith_tests!(cat3_short, "sdith_cat3_short.rsp", 1);
-sdith_tests!(cat3_fast_cipherpow, "sdith_cat3_fast_cipherpow.rsp", 1);
-sdith_tests!(cat3_short_cipherpow, "sdith_cat3_short_cipherpow.rsp", 1);
-sdith_tests!(cat5_fast, "sdith_cat5_fast.rsp", 1);
-sdith_tests!(cat5_short, "sdith_cat5_short.rsp", 1);
-sdith_tests!(cat5_fast_cipherpow, "sdith_cat5_fast_cipherpow.rsp", 1);
-sdith_tests!(cat5_short_cipherpow, "sdith_cat5_short_cipherpow.rsp", 1);
+sdith_tests!(cat1_fast, "sdith_cat1_fast.rsp", 10);
+sdith_tests!(cat1_short, "sdith_cat1_short.rsp", 10);
+sdith_tests!(cat1_fast_cipherpow, "sdith_cat1_fast_cipherpow.rsp", 10);
+sdith_tests!(cat1_short_cipherpow, "sdith_cat1_short_cipherpow.rsp", 10);
+sdith_tests!(cat3_fast, "sdith_cat3_fast.rsp", 5);
+sdith_tests!(cat3_short, "sdith_cat3_short.rsp", 5);
+sdith_tests!(cat3_fast_cipherpow, "sdith_cat3_fast_cipherpow.rsp", 5);
+sdith_tests!(cat3_short_cipherpow, "sdith_cat3_short_cipherpow.rsp", 5);
+sdith_tests!(cat5_fast, "sdith_cat5_fast.rsp", 5);
+sdith_tests!(cat5_short, "sdith_cat5_short.rsp", 5);
+sdith_tests!(cat5_fast_cipherpow, "sdith_cat5_fast_cipherpow.rsp", 5);
+sdith_tests!(cat5_short_cipherpow, "sdith_cat5_short_cipherpow.rsp", 5);

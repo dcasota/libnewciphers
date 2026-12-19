@@ -176,9 +176,8 @@ quat_represent_integer(quat_alg_elem_t *gamma, const ibz_t *n_gamma, prng_domain
         ibz_copy(&gamma->coord.v[2], &coeffs.v[2]);
         ibz_copy(&gamma->coord.v[3], &coeffs.v[3]);
         ibz_set(&gamma->denom, 1, 2);
-    } else {
-        fprintf(stderr, "RepresentInteger found no solution. This should never happen.\n");
     }
+    // libnewciphers: no diagnostics on stderr from library code (upstream: fprintf here); 'found' is returned
 
     return (found);
 }

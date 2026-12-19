@@ -9,11 +9,17 @@ Run from src_python:   python -m unittest tests.test_slhdsa
                         digest of the produced signature is compared and the signature is
                         also verified.
      slhdsa_sigver.txt  38 vectors: valid ones and every ACVP failure reason
-   All vectors run by default: no parameter set needs more than about 2 minutes for its
-   share, so the "first N vectors" rule of PORTING.md does not have to cut anything
-   (N = all). One test method per parameter set, so the time per set is visible with -v.
+     slhdsa_siggen_ext.txt  46 more sigGen vectors: all 12 pre-hash functions (128f sets, run
+                        by default) and hedged / internal / pre-hash signing for the "s" sets
+                        (24 vectors, 5 to 15 s each in pure Python: only with NC_FULL_KAT=1)
+     slhdsa_sigver_ext.txt  7 more sigVer vectors (pre-hash SHA2-224, SHA3-224, SHA3-384)
+   All vectors of the first three files and of slhdsa_sigver_ext.txt run by default, so every
+   parameter set has bit-exact keyGen, sigGen and sigVer checks in the default run. One test
+   method per parameter set, so the time per set is visible with -v.
 2. Round trips for all 12 sets. The "s" sets (5 to 15 s per signature in pure Python) run a
    reduced round trip by default and the complete one with NC_FULL_KAT=1.
+3. SHA-512/224 and SHA-512/256 (pre-hash functions): the pure-Python fallback against
+   FIPS 180-4 values and against hashlib, and HashSLH-DSA with hashlib's versions disabled.
 """
 
 import hashlib
@@ -21,7 +27,7 @@ import os
 import unittest
 
 from newciphers.common import NcError, set_randombytes_hook
-from newciphers.slhdsa import PARAMETER_SETS, Prehash
+from newciphers.slhdsa import PARAMETER_SETS, Prehash, sha512t
 
 KAT_DIR = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests", "kat", "slhdsa"))
@@ -126,10 +132,19 @@ class SlhDsaCase(unittest.TestCase):
         self.assertEqual(done, 4)
 
     def test_acvp_siggen(self):
+        self.assertGreater(self._siggen("slhdsa_siggen.txt"), 0)
+
+    def test_acvp_siggen_ext(self):
+        if self.small and not FULL:
+            self.skipTest("additional 's'-set sigGen vectors run with NC_FULL_KAT=1")
+        expected = {"128f": 11, "192s": 5, "256s": 5, "128s": 2}.get(self.ps.name[-4:], 0)
+        self.assertEqual(self._siggen("slhdsa_siggen_ext.txt"), expected)
+
+    def _siggen(self, fname):
         ps = self.ps
         n = ps.N
         done = 0
-        for v in read_records("slhdsa_siggen.txt"):
+        for v in read_records(fname):
             if v["ps"] != ps.name:
                 continue
             where = "sigGen tc %s (%s det=%s)" % (v["tc"], v["if"], v["det"])
@@ -171,12 +186,19 @@ class SlhDsaCase(unittest.TestCase):
                 ok = ps.verify_internal(sig, msg, pk)
             self.assertTrue(ok, where + ": own signature rejected")
             done += 1
-        self.assertGreater(done, 0)
+        return done
 
     def test_acvp_sigver(self):
+        self.assertGreater(self._sigver("slhdsa_sigver.txt"), 0)
+
+    def test_acvp_sigver_ext(self):
+        expected = {"SLH-DSA-SHA2-128s": 3, "SLH-DSA-SHAKE-128s": 4}.get(self.ps.name, 0)
+        self.assertEqual(self._sigver("slhdsa_sigver_ext.txt"), expected)
+
+    def _sigver(self, fname):
         ps = self.ps
         done = 0
-        for v in read_records("slhdsa_sigver.txt"):
+        for v in read_records(fname):
             if v["ps"] != ps.name:
                 continue
             where = "sigVer tc %s (%s)" % (v["tc"], v["if"])
@@ -191,7 +213,7 @@ class SlhDsaCase(unittest.TestCase):
                 got = ps.verify_internal(sig, msg, pk)
             self.assertIs(got, v["pass"] == "1", where)
             done += 1
-        self.assertGreater(done, 0)
+        return done
 
     # ---- round trip ----
 
@@ -319,7 +341,8 @@ class TestVectorFiles(unittest.TestCase):
     """The per-set tests above filter by parameter set; make sure nothing is left over."""
 
     def test_counts(self):
-        expected = {"slhdsa_keygen.txt": 48, "slhdsa_siggen.txt": 60, "slhdsa_sigver.txt": 38}
+        expected = {"slhdsa_keygen.txt": 48, "slhdsa_siggen.txt": 60, "slhdsa_sigver.txt": 38,
+                    "slhdsa_siggen_ext.txt": 46, "slhdsa_sigver_ext.txt": 7}
         for name, count in expected.items():
             records = read_records(name)
             self.assertEqual(len(records), count, name)
@@ -327,6 +350,79 @@ class TestVectorFiles(unittest.TestCase):
                 self.assertIn(v["ps"], BY_NAME, name)
         valid = sum(1 for v in read_records("slhdsa_sigver.txt") if v["pass"] == "1")
         self.assertEqual(valid, 16)
+
+    def test_default_run_covers_every_prehash_function(self):
+        # sigGen vectors of the "f" sets run without NC_FULL_KAT
+        seen = set()
+        for name in ("slhdsa_siggen.txt", "slhdsa_siggen_ext.txt"):
+            for v in read_records(name):
+                if v["if"] == "prehash" and v["ps"].endswith("f"):
+                    seen.add(v["ph"])
+        self.assertEqual(seen, set(PREHASH))
+
+
+class TestSha512t(unittest.TestCase):
+    """SHA-512/224 and SHA-512/256 must not depend on the OpenSSL build behind hashlib."""
+
+    # FIPS 180-4 example values (NIST CSRC "SHA512_224.pdf" / "SHA512_256.pdf")
+    ABC = b"abc"
+    LONG = (b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmn"
+            b"hijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu")
+    KNOWN = {
+        (224, ABC): "4634270f707b6a54daae7530460842e20e37ed265ceee9a43e8924aa",
+        (224, LONG): "23fec5bb94d60b23308192640b0c453335d664734fe40e7268674af9",
+        (256, ABC): "53048e2681941ef99b2e29b76b4c7dabe4c2d0c634fc6d46e0e2f13107e7af23",
+        (256, LONG): "3928e184fb8690f840da3988121d31be65cb9d3ef83ee6146feac861e19b563a",
+    }
+
+    def test_known_answers(self):
+        for (t, msg), want in self.KNOWN.items():
+            self.assertEqual(sha512t.sha512_t_pure(msg, t).hex(), want, t)
+        self.assertEqual(sha512t.sha512_224(self.ABC).hex(), self.KNOWN[(224, self.ABC)])
+        self.assertEqual(sha512t.sha512_256(self.ABC).hex(), self.KNOWN[(256, self.ABC)])
+        with self.assertRaises(ValueError):
+            sha512t.sha512_t_pure(b"", 384)
+
+    def test_block_boundaries(self):
+        # every padding case around the 128-byte block size; the SHA-512 core is checked
+        # against hashlib.sha512 (always present), SHA-512/t against hashlib when it has them
+        for length in list(range(0, 260)) + [1000, 4097]:
+            msg = bytes((7 * i + length) & 0xFF for i in range(length))
+            self.assertEqual(sha512t._sha512_iv(sha512t._IV512, msg), hashlib.sha512(msg).digest())
+            if sha512t.HAVE_HASHLIB_SHA512_224:
+                self.assertEqual(sha512t.sha512_t_pure(msg, 224),
+                                 hashlib.new("sha512_224", msg).digest(), length)
+            if sha512t.HAVE_HASHLIB_SHA512_256:
+                self.assertEqual(sha512t.sha512_t_pure(msg, 256),
+                                 hashlib.new("sha512_256", msg).digest(), length)
+
+    def test_prehash_without_hashlib_support(self):
+        # Simulate a Python whose hashlib lacks SHA-512/224 and SHA-512/256: the ACVP
+        # HashSLH-DSA vectors with these pre-hash functions must still be reproduced.
+        saved = (sha512t.HAVE_HASHLIB_SHA512_224, sha512t.HAVE_HASHLIB_SHA512_256)
+        sha512t.HAVE_HASHLIB_SHA512_224 = sha512t.HAVE_HASHLIB_SHA512_256 = False
+        try:
+            done = set()
+            for name in ("slhdsa_siggen.txt", "slhdsa_siggen_ext.txt"):
+                for v in read_records(name):
+                    if (v["if"] != "prehash" or v["ph"] not in ("SHA2-512/224", "SHA2-512/256")
+                            or not v["ps"].endswith("f")):
+                        continue
+                    ps = BY_NAME[v["ps"]]
+                    ph = PREHASH[v["ph"]]
+                    if v["det"] == "1":
+                        sig = ps.hash_sign_deterministic(v["msg"], v["ctx"], ph, v["sk"])
+                    else:
+                        set_randombytes_hook(FixedRng(v["addrnd"]))
+                        sig = ps.hash_sign(v["msg"], v["ctx"], ph, v["sk"])
+                        set_randombytes_hook(None)
+                    self.assertEqual(hashlib.sha256(sig).digest(), v["sigsha256"], v["tc"])
+                    self.assertTrue(ps.hash_verify(sig, v["msg"], v["ctx"], ph, v["sk"][2 * ps.N:]))
+                    done.add(v["ph"])
+            self.assertEqual(done, {"SHA2-512/224", "SHA2-512/256"})
+        finally:
+            set_randombytes_hook(None)
+            sha512t.HAVE_HASHLIB_SHA512_224, sha512t.HAVE_HASHLIB_SHA512_256 = saved
 
 
 if __name__ == "__main__":

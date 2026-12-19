@@ -17,8 +17,19 @@ libnewciphers leak-free signing mode). Standard library only.
 | `qruov_1q31l10_shake` | `1q31l10_shake` | 31, 10, 600, 70 | 12266 | 32 | 435 |
 | `qruov_1q7l10_aes` | `1q7l10_aes` | 7, 10, 740, 100 | 20641 | 32 | 331 |
 | `qruov_1q7l10_shake` | `1q7l10_shake` | 7, 10, 740, 100 | 20641 | 32 | 331 |
+| `qruov_3q127l3_{aes,shake}` | `3q127l3_*` | 127, 3, 228, 78 | 71884 | 32 | 292 |
+| `qruov_3q127l10_{aes,shake}` | `3q127l10_*` | 127, 10, 820, 90 | 35454 | 32 | 821 |
+| `qruov_3q31l3_{aes,shake}` | `3q31l3_*` | 31, 3, 246, 87 | 70976 | 32 | 233 |
+| `qruov_3q31l10_{aes,shake}` | `3q31l10_*` | 31, 10, 890, 100 | 34391 | 32 | 643 |
+| `qruov_3q7l10_{aes,shake}` | `3q7l10_*` | 7, 10, 1100, 140 | 55141 | 32 | 489 |
+| `qruov_5q127l3_{aes,shake}` | `5q127l3_*` | 127, 3, 306, 105 | 173660 | 32 | 392 |
+| `qruov_5q127l10_{aes,shake}` | `5q127l10_*` | 127, 10, 1040, 110 | 63541 | 32 | 1039 |
+| `qruov_5q31l3_{aes,shake}` | `5q31l3_*` | 31, 3, 324, 114 | 158405 | 32 | 306 |
+| `qruov_5q31l10_{aes,shake}` | `5q31l10_*` | 31, 10, 1120, 120 | 58516 | 32 | 807 |
+| `qruov_5q7l10_{aes,shake}` | `5q7l10_*` | 7, 10, 1490, 190 | 135391 | 32 | 662 |
 
-All ten parameter sets of `include/nc_qruov.h` (`_aes` / `_shake` = public-seed expansion with
+All thirty parameter sets of `include/nc_qruov.h` (the fifteen sets of the round-3 specification,
+NIST categories 1, 3 and 5; the salt is 16, 24 or 32 bytes) (`_aes` / `_shake` = public-seed expansion with
 AES-128-CTR / SHAKE128). The C suffixes start with a digit, so the objects carry a `qruov_`
 prefix; `PARAMETER_SETS` maps the exact C suffix to the object.
 
@@ -72,7 +83,8 @@ Each object keeps the expansion of the last public seed it used (public data, up
   (`test_qruov_spec`): the complete `PQCsignKAT_32.rsp` text (100 vectors) is regenerated with
   `keypair()` and `sign(..., spec_compat=True)` and its SHA-256 is compared with upstream's
   `../tests/kat/qruov/KAT_SHA256SUMS.txt`. A match proves all 100 public keys, secret keys and
-  signatures. **With `NC_FULL_KAT=1` all ten sets match.**
+  signatures. **With `NC_FULL_KAT=1` all ten level-1 sets match** (for levels 3 and 5 the Python
+  port was run on the first official vectors only, see the table below).
 - The default (leak-free) signer has no reference vectors; the C test of the default build
   runs without KAT too (`test_qruov --no-kat`). Here it is run on the same random bytes as the
   spec signer: the signatures must be equal when no vinegar was resampled, different otherwise,
@@ -82,27 +94,21 @@ Each object keeps the expansion of the last public seed it used (public data, up
   signature length rejected, negated (non-canonical) signature and coefficients equal to q
   rejected, wrong key lengths raise `NcError`, empty message.
 
-**N by default.** The reference is a hash of the whole file, so a set is either run in full or
-not compared with the C library at all:
+**Default run: every one of the thirty sets is checked bit-exactly.** Two references are used: the
+SHA-256 of the whole official file (all 100 vectors) and
+`../tests/kat/qruov/nc_qruov_first_vectors.h`, the SHA-256 of pk, sk and sm of the first three
+official vectors of every set (written by the C test, which checks it in the run that reproduces
+the official whole-file digests).
 
-| Set | default run | full KAT (`NC_FULL_KAT=1`), 100 vectors |
-|---|---|---:|
-| `1q127l3_aes` | full, 100 vectors | 93 s |
-| `1q127l3_shake` | full, 100 vectors | 110 s |
-| `1q31l3_aes` | full, 100 vectors | 84 s |
-| `1q31l3_shake` | full, 100 vectors | 87 s |
-| `1q127l10_aes` | N = 2, self-consistency only | 179 s |
-| `1q127l10_shake` | N = 2, self-consistency only | 141 s |
-| `1q31l10_aes` | N = 2, self-consistency only | 313 s |
-| `1q31l10_shake` | N = 2, self-consistency only | 252 s |
-| `1q7l10_aes` | N = 2, self-consistency only | 427 s |
-| `1q7l10_shake` | N = 2, self-consistency only | 283 s |
+| Sets | default run | `NC_FULL_KAT=1` |
+|---|---|---|
+| `1q127l3_*`, `1q31l3_*` (4 sets) | all 100 vectors, whole-file digest (42 to 68 s each) | same |
+| `1q127l10_*`, `1q31l10_*`, `1q7l10_*` (6 sets) | first 2 official vectors against the table (4 to 10 s each) | all 100 vectors (2.5 to 7 minutes each) |
+| level 3 (10 sets) | first official vector against the table (4 to 30 s each) | all 100 vectors |
+| level 5 (10 sets) | first official vector against the table (10 to 50 s each) | all 100 vectors (hours in total) |
 
-The full times include the leak-free signer on every vector. For the six L = 10 sets the
-default run proves nothing about bit-exactness; that proof needs `NC_FULL_KAT=1` (whole test
-file: about 34 minutes; default run: about 5 minutes, 42 to 68 s for each of the four
-full sets). The full-KAT column was measured while the machine was under heavier load than
-during the default run, so the numbers are upper bounds rather than a fair comparison.
+Before the first-vector table existed, the six L = 10 sets of level 1 only ran a self-consistency
+check by default and needed `NC_FULL_KAT=1` (about 34 minutes) for any bit-exact evidence.
 
 Single operations (one loaded desktop machine, CPython 3.14; `sign` and `verify` right after
 `keypair`, i.e. with the public seed already expanded):
