@@ -17,6 +17,7 @@ is a separate static library, and all of them can be linked into the same progra
 ## Contents
 
 - [What is inside](#what-is-inside)
+- [Which cipher for which job](#which-cipher-for-which-job)
 - [Quick start](#quick-start)
 - [Using the library](#using-the-library)
 - [Build options](#build-options)
@@ -104,6 +105,71 @@ upstream code.
   zero-knowledge proofs, private set intersection.
 
 </details>
+
+## Which cipher for which job
+
+Data needs protection in three states: **in transit** (on the network), **at rest** (on a disk
+or in a backup) and **in use** (in memory while it is processed). The tables compare what is
+deployed today with the best newer option in this library, and say why to consider it.
+
+Two quantum algorithms drive most of the changes:
+
+- **Shor's algorithm** breaks RSA, Diffie-Hellman and elliptic curves completely, at every key
+  size. A large quantum computer would recover the private key from the public key. Larger
+  keys do not help; the mathematics has to change.
+- **Grover's algorithm** speeds up key search for symmetric ciphers and hashes, but only
+  quadratically, and it parallelises badly. The answer is a larger margin, not a new design:
+  256-bit keys and hash outputs of at least 256 bits.
+
+A third reason is not about quantum computers at all: several classic modes have
+**birthday limits** that come from the 128-bit block of AES, and newer designs remove them.
+
+"Harvest now, decrypt later" decides the urgency. An attacker can record encrypted traffic or
+copy encrypted files today and decrypt them once a quantum computer exists. Key exchange and
+key wrapping are therefore urgent now. Signatures are less urgent, because a forged signature
+needs the quantum computer at the moment of the attack.
+
+### Data in transit
+
+| Job | In use today | Problem | Best newer option here | Why consider it |
+|---|---|---|---|---|
+| Key exchange (TLS, SSH, IPsec, messaging) | ECDH (X25519, P-256), RSA, DH | **Shor**; recorded traffic can be decrypted later | **ML-KEM-768** (FIPS 203), ML-KEM-1024 for the highest level | Final standard; fast; keys and ciphertexts of about 1.1 KB. Deploy it as a hybrid with X25519 while confidence in lattices grows |
+| Key exchange, second line | the same | A break of lattices would hit ML-KEM | **HQC** | Code-based, so it rests on a different problem. Selected by NIST as backup; standard not final yet |
+| Server and client authentication, certificates | RSA, ECDSA, Ed25519 | **Shor**; no "harvest now" risk, but certificates live for years | **ML-DSA-65** (FIPS 204), ML-DSA-87 for the highest level | Final standard; fast; signatures of about 3.3 KB against 64 bytes for Ed25519 |
+| Authentication on constrained links | ECDSA, Ed25519 | **Shor**; ML-DSA signatures may be too large | MAYO, UOV, SNOVA, SQIsign (candidates) | Signatures of about 100 to 500 bytes at level 1 (UOV 96, SQIsign 200, MAYO 239). Candidates only: evaluate, do not deploy for long-lived trust |
+| Bulk encryption of the channel | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 | **Grover** weakens 128-bit keys in theory; GCM has nonce and volume limits | Keep **AES-256-GCM** or ChaCha20-Poly1305 (not part of this library). **wGCM** (provisional) | 256-bit keys answer Grover. wGCM uses a 256-bit block, which lifts GCM's random-nonce and message-size limits; wait for the final NIST text |
+| Bulk encryption on small devices | AES-CCM, AES-GCM | Cost in code size and energy; side channels of table-based AES | **Ascon-AEAD128** (SP 800-232) | Final standard for constrained devices; easy to implement in constant time. 128-bit key, so not for the highest level |
+
+### Data at rest
+
+| Job | In use today | Problem | Best newer option here | Why consider it |
+|---|---|---|---|---|
+| Disk and sector encryption | AES-XTS, AES-CBC-ESSIV | Not quantum: XTS works on 16-byte blocks, so an attacker sees which block changed and can tamper block by block; per-key data limits | **HCTR2** over AES-256 (Accordion); **CHCTR2** for very large volumes | Wide-block: the whole sector is one block, so any change scrambles all of it. Same length as the plaintext. 256-bit key against **Grover**; CHCTR2 goes beyond the birthday bound |
+| Wrapping file, backup and database keys | RSA-OAEP, ECIES | **Shor**; stored data is the classic "harvest now" target and often must stay secret for decades | **ML-KEM-1024** (or ML-KEM-768) to wrap a 256-bit data key | The data key stays symmetric; only the wrapping changes. Re-wrap old archives, because copies made today stay breakable |
+| Encrypting the files themselves | AES-256-GCM, AES-256-CBC with HMAC | **Grover** only; fine with 256-bit keys | Keep **AES-256**; wGCM later | No urgent change. Check that no 128-bit keys or short tags remain |
+| Firmware, software and document signatures | RSA, ECDSA | **Shor**; signatures must stay valid for the lifetime of the product | **SLH-DSA** (FIPS 205) or **ML-DSA-87** | SLH-DSA relies only on hash functions, the most conservative assumption; its signatures are large (8 to 50 KB) and signing is slow, which matters little for firmware |
+| Integrity, fingerprints, password hashing input | SHA-256, SHA-3 | **Grover** and quantum collision search reduce the margin of short hashes | Keep SHA-2 and SHA-3 with at least 256 bits; **Ascon-Hash256** on small devices | No break; only output length matters |
+
+### Data in use
+
+Data in use is protected mainly by isolation (trusted execution environments, memory
+encryption by the processor) and by computing on encrypted data (homomorphic encryption,
+multi-party computation). This library contains none of these: NIST runs no evaluation
+rounds for them yet. It contributes the pieces around them.
+
+| Job | In use today | Problem | Best newer option here | Why consider it |
+|---|---|---|---|---|
+| Attestation of an enclave or device | ECDSA, RSA signatures | **Shor**; a forged attestation makes a hostile machine look trusted | **ML-DSA-65** or **ML-DSA-87** | Final standard; drop-in for the signature step of the attestation report |
+| Sending secrets into an enclave | ECDH, RSA key transport | **Shor**, with "harvest now" | **ML-KEM-768** or **ML-KEM-1024** | Same role as in transit: agree the session key that carries the data in |
+| Keys in memory while they are used | Any cipher, implemented with tables or secret-dependent branches | Not quantum: **timing side channels** leak the key to a neighbour on the same machine | The constant-time implementations of this library, and `nc_memzero()` | The timing behaviour was measured, see [Timing side-channel checks](#timing-side-channel-checks). SQIsign signing is the exception |
+| Memory and swap encryption | AES-XTS in the processor | Narrow-block weaknesses as for disks | **HCTR2** (Accordion) as a design option | Wide-block modes are what NIST's accordion effort aims at; not available in current processors |
+| Computing on encrypted data | Homomorphic encryption (CKKS, BFV, TFHE), multi-party computation | Slow and specialised; the lattice-based schemes are already believed to resist **Shor** | Not in this library | See "What is deliberately not included" above |
+
+How to read "best option": for anything that must stay secure for years, use the final
+standards (ML-KEM, ML-DSA, SLH-DSA, Ascon). The candidates and pre-drafts are listed for
+evaluation and planning. This library provides the algorithms only: it has no TLS, no hybrid
+key-exchange combiner, no AES-GCM and no key management. Its own limits are in
+[`LIMITATIONS.md`](LIMITATIONS.md).
 
 ## Quick start
 
