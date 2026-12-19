@@ -20,6 +20,14 @@
 #include "nc_rijndael256.h"
 #include "nc_accordion.h"
 #include "nc_wgcm.h"
+#include "nc_hash.h"
+#include "nc_kdf.h"
+#include "nc_aead.h"
+#include "nc_x25519.h"
+#include "nc_ecdh.h"
+#include "nc_hybrid.h"
+#include "nc_hpke.h"
+#include "nc_keys.h"
 
 static int failures = 0;
 static int failing_rng(uint8_t *b, size_t n) { (void)b; (void)n; return NC_ERR; }
@@ -39,6 +47,196 @@ static int failing_rng(uint8_t *b, size_t n) { (void)b; (void)n; return NC_ERR; 
         failures += !ok;                                                            \
         free(pk); free(sk); free(sig);                                              \
     } while (0)
+
+/* Two-party key agreement: both sides must arrive at the same secret. */
+#define DH_TEST(label, pfx, PFX)                                                    \
+    do {                                                                            \
+        uint8_t pka[PFX##_PUBLICKEYBYTES], ska[PFX##_SECRETKEYBYTES];               \
+        uint8_t pkb[PFX##_PUBLICKEYBYTES], skb[PFX##_SECRETKEYBYTES];               \
+        uint8_t ssa[PFX##_BYTES], ssb[PFX##_BYTES];                                 \
+        int ok = pfx##_keypair(pka, ska) == 0 && pfx##_keypair(pkb, skb) == 0 &&    \
+                 pfx##_shared_secret(ssa, ska, pkb) == 0 &&                         \
+                 pfx##_shared_secret(ssb, skb, pka) == 0 &&                         \
+                 memcmp(ssa, ssb, sizeof ssa) == 0 && memcmp(pka, pkb, sizeof pka) != 0; \
+        printf("%-22s %s\n", label, ok ? "OK  " : "FAIL");                          \
+        failures += !ok;                                                            \
+    } while (0)
+
+/* KEM-shaped round trip (hybrid KEM / TLS hybrid groups); a modified ciphertext must not
+ * give the same secret. */
+#define KEM_TEST(label, pfx, PFX)                                                   \
+    do {                                                                            \
+        uint8_t *pk = malloc(PFX##_PUBLICKEYBYTES), *sk = malloc(PFX##_SECRETKEYBYTES); \
+        uint8_t *ct = malloc(PFX##_CIPHERTEXTBYTES), ss1[PFX##_BYTES], ss2[PFX##_BYTES]; \
+        int ok = pk && sk && ct && pfx##_keypair(pk, sk) == 0 &&                    \
+                 pfx##_encaps(ct, ss1, pk) == 0 && pfx##_decaps(ss2, ct, sk) == 0 && \
+                 memcmp(ss1, ss2, sizeof ss1) == 0;                                 \
+        if (ok) {                                                                   \
+            ct[0] ^= 1;                                                             \
+            ok = pfx##_decaps(ss2, ct, sk) != 0 || memcmp(ss1, ss2, sizeof ss1) != 0; \
+        }                                                                           \
+        printf("%-22s %s\n", label, ok ? "OK  " : "FAIL");                          \
+        failures += !ok;                                                            \
+        free(pk); free(sk); free(ct);                                               \
+    } while (0)
+
+/* HPKE Base mode: single-shot seal / open; a modified ciphertext must be refused. */
+static int hpke_roundtrip(uint16_t kem, uint16_t kdf, uint16_t aead)
+{
+    nc_hpke_suite suite;
+    uint8_t *pk = malloc(NC_HPKE_MAX_NPK), *enc = malloc(NC_HPKE_MAX_NENC);
+    uint8_t sk[NC_HPKE_MAX_NSK], ct[40 + NC_HPKE_NT], back[40];
+    static const uint8_t pt[40] = "libnewciphers all-in-one HPKE test";
+    static const uint8_t info[4] = {'i', 'n', 'f', 'o'}, aad[3] = {'a', 'a', 'd'};
+    size_t npk = nc_hpke_kem_npk(kem), nsk = nc_hpke_kem_nsk(kem), nenc = nc_hpke_kem_nenc(kem);
+    int ok;
+    suite.kem = kem;
+    suite.kdf = kdf;
+    suite.aead = aead;
+    ok = pk && enc && nc_hpke_suite_is_supported(&suite) == 1 &&
+         nc_hpke_generate_key_pair(kem, pk, sk) == 0 &&
+         nc_hpke_seal(&suite, enc, ct, pk, npk, info, sizeof info, aad, sizeof aad, pt, sizeof pt) == 0 &&
+         nc_hpke_open(&suite, back, enc, nenc, sk, nsk, info, sizeof info, aad, sizeof aad, ct, sizeof ct) == 0 &&
+         memcmp(back, pt, sizeof pt) == 0;
+    if (ok) {
+        ct[0] ^= 1;
+        ok = nc_hpke_open(&suite, back, enc, nenc, sk, nsk, info, sizeof info, aad, sizeof aad, ct, sizeof ct) != 0;
+    }
+    free(pk); free(enc);
+    return ok;
+}
+
+/* nc_keys: an ML-KEM-768 private key through PKCS#8 and PEM and back, its public key through
+ * SubjectPublicKeyInfo, then the PKCS#8 structure through the envelope layer: wrapped to an
+ * HPKE recipient (default suite), unwrapped, re-wrapped under an AES-256-KWP key-encryption
+ * key and unwrapped again. With rng_must_fail the wrapped-to-HPKE steps are repeated with a
+ * failing random generator and have to report an error. Returns 1 if everything is as expected. */
+static int keys_roundtrip(int rng_must_fail)
+{
+    static const nc_keys_suite SUITE = NC_KEYS_SUITE_DEFAULT;
+    uint8_t *pk = malloc(NC_MLKEM_768_PUBLICKEYBYTES), *sk = malloc(NC_MLKEM_768_SECRETKEYBYTES);
+    uint8_t *rpk = malloc(NC_HPKE_MAX_NPK), rsk[NC_HPKE_MAX_NSK], kek[NC_KEYS_WRAP_KEKBYTES];
+    uint8_t *der = NULL, *der2 = NULL, *spki = NULL, *w1 = NULL, *w2 = NULL, *key = NULL;
+    char *pem = NULL;
+    const uint8_t *p = NULL;
+    size_t derlen = 0, der2len = 0, pemlen = 0, spkilen = 0, plen = 0, n1 = 0, n2 = 0, kl = 0, cap;
+    nc_keys_private prv, got;
+    nc_keys_wrap_to to_hpke, to_kek;
+    nc_keys_unwrap_with with_sk, with_kek;
+    nc_keys_wrap_meta meta;
+    nc_keys_wrapped_info info;
+    nc_keys_alg alg = NC_KEYS_ALG_NONE;
+    int ok;
+
+    ok = pk && sk && rpk && nc_mlkem_768_keypair(pk, sk) == 0;
+    /* PKCS#8 (expandedKey form, with the public key) -> PEM -> DER -> fields */
+    memset(&prv, 0, sizeof prv);
+    prv.alg = NC_KEYS_ALG_MLKEM_768;
+    prv.form = NC_KEYS_FORM_EXPANDED;
+    prv.key = sk;
+    prv.key_len = NC_MLKEM_768_SECRETKEYBYTES;
+    prv.pub = pk;
+    prv.pub_len = NC_MLKEM_768_PUBLICKEYBYTES;
+    if (ok) {
+        derlen = nc_keys_pkcs8_len(&prv);
+        pemlen = nc_keys_pem_len(NC_KEYS_PEM_PRIVATE, derlen);
+        der = malloc(derlen + 1);
+        der2 = malloc(derlen + 1);
+        pem = malloc(pemlen + 1);
+        ok = derlen != 0 && pemlen != 0 && der && der2 && pem;
+    }
+    ok = ok && nc_keys_pkcs8_encode(&prv, der, derlen, &derlen) == 0 &&
+         nc_keys_pem_encode(NC_KEYS_PEM_PRIVATE, der, derlen, pem, pemlen + 1, &pemlen) == 0 &&
+         nc_keys_pem_decode(NC_KEYS_PEM_PRIVATE, pem, pemlen, der2, derlen, &der2len) == 0 &&
+         der2len == derlen && memcmp(der, der2, derlen) == 0 &&
+         nc_keys_pkcs8_decode(der2, der2len, &got) == 0 &&
+         got.alg == NC_KEYS_ALG_MLKEM_768 && got.form == NC_KEYS_FORM_EXPANDED &&
+         got.key_len == NC_MLKEM_768_SECRETKEYBYTES && memcmp(got.key, sk, got.key_len) == 0 &&
+         got.pub_len == NC_MLKEM_768_PUBLICKEYBYTES && memcmp(got.pub, pk, got.pub_len) == 0;
+    /* scheme import (libnc_keys_mlkem): the decoded key gives back the same key pair */
+    if (ok) {
+        uint8_t *ipk = malloc(NC_MLKEM_768_PUBLICKEYBYTES), *isk = malloc(NC_MLKEM_768_SECRETKEYBYTES);
+        ok = ipk && isk && nc_keys_mlkem_import(&got, ipk, isk) == 0 &&
+             memcmp(ipk, pk, NC_MLKEM_768_PUBLICKEYBYTES) == 0 &&
+             memcmp(isk, sk, NC_MLKEM_768_SECRETKEYBYTES) == 0;
+        free(ipk);
+        free(isk);
+    }
+    /* SubjectPublicKeyInfo */
+    if (ok) {
+        spkilen = nc_keys_spki_len(NC_KEYS_ALG_MLKEM_768);
+        spki = malloc(spkilen + 1);
+        ok = spkilen != 0 && spki &&
+             nc_keys_spki_encode(NC_KEYS_ALG_MLKEM_768, pk, NC_MLKEM_768_PUBLICKEYBYTES, spki, spkilen, &spkilen) == 0 &&
+             nc_keys_spki_decode(spki, spkilen, &alg, &p, &plen) == 0 && alg == NC_KEYS_ALG_MLKEM_768 &&
+             plen == NC_MLKEM_768_PUBLICKEYBYTES && memcmp(p, pk, plen) == 0;
+    }
+    /* envelope: wrap to an HPKE recipient, unwrap, re-wrap under a KEK, unwrap */
+    ok = ok && nc_hpke_generate_key_pair(SUITE.kem, rpk, rsk) == 0 && nc_randombytes(kek, sizeof kek) == 0;
+    memset(&to_hpke, 0, sizeof to_hpke);
+    to_hpke.method = NC_KEYS_WRAP_HPKE_BASE;
+    to_hpke.suite = SUITE;
+    to_hpke.pk = rpk;
+    to_hpke.pk_len = nc_hpke_kem_npk(SUITE.kem);
+    memset(&to_kek, 0, sizeof to_kek);
+    to_kek.method = NC_KEYS_WRAP_KWP;
+    to_kek.kek = kek;
+    memset(&with_sk, 0, sizeof with_sk);
+    with_sk.sk = rsk;
+    with_sk.sk_len = nc_hpke_kem_nsk(SUITE.kem);
+    memset(&with_kek, 0, sizeof with_kek);
+    with_kek.kek = kek;
+    memset(&meta, 0, sizeof meta);
+    meta.key_alg = NC_KEYS_ALG_MLKEM_768;
+    meta.key_form = NC_KEYS_KEYFORM_PKCS8;
+    meta.key_id = (const uint8_t *)"id";
+    meta.key_id_len = 2;
+    if (ok) {
+        cap = nc_keys_wrapped_len(&to_hpke, meta.key_id_len, derlen);
+        w1 = malloc(cap + 1);
+        key = malloc(derlen + 64);
+        ok = cap != 0 && w1 && key;
+        if (ok && rng_must_fail) {
+            nc_randombytes_set_hook(failing_rng);
+            ok = nc_keys_wrap(&to_hpke, &meta, der, derlen, w1, cap, &n1) != 0;
+            nc_randombytes_set_hook(NULL);
+        }
+        ok = ok && nc_keys_wrap(&to_hpke, &meta, der, derlen, w1, cap, &n1) == 0 && n1 != 0 && n1 <= cap &&
+             nc_keys_unwrap(&with_sk, w1, n1, key, derlen + 64, &kl, &info) == 0 &&
+             kl == derlen && memcmp(key, der, derlen) == 0 &&
+             info.method == NC_KEYS_WRAP_HPKE_BASE && info.key_form == NC_KEYS_KEYFORM_PKCS8 &&
+             info.key_alg == (unsigned)NC_KEYS_ALG_MLKEM_768;
+    }
+    if (ok) {
+        cap = nc_keys_rewrap_bufsize(&to_kek, w1, n1);
+        w2 = malloc(cap + 1);
+        ok = cap != 0 && w2 &&
+             nc_keys_rewrap(&with_sk, &to_kek, w1, n1, w2, cap, &n2) == 0 && n2 != 0 && n2 <= cap;
+        kl = 0;
+        ok = ok && nc_keys_unwrap(&with_kek, w2, n2, key, derlen + 64, &kl, &info) == 0 &&
+             kl == derlen && memcmp(key, der, derlen) == 0 && info.method == NC_KEYS_WRAP_KWP;
+    }
+    if (ok && rng_must_fail) {
+        /* KWP -> HPKE draws randomness for the new encapsulation */
+        uint8_t *w3;
+        size_t n3 = 0;
+        cap = nc_keys_rewrap_bufsize(&to_hpke, w2, n2);
+        w3 = malloc(cap + 1);
+        ok = cap != 0 && w3 != NULL;
+        nc_randombytes_set_hook(failing_rng);
+        ok = ok && nc_keys_rewrap(&with_kek, &to_hpke, w2, n2, w3, cap, &n3) != 0;
+        nc_randombytes_set_hook(NULL);
+        free(w3);
+    }
+    if (ok) {
+        /* a modified container must be refused */
+        w2[n2 - 1] ^= 1;
+        ok = nc_keys_unwrap(&with_kek, w2, n2, key, derlen + 64, &kl, NULL) != 0;
+    }
+    free(pk); free(sk); free(rpk); free(der); free(der2); free(pem); free(spki);
+    free(w1); free(w2); free(key);
+    return ok;
+}
 
 int main(void) {
     /* Ascon-AEAD128 */
@@ -115,6 +313,80 @@ int main(void) {
         printf("%-22s %s\n", "wGCM (provisional)", ok ? "OK  " : "FAIL");
         failures += !ok;
     }
+    /* nc_hash: SHA-256 and SHA3-256 of "abc" (FIPS 180-4 / FIPS 202 examples) */
+    {
+        static const uint8_t SHA256_ABC[32] = {
+            0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+            0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad};
+        static const uint8_t SHA3_256_ABC[32] = {
+            0x3a, 0x98, 0x5d, 0xa7, 0x4f, 0xe2, 0x25, 0xb2, 0x04, 0x5c, 0x17, 0x2d, 0x6b, 0xd3, 0x90, 0xbd,
+            0x85, 0x5f, 0x08, 0x6e, 0x3e, 0x9d, 0x52, 0x5b, 0x46, 0xbf, 0xe2, 0x45, 0x11, 0x43, 0x15, 0x32};
+        uint8_t d[NC_HASH_MAX_BYTES];
+        int ok = nc_hash_sha256(d, (const uint8_t *)"abc", 3) == 0 && memcmp(d, SHA256_ABC, 32) == 0 &&
+                 nc_hash_digest(NC_HASH_SHA3_256, d, (const uint8_t *)"abc", 3) == 0 &&
+                 memcmp(d, SHA3_256_ABC, 32) == 0;
+        printf("%-22s %s\n", "SHA-256 / SHA3-256", ok ? "OK  " : "FAIL");
+        failures += !ok;
+    }
+    /* nc_kdf: HKDF-SHA256, RFC 5869 appendix A.1 (test case 1) */
+    {
+        static const uint8_t OKM[42] = {
+            0x3c, 0xb2, 0x5f, 0x25, 0xfa, 0xac, 0xd5, 0x7a, 0x90, 0x43, 0x4f, 0x64, 0xd0, 0x36,
+            0x2f, 0x2a, 0x2d, 0x2d, 0x0a, 0x90, 0xcf, 0x1a, 0x5a, 0x4c, 0x5d, 0xb0, 0x2d, 0x56,
+            0xec, 0xc4, 0xc5, 0xbf, 0x34, 0x00, 0x72, 0x08, 0xd5, 0xb8, 0x87, 0x18, 0x58, 0x65};
+        uint8_t ikm[22], salt[13], info[10], okm[42];
+        int i, ok;
+        memset(ikm, 0x0b, sizeof ikm);
+        for (i = 0; i < 13; i++) salt[i] = (uint8_t)i;
+        for (i = 0; i < 10; i++) info[i] = (uint8_t)(0xf0 + i);
+        ok = nc_kdf_hkdf(NC_HASH_SHA256, okm, sizeof okm, salt, sizeof salt, ikm, sizeof ikm,
+                         info, sizeof info) == 0 && memcmp(okm, OKM, sizeof okm) == 0;
+        printf("%-22s %s\n", "HKDF-SHA256 (RFC 5869)", ok ? "OK  " : "FAIL");
+        failures += !ok;
+    }
+    /* nc_aead: AES-256-GCM and ChaCha20-Poly1305, seal / open, modified ciphertext refused */
+    {
+        uint8_t k[32] = {6}, n[12] = {7}, a[4] = "aad", p[50], c[50 + 16], d[50];
+        int ok;
+        memset(p, 0x42, sizeof p);
+        ok = nc_aead_aes_gcm_seal(k, sizeof k, n, a, sizeof a, p, sizeof p, c) == 0 &&
+             nc_aead_aes_gcm_open(k, sizeof k, n, a, sizeof a, c, sizeof c, d) == 0 &&
+             memcmp(p, d, sizeof p) == 0;
+        c[3] ^= 1;
+        ok = ok && nc_aead_aes_gcm_open(k, sizeof k, n, a, sizeof a, c, sizeof c, d) != 0;
+        printf("%-22s %s\n", "AES-256-GCM", ok ? "OK  " : "FAIL");
+        failures += !ok;
+        ok = nc_aead_chacha20_poly1305_seal(k, n, a, sizeof a, p, sizeof p, c) == 0 &&
+             nc_aead_chacha20_poly1305_open(k, n, a, sizeof a, c, sizeof c, d) == 0 &&
+             memcmp(p, d, sizeof p) == 0;
+        c[3] ^= 1;
+        ok = ok && nc_aead_chacha20_poly1305_open(k, n, a, sizeof a, c, sizeof c, d) != 0;
+        printf("%-22s %s\n", "ChaCha20-Poly1305", ok ? "OK  " : "FAIL");
+        failures += !ok;
+    }
+    DH_TEST("X25519", nc_x25519, NC_X25519);
+    DH_TEST("ECDH P-256", nc_ecdh_p256, NC_ECDH_P256);
+    DH_TEST("ECDH P-384", nc_ecdh_p384, NC_ECDH_P384);
+    KEM_TEST("X-Wing", nc_hybrid_xwing, NC_HYBRID_XWING);
+    KEM_TEST("X25519MLKEM768", nc_hybrid_x25519mlkem768, NC_HYBRID_X25519MLKEM768);
+    KEM_TEST("SecP256r1MLKEM768", nc_hybrid_secp256r1mlkem768, NC_HYBRID_SECP256R1MLKEM768);
+    KEM_TEST("SecP384r1MLKEM1024", nc_hybrid_secp384r1mlkem1024, NC_HYBRID_SECP384R1MLKEM1024);
+    /* nc_hpke: one RFC 9180 suite and one post-quantum suite (provisional drafts) */
+    {
+        int ok = hpke_roundtrip(NC_HPKE_KEM_DHKEM_X25519_HKDF_SHA256, NC_HPKE_KDF_HKDF_SHA256,
+                                NC_HPKE_AEAD_CHACHA20_POLY1305);
+        printf("%-22s %s\n", "HPKE X25519 (RFC 9180)", ok ? "OK  " : "FAIL");
+        failures += !ok;
+        ok = hpke_roundtrip(NC_HPKE_KEM_MLKEM_768, NC_HPKE_KDF_SHAKE256, NC_HPKE_AEAD_AES_256_GCM);
+        printf("%-22s %s\n", "HPKE ML-KEM-768", ok ? "OK  " : "FAIL");
+        failures += !ok;
+    }
+    /* nc_keys + nc_keys_envelope */
+    {
+        int ok = keys_roundtrip(0);
+        printf("%-22s %s\n", "Keys PKCS#8/PEM/wrap", ok ? "OK  " : "FAIL");
+        failures += !ok;
+    }
     /* A failing RNG must make every key generation and every encapsulation fail: no scheme may
      * carry on with an unfilled or constant seed (FAEST upstream used to ignore the error). */
 #define RNG_FAIL_KEYPAIR(label, pfx, PFX)                                           \
@@ -156,6 +428,62 @@ int main(void) {
         RNG_FAIL_KEYPAIR("MQOM cat1 gf16 fast", nc_mqom_cat1_gf16_fast_ct, NC_MQOM_CAT1_GF16_FAST_CT);
         RNG_FAIL_KEYPAIR("SDitH cat1 short", nc_sdith_cat1_short, NC_SDITH_CAT1_SHORT);
         RNG_FAIL_KEYPAIR("SQIsign lvl1", nc_sqisign_lvl1, NC_SQISIGN_LVL1);
+        RNG_FAIL_KEYPAIR("X25519", nc_x25519, NC_X25519);
+        RNG_FAIL_KEYPAIR("ECDH P-256", nc_ecdh_p256, NC_ECDH_P256);
+        RNG_FAIL_KEYPAIR("ECDH P-384", nc_ecdh_p384, NC_ECDH_P384);
+        RNG_FAIL_KEYPAIR("ECDH P-521", nc_ecdh_p521, NC_ECDH_P521);
+        RNG_FAIL_KEYPAIR("X-Wing", nc_hybrid_xwing, NC_HYBRID_XWING);
+        RNG_FAIL_ENCAPS("X-Wing", nc_hybrid_xwing, NC_HYBRID_XWING);
+        RNG_FAIL_KEYPAIR("X25519MLKEM768", nc_hybrid_x25519mlkem768, NC_HYBRID_X25519MLKEM768);
+        RNG_FAIL_ENCAPS("X25519MLKEM768", nc_hybrid_x25519mlkem768, NC_HYBRID_X25519MLKEM768);
+        RNG_FAIL_KEYPAIR("SecP256r1MLKEM768", nc_hybrid_secp256r1mlkem768, NC_HYBRID_SECP256R1MLKEM768);
+        RNG_FAIL_ENCAPS("SecP256r1MLKEM768", nc_hybrid_secp256r1mlkem768, NC_HYBRID_SECP256R1MLKEM768);
+        RNG_FAIL_KEYPAIR("SecP384r1MLKEM1024", nc_hybrid_secp384r1mlkem1024, NC_HYBRID_SECP384R1MLKEM1024);
+        RNG_FAIL_ENCAPS("SecP384r1MLKEM1024", nc_hybrid_secp384r1mlkem1024, NC_HYBRID_SECP384R1MLKEM1024);
+        /* nc_aead: random nonces */
+        {
+            nc_aead_noncegen g;
+            uint8_t nonce[NC_AEAD_NONCEBYTES];
+            int ok = nc_aead_noncegen_init_random(&g) == 0;
+            nc_randombytes_set_hook(failing_rng);
+            ok = ok && nc_aead_random_nonce(nonce) != 0 && nc_aead_noncegen_next(&g, nonce) != 0;
+            nc_randombytes_set_hook(NULL);
+            ok = ok && nc_aead_noncegen_next(&g, nonce) == 0;
+            if (!ok) printf("%-22s FAIL (nonce generation ignores an RNG failure)\n", "AEAD nonce");
+            rng_fail_failures += !ok;
+        }
+        /* nc_hpke: key generation and the encapsulation of the sender, classical and post-quantum */
+        {
+            static const nc_hpke_suite S[2] = {
+                {NC_HPKE_KEM_DHKEM_X25519_HKDF_SHA256, NC_HPKE_KDF_HKDF_SHA256, NC_HPKE_AEAD_CHACHA20_POLY1305},
+                {NC_HPKE_KEM_MLKEM_768, NC_HPKE_KDF_SHAKE256, NC_HPKE_AEAD_AES_256_GCM}};
+            uint8_t *pk = malloc(NC_HPKE_MAX_NPK), *enc = malloc(NC_HPKE_MAX_NENC);
+            uint8_t sk[NC_HPKE_MAX_NSK], pt[8] = {1}, ct[8 + NC_HPKE_NT];
+            nc_hpke_ctx ctx;
+            int i;
+            for (i = 0; i < 2; i++) {
+                size_t npk = nc_hpke_kem_npk(S[i].kem);
+                int ok = pk && enc;
+                nc_randombytes_set_hook(failing_rng);
+                ok = ok && nc_hpke_generate_key_pair(S[i].kem, pk, sk) != 0;
+                nc_randombytes_set_hook(NULL);
+                ok = ok && nc_hpke_generate_key_pair(S[i].kem, pk, sk) == 0;
+                nc_randombytes_set_hook(failing_rng);
+                ok = ok && nc_hpke_seal(&S[i], enc, ct, pk, npk, NULL, 0, NULL, 0, pt, sizeof pt) != 0 &&
+                     nc_hpke_setup_sender(&ctx, enc, &S[i], NC_HPKE_MODE_BASE, pk, npk, NULL, 0,
+                                          NULL, 0, NULL, 0, NULL, 0) != 0;
+                nc_randombytes_set_hook(NULL);
+                if (!ok) printf("%-22s FAIL (ignores an RNG failure)\n", i ? "HPKE ML-KEM-768" : "HPKE X25519");
+                rng_fail_failures += !ok;
+            }
+            free(pk); free(enc);
+        }
+        /* nc_keys_envelope: wrapping to an HPKE recipient (directly and by re-wrapping) */
+        {
+            int ok = keys_roundtrip(1);
+            if (!ok) printf("%-22s FAIL (wrap / rewrap ignores an RNG failure)\n", "Keys envelope");
+            rng_fail_failures += !ok;
+        }
         printf("%-22s %s\n", "RNG failure propagates", rng_fail_failures ? "FAIL" : "OK  ");
         failures += rng_fail_failures;
     }

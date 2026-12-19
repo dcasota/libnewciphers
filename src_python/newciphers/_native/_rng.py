@@ -62,7 +62,21 @@ def take_error():
     """The exception raised by the Python hook during the last native call of this thread, if any."""
     e = getattr(_local, "error", None)
     _local.error = None
+    if e is not None:
+        _local.failed = True
     return e
+
+
+def forget_failure():
+    """Start of an operation whose caller wants to know afterwards whether the hook failed."""
+    _local.failed = False
+
+
+def hook_failed():
+    """True if the Python hook raised during a native call of this thread since the last
+    ``forget_failure()``. The scheme adapters that report an RNG failure as an error code of
+    their own (HPKE, wrapped keys) use it; everywhere else the hook's exception propagates."""
+    return bool(getattr(_local, "failed", False))
 
 
 def hook_active():

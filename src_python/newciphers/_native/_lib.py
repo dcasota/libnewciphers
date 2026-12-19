@@ -115,20 +115,48 @@ class Library:
             raise NativeLoadError("%s lacks %d function(s) of the specification, e.g. %s"
                                   % (path, len(missing), missing[0]))
 
-        # public C structures: same size and field offsets as the compiler laid them out
+        # enums are passed and stored as C int
+        for ename in _spec.ENUMS:
+            if self.constants.get("sizeof:" + ename) != ctypes.sizeof(ctypes.c_int):
+                raise NativeLoadError("%s: the enum %s does not have the size of int" % (path, ename))
+
+        # public C structures: same size and field offsets as the compiler laid them out.
+        # A field is a number, an array of numbers, an enum, another structure, or a pointer
+        # (kept as an address; what it points to is stated by its role, see _ffi.Struct).
         self.structs = {}
-        for sname, fields in _spec.STRUCTS.items():
-            cfields = []
-            for fname, ftype, arr in fields:
-                base = _CTYPES[ftype]
+        self.pointer_roles = {}
+
+        def build(sname, depth=0):
+            if sname in self.structs:
+                return self.structs[sname]
+            if depth > 8 or sname not in _spec.STRUCTS:
+                raise NativeLoadError("%s: bad structure description %s" % (path, sname))
+            cfields, roles = [], {}
+            for fname, ftype, arr, role in _spec.STRUCTS[sname]:
+                if ftype == "ptr":
+                    base = ctypes.c_void_p
+                    if role[0] == "fix":
+                        role = ("fix", self.constant(role[1]) if isinstance(role[1], str) else role[1])
+                    roles[fname] = role
+                elif ftype in _CTYPES:
+                    base = _CTYPES[ftype]
+                elif ftype in _spec.ENUMS:
+                    base = ctypes.c_int
+                else:
+                    base = build(ftype, depth + 1)
                 cfields.append((fname, base * arr if arr else base))
             cls = type(sname, (ctypes.Structure,), {"_fields_": cfields})
             if ctypes.sizeof(cls) != self.constants.get("sizeof:" + sname):
                 raise NativeLoadError("%s: size of %s differs from the library's" % (path, sname))
-            for fname, _, _ in fields:
+            for fname, _, _, _ in _spec.STRUCTS[sname]:
                 if getattr(cls, fname).offset != self.constants.get("offsetof:%s.%s" % (sname, fname)):
                     raise NativeLoadError("%s: layout of %s.%s differs from the library's" % (path, sname, fname))
             self.structs[sname] = cls
+            self.pointer_roles[sname] = roles
+            return cls
+
+        for sname in _spec.STRUCTS:
+            build(sname)
 
         # functions of nc_common.h
         self.memzero = self.function("nc_memzero", None, (ctypes.c_void_p, ctypes.c_size_t))

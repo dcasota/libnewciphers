@@ -40,6 +40,13 @@
 #include "nc_rijndael256.h"
 #include "nc_accordion.h"
 #include "nc_wgcm.h"
+#include "nc_aead.h"
+#include "nc_x25519.h"
+#include "nc_ecdh.h"
+#include "nc_hybrid.h"
+#include "nc_hash.h"
+#include "nc_kdf.h"
+#include "nc_hpke.h"
 
 #define POOL 16 /* random secrets for class 1 */
 
@@ -343,11 +350,220 @@ static void prep_mlkem_reject(int i) {
     memcpy(mlv_wct, mlr_ct[i], sizeof mlv_wct);
 }
 
+/* ---- X25519: secret = private key (class 0: one fixed key, class 1: random keys); the peer
+ * public key is one fixed valid public value. Reuses the key pool of the symmetric targets. */
+static uint8_t x25519_peer[NC_X25519_PUBLICKEYBYTES];
+static int setup_x25519(void) {
+    uint8_t sk[NC_X25519_SECRETKEYBYTES];
+    sym_setup();
+    return nc_x25519_keypair(x25519_peer, sk);
+}
+static void op_x25519_shared(void) { nc_x25519_shared_secret(sout, wkey, x25519_peer); }
+static void op_x25519_public(void) { nc_x25519_public_from_private(sout, wkey); }
+
+/* ---- nc_ecdh (P-256 / P-384 / P-521): secret = private scalar (class 0: one fixed valid key,
+ * class 1: random valid keys from keypair()); the peer public key is one fixed valid point. */
+typedef struct {
+    size_t flen;
+    int (*keypair)(uint8_t *, uint8_t *);
+    int (*public_from_private)(uint8_t *, const uint8_t *);
+    int (*shared_secret)(uint8_t *, const uint8_t *, const uint8_t *);
+} ecdh_dd_t;
+static const ecdh_dd_t ECDH_DD[3] = {
+    {NC_ECDH_P256_BYTES, nc_ecdh_p256_keypair, nc_ecdh_p256_public_from_private, nc_ecdh_p256_shared_secret},
+    {NC_ECDH_P384_BYTES, nc_ecdh_p384_keypair, nc_ecdh_p384_public_from_private, nc_ecdh_p384_shared_secret},
+    {NC_ECDH_P521_BYTES, nc_ecdh_p521_keypair, nc_ecdh_p521_public_from_private, nc_ecdh_p521_shared_secret},
+};
+static const ecdh_dd_t *ecdh_cur;
+static uint8_t ecdh_sk[POOL + 1][NC_ECDH_P521_SECRETKEYBYTES], ecdh_wsk[NC_ECDH_P521_SECRETKEYBYTES];
+static uint8_t ecdh_peer[NC_ECDH_P521_PUBLICKEYBYTES], ecdh_out[NC_ECDH_P521_PUBLICKEYBYTES];
+static int setup_ecdh(int curve) {
+    uint8_t sk[NC_ECDH_P521_SECRETKEYBYTES], pk[NC_ECDH_P521_PUBLICKEYBYTES];
+    ecdh_cur = &ECDH_DD[curve];
+    for (int i = 0; i <= POOL; i++)
+        if (ecdh_cur->keypair(pk, ecdh_sk[i])) return -1;
+    return ecdh_cur->keypair(ecdh_peer, sk);
+}
+static int setup_ecdh_p256(void) { return setup_ecdh(0); }
+static int setup_ecdh_p384(void) { return setup_ecdh(1); }
+static int setup_ecdh_p521(void) { return setup_ecdh(2); }
+static void prep_ecdh(int i) { memcpy(ecdh_wsk, ecdh_sk[i], sizeof ecdh_wsk); }
+static void op_ecdh_shared(void) { ecdh_cur->shared_secret(ecdh_out, ecdh_wsk, ecdh_peer); }
+static void op_ecdh_public(void) { ecdh_cur->public_from_private(ecdh_out, ecdh_wsk); }
+
+/* ---- nc_hpke: receiver side, single-shot open (setup_receiver + open) in base mode.
+ * Secret = the recipient's private key. Class 0: one fixed key, class 1: random keys; every key
+ * opens a valid message made for it (enc and ciphertext are public and differ per key, like the
+ * keys themselves), so both classes take the accepting path.
+ * hpke_x25519_open: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20Poly1305.
+ * hpke_mlkem_768_open: ML-KEM-768 (PROVISIONAL), HKDF-SHA256, AES-256-GCM. */
+#define HPKE_DD_PT 32
+typedef struct {
+    nc_hpke_suite su;
+    uint8_t sk[POOL + 1][NC_HPKE_MAX_NSK], enc[POOL + 1][1088], ct[POOL + 1][HPKE_DD_PT + NC_HPKE_NT];
+    uint8_t wsk[NC_HPKE_MAX_NSK], wenc[1088], wct[HPKE_DD_PT + NC_HPKE_NT], pt[HPKE_DD_PT];
+} hpke_dd_t;
+static hpke_dd_t hpke_dd_x = {{NC_HPKE_KEM_DHKEM_X25519_HKDF_SHA256, NC_HPKE_KDF_HKDF_SHA256, NC_HPKE_AEAD_CHACHA20_POLY1305}, {{0}}, {{0}}, {{0}}, {0}, {0}, {0}, {0}};
+static hpke_dd_t hpke_dd_m = {{NC_HPKE_KEM_MLKEM_768, NC_HPKE_KDF_HKDF_SHA256, NC_HPKE_AEAD_AES_256_GCM}, {{0}}, {{0}}, {{0}}, {0}, {0}, {0}, {0}};
+static int hpke_dd_setup(hpke_dd_t *d) {
+    static uint8_t pk[NC_HPKE_MAX_NPK];
+    static const uint8_t msg[HPKE_DD_PT] = "dudect message for nc_hpke_open";
+    for (int i = POOL; i >= 0; i--)
+        if (nc_hpke_generate_key_pair(d->su.kem, pk, d->sk[i]) != 0 ||
+            nc_hpke_seal(&d->su, d->enc[i], d->ct[i], pk, nc_hpke_kem_npk(d->su.kem), NULL, 0, NULL, 0,
+                         msg, sizeof msg) != 0) return -1;
+    return 0;
+}
+static void hpke_dd_prep(hpke_dd_t *d, int i) {
+    memcpy(d->wsk, d->sk[i], sizeof d->wsk);
+    memcpy(d->wenc, d->enc[i], sizeof d->wenc);
+    memcpy(d->wct, d->ct[i], sizeof d->wct);
+}
+static void hpke_dd_op(hpke_dd_t *d) {
+    nc_hpke_open(&d->su, d->pt, d->wenc, nc_hpke_kem_nenc(d->su.kem), d->wsk, nc_hpke_kem_nsk(d->su.kem),
+                 NULL, 0, NULL, 0, d->wct, sizeof d->wct);
+}
+static int setup_hpke_x(void) { return hpke_dd_setup(&hpke_dd_x); }
+static void prep_hpke_x(int i) { hpke_dd_prep(&hpke_dd_x, i); }
+static void op_hpke_x(void) { hpke_dd_op(&hpke_dd_x); }
+static int setup_hpke_m(void) { return hpke_dd_setup(&hpke_dd_m); }
+static void prep_hpke_m(int i) { hpke_dd_prep(&hpke_dd_m, i); }
+static void op_hpke_m(void) { hpke_dd_op(&hpke_dd_m); }
+
+/* ---- nc_hybrid: X-Wing decapsulation and the client side of X25519MLKEM768.
+ * hybrid_xwing_decaps: secret = the 32-byte decapsulation key (seed). Class 0: one fixed key,
+ *   class 1: random keys; the ciphertext is one fixed public value, valid for the fixed key (for
+ *   the other keys ML-KEM takes the implicit-rejection path, which must cost the same).
+ * hybrid_xwing_decaps_valid: every key decapsulates its own valid ciphertext.
+ * hybrid_x25519mlkem768_decaps_valid: secret = the client's private state (ML-KEM dk || X25519
+ *   key), each with the server share made for it. */
+static uint8_t hyx_sk[POOL + 1][NC_HYBRID_XWING_SECRETKEYBYTES], hyx_wsk[NC_HYBRID_XWING_SECRETKEYBYTES];
+static uint8_t hyx_ct[POOL + 1][NC_HYBRID_XWING_CIPHERTEXTBYTES], hyx_wct[NC_HYBRID_XWING_CIPHERTEXTBYTES];
+static uint8_t hyx_ss[NC_HYBRID_X25519MLKEM768_BYTES];
+static int setup_hybrid_xwing(void) {
+    static uint8_t pk[NC_HYBRID_XWING_PUBLICKEYBYTES];
+    for (int i = POOL; i >= 0; i--)
+        if (nc_hybrid_xwing_keypair(pk, hyx_sk[i]) != 0 || nc_hybrid_xwing_encaps(hyx_ct[i], hyx_ss, pk) != 0)
+            return -1;
+    return 0;
+}
+static void prep_hybrid_xwing(int i) {
+    memcpy(hyx_wsk, hyx_sk[i], sizeof hyx_wsk);
+    memcpy(hyx_wct, hyx_ct[0], sizeof hyx_wct);
+}
+static void prep_hybrid_xwing_valid(int i) {
+    memcpy(hyx_wsk, hyx_sk[i], sizeof hyx_wsk);
+    memcpy(hyx_wct, hyx_ct[i], sizeof hyx_wct);
+}
+static void op_hybrid_xwing(void) { nc_hybrid_xwing_decaps(hyx_ss, hyx_wct, hyx_wsk); }
+static uint8_t hyt_sk[POOL + 1][NC_HYBRID_X25519MLKEM768_SECRETKEYBYTES], hyt_wsk[NC_HYBRID_X25519MLKEM768_SECRETKEYBYTES];
+static uint8_t hyt_ct[POOL + 1][NC_HYBRID_X25519MLKEM768_CIPHERTEXTBYTES], hyt_wct[NC_HYBRID_X25519MLKEM768_CIPHERTEXTBYTES];
+static int setup_hybrid_tls(void) {
+    static uint8_t pk[NC_HYBRID_X25519MLKEM768_PUBLICKEYBYTES];
+    for (int i = 0; i <= POOL; i++)
+        if (nc_hybrid_x25519mlkem768_keypair(pk, hyt_sk[i]) != 0 ||
+            nc_hybrid_x25519mlkem768_encaps(hyt_ct[i], hyx_ss, pk) != 0) return -1;
+    return 0;
+}
+static void prep_hybrid_tls(int i) {
+    memcpy(hyt_wsk, hyt_sk[i], sizeof hyt_wsk);
+    memcpy(hyt_wct, hyt_ct[i], sizeof hyt_wct);
+}
+static void op_hybrid_tls(void) { nc_hybrid_x25519mlkem768_decaps(hyx_ss, hyt_wct, hyt_wsk); }
+
+/* ---- nc_kdf: secret = HMAC key / HKDF input keying material (class 0: one fixed secret,
+ * class 1: random secrets) and the message (wpt, same classes); lengths, salt and info are
+ * fixed and public. The verify target compares against one fixed public tag, which is wrong for
+ * every key: the time to reject it must not depend on the key (that is, on where the right tag
+ * first differs from it). Reuses the key pool of the symmetric targets. */
+static void op_kdf_hmac_sha256(void) { nc_kdf_hmac(NC_HASH_SHA256, sout, wkey, 32, wpt, 100); }
+static void op_kdf_hmac_sha3_256(void) { nc_kdf_hmac(NC_HASH_SHA3_256, sout, wkey, 32, wpt, 100); }
+static void op_kdf_hmac_verify(void) { (void)nc_kdf_hmac_verify(NC_HASH_SHA512, MSG, 32, wkey, 32, wpt, 100); }
+static void op_kdf_hkdf_sha256(void) { nc_kdf_hkdf(NC_HASH_SHA256, sout, 80, MSG, 16, wkey, 32, MSG + 16, 16); }
+
+/* ---- nc_aead: AES-256-GCM, ChaCha20-Poly1305, AES-256 key wrap.
+ * encrypt / wrap: secret = key and plaintext (sym_setup / prep_sym).
+ * decrypt / unwrap: secret = key; every key has its own valid ciphertext and tag (as the wGCM
+ * decryption target above); the timed operation is a successful decryption / unwrapping.
+ * aead_aes_gcm_reject: ONE key and ciphertext, every tag is invalid. Class 0: the valid tag with
+ * only its last bit flipped; class 1: random tags (wrong from the first byte on). A comparison
+ * with an early exit, or a rejection path that depends on where the tag differs, shows up here.
+ * (Valid against invalid tags is deliberately not a target: accepting runs the decryption and
+ * rejecting does not, and that verdict is public.) */
+static const uint8_t ANONCE[12] = {4};
+static uint8_t akwct[POOL + 1][48], wakwct[48];
+static void op_aead_gcm(void) { nc_aead_aes_gcm_encrypt(wkey, 32, ANONCE, MSG, 16, wpt, 100, sout, stag, 16); }
+static void op_aead_chapoly(void) { nc_aead_chacha20_poly1305_encrypt(wkey, ANONCE, MSG, 16, wpt, 100, sout, stag); }
+static void op_aead_kw_wrap(void) { nc_aead_aes_kw_wrap(wkey, 32, wpt, 40, sout); }
+static int dec_setup_aead(int alg) {
+    uint8_t pt[100];
+    rnd_fill(pt, sizeof pt);
+    for (int i = 0; i <= POOL; i++) {
+        rnd_fill(dkey[i], 32);
+        if (alg == 0 && nc_aead_aes_gcm_encrypt(dkey[i], 32, ANONCE, MSG, 16, pt, 100, dct[i], dtag[i], 16)) return -1;
+        if (alg == 1 && nc_aead_chacha20_poly1305_encrypt(dkey[i], ANONCE, MSG, 16, pt, 100, dct[i], dtag[i])) return -1;
+        if (alg == 2 && nc_aead_aes_kw_wrap(dkey[i], 32, pt, 40, akwct[i])) return -1;
+    }
+    return 0;
+}
+/* Backend of the AES targets. nc_aead chooses AES-NI + PCLMULQDQ (or ARMv8 CE) at run time when
+ * the CPU has it; the plain targets force the PORTABLE code (bitsliced AES, integer-multiplication
+ * GHASH), the "_hw" targets the hardware backend. The selector is the library's private test
+ * entry point (src/aead/nc_aead_internal.h; declared here because that header is not on this
+ * program's include path): 1 = portable, 2 = hardware. If no hardware backend is available the
+ * "_hw" targets say so and measure the portable code again. */
+int nc_aead_internal_set_backend(int backend);
+static int aead_backend(int hw) {
+    if (hw && nc_aead_internal_set_backend(2) == 0) return 0;
+    if (hw) puts("(no nc_aead hardware backend on this CPU / in this build: measuring the portable code)");
+    return nc_aead_internal_set_backend(1);
+}
+static int dec_setup_aead_reject_be(int hw);
+static int aead_sym_setup(void) { return aead_backend(0) ? -1 : sym_setup(); }
+static int aead_sym_setup_hw(void) { return aead_backend(1) ? -1 : sym_setup(); }
+static int dec_setup_aead_gcm(void) { return aead_backend(0) ? -1 : dec_setup_aead(0); }
+static int dec_setup_aead_gcm_hw(void) { return aead_backend(1) ? -1 : dec_setup_aead(0); }
+static int dec_setup_aead_chapoly(void) { return dec_setup_aead(1); }
+static int dec_setup_aead_kw(void) { return aead_backend(0) ? -1 : dec_setup_aead(2); }
+static int dec_setup_aead_kw_hw(void) { return aead_backend(1) ? -1 : dec_setup_aead(2); }
+static int dec_setup_aead_reject(void) { return dec_setup_aead_reject_be(0); }
+static int dec_setup_aead_reject_hw(void) { return dec_setup_aead_reject_be(1); }
+static int dec_setup_aead_reject_be(int hw) {
+    if (aead_backend(hw)) return -1;
+    if (dec_setup_aead(0)) return -1;
+    for (int i = 1; i <= POOL; i++) {          /* one key and ciphertext; random (invalid) tags */
+        memcpy(dkey[i], dkey[0], 32); memcpy(dct[i], dct[0], sizeof dct[0]);
+        rnd_fill(dtag[i], 16);
+    }
+    dtag[0][15] ^= 1;                           /* class 0: wrong only in the last bit */
+    return 0;
+}
+static void prep_aead_kw(int i) { memcpy(wdkey, dkey[i], sizeof wdkey); memcpy(wakwct, akwct[i], sizeof wakwct); }
+static void op_aead_gcm_dec(void) { nc_aead_aes_gcm_decrypt(wdkey, 32, ANONCE, MSG, 16, wdct, 100, dout, wdtag, 16); }
+static void op_aead_chapoly_dec(void) { nc_aead_chacha20_poly1305_decrypt(wdkey, ANONCE, MSG, 16, wdct, 100, dout, wdtag); }
+static void op_aead_kw_unwrap(void) { nc_aead_aes_kw_unwrap(wdkey, 32, wakwct, 48, dout); }
+
 static const target_t TARGETS[] = {
+    {"aead_aes_gcm_encrypt", aead_sym_setup, prep_sym, op_aead_gcm, 1},
+    {"aead_aes_gcm_decrypt", dec_setup_aead_gcm, prep_dec, op_aead_gcm_dec, 1},
+    {"aead_aes_gcm_reject", dec_setup_aead_reject, prep_dec, op_aead_gcm_dec, 1},
+    {"aead_chacha20_poly1305_encrypt", sym_setup, prep_sym, op_aead_chapoly, 1},
+    {"aead_chacha20_poly1305_decrypt", dec_setup_aead_chapoly, prep_dec, op_aead_chapoly_dec, 1},
+    {"aead_aes_kw_wrap", aead_sym_setup, prep_sym, op_aead_kw_wrap, 1},
+    {"aead_aes_kw_unwrap", dec_setup_aead_kw, prep_aead_kw, op_aead_kw_unwrap, 1},
+    {"aead_aes_gcm_encrypt_hw", aead_sym_setup_hw, prep_sym, op_aead_gcm, 1},
+    {"aead_aes_gcm_decrypt_hw", dec_setup_aead_gcm_hw, prep_dec, op_aead_gcm_dec, 1},
+    {"aead_aes_gcm_reject_hw", dec_setup_aead_reject_hw, prep_dec, op_aead_gcm_dec, 1},
+    {"aead_aes_kw_wrap_hw", aead_sym_setup_hw, prep_sym, op_aead_kw_wrap, 1},
+    {"aead_aes_kw_unwrap_hw", dec_setup_aead_kw_hw, prep_aead_kw, op_aead_kw_unwrap, 1},
     {"rijndael256", sym_setup, prep_sym, op_r256, 1},
     {"hctr2_aes256", sym_setup, prep_sym, op_hctr2, 1},
     {"wgcm", sym_setup, prep_sym, op_wgcm, 1},
     {"ascon_aead128", sym_setup, prep_sym, op_ascon, 1},
+    {"kdf_hmac_sha256", sym_setup, prep_sym, op_kdf_hmac_sha256, 1},
+    {"kdf_hmac_sha3_256", sym_setup, prep_sym, op_kdf_hmac_sha3_256, 1},
+    {"kdf_hmac_verify", sym_setup, prep_sym, op_kdf_hmac_verify, 1},
+    {"kdf_hkdf_sha256", sym_setup, prep_sym, op_kdf_hkdf_sha256, 1},
     {"mlkem_768_decaps", setup_mlkem, prep_mlkem, op_mlkem, 2},
     {"mlkem_768_decaps_valid", setup_mlkem_valid, prep_mlkem_valid, op_mlkem_valid, 2},
     {"mlkem_768_decaps_reject", setup_mlkem_reject, prep_mlkem_reject, op_mlkem_valid, 2},
@@ -372,6 +588,19 @@ static const target_t TARGETS[] = {
     {"mldsa_65_hash_sign_digest", setup_nc_mldsa_65, prep_sign, op_mldsa_hsign, 10},
     {"mldsa_65_sign_extmu", setup_nc_mldsa_65, prep_sign, op_mldsa_extmu, 10},
     {"mldsa_65_sign_ctx_det", setup_nc_mldsa_65, prep_sign, op_mldsa_ctxdet, 10},
+    {"x25519_shared_secret", setup_x25519, prep_sym, op_x25519_shared, 10},
+    {"x25519_public_from_private", setup_x25519, prep_sym, op_x25519_public, 10},
+    {"ecdh_p256_shared_secret", setup_ecdh_p256, prep_ecdh, op_ecdh_shared, 20},
+    {"ecdh_p256_public_from_private", setup_ecdh_p256, prep_ecdh, op_ecdh_public, 20},
+    {"ecdh_p384_shared_secret", setup_ecdh_p384, prep_ecdh, op_ecdh_shared, 50},
+    {"ecdh_p384_public_from_private", setup_ecdh_p384, prep_ecdh, op_ecdh_public, 50},
+    {"ecdh_p521_shared_secret", setup_ecdh_p521, prep_ecdh, op_ecdh_shared, 100},
+    {"ecdh_p521_public_from_private", setup_ecdh_p521, prep_ecdh, op_ecdh_public, 100},
+    {"hpke_x25519_open", setup_hpke_x, prep_hpke_x, op_hpke_x, 20},
+    {"hpke_mlkem_768_open", setup_hpke_m, prep_hpke_m, op_hpke_m, 20},
+    {"hybrid_xwing_decaps", setup_hybrid_xwing, prep_hybrid_xwing, op_hybrid_xwing, 20},
+    {"hybrid_xwing_decaps_valid", setup_hybrid_xwing, prep_hybrid_xwing_valid, op_hybrid_xwing, 20},
+    {"hybrid_x25519mlkem768_decaps_valid", setup_hybrid_tls, prep_hybrid_tls, op_hybrid_tls, 20},
 };
 
 /* Sample-count presets: the command line only selects one of these compile-time constants, so
@@ -393,8 +622,18 @@ static double run_target(const target_t *t, size_t samples) {
     if (!dt || !cls || !sorted) { free(dt); free(cls); free(sorted); return -1; }
     for (size_t k = 0; k < 50 && k < n; k++) { t->prep(0); t->op(); } /* warm-up */
     for (size_t k = 0; k < n; k++) {
+        /* The class must not decide any branch of this loop: a pool slot is drawn for EVERY
+         * sample and selected with a mask. With "cls ? 1 + rnd64() % POOL : 0" compilers emit a
+         * conditional jump on the class bit; it is outside the timed region, but it leaves the
+         * class in the branch-predictor history that the timed call starts with, and a short
+         * target then shows a class-dependent time although both classes run the same
+         * instructions on the same addresses. Measured on the zig 0.17.1 Windows binary,
+         * ascon_aead128, 100,000 samples, one P-core of a Core i9-13905H: max|t| 8.5 to 15.4
+         * with that jump even when both classes used the SAME key and plaintext; 0.8 to 1.5
+         * without it. Check with objdump that this stays branch-free after changing it. */
         cls[k] = (uint8_t)(rnd64() & 1);
-        int idx = cls[k] ? 1 + (int)(rnd64() % POOL) : 0;
+        int slot = 1 + (int)(rnd64() % POOL);
+        int idx = slot & -(int)cls[k];
         t->prep(idx);                     /* not timed: same buffer for both classes */
         uint64_t a = cycles();
         t->op();

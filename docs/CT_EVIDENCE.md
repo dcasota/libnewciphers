@@ -1,4 +1,4 @@
-# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit)
+# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since)
 
 Passing test vectors only shows that the maths is correct. This file collects the **independent
 lines of evidence** that the library does not leak secrets through timing, and says what each
@@ -16,10 +16,17 @@ Everything in sections 1–3 was therefore measured again on the changed code, i
 2026-12-18 / 19 (WSL, Photon OS 5, Valgrind 3.20). Numbers that were **not** measured again are
 labelled "carried over" with their date; they describe the code before the audit.
 
+Sections 1–5 are about the sixteen schemes that existed at the audit. Eight libraries were added
+afterwards (`nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`, `nc_ecdh`, `nc_hybrid`, `nc_hpke`,
+`nc_keys`). What was measured for them is in **section 6**, and it is less: Valgrind in normal mode
+with two compilers, nothing else. The 55 targets of sections 1–3 were **not** run again on the tree
+that contains the new libraries.
+
 ## 1. Valgrind "ctgrind" (secret-dependent branches and memory addresses)
 
 All RNG output and secret keys are marked secret; memcheck reports every branch and every memory
-address that depends on them. `ct_check` has **55 targets** (38 before the audit):
+address that depends on them. `ct_check` has **55 targets** for the sixteen schemes (38 before the
+audit; with the 22 targets of section 6 the program now lists 77):
 
 | Group | Targets |
 |---|---|
@@ -343,6 +350,68 @@ The same kind of public-data effect is possible for the signature targets of sch
 public matrices by rejection sampling while signing (QR-UOV, see section 3); at 400 samples it did
 not show.
 
+## 6. The libraries added after the audit (Valgrind, normal mode only; 2026-12-19)
+
+Eight libraries were added after the audit. `ct_check` got 22 targets for them. They were run on
+2026-12-19 under Valgrind 3.20 on Linux, the library built with `-O2 -g` and `NC_CT_TESTING`, in
+normal mode, with two compilers:
+
+| Library | Targets | What a target runs (secret: keys, RNG output, shared secrets, plaintexts) | GCC 12.5 | clang 22.1 |
+|---|---|---|---|---|
+| `nc_hash` | `hash` | every function, one-shot and incremental, on input marked secret | 0 | 0 |
+| `nc_kdf` | `kdf_hmac`, `kdf_hkdf` | HMAC with secret keys of seven lengths including the hashed-key path, secret message, right and wrong tags; HKDF with secret IKM, PRK and salt | 0 | 0 |
+| `nc_aead` | `aead_aes_gcm`, `aead_chacha20_poly1305`, `aead_aes_kw` | the portable backend, forced: bitsliced AES and portable GHASH | 0 | 0 |
+| `nc_aead` | `aead_aes_gcm_hw`, `aead_aes_kw_hw` | the same steps on the hardware backend (AES-NI, PCLMULQDQ) | 0 | 0 |
+| `nc_x25519` | `x25519` | keypair, public_from_private, shared_secret (accepted, and rejected for a low-order peer key), shared_secret_raw, scalarmult, check_nonzero | 0 | 0 |
+| `nc_ecdh` | `ecdh_p256`, `ecdh_p384`, `ecdh_p521` | key generation with a rejected and an accepted candidate, public key from private key, shared secret on both sides, invalid peer key, secret scalar 0 | 0 | 0 |
+| `nc_hybrid` | `hybrid_xwing`, `hybrid_x25519mlkem768`, `hybrid_secp256r1mlkem768`, `hybrid_secp384r1mlkem1024` | key generation, encapsulation, decapsulation (valid, modified ML-KEM part, rejected ECDH part), derandomised functions with secret coins, rejected encapsulation key | 0 | 0 |
+| `nc_hpke` | `hpke_x25519`, `hpke_p256`, `hpke_mlkem_768`, `hpke_xwing` | key generation, sender setup and seal, receiver setup and open (accepted and rejected), export, PSK mode, AuthPSK for the DHKEMs, both kinds of KDF | 0 | 0 |
+| `nc_keys` | `keys` | PKCS#8, PEM and raw container, encode and decode, for ML-KEM and ML-DSA in all three forms, SLH-DSA and X25519; key octets secret | 0 | 0 |
+| `nc_keys` | `keys_env` | wrap, unwrap, re-wrap and rejected containers for KWP and for the HPKE suites X-Wing, ML-KEM-1024, P-384 and X25519 in Base and PSK mode; the key hierarchy for the three hashes | 0 | 0 |
+
+"0" = 0 contexts reported by memcheck for every target of the row. That is the state after the two
+fixes below.
+
+**What this run found, and what was done about it:**
+- *HPKE with DHKEM(X25519)* — a branch on the verdict of the all-zero check of the X25519 result
+  (RFC 9180 section 7.1.4). `nc_x25519` computes that verdict from the secret product and returns
+  it without a branch; `nc_hpke` branched on the return code. The verdict depends only on the
+  peer's public value being a low-order point (argument in the comment at the site and in
+  `docs/CT_DECLASSIFICATIONS.md`), so the return code is now marked public in `src/hpke/nc_hpke.c`
+  (`grp_dh`, line 454) at the place where it is first branched on. Negative control: without the
+  marking memcheck reports `dhkem_encap`. Because of this finding the wrapped-key target `keys_env`
+  had left out the suite with X25519 during development; it is included now.
+- *AES-GCM with an IV that is not 96 bits long* — with such an IV the first counter block J0 is
+  derived from the hash key H and is therefore secret. GCC 12 at `-O2` expressed the exit of the
+  loop that writes the counter blocks as a comparison on the counter itself. The outcome depends
+  only on the public number of blocks, but it is a jump on secret-derived operands. The loop in
+  `aead_gcm_ctr32` was restructured: all four counter blocks of a pass are always written and the
+  counter is advanced afterwards. No marking was added.
+
+Both are examples of what the earlier sections also show: the same source can be constant-time
+with one compiler and not with another, and a verdict that is public by argument is still a
+secret-dependent branch for the checker until it is marked with that argument.
+
+**Not done for these libraries:**
+- Strict mode (markings ignored) and the marking audit (`ct_audit`) on the 22 targets. Sections 2
+  and 3 say nothing about the 16 marking sites of the new libraries.
+- dudect (section 5) in the full harness. `tests/ct/dudect.c` has targets for HMAC, HKDF,
+  AES-GCM, key wrap, ChaCha20-Poly1305, X25519, ECDH, the hybrids and HPKE; they were not run as
+  part of this measurement. Two short runs made during development are recorded in
+  `src/ecdh/README.md` (six ECDH targets, 1,000 to 5,000 measurements, max |t| between 0.87 and
+  1.75) and `src/hybrid/README.md` (three targets, 1,000 measurements, max |t| < 3); both were
+  made on a loaded machine and are indications only.
+- Any compiler other than GCC 12.5 and clang 22.1, and any optimisation level other than `-O2`.
+- The independent review (section 4) of the 16 new marking sites.
+- The ARM hardware backend of `nc_aead`, and any timing measurement on an ARM processor.
+- The Rust and Python ports, and the two TLS integrations.
+
+Limits that apply as in section 1: memcheck does not see instructions with variable latency. The
+portable GHASH, Poly1305, X25519 and ECDH multiply secret values and rely on a constant-time
+multiplier (`src/aead/README.md`, `src/x25519/README.md`, `src/ecdh/README.md`). And memcheck only
+covers the code paths the harness executes: four of the ten HPKE KEMs, and no target of their own
+for the import checks of `nc_keys`.
+
 ## Residual leakage (known, documented)
 
 | Item | Status |
@@ -354,6 +423,10 @@ not show.
 | HQC draw count of the secret-key re-expansion (`vector.c:120`) | **removed.** Fixed number of draws; the only marking is the completion flag at `vector.c:173/177`, which is 1 except with probability below 2^-256 per call (argument in the code and in `src/hqc/README.md`; observed: always 1). |
 | QR-UOV rank bit `qruov_common.c:131`, q = 127 and q = 31 parameter sets | too rare to test statistically (1 to 4 events in 120–360 signatures); covered by argument and review only |
 | Eight marking values added after the independent review | written argument and mechanical checks only (section 4) |
+| The 16 marking sites of the libraries added after the audit | written argument and Valgrind in normal mode only; no strict mode, no `ct_audit`, no independent review (section 6) |
+| The libraries added after the audit: dudect, other compilers | not measured (section 6) |
+| The 55 targets of the sixteen schemes on the tree with the new libraries | not run again; the numbers of sections 1–3 describe the tree before the libraries were added |
+| Multiplier timing in portable GHASH, Poly1305, X25519, ECDH | assumed constant-time; true for the x86-64 and ARMv8-A processors whose vendors say so, not for some small or old cores; `-DNC_AEAD_GHASH_BITWISE=ON` removes the assumption for GHASH only |
 | Parameter sets not run under Valgrind | FAEST 192/256, SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
 | Valgrind does not model variable-latency instructions | division/modulo on secrets reviewed per scheme |
 | Power / EM side channels | out of scope |

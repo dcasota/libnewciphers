@@ -2,13 +2,16 @@
 
 Covers: explicit selection and inspection, hard errors when the native library is missing or
 does not match (no fall-back to pure Python), the strict handling of pure-only operations, the RNG
-hook through the native library, argument checking before the C boundary, mutable inputs, and a
-multi-threaded smoke test.
+hook through the native library, argument checking before the C boundary, mutable inputs, the
+shapes of the newer libraries (sizes given by the library, structures, contexts that hold keys,
+text arguments, pointers into the input), the binding generator's refusal of anything it does
+not fully understand, and a multi-threaded smoke test.
 
 Needs the native library (``native/build.py``); without it the module is skipped.
 """
 
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -374,14 +377,251 @@ class Boundary(unittest.TestCase):
             k.decaps(ct, sk, nonsense=1)
 
 
+class Shapes(unittest.TestCase):
+    """What the newer C libraries need from the binding: sizes that the library itself gives,
+    structure arguments, text arguments, pointers into the input, contexts that hold keys."""
+
+    def setUp(self):
+        self._ctx = backend.use("native")
+        self._ctx.__enter__()
+        self.addCleanup(self._ctx.__exit__, None, None, None)
+
+    def test_sizes_come_from_the_library(self):
+        from newciphers import hash as nh, hpke, kdf
+        for ident, n in ((nh.SHA224, 28), (nh.SHA512_256, 32), (nh.SHA3_384, 48), (nh.SHA512, 64)):
+            self.assertEqual((nh.hash_digest_len(ident), len(nh.hash_digest(ident, b"abc"))), (n, n))
+            self.assertEqual((len(kdf.kdf_hmac(ident, b"k", b"m")), len(kdf.kdf_hkdf_extract(ident, b"", b"ikm"))), (n, n))
+        self.assertEqual(nh.hash_digest_len.newciphers_native, "nc_hash_digest_len")
+        for bad in (0, 12, nh.SHAKE128, -5, 1 << 31, 1 << 80):       # an unknown identifier: no buffer, an error
+            self.assertEqual(nh.hash_digest_len(bad), 0)
+            with self.assertRaises(NcError):
+                nh.hash_digest(bad, b"abc")
+            with self.assertRaises(NcError):
+                kdf.kdf_hmac(bad, b"k", b"m")
+        for kem in (0x10, 0x12, 0x20, 0x42, 0x51, 0x647A):
+            pk, sk = hpke.hpke_generate_key_pair(kem)
+            self.assertEqual((len(pk), len(sk)), (hpke.hpke_kem_npk(kem), hpke.hpke_kem_nsk(kem)))
+            self.assertIs(type(hpke.hpke_kem_has_auth(kem)), bool)
+        self.assertEqual((hpke.hpke_kem_npk(0x21), hpke.hpke_kem_npk("x"), hpke.hpke_kem_has_auth(0x21)), (0, 0, False))
+        with self.assertRaises(hpke.HpkeError) as cm:
+            hpke.hpke_generate_key_pair(0x21)
+        self.assertEqual(cm.exception.code, hpke.ERR_UNSUPPORTED)
+
+    def test_structures_hold_keys_and_are_not_copied(self):
+        import copy
+        import pickle
+        from newciphers import hpke
+        from newciphers._native import _ffi
+        s = backend.native_struct("nc_hpke_ctx")
+        self.assertIsInstance(s, _ffi.Struct)
+        for attempt in (copy.copy, copy.deepcopy, pickle.dumps):
+            with self.assertRaises(NcError):
+                attempt(s)
+        su = hpke.HpkeSuite(hpke.KEM_MLKEM768_X25519, hpke.KDF_HKDF_SHA384, hpke.AEAD_AES_256_GCM)
+        pk, sk = hpke.hpke_generate_key_pair(su.kem)
+        enc, cs = hpke.hpke_setup_sender(su, hpke.MODE_BASE, pk, b"info")
+        cr = hpke.hpke_setup_receiver(su, hpke.MODE_BASE, enc, sk, b"info")
+        self.assertEqual(type(cs).__qualname__, "HpkeContext[native]")
+        for attempt in (copy.copy, copy.deepcopy, pickle.dumps):      # two copies would reuse nonces
+            for ctx in (cs, cr):
+                with self.assertRaises(NcError):
+                    attempt(ctx)
+        self.assertEqual(cr.open(b"", cs.seal(b"", b"message")), b"message")
+        self.assertEqual((cs.role, cs.seq, cr.seq, cs.suite), (hpke.ROLE_SENDER, 1, 1, su))
+        # the keys of a native context are not readable in the strict mode, and a context cannot
+        # be built from raw keys there (both exist in the pure reference, for the vector tests)
+        for name in ("_key", "_base_nonce", "_exporter_secret"):
+            with self.assertRaises(backend.ReferenceOnlyError):
+                getattr(cs, name)
+        with self.assertRaises(backend.ReferenceOnlyError):
+            hpke.HpkeContext(su, hpke.ROLE_SENDER, bytes(32), bytes(12), bytes(48))
+        with backend.use("native+reference"):
+            self.assertEqual((len(cs._key), len(cs._base_nonce), len(cs._exporter_secret)), (32, 12, 48))
+        raw = bytes(cs._ctx.fields.key)
+        self.assertNotEqual(raw, bytes(32))
+        cs.clear()
+        self.assertEqual((bytes(cs._ctx.fields.key), cs.role, cs.seq), (bytes(32), 0, 0))     # wiped by the C library
+        with self.assertRaises(hpke.HpkeError):
+            cs.seal(b"", b"again")
+        # a context keeps the backend it was created with
+        with backend.use("pure"):
+            self.assertEqual(hpke.hpke_context_export(cr, 16, b"x"), cr.export(b"x", 16))
+            pure_enc, pure_cs = hpke.hpke_setup_sender(su, hpke.MODE_BASE, pk, b"info")
+            self.assertEqual(type(pure_cs).__qualname__, "HpkeContext")
+        native_cr = hpke.hpke_setup_receiver(su, hpke.MODE_BASE, pure_enc, sk, b"info")
+        self.assertEqual(native_cr.open(b"aad", pure_cs.seal(b"aad", b"across")), b"across")
+
+    def test_text_arguments_and_pointer_results(self):
+        from newciphers import keys
+        from newciphers.keys import der, pem
+        from newciphers.x25519 import x25519_keypair
+        pk, sk = x25519_keypair()
+        blob = keys.pkcs8_encode(keys.PrivateKey(keys.Alg.X25519, keys.RAW, None, sk, pk))
+        self.assertEqual(keys.pkcs8_encode.newciphers_native, "nc_keys_pkcs8_len / nc_keys_pkcs8_encode")
+        text = pem.encode(pem.PRIVATE, blob)
+        self.assertTrue(text.startswith(b"-----BEGIN PRIVATE KEY-----\n") and text.endswith(b"-----END PRIVATE KEY-----\n"))
+        self.assertEqual(pem.decode(pem.PRIVATE, text), blob)
+        for label in ("with\x00nul", "non-ascii \u00e9", "x" * 5000, "", 5, None, b"PRIVATE KEY"):
+            with self.assertRaises(keys.KeysError) as cm:
+                pem.encode(label, blob)
+            self.assertEqual(cm.exception.code, "arg")
+        # the decoders return places inside the input: taken from every kind of buffer
+        for form in (blob, bytearray(blob), memoryview(blob), memoryview(b"xx" + blob)[2:]):
+            k = keys.pkcs8_decode(form)
+            self.assertEqual((k.alg, k.form, k.key, k.public, k.seed), (keys.Alg.X25519, keys.RAW, sk, pk, None))
+            self.assertIs(type(k.key), bytes)
+            raw = keys.pkcs8_parse(form)
+            self.assertEqual((raw.version, raw.public_key, raw.attributes, raw.params), (1, pk, None, None))
+        r = der.Reader(bytearray(blob))
+        self.assertEqual(type(r).__qualname__, "Reader[native]")
+        tag, body = r.read()
+        self.assertEqual((tag, r.at_end(), r.pos, len(body)), (der.SEQUENCE, True, len(blob), len(blob) - 2))
+        for bad in (-1, len(blob) + 1, "0", None, True):             # the cursor cannot leave the buffer
+            with self.assertRaises(keys.KeysError):
+                r.pos = bad
+        r.pos = 0
+        self.assertEqual(r.expect(der.SEQUENCE), body)
+        self.assertEqual(keys.alg_info(keys.Alg.MLKEM_768).oid_text, "2.16.840.1.101.3.4.4.2")
+        self.assertEqual(keys.alg_info.newciphers_native, "nc_keys_alg_get")
+
+    def test_wrapped_keys(self):
+        from newciphers.keys import envelope as env, hierarchy
+        master = bytes(range(64))
+        kek = hierarchy.derive(master, "kek", b"tenant", epoch=1)
+        to, with_ = env.WrapTo.with_kek(bytearray(kek), b"tenant/1"), env.UnwrapWith(kek=kek)
+        key = bytes(range(100, 132))
+        c = env.wrap(to, memoryview(key), key_id=b"file")
+        self.assertEqual(env.unwrap(with_, c), (key, env.wrapped_parse(c)))
+        self.assertEqual(env.unwrap(with_, bytearray(c))[0], key)
+        with self.assertRaises(NcError) as cm:
+            env.unwrap(env.UnwrapWith(kek=bytes(32)), c)
+        self.assertEqual(cm.exception.code, "auth")
+        self.assertEqual(env.wrap.newciphers_native, "nc_keys_wrapped_len / nc_keys_wrap")
+
+
+class Generator(unittest.TestCase):
+    """The binding generator stops, instead of guessing, when a declaration is not fully described.
+
+    Runs ``native/gen_bindings.py`` in this process on the real headers (preprocessed once) and
+    takes single rules away. Needs a C compiler for ``cc -E``; skipped without one.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        native_dir = os.path.join(SRC_PYTHON, "native")
+        if native_dir not in sys.path:
+            sys.path.insert(0, native_dir)
+        import gen_bindings
+        import rules
+        cls.gen, cls.rules = gen_bindings, rules
+        try:
+            cls.cc = gen_bindings.find_cc(None)
+        except gen_bindings.GenError as e:
+            raise unittest.SkipTest(str(e))
+        cls.include = os.path.join(os.path.dirname(SRC_PYTHON), "include")
+        cls.saved = (list(rules.RULES), {k: dict(v) for k, v in rules.STRUCT_POINTERS.items()})
+        real, cache = gen_bindings.preprocess, {}
+
+        def cached(cc, include_dir, header):
+            if header not in cache:
+                cache[header] = real(cc, include_dir, header)
+            return cache[header]
+        cls.real_preprocess = real
+        gen_bindings.preprocess = cached
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.gen.preprocess = cls.real_preprocess
+        cls.restore()
+
+    @classmethod
+    def restore(cls):
+        cls.rules.RULES = list(cls.saved[0])
+        cls.rules.STRUCT_POINTERS = {k: dict(v) for k, v in cls.saved[1].items()}
+
+    def setUp(self):
+        self.restore()
+
+    def drop(self, scheme, regex):
+        before = len(self.rules.RULES)
+        self.rules.RULES = [r for r in self.rules.RULES if not (r[0] == scheme and r[1] == regex)]
+        self.assertEqual(len(self.rules.RULES), before - 1, "no such rule: %s %s" % (scheme, regex))
+
+    def refused(self, needle):
+        with self.assertRaises(self.gen.GenError) as cm:
+            self.gen.collect(self.cc, self.include)
+        self.assertIn(needle, str(cm.exception))
+
+    def test_the_committed_specification_is_what_the_headers_give(self):
+        from newciphers._native import _spec
+        functions, structs, enums, macros = self.gen.collect(self.cc, self.include)
+        self.assertEqual(self.gen.api_hash(functions, structs, enums, macros), _spec.API_HASH)
+        self.assertEqual(sorted(functions), sorted(_spec.FUNCTIONS))
+        # a private header (the test-only backend selector of nc_aead) is not in include/: never bound
+        private = os.path.join(os.path.dirname(SRC_PYTHON), "src", "aead", "nc_aead_internal.h")
+        with open(private, encoding="utf-8") as f:
+            names = set(re.findall(r"\b(nc_\w+) ?\(", f.read()))
+        self.assertTrue(names)
+        self.assertEqual(names & set(functions), set())
+        self.assertEqual(names & set(_spec.FUNCTIONS), set())
+
+    def test_a_buffer_without_a_length_stops_it(self):
+        self.drop("hash", "digest")
+        self.refused("nc_hash_digest(out): no capacity rule")
+        self.restore()
+        self.drop("mlkem", ".*_keypair_derand")
+        self.refused("no length rule for this input buffer")
+        self.restore()
+        self.drop("keys", "der_read")               # where val points to and what tag is: not stated any more
+        self.refused("nc_keys_der_read(")
+
+    def test_a_number_or_pointer_without_a_meaning_stops_it(self):
+        self.drop("keys", "raw_len")
+        self.refused("size_t with unknown meaning")
+        self.restore()
+        del self.rules.STRUCT_POINTERS["nc_keys_private"]
+        self.refused("has no entry in rules.STRUCT_POINTERS")
+        self.restore()
+        self.rules.STRUCT_POINTERS["nc_keys_private"]["ghost"] = ("cstr",)
+        self.refused("unknown field")
+        self.restore()
+        self.rules.RULES.append(("hash", "digest", {"ghost": ("fix", 4)}))
+        self.refused("rule for unknown parameter")
+
+    def test_a_size_lookup_must_be_a_size_function_of_an_identifier(self):
+        for bad in (("lookup", "nc_hash_init", "id"),               # does not return a size
+                    ("lookup", "nc_hash_no_such_function", "id"),
+                    ("lookup", "nc_hash_digest_len", "in"),         # the argument is a buffer
+                    ("lookup", "nc_hash_digest_len", ("field", "id", "x")),
+                    ("lookup", "nc_keys_alg_get", "id"),            # a table row needs a field
+                    ("len", "out"), ("arg", "id"), ("bogus", 1), "NC_NO_SUCH_MACRO", True):
+            with self.subTest(expr=bad):
+                self.restore()
+                self.drop("hash", "digest")
+                self.rules.RULES.append(("hash", "digest", {"out": ("cap", bad)}))
+                with self.assertRaises(self.gen.GenError):
+                    self.gen.collect(self.cc, self.include)
+
+    def test_integer_expressions_are_parsed_not_evaluated(self):
+        for text, value in (("1 + 2 * 64", 129), ("0x0101", 257), ("(1+2)*3-4/2", 7), ("-1", -1)):
+            self.assertEqual(self.gen.const_int(text), value)
+        for text in ("1 <<", "a+1", "__import__('os')", "1 2", "(1", "1/0", "", "2**3"):
+            with self.assertRaises(self.gen.GenError):
+                self.gen.const_int(text)
+
+
 class Threads(unittest.TestCase):
     def test_many_threads_many_schemes(self):
-        from newciphers import ascon
+        from newciphers import aead, ascon, hash as nh, hpke
+        from newciphers.keys import envelope as env
+        from newciphers.x25519 import x25519_keypair, x25519_shared_secret
         from newciphers.hqc import hqc_1
         from newciphers.mldsa import mldsa_44
         from newciphers.mlkem import mlkem_768
         errors = []
         dpk, dsk = mldsa_44.keypair()
+        suite = hpke.HpkeSuite(hpke.KEM_MLKEM768_X25519, hpke.KDF_HKDF_SHA256, hpke.AEAD_CHACHA20_POLY1305)
+        rpk, rsk = hpke.hpke_generate_key_pair(suite.kem)
         start = threading.Barrier(8)
 
         def work(i):
@@ -402,6 +642,25 @@ class Threads(unittest.TestCase):
                         key, nonce = bytes([i]) * 16, bytes([j]) * 16
                         c = ascon.ascon_aead128_encrypt(msg, b"", nonce, key)
                         assert ascon.ascon_aead128_decrypt(c, b"", nonce, key) == msg
+                        # the newer libraries: X25519, hashing with a context, AES-GCM, HPKE with
+                        # a context per thread, a wrapped key
+                        apk, ask = x25519_keypair()
+                        bpk, bsk = x25519_keypair()
+                        assert x25519_shared_secret(ask, bpk) == x25519_shared_secret(bsk, apk)
+                        h = nh.Hash(nh.SHA3_256)
+                        h.update(msg)
+                        h.update(msg)
+                        assert h.final() == nh.hash_sha3_256(msg + msg)
+                        k32 = nh.hash_sha256(msg)
+                        sealed = aead.aead_aes_gcm_seal(k32, nonce[:12], b"aad", msg)
+                        assert aead.aead_aes_gcm_open(k32, nonce[:12], b"aad", sealed) == msg
+                        enc, cs = hpke.hpke_setup_sender(suite, hpke.MODE_BASE, rpk, b"threads")
+                        cr = hpke.hpke_setup_receiver(suite, hpke.MODE_BASE, enc, rsk, b"threads")
+                        for n in range(3):
+                            assert cr.open(b"", cs.seal(b"", msg + bytes([n]))) == msg + bytes([n])
+                        assert cs.export(b"e", 32) == cr.export(b"e", 32)
+                        box = env.wrap(env.WrapTo.recipient(rpk, suite), k32, key_id=msg)
+                        assert env.unwrap(env.UnwrapWith(sk=rsk), box)[0] == k32
             except BaseException as e:  # noqa: BLE001
                 errors.append(repr(e))
 

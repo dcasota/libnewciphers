@@ -39,7 +39,17 @@ target_include_directories(nc_faest
 # nc_compat/assert.h shadows <assert.h> for this target: upstream's assert() (its only check of
 # allocations and of the AES backend) becomes an error return of the API call, see nc_faest.c.
 target_include_directories(nc_faest BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/nc_compat)
-# Portable build only: no HAVE_AESNI / HAVE_AVX2 / HAVE_SSE2 / HAVE_OPENSSL, opt64 Keccak in C.
+# No HAVE_* feature macro is set here and no -maes / -mavx2 flag is used, but the build is NOT
+# "portable only": on x86 (32 and 64 bit) upstream/compat.h defines HAVE_AESNI, HAVE_SSE2 and
+# HAVE_AVX2 by itself when the compiler has the intrinsics headers, the AES-NI / AVX2 functions
+# carry target attributes, and aes.c, owf.c and utils.c choose them at RUN time (cpu.h:
+# __builtin_cpu_supports() on Linux and BSD, upstream's CPUID code on Windows and macOS and with
+# -DWITHOUT_BUILTIN_CPU_SUPPORTS, which tools/release/zig-toolchain.cmake sets for linux-x86_64).
+# On every other architecture, arm64 included, upstream has no accelerated AES at all (its only
+# ARM code is a NEON capability flag that nothing uses): PRG and OWF then run upstream's
+# bit-level generic AES, or Windows CNG (BCrypt) on Windows. With the generic AES FAEST is slower
+# by orders of magnitude; see tools/release/README.md, "Toolchain notes", "FAEST without
+# hardware AES". There is no HAVE_OPENSSL backend (removed, see README.md); Keccak is opt64 C.
 # HAVE_ALIGNED_ALLOC: compat.h then maps faest_aligned_alloc()/faest_aligned_free() to
 # aligned_alloc()/free(), which nc_faest_namespace.h redirects to the tracked heap of nc_faest.c.
 target_compile_definitions(nc_faest PRIVATE FAEST_STATIC FAEST_EXPORT= HAVE_ALIGNED_ALLOC)

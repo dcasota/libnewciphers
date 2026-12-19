@@ -6,10 +6,20 @@ libnewciphers collects the post-quantum and symmetric schemes that NIST has stan
 recently or is still evaluating, and puts them behind one small, uniform C API. Every scheme
 is a separate static library, and all of them can be linked into the same program.
 
+Around them it provides what a deployment needs to use them: the classical primitives (SHA-2,
+SHA-3, HMAC, HKDF, AES-GCM, ChaCha20-Poly1305, AES key wrap, X25519, ECDH on the NIST curves),
+hybrid key establishment (X-Wing and the hybrid TLS 1.3 groups), HPKE, standard key encodings
+with envelope encryption, and two TLS integrations (an OpenSSL 3 provider and a rustls
+provider).
+
 > [!WARNING]
 > **Know what you are deploying.**
-> Only ML-KEM, ML-DSA, SLH-DSA and Ascon are final standards. Everything else is a candidate
-> or a pre-draft that can still change or be broken; do not protect long-lived data with it.
+> Of the newer schemes, only ML-KEM, ML-DSA, SLH-DSA and Ascon are final standards. The other
+> post-quantum and symmetric schemes are candidates or pre-drafts that can still change or be
+> broken; do not protect long-lived data with them. The classical primitives and HPKE in its
+> base form follow final standards and RFCs, but X25519 and ECDH are not post-quantum on
+> their own. X-Wing and the post-quantum HPKE suites follow Internet-Drafts and are
+> provisional.
 > The code has been tested and checked for timing leaks as described below, but it has had
 > no independent external security audit. See [Security notes](#security-notes) and the
 > complete list in [`LIMITATIONS.md`](LIMITATIONS.md).
@@ -20,6 +30,7 @@ is a separate static library, and all of them can be linked into the same progra
 - [Which cipher for which job](#which-cipher-for-which-job)
 - [Quick start](#quick-start)
 - [Using the library](#using-the-library)
+- [TLS integrations](#tls-integrations)
 - [Build options](#build-options)
 - [Tests](#tests)
 - [Timing side-channel checks](#timing-side-channel-checks)
@@ -66,6 +77,33 @@ is a separate static library, and all of them can be linked into the same progra
 | **wGCM** | `nc_wgcm` | AEAD over Rijndael-256 | SP 800-38D Rev. 1 pre-draft. **Provisional** |
 | **Accordion** | `nc_accordion` | Tweakable wide-block encryption (for example for storage): HCTR2, CHCTR2, HCTR2 over Rijndael-256 | SP 800-197A pre-draft. HCTR2-Rijndael-256 is **experimental** |
 
+### Classical primitives, hybrids, HPKE and key management
+
+These eight libraries are not new ciphers. They are the established building blocks that the
+post-quantum schemes are deployed with, plus the constructions that combine both.
+
+| Library | What it does | Standard | Status |
+|---|---|---|---|
+| `nc_hash` | SHA-224, SHA-256, SHA-384, SHA-512, SHA-512/256; SHA3-224/256/384/512, SHAKE128, SHAKE256 | FIPS 180-4, FIPS 202 | Final standards |
+| `nc_kdf` | HMAC and HKDF over every fixed-length hash of `nc_hash` | FIPS 198-1 / RFC 2104, RFC 5869 | Final standard, RFCs |
+| `nc_aead` | AES-GCM with 128-, 192- and 256-bit keys (AES-256-GCM is the default), ChaCha20-Poly1305, AES key wrap KW and KWP, nonce generator | SP 800-38D, RFC 8439, SP 800-38F (RFC 3394, RFC 5649) | Final standards, RFC |
+| `nc_x25519` | X25519 Diffie-Hellman. **Not post-quantum**; here as the classical half of the hybrids | RFC 7748 | RFC |
+| `nc_ecdh` | ECDH on P-256, P-384 and P-521. **Not post-quantum**; here as the classical half of the hybrids | SP 800-56A Rev. 3 (primitive), curves of FIPS 186-4 / SP 800-186, encodings of RFC 8446 | Final standards, RFC |
+| `nc_hybrid` | X-Wing (a general hybrid KEM over ML-KEM-768 and X25519) | draft-connolly-cfrg-xwing-kem-11 | **Provisional**: Internet-Draft |
+| | The hybrid TLS 1.3 groups X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024. Building blocks for a TLS stack, not general KEMs | RFC 10024 | RFC |
+| `nc_hpke` | HPKE, encryption to a public key: the DHKEMs over P-256, P-384, P-521 and X25519, HKDF, modes Base, PSK, Auth, AuthPSK | RFC 9180 | RFC (not post-quantum) |
+| | HPKE with ML-KEM-512/768/1024 and with the hybrid KEMs MLKEM768-P256, MLKEM1024-P384, MLKEM768-X25519 (X-Wing); one-stage KDFs over SHAKE and TurboSHAKE | draft-ietf-hpke-pq-05 and the drafts it builds on | **Provisional**: Internet-Drafts |
+| `nc_keys` | DER, SubjectPublicKeyInfo, PKCS#8 and PEM for ML-KEM, ML-DSA, SLH-DSA and X25519 keys | X.690 (DER subset), RFC 5280, RFC 5958, RFC 7468, RFC 9935, RFC 9881, RFC 9909, RFC 8410 | RFCs |
+| | Raw container for keys without a standard encoding (HQC, the round-3 candidates); wrapped-key container with AES-256-KWP or HPKE, key hierarchy over HKDF, re-wrap; tool `tools/keys/nc_keytool.py` | Formats of this library. The primitives inside are SP 800-38F, RFC 5869 and HPKE | **Not a standard.** No other software reads these containers; with a post-quantum or hybrid HPKE suite also provisional |
+
+AES in `nc_aead` is a bitsliced implementation without tables, and GHASH is a carry-less
+multiplication without tables. On x86-64 and AArch64 processors that have them, AES-NI with
+PCLMULQDQ or the ARMv8 Cryptography Extensions are used instead, chosen at run time (see
+[Build options](#build-options)). The field arithmetic of `nc_x25519` and `nc_ecdh` is taken
+unchanged from fiat-crypto, where it is generated from a specification and proven correct
+against it; the code around it (ladder, group law, API) is written for this library and is
+covered by tests, not by a proof.
+
 Each scheme has its own page, `src/<scheme>/README.md`, with the exact upstream version, the
 parameter sets, key and signature sizes, the test vectors used and every change made to the
 upstream code.
@@ -89,6 +127,9 @@ upstream code.
 | SDitH | SDitH v3.0.0 | Apache-2.0 |
 | SQIsign | the-sqisign `nist-v3` (no GMP) | Apache-2.0 |
 | Rijndael-256, wGCM, Accordion | Written for this library (HCTR2 checked against Google's vectors) | MIT |
+| `nc_hash`, `nc_kdf`, `nc_aead`, `nc_hybrid`, `nc_hpke`, `nc_keys` | Written for this library. `nc_aead` follows two published designs without copying code: the bitsliced AES of BearSSL's `aes_ct64` with the S-box circuit of Boyar and Peralta, and the carry-less multiplication of BearSSL's `ghash_ctmul64` (see `src/aead/README.md`) | MIT |
+| `nc_x25519` | Ladder and API written for this library; field arithmetic from fiat-crypto @88d4884b1206953d47654a6d91b0fab7849a4866, unchanged | MIT; fiat-crypto: MIT OR Apache-2.0 OR BSD-1-Clause, used under MIT |
+| `nc_ecdh` | Group law, scalar multiplication and API written for this library; field arithmetic from fiat-crypto, the same commit, unchanged | MIT; fiat-crypto: MIT OR Apache-2.0 OR BSD-1-Clause, used under MIT |
 
 </details>
 
@@ -100,6 +141,12 @@ upstream code.
 - Round-2 signature candidates that did not advance: CROSS, LESS, Mirath, PERK, RYDE.
 - The nine AES variants of SNOVA. They differ from the nine included SHAKE variants only in
   how the public matrices are expanded.
+- A TLS stack. TLS comes from OpenSSL or rustls, and the library plugs into them, see
+  [TLS integrations](#tls-integrations).
+- The classical signatures RSA and ECDSA, and the stateful hash-based signatures LMS and
+  XMSS.
+- Ed25519 (RFC 8032) is not implemented. It is planned as the next addition, in all three
+  languages. The key encodings of RFC 8410 cover X25519 only.
 - Areas where NIST runs no evaluation rounds yet: format-preserving encryption (SP 800-38G
   revision), fully homomorphic encryption, multi-party and threshold schemes (IR 8214C),
   zero-knowledge proofs, private set intersection.
@@ -129,26 +176,77 @@ copy encrypted files today and decrypt them once a quantum computer exists. Key 
 key wrapping are therefore urgent now. Signatures are less urgent, because a forged signature
 needs the quantum computer at the moment of the attack.
 
+The column **CNSA 2.0** says whether the option is in the Commercial National Security
+Algorithm Suite 2.0, the suite of the US National Security Agency (NSA) for US national
+security systems (NSS). The suite is short:
+
+| | Algorithm | Specification | Parameters |
+|---|---|---|---|
+| General purpose | AES | FIPS 197 | 256-bit keys |
+| | ML-KEM | FIPS 203 | ML-KEM-1024 |
+| | ML-DSA, for signatures in any use case, including firmware and software signing | FIPS 204 | ML-DSA-87 |
+| | SHA | FIPS 180-4 | SHA-384 or SHA-512 |
+| Allowed in specific applications | LMS and XMSS, for signing firmware and software | SP 800-208 | all parameter sets |
+| | SHA-3, for internal hardware functionality only (for example boot-up integrity checks) | FIPS 202 | SHA3-384 or SHA3-512 |
+
+The same document answers questions about algorithms that are in this library but not in the
+suite:
+
+- **SLH-DSA** "is not part of CNSA and is not approved for any use in NSS".
+- **SHA-3 and SHAKE** are not approved as a general-purpose hash. Outside the hardware case of
+  the table they may be used only where the standard of an approved algorithm prescribes
+  them. Key derivation functions are to be built from the hashes or block ciphers of the
+  suite.
+- **HashML-DSA**, the pre-hash mode of ML-DSA, is not allowed at present.
+- **Hybrids.** NSA does not require hybrids. Where NSA has given public guidance on a hybrid,
+  only the hybrid it identified counts as compliant; the example it names is key
+  establishment in IKEv2. The document names none of the hybrids of this library.
+- **Ascon.** NSA does not intend to add the results of NIST's Lightweight Cryptography
+  effort: their targeted security is "substantially less than AES-256, rendering them
+  generally unsuitable for NSS use cases".
+- **The round-3 signature candidates.** NSA does not expect to integrate the results of
+  NIST's Signature On-Ramp into future versions of the suite, and does not currently plan to
+  add future NIST post-quantum standards.
+
+"No" in the column means "not in that suite"; it does not mean "weak". The tables keep the
+recommendations of this library, and several of them differ from CNSA 2.0: ML-KEM-768 and
+ML-DSA-65 as the first choice, the hybrid groups and X-Wing, HPKE suites with a hybrid KEM,
+with HKDF-SHA256 or with a SHAKE or TurboSHAKE KDF, ChaCha20-Poly1305, X25519, SLH-DSA for
+firmware, SHA-3 and Ascon. The column states the difference and does not judge it: CNSA 2.0
+is a requirement for national security systems, and NSA mandates it for nobody else. Being
+in the suite also says nothing about this implementation: libnewciphers is not a validated
+module and claims no conformance to CNSA 2.0.
+
+Source: NSA, "Commercial National Security Algorithm Suite 2.0 and Quantum Computing
+Frequently Asked Questions", Cybersecurity Information Sheet U/OO/6072712-26, PP-26-3194,
+October 2026, Ver. 2.2. It was read on 2026-12-19 in the Internet Archive copy (capture of
+2026-12-09) of
+`https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF`; the NSA
+server itself answers HTTP 403 to clients that are not browsers. For TLS, the Internet-Draft
+of the NSA authors, draft-becker-cnsa2-tls-profile-06 (30 October 2026), is the secondary
+reference.
+
 ### Data in transit
 
-| Job | In use today | Problem | Best newer option here | Why consider it |
-|---|---|---|---|---|
-| Key exchange (TLS, SSH, IPsec, messaging) | ECDH (X25519, P-256), RSA, DH | **Shor**; recorded traffic can be decrypted later | **ML-KEM-768** (FIPS 203), ML-KEM-1024 for the highest level | Final standard; fast; keys and ciphertexts of about 1.1 KB. Deploy it as a hybrid with X25519 while confidence in lattices grows |
-| Key exchange, second line | the same | A break of lattices would hit ML-KEM | **HQC** | Code-based, so it rests on a different problem. Selected by NIST as backup; standard not final yet |
-| Server and client authentication, certificates | RSA, ECDSA, Ed25519 | **Shor**; no "harvest now" risk, but certificates live for years | **ML-DSA-65** (FIPS 204), ML-DSA-87 for the highest level | Final standard; fast; signatures of about 3.3 KB against 64 bytes for Ed25519 |
-| Authentication on constrained links | ECDSA, Ed25519 | **Shor**; ML-DSA signatures may be too large | MAYO, UOV, SNOVA, SQIsign (candidates) | Signatures of about 100 to 500 bytes at level 1 (UOV 96, SQIsign 200, MAYO 239). Candidates only: evaluate, do not deploy for long-lived trust |
-| Bulk encryption of the channel | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 | **Grover** weakens 128-bit keys in theory; GCM has nonce and volume limits | Keep **AES-256-GCM** or ChaCha20-Poly1305 (not part of this library). **wGCM** (provisional) | 256-bit keys answer Grover. wGCM uses a 256-bit block, which lifts GCM's random-nonce and message-size limits; wait for the final NIST text |
-| Bulk encryption on small devices | AES-CCM, AES-GCM | Cost in code size and energy; side channels of table-based AES | **Ascon-AEAD128** (SP 800-232) | Final standard for constrained devices; easy to implement in constant time. 128-bit key, so not for the highest level |
+| Job | In use today | Problem | Best newer option here | Why consider it | CNSA 2.0 |
+|---|---|---|---|---|---|
+| Key exchange (TLS, SSH, IPsec, messaging) | ECDH (X25519, P-256), RSA, DH | **Shor**; recorded traffic can be decrypted later | **ML-KEM-768** (FIPS 203), ML-KEM-1024 for the highest level. In TLS 1.3 as a hybrid: **X25519MLKEM768**, SecP256r1MLKEM768 or SecP384r1MLKEM1024 (RFC 10024, `nc_hybrid`) | Final standard; fast; keys and ciphertexts of about 1.1 KB. The hybrid stays secure if either ML-KEM or the curve holds, which is the prudent form while confidence in lattices grows | ML-KEM-1024: yes. ML-KEM-768: no. The hybrid groups: no. NSA does not require hybrids and counts only a hybrid it has identified itself as compliant; its document names none of these groups |
+| Key exchange, second line | the same | A break of lattices would hit ML-KEM | **HQC** | Code-based, so it rests on a different problem. Selected by NIST as backup; standard not final yet | No. NSA does not currently plan to add future NIST post-quantum standards |
+| Encrypting a message to a public key, without a handshake | ECIES, RSA-OAEP, HPKE with X25519 or P-256 (RFC 9180) | **Shor**; a stored message is a "harvest now" target | **HPKE** (`nc_hpke`) with ML-KEM or a hybrid KEM, for example MLKEM768-X25519 with HKDF-SHA384 and AES-256-GCM. **Provisional** | One construction for KEM, key derivation and AEAD. The post-quantum suites follow Internet-Drafts and can still change; the RFC 9180 suites are final but not post-quantum | ML-KEM-1024, HKDF-SHA384 or HKDF-SHA512 and AES-256-GCM use only algorithms of the suite. ML-KEM-768, the hybrid KEMs, HKDF-SHA256, the SHAKE and TurboSHAKE KDFs and ChaCha20-Poly1305 are not in it. The NSA document does not mention HPKE, so no suite of this library is claimed to be compliant |
+| Server and client authentication, certificates | RSA, ECDSA, Ed25519 | **Shor**; no "harvest now" risk, but certificates live for years | **ML-DSA-65** (FIPS 204), ML-DSA-87 for the highest level | Final standard; fast; signatures of about 3.3 KB against 64 bytes for Ed25519 | ML-DSA-87: yes. ML-DSA-65: no. HashML-DSA (pre-hash signing): not allowed at present |
+| Authentication on constrained links | ECDSA, Ed25519 | **Shor**; ML-DSA signatures may be too large | MAYO, UOV, SNOVA, SQIsign (candidates) | Signatures of about 100 to 500 bytes at level 1 (UOV 96, SQIsign 200, MAYO 239). Candidates only: evaluate, do not deploy for long-lived trust | No. NSA does not expect to integrate the results of the Signature On-Ramp |
+| Bulk encryption of the channel | AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 | **Grover** weakens 128-bit keys in theory; GCM has nonce and volume limits | Keep **AES-256-GCM** or ChaCha20-Poly1305 (both in `nc_aead`). **wGCM** (provisional) | 256-bit keys answer Grover. wGCM uses a 256-bit block, which lifts GCM's random-nonce and message-size limits; wait for the final NIST text | AES-256-GCM: AES with 256-bit keys is in the suite (the NSA document names the cipher, not a mode). AES-128-GCM, ChaCha20-Poly1305, wGCM: no |
+| Bulk encryption on small devices | AES-CCM, AES-GCM | Cost in code size and energy; side channels of table-based AES | **Ascon-AEAD128** (SP 800-232) | Final standard for constrained devices; easy to implement in constant time. 128-bit key, so not for the highest level | No. NSA does not intend to add the Ascon family: its targeted security is "substantially less than AES-256" |
 
 ### Data at rest
 
-| Job | In use today | Problem | Best newer option here | Why consider it |
-|---|---|---|---|---|
-| Disk and sector encryption | AES-XTS, AES-CBC-ESSIV | Not quantum: XTS works on 16-byte blocks, so an attacker sees which block changed and can tamper block by block; per-key data limits | **HCTR2** over AES-256 (Accordion); **CHCTR2** for very large volumes | Wide-block: the whole sector is one block, so any change scrambles all of it. Same length as the plaintext. 256-bit key against **Grover**; CHCTR2 goes beyond the birthday bound |
-| Wrapping file, backup and database keys | RSA-OAEP, ECIES | **Shor**; stored data is the classic "harvest now" target and often must stay secret for decades | **ML-KEM-1024** (or ML-KEM-768) to wrap a 256-bit data key | The data key stays symmetric; only the wrapping changes. Re-wrap old archives, because copies made today stay breakable |
-| Encrypting the files themselves | AES-256-GCM, AES-256-CBC with HMAC | **Grover** only; fine with 256-bit keys | Keep **AES-256**; wGCM later | No urgent change. Check that no 128-bit keys or short tags remain |
-| Firmware, software and document signatures | RSA, ECDSA | **Shor**; signatures must stay valid for the lifetime of the product | **SLH-DSA** (FIPS 205) or **ML-DSA-87** | SLH-DSA relies only on hash functions, the most conservative assumption; its signatures are large (8 to 50 KB) and signing is slow, which matters little for firmware |
-| Integrity, fingerprints, password hashing input | SHA-256, SHA-3 | **Grover** and quantum collision search reduce the margin of short hashes | Keep SHA-2 and SHA-3 with at least 256 bits; **Ascon-Hash256** on small devices | No break; only output length matters |
+| Job | In use today | Problem | Best newer option here | Why consider it | CNSA 2.0 |
+|---|---|---|---|---|---|
+| Disk and sector encryption | AES-XTS, AES-CBC-ESSIV | Not quantum: XTS works on 16-byte blocks, so an attacker sees which block changed and can tamper block by block; per-key data limits | **HCTR2** over AES-256 (Accordion); **CHCTR2** for very large volumes | Wide-block: the whole sector is one block, so any change scrambles all of it. Same length as the plaintext. 256-bit key against **Grover**; CHCTR2 goes beyond the birthday bound | No: AES with 256-bit keys is in the suite, but HCTR2 and CHCTR2 are proposals, not standards |
+| Wrapping file, backup and database keys | RSA-OAEP, ECIES; AES key wrap under a symmetric key | **Shor** for the public-key methods; stored data is the classic "harvest now" target and often must stay secret for decades | **ML-KEM-1024** (or ML-KEM-768) to wrap a 256-bit data key. `nc_keys` packs this into a container: HPKE to a public key (**provisional**), or AES-256-KWP (SP 800-38F) under a symmetric key | The data key stays symmetric; only the wrapping changes. Re-wrap old archives (`nc_keys_rewrap`), because copies made today stay breakable. No choice is both final and post-quantum for public-key wrapping; symmetric wrapping with AES-256-KWP is final | ML-KEM-1024: yes. ML-KEM-768: no. AES-256-KWP uses AES with 256-bit keys, which is in the suite. The NSA document mentions neither HPKE nor a container format |
+| Encrypting the files themselves | AES-256-GCM, AES-256-CBC with HMAC | **Grover** only; fine with 256-bit keys | Keep **AES-256-GCM** (`nc_aead`); wGCM later | No urgent change. Check that no 128-bit keys or short tags remain, and keep to the nonce and data limits of GCM | AES-256-GCM: AES with 256-bit keys is in the suite. wGCM: no |
+| Firmware, software and document signatures | RSA, ECDSA | **Shor**; signatures must stay valid for the lifetime of the product | **SLH-DSA** (FIPS 205) or **ML-DSA-87** | SLH-DSA relies only on hash functions, the most conservative assumption; its signatures are large (8 to 50 KB) and signing is slow, which matters little for firmware | ML-DSA-87: yes, also for firmware and software signing. SLH-DSA: no; it "is not part of CNSA and is not approved for any use in NSS". LMS and XMSS (SP 800-208) are allowed for firmware and software signing; this library does not implement them |
+| Integrity, fingerprints, password hashing input | SHA-256, SHA-3 | **Grover** and quantum collision search reduce the margin of short hashes | Keep SHA-2 and SHA-3 with at least 256 bits, **SHA-384** or SHA-512 for the highest level (all in `nc_hash`); **Ascon-Hash256** on small devices | No break; only output length matters | SHA-384, SHA-512: yes. SHA-256: no. SHA-3 and SHAKE: not approved as a general-purpose hash (SHA3-384 and SHA3-512 only for internal hardware functionality). Ascon-Hash256: no |
 
 ### Data in use
 
@@ -157,19 +255,34 @@ encryption by the processor) and by computing on encrypted data (homomorphic enc
 multi-party computation). This library contains none of these: NIST runs no evaluation
 rounds for them yet. It contributes the pieces around them.
 
-| Job | In use today | Problem | Best newer option here | Why consider it |
-|---|---|---|---|---|
-| Attestation of an enclave or device | ECDSA, RSA signatures | **Shor**; a forged attestation makes a hostile machine look trusted | **ML-DSA-65** or **ML-DSA-87** | Final standard; drop-in for the signature step of the attestation report |
-| Sending secrets into an enclave | ECDH, RSA key transport | **Shor**, with "harvest now" | **ML-KEM-768** or **ML-KEM-1024** | Same role as in transit: agree the session key that carries the data in |
-| Keys in memory while they are used | Any cipher, implemented with tables or secret-dependent branches | Not quantum: **timing side channels** leak the key to a neighbour on the same machine | The constant-time implementations of this library, and `nc_memzero()` | The timing behaviour was measured, see [Timing side-channel checks](#timing-side-channel-checks). SQIsign signing is the exception |
-| Memory and swap encryption | AES-XTS in the processor | Narrow-block weaknesses as for disks | **HCTR2** (Accordion) as a design option | Wide-block modes are what NIST's accordion effort aims at; not available in current processors |
-| Computing on encrypted data | Homomorphic encryption (CKKS, BFV, TFHE), multi-party computation | Slow and specialised; the lattice-based schemes are already believed to resist **Shor** | Not in this library | See "What is deliberately not included" above |
+| Job | In use today | Problem | Best newer option here | Why consider it | CNSA 2.0 |
+|---|---|---|---|---|---|
+| Attestation of an enclave or device | ECDSA, RSA signatures | **Shor**; a forged attestation makes a hostile machine look trusted | **ML-DSA-65** or **ML-DSA-87** | Final standard; drop-in for the signature step of the attestation report | ML-DSA-87: yes. ML-DSA-65: no |
+| Sending secrets into an enclave | ECDH, RSA key transport | **Shor**, with "harvest now" | **ML-KEM-768** or **ML-KEM-1024**; HPKE (`nc_hpke`) where one message has to carry the secret (**provisional** with ML-KEM) | Same role as in transit: agree the session key that carries the data in | ML-KEM-1024: yes. ML-KEM-768: no. HPKE is not mentioned in the NSA document |
+| Keys in memory while they are used | Any cipher, implemented with tables or secret-dependent branches | Not quantum: **timing side channels** leak the key to a neighbour on the same machine | The constant-time implementations of this library, and `nc_memzero()` | The timing behaviour was measured, see [Timing side-channel checks](#timing-side-channel-checks). SQIsign signing is the exception | Not an algorithm choice |
+| Memory and swap encryption | AES-XTS in the processor | Narrow-block weaknesses as for disks | **HCTR2** (Accordion) as a design option | Wide-block modes are what NIST's accordion effort aims at; not available in current processors | No |
+| Computing on encrypted data | Homomorphic encryption (CKKS, BFV, TFHE), multi-party computation | Slow and specialised; the lattice-based schemes are already believed to resist **Shor** | Not in this library | See "What is deliberately not included" above | No. The NSA document lists homomorphic encryption among the areas without a generally approved solution |
 
 How to read "best option": for anything that must stay secure for years, use the final
-standards (ML-KEM, ML-DSA, SLH-DSA, Ascon). The candidates and pre-drafts are listed for
-evaluation and planning. This library provides the algorithms only: it has no TLS, no hybrid
-key-exchange combiner, no AES-GCM and no key management. Its own limits are in
-[`LIMITATIONS.md`](LIMITATIONS.md).
+standards (ML-KEM, ML-DSA, SLH-DSA, Ascon, and AES-256-GCM, SHA-2 and SHA-3 for the symmetric
+part). The candidates and pre-drafts are listed for evaluation and planning, and so are the
+constructions that follow Internet-Drafts (X-Wing, HPKE with post-quantum KEMs).
+
+Not everything a deployment needs is in the library, but more than the algorithms is:
+
+- **In the library:** hybrid key establishment (`nc_hybrid`), AES-GCM, ChaCha20-Poly1305 and
+  AES key wrap (`nc_aead`), hashes and key derivation (`nc_hash`, `nc_kdf`), HPKE
+  (`nc_hpke`), and a key-management layer (`nc_keys`: standard key files, a wrapped-key
+  container, a key hierarchy and re-wrapping).
+- **Through an integration:** TLS. The library has no TLS stack of its own, on purpose; it
+  plugs into OpenSSL 3 and rustls, see [TLS integrations](#tls-integrations).
+- **Not in the library:** the stateful hash-based signatures LMS and XMSS; Ed25519 (not
+  implemented; planned as the next addition); X.509
+  certificates, CMS and encrypted PKCS#8; password-based key derivation; access to an HSM, a
+  TPM or a cloud key service; a key server with policy, access control or audit log. `nc_keys`
+  is a stateless library layer: it stores nothing and enforces no policy.
+
+Its own limits are in [`LIMITATIONS.md`](LIMITATIONS.md).
 
 ## Quick start
 
@@ -184,7 +297,8 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The build compiles about 1,600 files, because every parameter set is compiled separately.
+The build is large (1,683 steps for the whole tree with `-DNC_BUILD_SHARED=ON`), because
+every parameter set is compiled separately.
 The full test run takes about 15 minutes; UOV, QR-UOV and FAEST take most of it.
 
 Tested with:
@@ -199,16 +313,57 @@ MSVC is not supported.
 
 ## Using the library
 
-### Add it to your CMake project
+The same schemes, parameter sets and functions exist in C, in Rust and in Python, and the
+three give the same keys, ciphertexts and signatures for the same random bytes. This section
+describes each language in the same order: how to get and build it, an example, errors,
+randomness, tests, and what is known about its security. The example is the same in all
+three: an ML-KEM-768 key exchange, AES-256-GCM encryption and an ML-DSA-65 signature.
 
-As a subdirectory of your project:
+| | C | Rust | Python |
+|---|---|---|---|
+| Where | `include/`, `src/` | [`src_rust/`](src_rust/README.md) | [`src_python/`](src_python/README.md) |
+| What it is | One static library per scheme, and optionally one shared library with all of them | One crate per scheme, written again in safe Rust. It does not call the C code | Package `newciphers` with two backends behind one API: the C library through `ctypes` (`native`, the default) and a pure-Python port (`pure`) |
+| Needs | A C11 compiler with GNU extensions (GCC or clang), CMake 3.16 or newer | Rust 1.83 or newer; one external crate, `getrandom` | Python 3.11 or newer, no third-party packages; for `native` the shared library, built once |
+| Timing behaviour | Measured, see [Timing side-channel checks](#timing-side-channel-checks) | Not measured | `native`: that of the C library. `pure`: not constant-time |
+
+### What is the same in every language
+
+- **Names.** A C function `nc_<scheme>_<set>_<operation>` is the function `<operation>` of
+  one module per parameter set in Rust and of one object per parameter set in Python:
+  `nc_mlkem_768_keypair()` is `nc_mlkem::mlkem_768::keypair()` and
+  `newciphers.mlkem.mlkem_768.keypair()`. A function without a parameter set keeps its name
+  without the `nc_` prefix: `nc_aead_aes_gcm_seal()` is `nc_aead::aead_aes_gcm_seal()` and
+  `newciphers.aead.aead_aes_gcm_seal()`. Where a crate or package departs from this, the
+  table in [Function families](#function-families-in-the-three-languages) says so.
+- **Arguments.** Rust and Python take the C inputs in the C order, without output buffers and
+  lengths, and return the C outputs: `nc_mldsa_65_sign(sig, &siglen, msg, msglen, sk)` is
+  `sign(msg, sk)`. HPKE and the key-management layer have a shape of their own in each
+  language; their pages describe it.
+- **Sizes** are constants: `NC_<SCHEME>_<SET>_PUBLICKEYBYTES`, `_SECRETKEYBYTES`,
+  `_CIPHERTEXTBYTES` and `_BYTES` in C (shared-secret size for a KEM, maximum signature size
+  for a signature scheme); `PUBLICKEYBYTES`, `SECRETKEYBYTES`, `CIPHERTEXTBYTES` and `BYTES`
+  of the module or object in Rust and Python.
+- **Signatures are detached:** the signature is returned separately from the message.
+- **Verification accepts arbitrary bytes.** A malformed or wrong-length signature is simply
+  "not valid", in every language.
+- **A failing random generator is an error,** never a fall-back to another source: key
+  generation, signing and encapsulation report it.
+- **A failed tag check returns no plaintext.**
+
+### C
+
+#### Get and build it
+
+The requirements and the first build are in [Quick start](#quick-start), the options in
+[Build options](#build-options). To use the library from your own CMake project, add it as a
+subdirectory:
 
 ```cmake
 add_subdirectory(libnewciphers)
 target_link_libraries(my_app PRIVATE newciphers::nc_mlkem newciphers::nc_mldsa)   # only what you need
 ```
 
-Or installed once and found as a package:
+Or install it once and find it as a package:
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/opt/newciphers
@@ -223,63 +378,412 @@ target_link_libraries(my_app PRIVATE newciphers::nc_mlkem newciphers::nc_mldsa)
 `-DNC_BUILD_SHARED=ON` additionally builds one shared library `libnewciphers` (`.dll`, `.so`
 or `.dylib`) that contains every scheme, for use from other languages.
 
+The installation includes the licences: the MIT licence of this library and the licence files
+of every third-party scheme, in `share/licenses/newciphers/`. `cpack` in the build directory
+packs the same files into a `.zip` and a `.tar.gz`.
+
+Release archives (`libnewciphers-<version>-<platform>.zip` and `.tar.gz`: static libraries,
+the shared library, headers, the CMake package and the licences, for six platforms) are made
+by the procedure in [`docs/RELEASING.md`](docs/RELEASING.md). The release workflow has never
+run; what is known about the binaries is in [`LIMITATIONS.md`](LIMITATIONS.md), section
+"Release binaries".
+
 Each scheme has exactly one public header, `include/nc_<scheme>.h`. Every exported symbol
 starts with `nc_<scheme>_`, so schemes never clash with each other or with your code.
 
-### The rules that hold everywhere
+#### Example
+
+```c
+#include "nc_mlkem.h"
+#include "nc_aead.h"
+#include "nc_mldsa.h"
+
+int main(void)
+{
+    static const uint8_t msg[5] = { 'h', 'e', 'l', 'l', 'o' };
+    static const uint8_t aad[6] = { 'h', 'e', 'a', 'd', 'e', 'r' };
+
+    /* 1. ML-KEM-768: the receiver makes a key pair, both sides get the same 32 bytes */
+    uint8_t kem_pk[NC_MLKEM_768_PUBLICKEYBYTES], kem_sk[NC_MLKEM_768_SECRETKEYBYTES];
+    uint8_t ct[NC_MLKEM_768_CIPHERTEXTBYTES];
+    uint8_t ss_sender[NC_MLKEM_768_BYTES], ss_receiver[NC_MLKEM_768_BYTES];
+
+    if (nc_mlkem_768_keypair(kem_pk, kem_sk) != 0) return 1;
+    if (nc_mlkem_768_encaps(ct, ss_sender, kem_pk) != 0) return 1;
+    if (nc_mlkem_768_decaps(ss_receiver, ct, kem_sk) != 0) return 1;
+
+    /* 2. AES-256-GCM: seal writes ciphertext || 16-byte tag, open checks the tag first */
+    uint8_t key[NC_AEAD_AES_GCM_KEYBYTES], nonce[NC_AEAD_AES_GCM_NONCEBYTES];
+    uint8_t sealed[sizeof msg + NC_AEAD_AES_GCM_TAGBYTES], opened[sizeof msg];
+
+    if (nc_randombytes(key, sizeof key) != 0) return 1;
+    if (nc_aead_random_nonce(nonce) != 0) return 1;       /* never reuse a nonce with a key */
+    if (nc_aead_aes_gcm_seal(key, sizeof key, nonce, aad, sizeof aad,
+                             msg, sizeof msg, sealed) != 0) return 1;
+    if (nc_aead_aes_gcm_open(key, sizeof key, nonce, aad, sizeof aad,
+                             sealed, sizeof sealed, opened) != 0) {
+        return 1;                                         /* forged or damaged: opened is zeroed */
+    }
+
+    /* 3. ML-DSA-65: detached signature */
+    uint8_t sig_pk[NC_MLDSA_65_PUBLICKEYBYTES], sig_sk[NC_MLDSA_65_SECRETKEYBYTES];
+    uint8_t sig[NC_MLDSA_65_BYTES];
+    size_t  siglen;
+
+    if (nc_mldsa_65_keypair(sig_pk, sig_sk) != 0) return 1;
+    if (nc_mldsa_65_sign(sig, &siglen, msg, sizeof msg, sig_sk) != 0) return 1;
+    if (nc_mldsa_65_verify(sig, siglen, msg, sizeof msg, sig_pk) != 0) {
+        return 1;                                         /* signature is not valid */
+    }
+
+    nc_memzero(kem_sk, sizeof kem_sk);                    /* wipe secrets when done */
+    nc_memzero(sig_sk, sizeof sig_sk);
+    nc_memzero(key, sizeof key);
+    nc_memzero(ss_sender, sizeof ss_sender);
+    nc_memzero(ss_receiver, sizeof ss_receiver);
+    return 0;
+}
+```
+
+Link it with `newciphers::nc_mlkem`, `newciphers::nc_aead` and `newciphers::nc_mldsa`.
+
+#### Errors
 
 - Every function returns `0` on success and non-zero on failure. No function terminates the
   process or prints anything; a failing random generator, a failed allocation or a malformed
   key is reported as an error.
-- Verification functions accept arbitrary bytes. A malformed or wrong-length signature is
-  simply "not valid".
-- Sizes are compile-time constants: `NC_<SCHEME>_<SET>_PUBLICKEYBYTES`, `_SECRETKEYBYTES`,
-  `_CIPHERTEXTBYTES`, and `_BYTES` (shared-secret size for a KEM, maximum signature size for
-  a signature scheme).
-- Signatures are detached: the signature is returned separately from the message.
-- Randomness comes from the operating system through `nc_randombytes()`: `BCryptGenRandom`
-  on Windows, `getrandom` on Linux, `arc4random_buf` on macOS and the BSDs.
-  `nc_randombytes_set_hook()` replaces it for the whole process, for example with a hardware
-  generator; the replacement must be thread-safe.
-- The library shares no mutable state between threads, so different threads can use it at the same
-  time. Input and output buffers must not overlap unless the header of the scheme says so.
+- A verification function returns non-zero for a signature that is not valid, whatever the
+  reason.
+- The decryption functions of `nc_aead` and wGCM check the tag before anything is decrypted.
+  If the tag does not match, they return non-zero and zero the plaintext buffer.
+- Input and output buffers must not overlap unless the header of the scheme says so.
 - Some schemes need a large stack or heap: MAYO-5 needs a thread stack of at least 512 KB,
   HQC-5 about 210 KB, and SDitH and FAEST allocate up to 4 MB and 14 MB per signature. The
   page of each scheme gives the numbers.
-- `nc_memzero()` wipes secrets in a way the compiler cannot remove.
 
-### Key exchange (KEM): ML-KEM, HQC
+#### Randomness
 
-```c
-#include "nc_mlkem.h"
+Randomness comes from the operating system through `nc_randombytes()`: `BCryptGenRandom` on
+Windows, `getrandom` on Linux, `arc4random_buf` on macOS and the BSDs.
+`nc_randombytes_set_hook()` replaces it for the whole process, for example with a hardware
+generator; the replacement must be thread-safe. The tests use the same hook to install the
+NIST CTR_DRBG of the known-answer files.
 
-uint8_t pk[NC_MLKEM_768_PUBLICKEYBYTES], sk[NC_MLKEM_768_SECRETKEYBYTES];
-uint8_t ct[NC_MLKEM_768_CIPHERTEXTBYTES];
-uint8_t ss_sender[NC_MLKEM_768_BYTES], ss_receiver[NC_MLKEM_768_BYTES];
+#### Tests
 
-nc_mlkem_768_keypair(pk, sk);              /* receiver creates a key pair        */
-nc_mlkem_768_encaps(ct, ss_sender, pk);    /* sender: ciphertext + shared secret */
-nc_mlkem_768_decaps(ss_receiver, ct, sk);  /* receiver: the same shared secret   */
+```sh
+ctest --test-dir build --output-on-failure
 ```
 
-HQC works the same way: `nc_hqc_1_keypair`, `nc_hqc_1_encaps`, `nc_hqc_1_decaps` (also `_3_`
-and `_5_`).
+One test program per scheme, in `tests/test_<scheme>.c`, with the vectors in `tests/kat/`.
+The full run takes about 15 minutes. What each test checks against is in [Tests](#tests).
 
-### Signatures: ML-DSA, SLH-DSA and all round-3 candidates
+#### Security statement
 
-```c
-#include "nc_mldsa.h"
+- **Timing was measured.** The C library is the code that the Valgrind checks, the marking
+  audit, the review and the dudect measurements of
+  [Timing side-channel checks](#timing-side-channel-checks) are about. The exception is
+  SQIsign key generation and signing, which are not constant-time.
+- `nc_memzero()` wipes secrets in a way the compiler cannot remove.
+- The library shares no mutable state between threads, so different threads can use it at the
+  same time.
+- `nc_aead` uses hardware AES where the processor has it, chosen at run time; everything else
+  except FAEST is portable C (see [Security notes](#security-notes)).
+- The measurements were made with GCC and clang builds, not with the compiler of the release
+  binaries, and there has been no independent external audit. Everything else is in
+  [Security notes](#security-notes) and [`LIMITATIONS.md`](LIMITATIONS.md).
 
-uint8_t pk[NC_MLDSA_65_PUBLICKEYBYTES], sk[NC_MLDSA_65_SECRETKEYBYTES];
-uint8_t sig[NC_MLDSA_65_BYTES];
-size_t  siglen;
+### Rust
 
-nc_mldsa_65_keypair(pk, sk);
-nc_mldsa_65_sign(sig, &siglen, msg, msglen, sk);
-if (nc_mldsa_65_verify(sig, siglen, msg, msglen, pk) != 0) {
-    /* signature is not valid */
+#### Get and build it
+
+The crates are not published on crates.io (`publish = false`); use them as path dependencies
+on a checkout of this repository, one crate per scheme, named `nc_<scheme>` like the C
+library:
+
+```toml
+[dependencies]
+nc_common = { path = "libnewciphers/src_rust/nc_common" }
+nc_mlkem  = { path = "libnewciphers/src_rust/nc_mlkem" }
+nc_aead   = { path = "libnewciphers/src_rust/nc_aead" }
+nc_mldsa  = { path = "libnewciphers/src_rust/nc_mldsa" }
+```
+
+- **Rust version.** `cargo +1.83 check --workspace --all-targets` in `src_rust` succeeds.
+  Rust 1.78 is refused: `nc_ecdh`, `nc_hybrid` and `nc_x25519` declare
+  `rust-version = "1.83"`. The other crates and the workspace declare no minimum. Edition
+  2021. The rustls integration needs more, see [TLS integrations](#tls-integrations).
+- **Dependencies.** Every crate depends on `nc_common` and, where the C code does, on other
+  crates of the workspace. The only third-party crate is `getrandom`.
+- **Features.** `nc_keys`: `mlkem`, `mldsa`, `slhdsa` (import checks) and `envelope` (wrapped
+  keys, key hierarchy, re-wrap). `nc_aead`: `ghash-bitwise`. `nc_qruov`: `spec-compat`.
+- **Windows with MinGW and a non-ASCII path.** The workspace sets `codegen-units = 1`,
+  because the MinGW linker otherwise fails when the repository lives under a path with
+  non-ASCII characters. The example below was built from a checkout under such a path, as a
+  project of its own with its target directory on an ASCII path.
+- The tests read their vectors from `tests/kat/` and some reference values from the C test
+  sources, so they need the whole repository. Using the crates does not.
+
+#### Example
+
+```rust
+use nc_aead::{aead_aes_gcm_open, aead_aes_gcm_seal, aead_random_nonce, AES_GCM_KEYBYTES};
+use nc_common::{randombytes, NcError};
+use nc_mldsa::mldsa_65;
+use nc_mlkem::mlkem_768;
+
+fn main() -> Result<(), NcError> {
+    let (msg, aad) = (b"hello", b"header");
+
+    // 1. ML-KEM-768: the receiver makes a key pair, both sides get the same 32 bytes
+    let (kem_pk, kem_sk) = mlkem_768::keypair()?;
+    let (ct, ss_sender) = mlkem_768::encaps(&kem_pk)?;
+    let ss_receiver = mlkem_768::decaps(&ct, &kem_sk)?;
+    assert_eq!(ss_sender, ss_receiver);
+
+    // 2. AES-256-GCM: seal returns ciphertext || 16-byte tag, open checks the tag first
+    let mut key = [0u8; AES_GCM_KEYBYTES];
+    randombytes(&mut key)?;
+    let nonce = aead_random_nonce()?; // never reuse a nonce with a key
+    let sealed = aead_aes_gcm_seal(&key, &nonce, aad, msg)?;
+    let opened = aead_aes_gcm_open(&key, &nonce, aad, &sealed)?; // Err: forged or damaged
+    assert_eq!(opened, msg);
+
+    // 3. ML-DSA-65: detached signature
+    let (sig_pk, sig_sk) = mldsa_65::keypair()?;
+    let sig = mldsa_65::sign(msg, &sig_sk)?;
+    if !mldsa_65::verify(&sig, msg, &sig_pk) {
+        return Err(NcError::VerificationFailed); // signature is not valid
+    }
+    Ok(())
 }
 ```
+
+#### Errors
+
+- Functions that can fail return `Result<_, nc_common::NcError>`. The variants are `Rng`,
+  `InvalidLength`, `InvalidInput`, `VerificationFailed`, `Unsupported` and `Internal`.
+  `nc_hpke` has its own error type, `HpkeError`.
+- `verify` returns `bool`: `false` for a signature that is not valid, whatever the reason.
+- A failed tag check is `Err(NcError::VerificationFailed)`; the output buffer of the
+  in-place forms is zeroed.
+- If memory allocation fails, Rust aborts the process, where the C library returns an error.
+- Some functions panic on misuse instead of returning an error, for example block functions
+  called with a length that is not a multiple of the block size. They are documented, and
+  variants that return an error exist.
+
+#### Randomness
+
+`nc_common::randombytes` uses the operating system, through `getrandom`. Two things can
+replace it: `set_global_randombytes` installs a generator for the whole process (for example
+a hardware generator; it must be `Send + Sync`), and `set_randombytes_try_hook` installs one
+for the current thread, which is what the tests use. Both can report failure. When the
+generator fails, every scheme returns `Err(NcError::Rng)`, and every crate has a test for
+this.
+
+#### Tests
+
+```sh
+cd src_rust
+cargo test --release                 # the whole workspace
+cargo test --release -p nc_mlkem     # one crate
+```
+
+Always test with `--release`: several schemes run large vector sets that are slow in debug
+builds. The tests of each crate are in `src_rust/nc_<scheme>/tests/kat.rs` and reproduce the
+same vectors as the C tests. The FAEST tests that run all 100 official records per parameter
+set are ignored by default (`cargo test -- --ignored`), and `NC_FULL_KAT=1` makes several
+crates run every official vector.
+
+#### Security statement
+
+- **Timing was not measured.** Every crate is built with `#![forbid(unsafe_code)]` and keeps
+  the constant-time structure of the C code (no branches or table indices that depend on
+  secrets, masks instead of `if`, the same markings), but the port has **not** been checked
+  with Valgrind or dudect: what the compiler makes of it is unknown.
+- **Wiping is best-effort.** Safe Rust has no volatile writes, so wiping relies on
+  `std::hint::black_box`. Keys and shared secrets returned as `Vec` or array are the caller's
+  to wipe.
+- **No hardware AES.** AES-GCM and AES key wrap always run the portable code: the hardware
+  instructions are reachable only through `unsafe`, which the port forbids.
+- SQIsign is not constant-time in the C library either. The rest is in
+  [`LIMITATIONS.md`](LIMITATIONS.md), section "Rust port".
+
+### Python
+
+#### Get and build it
+
+No installation is needed: run Python from `src_python`, or add that directory to
+`PYTHONPATH`. `pip install .` also works. The package is one API over two backends:
+
+| Backend | What runs | Use it for |
+|---|---|---|
+| `native` (default) | The C library, loaded as the shared library `newciphers_native` through `ctypes`. An operation that exists only in the pure port is refused | Real keys |
+| `native+reference` | The C library; the few operations that exist only in the pure port run in Python, with a warning | Running the test suites |
+| `pure` | The pure-Python port | Study, testing, interoperability checks |
+
+The `native` backend needs the shared library, built once from this repository (CMake 3.19 or
+newer, Ninja or Make, GCC or clang; MinGW-w64 GCC on Windows):
+
+```sh
+cd src_python
+python native/build.py --build-dir /some/build/dir --install    # builds the shared library once
+python -c "from newciphers import backend; backend.require_native(); print(backend.info())"
+```
+
+- **Where the library is looked for.** In exactly two places, by absolute path: the file
+  named by the environment variable `NEWCIPHERS_NATIVE_LIB`, and `newciphers/_native/lib/`,
+  where `build.py --install` copies it. Nothing is searched on `PATH` and nothing is
+  downloaded.
+- **No silent fall-back.** `native` fails closed: if the shared library is missing or was
+  built from other headers, every operation raises an error. Pure Python runs only when you
+  select it by name (`NEWCIPHERS_BACKEND=pure` or `backend.select("pure")`).
+- **The binding is generated from the C headers** and checked by the C compiler and by a hash
+  at load time, so a wrong prototype or buffer size stops the build or the import. It binds
+  all 761 functions of the C headers.
+- **On Windows** use a build directory with a plain ASCII path outside OneDrive.
+- The tests read their vectors from `tests/kat/`, so they need the whole repository.
+
+#### Example
+
+```python
+from newciphers.common import NcError, randombytes
+from newciphers.mlkem import mlkem_768
+from newciphers.aead import aead_aes_gcm_seal, aead_aes_gcm_open, aead_random_nonce
+from newciphers.mldsa import mldsa_65
+
+msg, aad = b"hello", b"header"
+
+# 1. ML-KEM-768: the receiver makes a key pair, both sides get the same 32 bytes
+kem_pk, kem_sk = mlkem_768.keypair()
+ct, ss_sender = mlkem_768.encaps(kem_pk)
+ss_receiver = mlkem_768.decaps(ct, kem_sk)
+assert ss_sender == ss_receiver
+
+# 2. AES-256-GCM: seal returns ciphertext || 16-byte tag, open checks the tag first
+key = randombytes(32)
+nonce = aead_random_nonce()                     # never reuse a nonce with a key
+sealed = aead_aes_gcm_seal(key, nonce, aad, msg)
+try:
+    opened = aead_aes_gcm_open(key, nonce, aad, sealed)
+except NcError:
+    raise SystemExit("forged or damaged")       # no plaintext is returned
+assert opened == msg
+
+# 3. ML-DSA-65: detached signature
+sig_pk, sig_sk = mldsa_65.keypair()
+sig = mldsa_65.sign(msg, sig_sk)
+if not mldsa_65.verify(sig, msg, sig_pk):
+    raise SystemExit("signature is not valid")
+```
+
+The code is the same for both backends. Without the shared library it runs with
+`NEWCIPHERS_BACKEND=pure` in the environment.
+
+#### Errors
+
+- Bad input and a failed tag or integrity check raise `newciphers.common.NcError`. The HPKE
+  and key-management packages raise `HpkeError` and `KeysError`, which carry the error code
+  of the C library in `.code`.
+- `verify` returns `bool`: `False` for a signature that is not valid, whatever the reason.
+- A missing or mismatching shared library raises `BackendUnavailableError`, and an operation
+  that exists only in the pure port raises `ReferenceOnlyError` in the mode `native`. Both
+  derive from `RuntimeError`, not from `NcError`, so code that catches `NcError` for bad
+  input cannot swallow them.
+- For an argument of the wrong type the native backend always raises `NcError`; several pure
+  ports raise `TypeError` or accept an integer.
+
+#### Randomness
+
+With the `native` backend random bytes come from the operating-system generator of the C
+library and never pass through Python. With the `pure` backend `newciphers.common.randombytes`
+uses `secrets.token_bytes`. `set_randombytes_hook(fn)` replaces the generator of both
+backends for the whole process; it is a test facility: while it is installed, the C library
+fetches its random bytes from Python.
+
+#### Tests
+
+```sh
+cd src_python
+NEWCIPHERS_BACKEND=native+reference python -m unittest discover -s tests   # about 5 minutes
+NEWCIPHERS_BACKEND=pure python -m unittest discover -s tests               # about 20 minutes
+python -m unittest tests.test_native_backend                               # the strict default mode
+```
+
+One test file per scheme, `src_python/tests/test_<scheme>.py`, plus `test_native_backend.py`
+and `test_native_cross.py` for the native backend and its comparison with the pure port. Pure
+Python is slow, so long vector sets are cut to their first vectors unless `NC_FULL_KAT=1` is
+set. The results of the last runs are in [`LIMITATIONS.md`](LIMITATIONS.md).
+
+#### Security statement
+
+Pure Python cannot hide secret keys from timing attacks, and no change to Python code can fix
+that: integer arithmetic takes a time that depends on the value, every intermediate value is
+a new object, and objects that held a key cannot be wiped. The package therefore does what
+established Python cryptography libraries do. The secret-dependent work runs in the C library.
+
+- **`pure` is not constant-time.** It is for study, testing and interoperability checks, not
+  for protecting secrets.
+- **`native` is the C code.** It is exactly as constant-time as the C library. SQIsign key
+  generation and signing are not.
+- **Keys in Python objects cannot be wiped.** Keys, shared secrets and plaintexts come back
+  as immutable Python `bytes`. They cannot be wiped and are not locked in memory.
+- **What was built and run.** The binding was developed and tested on Windows with MinGW-w64
+  GCC 13.2. The release tooling built `newciphers_native` for linux-x86_64 and ran both
+  native test suites there, on the snapshot with the sixteen original schemes, and
+  cross-built it for the other five platforms. The Valgrind check has not been run through
+  the Python binding.
+- The rest is in [`LIMITATIONS.md`](LIMITATIONS.md), section "Python package".
+
+### Function families in the three languages
+
+Every scheme has a page per language with the full list of functions, the limits and the
+rules it leaves to the caller: `src/<scheme>/README.md`, `src_rust/nc_<scheme>/README.md` and
+`src_python/newciphers/<scheme>/README.md`.
+
+| What | C (`include/nc_<scheme>.h`) | Rust (crate `nc_<scheme>`) | Python (package `newciphers.<scheme>`) |
+|---|---|---|---|
+| KEMs: ML-KEM, HQC | `nc_mlkem_768_keypair` / `_encaps` / `_decaps`; `nc_hqc_1_*` (also `_3_`, `_5_`) | `nc_mlkem::mlkem_768::{keypair, encaps, decaps}`; `nc_hqc::hqc_1` | `mlkem.mlkem_768.keypair()` / `.encaps()` / `.decaps()`; `hqc.hqc_1` |
+| Signatures: ML-DSA, SLH-DSA and all round-3 candidates | `nc_<scheme>_<set>_{keypair,sign,verify}`, for example `nc_mldsa_65_sign`, `nc_slhdsa_sha2_128f_sign` | `nc_mldsa::mldsa_65::{keypair, sign, verify}`, `nc_slhdsa::sha2_128f::sign` | `mldsa.mldsa_65.keypair()` / `.sign()` / `.verify()`, `slhdsa.sha2_128f.sign()` |
+| Ascon | `nc_ascon_aead128_encrypt` / `_decrypt`, `nc_ascon_hash256`, `nc_ascon_xof128`, `nc_ascon_cxof128` | `nc_ascon::ascon_aead128_encrypt`, ...; incremental `AsconHash256`, `AsconXof128`, `AsconCxof128` | `ascon.ascon_aead128_encrypt`, ...; the same three classes |
+| wGCM | `nc_wgcm_encrypt` / `_decrypt`, `nc_wgcm_ivgen_*` | `nc_wgcm::wgcm_encrypt`, `wgcm_decrypt`, `IvGen` | `wgcm.wgcm_encrypt`, `wgcm_decrypt`, `WgcmIvgen` |
+| Accordion | `nc_accordion_hctr2_aes256_encrypt` / `_decrypt`, ... | `nc_accordion::accordion_hctr2_aes256_encrypt`, ... | `accordion.accordion_hctr2_aes256_encrypt`, ... |
+| Hashes | One-shot `nc_hash_sha256`, `nc_hash_sha384`, `nc_hash_sha3_256`, `nc_hash_shake256`, ...; by identifier `nc_hash_digest`, `nc_hash_xof`; incremental `nc_hash_init` / `_update` / `_final` / `_squeeze` | `nc_hash::hash_sha256`, ..., `hash_digest`, `hash_xof`; incremental `Hash` | `hash.hash_sha256`, ..., `hash_digest`, `hash_xof`; incremental `Hash` |
+| HMAC, HKDF | `nc_kdf_hmac`, `nc_kdf_hmac_verify` and the incremental forms; `nc_kdf_hkdf_extract`, `nc_kdf_hkdf_expand`, `nc_kdf_hkdf` | `nc_kdf::kdf_hmac`, `kdf_hmac_verify`, `Hmac`; `kdf_hkdf_extract`, `kdf_hkdf_expand`, `kdf_hkdf` | `kdf.kdf_hmac`, `kdf_hmac_verify`, `Hmac`; `kdf_hkdf_extract`, `kdf_hkdf_expand`, `kdf_hkdf` |
+| AES-GCM, ChaCha20-Poly1305, AES key wrap | `nc_aead_aes_gcm_encrypt` / `_decrypt` / `_seal` / `_open`, `nc_aead_chacha20_poly1305_*`, `nc_aead_aes_kw_*`, `nc_aead_aes_kwp_*`, `nc_aead_noncegen_*` | `nc_aead::aead_aes_gcm_seal`, `aead_chacha20_poly1305_seal`, `aead_aes_kw_wrap`, `aead_aes_kwp_wrap`, ...; `NonceGen` | `aead.aead_aes_gcm_seal`, `aead_chacha20_poly1305_seal`, `aead_aes_kw_wrap`, `aead_aes_kwp_wrap`, ...; `AeadNoncegen` |
+| X25519 | `nc_x25519_keypair`, `nc_x25519_shared_secret` (with the all-zero check), `nc_x25519_shared_secret_raw` | Without the prefix: `nc_x25519::keypair`, `shared_secret`, `shared_secret_raw` | `x25519.x25519_keypair`, `x25519_shared_secret`, `x25519_shared_secret_raw` |
+| ECDH | `nc_ecdh_<curve>_keypair`, `_shared_secret`, `_validate_public` for `p256`, `p384`, `p521` | `nc_ecdh::p256::{keypair, shared_secret, validate_public}`, also `p384`, `p521` | `ecdh.p256.keypair()` / `.shared_secret()` / `.validate_public()`, also `p384`, `p521` |
+| Hybrids | KEM shape `keypair` / `encaps` / `decaps` for `nc_hybrid_xwing_*`, `nc_hybrid_x25519mlkem768_*`, `nc_hybrid_secp256r1mlkem768_*`, `nc_hybrid_secp384r1mlkem1024_*` | Modules `nc_hybrid::xwing`, `x25519mlkem768`, `secp256r1mlkem768`, `secp384r1mlkem1024` | Objects `hybrid.xwing`, `x25519mlkem768`, `secp256r1mlkem768`, `secp384r1mlkem1024` |
+| HPKE | Single-shot `nc_hpke_seal` / `nc_hpke_open`; contexts `nc_hpke_setup_sender` / `_receiver`, `nc_hpke_context_seal` / `_open` / `_export` | Without the prefix: `nc_hpke::seal`, `open`, `setup_sender`, `setup_receiver`; the type `Context` with `seal`, `open`, `export` | `hpke.hpke_seal`, `hpke_open`, `hpke_setup_sender`, `hpke_setup_receiver`; the class `HpkeContext`. A suite is a tuple |
+| Key encodings and key management | `nc_keys_spki_*`, `nc_keys_pkcs8_*`, `nc_keys_pem_*`, `nc_keys_raw_*`; `nc_keys_wrap`, `nc_keys_unwrap`, `nc_keys_rewrap`, `nc_keys_derive` | `nc_keys::spki_encode`, `pkcs8_encode`, `raw_encode`, ...; modules `pem`, `envelope` (`wrap`, `unwrap`, `rewrap`), `hierarchy` (`derive`) | `keys.spki_encode`, `pkcs8_encode`, `raw_encode`, ...; modules `keys.pem`, `keys.envelope` (`wrap`, `unwrap`, `rewrap`), `keys.hierarchy` (`derive`) |
+
+Read first, before using one of the classical libraries: `src/aead/README.md`, section
+"Nonces: read this"; `src/hybrid/README.md`, section "Two different things"; and the pages
+`src/hash/README.md`, `src/kdf/README.md`, `src/x25519/README.md`, `src/ecdh/README.md`,
+`src/hpke/README.md` and `src/keys/README.md`. These libraries follow the same rules as the
+schemes (one header, `0` on success, no global state).
+
+Three rules that are easy to get wrong, in every language:
+
+- **Never reuse a nonce with the same key** in AES-GCM or ChaCha20-Poly1305. The encrypt
+  functions are stateless and cannot detect it; use `nc_aead_noncegen_*` (one generator per
+  key) or an HPKE context, which counts for you.
+- **The shared secret of X25519, of ECDH and of the three TLS groups is not a key.** Feed it
+  into a KDF. The concatenated secret of the TLS groups belongs only in the TLS 1.3 key
+  schedule. For general use take X-Wing or HPKE, whose output is a key.
+- **X25519 and ECDH alone are not post-quantum.** They are in the library as the classical
+  half of the hybrids.
+
+### More than the three operations
+
+The examples below are in C; the Rust and Python names follow from the table above.
+
+#### Key exchange (KEM): ML-KEM, HQC
+
+HQC works the same way as ML-KEM in the example: `nc_hqc_1_keypair`, `nc_hqc_1_encaps`,
+`nc_hqc_1_decaps` (also `_3_` and `_5_`).
+
+#### Signatures: ML-DSA, SLH-DSA and all round-3 candidates
 
 Every signature scheme follows the same pattern, `nc_<scheme>_<set>_{keypair,sign,verify}`.
 For example `nc_mayo_mayo_1_sign`, `nc_faest_128f_sign`, `nc_slhdsa_sha2_128f_sign`,
@@ -294,7 +798,7 @@ The standards define more than the basic pattern, and the headers expose it:
 | SLH-DSA | Context strings, deterministic signing, pre-hash signing with 12 hash functions |
 | FAEST | `_sign_with_randomness`, `_validate_keypair` for imported keys |
 
-### Authenticated encryption: Ascon, wGCM
+#### Authenticated encryption: Ascon, wGCM
 
 ```c
 #include "nc_wgcm.h"
@@ -321,7 +825,7 @@ and `nc_ascon_cxof128`. For data that arrives in pieces there are incremental fo
 two XOFs. `nc_ascon_aead128_encrypt_ex` / `_decrypt_ex` add the two options of SP 800-232:
 truncated tags and nonce masking with a 32-byte key.
 
-### Wide-block encryption: Accordion
+#### Wide-block encryption: Accordion
 
 A wide-block cipher encrypts a whole sector or record as one block, without making it longer.
 The tweak is public and selects the position, for example a sector number.
@@ -344,6 +848,39 @@ nc_accordion_hctr2_aes256_decrypt(key, tweak, tweaklen, encrypted, sector, len);
 Inputs must be at least one cipher block long (16 bytes, or 32 for Rijndael-256). Larger
 inputs than the limit are rejected with an error.
 
+## TLS integrations
+
+The library does not contain a TLS stack, and that is a decision: TLS comes from the stack
+that the language ecosystem already trusts, and the library plugs its cryptography into that
+stack through the stack's own extension interface. Both integrations are projects of their
+own in [`integrations/`](integrations/README.md); the library builds without OpenSSL and
+without rustls.
+
+| Directory | Stack | What it adds |
+|---|---|---|
+| [`integrations/openssl-provider/`](integrations/openssl-provider/README.md) | OpenSSL 3.0 and later (C, C++, Python's `ssl` module) | `ncprovider`, a loadable provider on the C library: ML-KEM, ML-DSA, SLH-DSA, HQC and X-Wing through the EVP API; the hybrid TLS 1.3 groups X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 (RFC 10024); ML-DSA certificates in TLS 1.3 (OpenSSL 3.2 and later) |
+| [`integrations/rustls/`](integrations/rustls/README.md) | rustls 0.23.49 (pinned exactly) | `nc_rustls`, a `CryptoProvider` on the Rust port: the same three hybrid groups and the classical groups, the three TLS 1.3 cipher suites, verification of ML-DSA and SLH-DSA certificates, handshake signatures with ML-DSA keys |
+
+Good to know:
+
+- OpenSSL 3.5 and later negotiate X25519MLKEM768 by themselves. The provider is for running
+  that key exchange and ML-DSA authentication on this library's implementation, for the
+  algorithms OpenSSL does not have (HQC, X-Wing), and for OpenSSL 3.0 to 3.4.
+- The stack still does the protocol and the certificate validation. With the OpenSSL
+  provider it also does the symmetric cryptography; with `nc_rustls` the record protection
+  runs on the Rust port, which has no hardware AES.
+- `nc_rustls` alone has no RSA, ECDSA or Ed25519: it authenticates only with ML-DSA and
+  SLH-DSA certificates. For today's servers combine it with another provider, as its page
+  shows.
+- ML-DSA in the TLS 1.3 handshake follows an Internet-Draft (draft-ietf-tls-mldsa-06) and is
+  provisional; the hybrid groups follow RFC 10024.
+- Rust versions: the workspace `src_rust` builds with Rust 1.83. `integrations/rustls` does
+  not build with 1.83, because one of its dependencies needs edition 2024; it builds with
+  1.85, and its `Cargo.toml` declares `rust-version = "1.85"`. Versions between the two were
+  not tried.
+- Each page lists exactly which versions were tested and what was not tested. The limits are
+  collected in [`LIMITATIONS.md`](LIMITATIONS.md).
+
 ## Build options
 
 | Option | Default | Effect |
@@ -355,6 +892,9 @@ inputs than the limit are rejected with an error.
 | `-DNC_INSTALL=OFF` | `ON` | Do not create install rules (off by default as a subproject) |
 | `-DNC_MLKEM_KEYGEN_PCT=ON`, `-DNC_MLDSA_KEYGEN_PCT=ON` | `OFF` | Pairwise consistency test after key generation, as FIPS 140-3 modules need it |
 | `-DNC_QRUOV_SPEC_COMPAT=ON` | `OFF` | QR-UOV signing exactly as specified, with its timing leak (see [Security notes](#security-notes)) |
+| `-DNC_AEAD_HWACCEL=OFF` | `ON` | `nc_aead`: leave out the hardware backends for AES-GCM and AES key wrap (AES-NI with PCLMULQDQ on x86-64, ARMv8 Cryptography Extensions on AArch64; GCC and clang only). With the option on, the backend is chosen at run time, only on a processor that reports the instructions, and the binary still runs on processors without them. `OFF` gives portable code only. Why it is on by default: [Security notes](#security-notes) |
+| `-DNC_AEAD_GHASH_BITWISE=ON` | `OFF` | `nc_aead`: portable GHASH bit by bit, without any multiplication instruction, for processors whose multiplier is not constant-time. Slower. Does not affect a hardware backend that is enabled and present |
+| `-DNC_PACKAGE_SUFFIX=<name>` | describes the build machine | Suffix of the archive names that `cpack` writes (`libnewciphers-<version>-<suffix>`) |
 | `-DNC_CT_TESTING=ON` | `OFF` | Build the timing-check tools (Linux with Valgrind) |
 | `-DNC_CT_MODE=normal\|strict\|audit` | `normal` | Mode of the timing check |
 
@@ -373,12 +913,29 @@ answers and then runs round-trip and tamper tests.
 | Accordion, HCTR2 over Rijndael-256 | Vectors from an independent model written for this library only. No specification exists |
 | Rijndael-256 | One published third-party vector plus 576 vectors from an independent reference |
 | wGCM | Vectors from an independent model, plus published hash-level vectors for two profiles. **No NIST vectors exist yet** |
+| SHA-2, SHA-3, SHAKE | NIST CAVP files, including the Monte Carlo tests |
+| HMAC, HKDF | RFC 4231, NIST CAVP, RFC 5869, Project Wycheproof |
+| AES-GCM, AES key wrap | NIST CAVP, the McGrew-Viega test cases, RFC 3394, RFC 5649, Project Wycheproof |
+| ChaCha20-Poly1305 | RFC 8439, Project Wycheproof |
+| X25519 | RFC 7748, Project Wycheproof |
+| ECDH P-256, P-384, P-521 | NIST CAVP (ECC CDH primitive, key pairs, public-key validation), RFC 5903, Project Wycheproof |
+| X-Wing | The three vectors of the Internet-Draft |
+| Hybrid TLS groups | RFC 10024 has no test vectors: 36 samples exchanged with OpenSSL 3.5 in both directions |
+| HPKE | The official RFC 9180 vectors; for the provisional part the 12 vectors of draft-ietf-hpke-pq-05 that do not need X448, and the TurboSHAKE vectors of RFC 9861 |
+| Key encodings | The example keys of RFC 9935, RFC 9881, RFC 9909 and RFC 8410, and keys written by OpenSSL 3.5 |
+| Wrapped-key container, key hierarchy | Self-generated vectors only (the three languages agree); AES-256-KWP itself against NIST CAVP. **No other implementation of the container exists** |
 
 Further tests:
 
 - `common` tests the random generator interface and the secure wipe.
-- `all_link` links all 16 schemes into one program, uses each of them, and checks that each
-  one reports a failing random generator as an error.
+- `all_link` links every scheme and every library above into one program, uses each of them,
+  and checks that key generation and encapsulation report a failing random generator as an
+  error. With
+  `-DNC_BUILD_SHARED=ON`, `all_link_shared` and `common_shared` run the same programs against
+  the shared library alone.
+- `aead_bitwise`, `x25519_fe32` and `ecdh_fe32` run the complete tests of those libraries a
+  second time on the alternative code path: bit-by-bit GHASH without a hardware backend, and
+  the 32-bit field arithmetic.
 - `accordion_caps` checks that over-long inputs are rejected. The limits are a policy taken
   from the data volumes NIST names for its accordion targets, not a technical limit.
 - `qruov` tests the default leak-free signing and checks key generation against the official
@@ -404,14 +961,14 @@ check it. The full results are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 | **Valgrind** | Marks keys and random numbers as "secret" and reports every branch or memory access that depends on them | `tests/ct/ct_check.c`, `tools/ct/` |
 | **Strict mode** | The same, but ignores every "this value is public" marking in the code | `-DNC_CT_MODE=strict` |
 | **Marking audit** | Records every value that the code marks as public, checks that it really appears in the public output, and tests rejection decisions for key dependence | `tests/ct/ct_audit.c` |
-| **Review** | Written justification for every marking. 104 sites were checked by independent reviewers; 8 values added since then carry a written argument and the mechanical checks only | `docs/CT_DECLASSIFICATIONS.md`, `docs/ct_review/` |
+| **Review** | Written justification for every marking. 104 sites were checked by independent reviewers; 8 values added since then carry a written argument and the mechanical checks only; the 16 sites of the eight new libraries carry a written argument and the Valgrind check in normal mode only | `docs/CT_DECLASSIFICATIONS.md`, `docs/ct_review/` |
 | **dudect** | Measures real running times with fixed and random secrets and compares them statistically | `tests/ct/dudect.c` |
 
 Run the Valgrind check on Linux:
 
 ```sh
 CC=gcc tools/ct/ct_build.sh /tmp/ct       # copies and builds the library in /tmp/ct
-CT_JOBS=2 tools/ct/ct_run.sh /tmp/ct      # all 55 targets; prints a summary
+CT_JOBS=2 tools/ct/ct_run.sh /tmp/ct      # all 77 targets; prints a summary
 ```
 
 Set `CC=clang` to test another compiler, and `NC_CT_MODE=strict` or `NC_CT_MODE=audit` for
@@ -429,12 +986,25 @@ depends on *public* key data. This is expected and explained in the evidence doc
 are part of the public key and the signature.
 
 **Result in short:** with GCC 12 and clang 22, Valgrind reports nothing for 54 of the 55
-targets. The exception is SQIsign signing (about 14,200 reports with GCC, 9,550 with clang),
-which is known not to be constant-time. The last measurement, on 2026-12-19, confirmed that
-the QR-UOV and HQC samplers no longer leak how often the secret key made them reject or
-draw, and it found two unmarked result branches in FAEST's key-pair validation.
+targets of the sixteen schemes. The exception is SQIsign signing (about 14,200 reports with
+GCC, 9,550 with clang), which is known not to be constant-time. The last measurement of these
+targets, on 2026-12-19, confirmed that the QR-UOV and HQC samplers no longer leak how often
+the secret key made them reject or draw, and it found two unmarked result branches in FAEST's
+key-pair validation.
 
-Limits of that measurement: GCC 13 and 15 were measured only before the latest changes.
+The 22 targets of the eight new libraries (hashes, HMAC and HKDF, AES-GCM, ChaCha20-Poly1305
+and key wrap in the portable and the hardware backend, X25519, ECDH on the three curves, the
+four hybrid constructions, four HPKE suites, key encodings and wrapped keys) were measured
+on 2026-12-19 with GCC 12.5 and clang 22.1 in normal mode: Valgrind reports nothing for any
+of them. That run had two findings, both fixed before the result above: HPKE with X25519
+branched on the verdict of the all-zero check, which depends only on the peer's public value
+and is now marked public with that argument; and GCC 12 built a loop exit in AES-GCM with a
+non-96-bit IV from the secret-derived counter, although the outcome depends only on the
+public block count, so the loop was restructured.
+
+Limits of these measurements: the strict mode, the marking audit and dudect were not run on
+the 22 new targets, and the 55 older targets were not run again on the tree that contains the
+new libraries. GCC 13 and 15 were measured only before the latest changes.
 Valgrind covers one or two parameter sets per scheme, not all of them. The dudect timing
 measurement was repeated only for the changed functions and with small sample sizes.
 Testing several compilers matters: clang once turned a masked operation in the Accordion
@@ -442,8 +1012,23 @@ code into a secret-dependent jump, which was found this way and fixed.
 
 ## Security notes
 
-- **Most schemes are not standards.** Only ML-KEM, ML-DSA, SLH-DSA and Ascon are final. The
-  round-3 candidates can still be changed or broken, as HAWK was (it has been removed).
+- **Most of the newer schemes are not standards.** Of them, only ML-KEM, ML-DSA, SLH-DSA and
+  Ascon are final. The round-3 candidates can still be changed or broken, as HAWK was (it has
+  been removed).
+- **The classical primitives are final, but two constructions on top of them are not.**
+  X-Wing follows draft-connolly-cfrg-xwing-kem-11, and HPKE with ML-KEM or a hybrid KEM
+  follows draft-ietf-hpke-pq-05 and the drafts it builds on. Both are provisional: names,
+  code points and encodings can change, and data encrypted with them may not be readable by
+  a later version of this library. HPKE with the DHKEMs (RFC 9180) and the three hybrid TLS
+  groups (RFC 10024) are final.
+- **X25519 and ECDH are not post-quantum.** Use them alone only where a classical exchange
+  is what you want; they are here as the classical half of the hybrids.
+- **AES-GCM and ChaCha20-Poly1305 fail completely when a nonce repeats under one key.** The
+  encrypt functions cannot detect that; uniqueness is the caller's duty unless the nonce
+  generator of `nc_aead` or an HPKE context is used. The limits and who enforces them are in
+  `src/aead/README.md`.
+- **The wrapped-key container of `nc_keys` is a format of this library.** No independent
+  implementation reads it, and its test vectors are self-generated.
 - **SQIsign signing is not constant-time.** Its big-integer and quaternion code leaks through
   timing; the upstream authors say so. Treat it as not hardened against side channels.
 - **QR-UOV signs differently from the specification, on purpose.** The specified signing
@@ -460,8 +1045,23 @@ code into a secret-dependent jump, which was found this way and fixed.
   Rijndael-256 is this library's own experiment.
 - **Rijndael-256 has no official test vectors yet.**
 - **Portable code.** No assembly and no mandatory CPU extensions, so the library is slower
-  than the optimised upstream versions. The one exception is FAEST, whose upstream code uses
-  AES-NI and AVX2 by itself when the CPU has them.
+  than the optimised upstream versions. Two exceptions use CPU extensions when the processor
+  has them, chosen at run time: FAEST, whose upstream code uses AES-NI and AVX2 by itself,
+  and `nc_aead`, which uses AES-NI with PCLMULQDQ or the ARMv8 Cryptography Extensions for
+  AES-GCM and AES key wrap unless built with `-DNC_AEAD_HWACCEL=OFF`. The ARM backend was
+  tested only under emulation, never on real ARM hardware.
+- **Why hardware AES is on by default.** The rule of the library (`docs/CONVENTIONS.md`) is
+  that an accelerated path may be on by default only if it is selected by run-time CPU
+  detection with a portable constant-time fallback, gives bit-identical output, is itself
+  constant time (no secret-dependent branches or table lookups), and is covered by the same
+  known-answer tests and by constant-time targets of its own. The hardware backend of
+  `nc_aead` is built that way: the same vectors run on both backends, and the Valgrind
+  targets `aead_aes_gcm_hw` and `aead_aes_kw_hw` run the hardware code (0 reports, measured
+  on x86-64 only). Every other optional accelerated path stays off by default.
+- **The portable code assumes a constant-time multiplier.** GHASH, Poly1305, X25519 and ECDH
+  multiply secret values with the processor's multiply instruction. That is constant-time on
+  current x86-64 and ARMv8-A processors, but not on some small or old cores. For GHASH there
+  is `-DNC_AEAD_GHASH_BITWISE=ON`; for the others the library has no workaround.
 - **Only timing was examined.** Power and electromagnetic side channels, and fault attacks,
   are out of scope. The timing checks are evidence, not a formal proof.
 - **If the system random generator fails,** every scheme returns an error from key
@@ -478,59 +1078,21 @@ passed. The timing measurements themselves are in
 
 ## Python and Rust ports
 
-All 16 schemes are also available in Python and Rust, with every parameter set and function of
-the C library. Both reproduce the same test vectors as the C code, bit for bit.
+All 16 schemes and the eight libraries added around them are also available in Python and
+Rust, with every parameter set and function of the C library. Both reproduce the same test
+vectors as the C code, bit for bit. The Python native backend binds all 761 functions of the
+C headers.
 
 | Port | Where | Notes |
 |---|---|---|
-| **Python** | [`src_python/`](src_python/README.md) | Package `newciphers`, Python 3.11+, no third-party packages. Two backends behind one API, see below. |
-| **Rust** | [`src_rust/`](src_rust/README.md) | One crate per scheme, no `unsafe`, one external dependency (`getrandom`). Run `cargo test --release` in `src_rust`. |
+| **Python** | [`src_python/`](src_python/README.md) | Package `newciphers`, Python 3.11+, no third-party packages. Two backends behind one API: `native` (the C library, the default) and `pure`. |
+| **Rust** | [`src_rust/`](src_rust/README.md) | One crate per scheme, no `unsafe`, one external dependency (`getrandom`), Rust 1.83 or newer. Run `cargo test --release` in `src_rust`. |
 
-### Python: two backends
-
-Pure Python cannot hide secret keys from timing attacks, and no change to Python code can fix
-that: integer arithmetic takes a time that depends on the value, every intermediate value is
-a new object, and objects that held a key cannot be wiped. The package therefore does what
-established Python cryptography libraries do. The secret-dependent work runs in the C library.
-
-| Backend | What runs | Use it for |
-|---|---|---|
-| `native` (default) | The C library, loaded as one shared library through `ctypes` | Real keys |
-| `pure` | The pure-Python port | Study, testing, interoperability checks |
-
-```sh
-cd src_python
-python native/build.py --build-dir /some/build/dir --install    # builds the shared library once
-python -c "from newciphers import backend; backend.require_native(); print(backend.info())"
-```
-
-- **No silent fall-back.** If the shared library is missing or was built from other headers,
-  every operation raises an error. Pure Python runs only when you select it by name
-  (`NEWCIPHERS_BACKEND=pure` or `backend.select("pure")`).
-- **The binding is generated from the C headers** and checked by the C compiler and by a hash
-  at load time, so a wrong prototype or buffer size stops the build or the import.
-- **Run the tests** with `NEWCIPHERS_BACKEND=native+reference python -m unittest discover -s tests`
-  (about 5 minutes), or with `NEWCIPHERS_BACKEND=pure` for the pure port alone (about 20
-  minutes).
-
-What the native backend cannot do:
-
-- Keys, shared secrets and plaintexts come back as immutable Python `bytes`. They cannot be
-  wiped and are not locked in memory.
-- It is exactly as constant-time as the C library. SQIsign key generation and signing are
-  not.
-- It was built and tested on Windows with MinGW-w64 GCC 13.2 only. The Linux and macOS
-  builds are written but untested, and the Valgrind check has not been run through the
-  Python binding.
-
-### Rust
-
-The Rust port keeps the constant-time structure of the C code, but it has **not** been checked
-with Valgrind or dudect, and wiping memory is best-effort because the port uses no `unsafe`.
-If memory allocation fails, Rust aborts the process, where the C library returns an error.
+How to get, use and test each port, the Python backends and the security statement of each
+language are in [Using the library](#using-the-library), in the same order as for C.
 
 Both ports read their test vectors from `tests/kat/` and some reference values from the C test
-sources, so they need the whole repository.
+sources, so their tests need the whole repository.
 
 ## Repository layout
 
@@ -542,9 +1104,15 @@ tests/              one test program per scheme, plus test_all.c and test_common
 tests/kat/          known-answer test vectors
 tests/ct/           timing-check programs: ct_check, ct_audit, dudect
 tools/ct/           scripts that build and run the Valgrind check
+tools/keys/         nc_keytool.py: inspect, wrap, unwrap, re-wrap and derive keys
+tools/release/      scripts that build, test, package and check the release binaries
 src_python/         Python package newciphers: native backend, pure port, tests, porting rules
 src_rust/           Rust port: Cargo workspace with one crate per scheme
-docs/               timing evidence, list of markings, reviewer reports, conventions
+integrations/       TLS integrations, projects of their own: openssl-provider/ (OpenSSL 3
+                    provider ncprovider) and rustls/ (rustls CryptoProvider nc_rustls)
+docs/               timing evidence, list of markings, reviewer reports, conventions,
+                    release procedure and release notes template
+.github/workflows/  the release workflow
 LIMITATIONS.md      verification status and every known limitation
 LICENSE             MIT licence of the code written for this library
 ```
@@ -556,12 +1124,30 @@ next to the sources, in `src/<scheme>/`, and the table under
 [What is inside](#what-is-inside) gives an overview.
 
 The code written for this library is under the **MIT licence**, see [`LICENSE`](LICENSE):
-Rijndael-256, wGCM, Accordion, the common code, the wrappers and headers, the tests, the
-tools, the documentation, and the Python and Rust ports. The ports of third-party schemes are
+Rijndael-256, wGCM, Accordion, `nc_hash`, `nc_kdf`, `nc_aead`, `nc_hybrid`, `nc_hpke`,
+`nc_keys`, the parts of `nc_x25519` and `nc_ecdh` outside their `fiat/` directories, the
+common code, the wrappers and headers, the tests, the tools, the integrations, the
+documentation, and the Python and Rust ports. The ports of third-party schemes are
 translations of that code, so the upstream licence terms apply to them as well.
+
+Third-party code in the eight new libraries:
+
+| Where | Code | Version | Licence |
+|---|---|---|---|
+| `src/x25519/fiat/` | fiat-crypto, field arithmetic for Curve25519 (`curve25519_64.c`, `curve25519_32.c`), unchanged | commit `88d4884b1206953d47654a6d91b0fab7849a4866` | "MIT OR Apache-2.0 OR BSD-1-Clause", at the user's option; libnewciphers uses it under the MIT licence. `LICENSE-MIT`, `LICENSE-APACHE`, `LICENSE-BSD-1`, `COPYRIGHT` and `AUTHORS` are next to the files |
+| `src/ecdh/fiat/` | fiat-crypto, field arithmetic for P-256, P-384 and P-521 (`p256_64.c` ... `p521_32.c`), unchanged | the same commit | the same; the licence files are in `src/ecdh/` and `src/ecdh/fiat/` |
+
+An installation carries all of this: the install rules copy every licence, notice, copyright
+and authors file of each scheme that was built to `share/licenses/newciphers/third_party/`,
+write the index `THIRD_PARTY_LICENSES.txt`, and refuse to be generated if a scheme with
+third-party code has no licence file. The rustls integration has dependencies of its own;
+their versions and licences are listed in `integrations/rustls/README.md`.
 
 ## Acknowledgements
 
 This library builds on the work of the ML-KEM, ML-DSA and SLH-DSA teams of the
 pq-code-package project, and of the Ascon, HQC, FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH
-and SQIsign teams, and on Google's HCTR2 reference vectors.
+and SQIsign teams, and on Google's HCTR2 reference vectors. The field arithmetic of X25519
+and of the NIST curves is the work of the fiat-crypto project; the AES and GHASH code of
+`nc_aead` follows designs published with BearSSL (Thomas Pornin) and the S-box circuit of
+Boyar and Peralta.

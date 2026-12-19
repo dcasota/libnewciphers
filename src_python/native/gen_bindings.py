@@ -29,9 +29,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import rules  # noqa: E402
 
-GENERATOR_VERSION = 1
+GENERATOR_VERSION = 2
 SCHEMES = ("mlkem", "mldsa", "slhdsa", "hqc", "faest", "mayo", "uov", "qruov", "snova", "mqom",
-           "sdith", "sqisign", "ascon", "rijndael256", "wgcm", "accordion")
+           "sdith", "sqisign", "ascon", "rijndael256", "wgcm", "accordion",
+           "hash", "kdf", "aead", "x25519", "ecdh", "hybrid", "hpke", "keys")
+
+# C types the binding understands. Anything else stops the generator.
+PRIMITIVES = ("uint8_t", "uint16_t", "uint32_t", "uint64_t", "int", "unsigned", "size_t")
+UINTS = ("uint8_t", "uint16_t", "uint32_t", "uint64_t", "unsigned")
 
 
 class GenError(Exception):
@@ -39,10 +44,29 @@ class GenError(Exception):
 
 
 # --------------------------------------------------------------------------- reading headers
+def inside(base, *parts):
+    """Path of base/parts... with links and '..' resolved; GenError if it is not inside base."""
+    base = os.path.realpath(base)
+    path = os.path.realpath(os.path.join(base, *parts))
+    if os.path.commonpath([base, path]) != base:
+        raise GenError("refusing to use %r: it is outside %r" % (path, base))
+    return path
+
+
+def own_dir_file(path):
+    """A file named on the command line: its directory is the base, and the file must really
+    be in it (a link that leads elsewhere is refused)."""
+    return inside(os.path.dirname(os.path.abspath(path)), os.path.basename(path))
+
+
 def find_cc(cc):
+    """The compiler driver as an absolute path of an existing executable file. It is only ever
+    started directly with a fixed argument list (no shell), see preprocess()."""
     for cand in ([cc] if cc else []) + [os.environ.get("CC"), "gcc", "cc", "clang"]:
         if cand and shutil.which(cand):
-            return shutil.which(cand)
+            exe = os.path.abspath(shutil.which(cand))
+            if os.path.isfile(exe) and os.access(exe, os.X_OK):
+                return exe
     raise GenError("no C compiler found (set CC or pass --cc); it is needed for 'cc -E'")
 
 
@@ -73,18 +97,81 @@ def header_macros(path):
     return names
 
 
-_ARRAY_EXPR = re.compile(r"^[0-9+\-*/() ]+$")
+_INT_TOKEN = re.compile(r"0[xX][0-9a-fA-F]+|[0-9]+|[-+*/()]")
 
 
 def const_int(expr):
-    expr = expr.strip()
-    if not _ARRAY_EXPR.match(expr):
-        raise GenError("array size is not a plain integer expression: %r" % expr)
-    return int(eval(expr.replace("/", "//"), {"__builtins__": {}}, {}))  # digits and operators only
+    """Value of a plain integer expression: decimal and hexadecimal numbers, + - * / and
+    parentheses. Evaluated here, token by token (no eval); anything else is an error."""
+    text = expr.strip()
+    tokens, pos = [], 0
+    while pos < len(text):
+        if text[pos] == " ":
+            pos += 1
+            continue
+        m = _INT_TOKEN.match(text, pos)
+        if not m or len(tokens) > 64:
+            raise GenError("not a plain integer expression: %r" % expr)
+        tokens.append(m.group(0))
+        pos = m.end()
+    it = [0]
+
+    def peek():
+        return tokens[it[0]] if it[0] < len(tokens) else None
+
+    def take():
+        it[0] += 1
+        return tokens[it[0] - 1]
+
+    def atom():
+        t = peek()
+        if t is None:
+            raise GenError("not a plain integer expression: %r" % expr)
+        take()
+        if t == "(":
+            v = total()
+            if peek() != ")":
+                raise GenError("unbalanced parentheses in %r" % expr)
+            take()
+            return v
+        if t == "-":
+            return -atom()
+        if t == "+":
+            return atom()
+        if t in "*/)":
+            raise GenError("not a plain integer expression: %r" % expr)
+        return int(t, 0)
+
+    def product():
+        v = atom()
+        while peek() in ("*", "/"):
+            if take() == "*":
+                v *= atom()
+            else:
+                d = atom()
+                if d == 0:
+                    raise GenError("division by zero in %r" % expr)
+                v //= d
+        return v
+
+    def total():
+        v = product()
+        while peek() in ("+", "-"):
+            v = v + product() if take() == "+" else v - product()
+        return v
+
+    value = total()
+    if peek() is not None:
+        raise GenError("not a plain integer expression: %r" % expr)
+    return value
 
 
 def parse_header(scheme, text):
     """Return (functions, structs, enums) declared with an nc_ name in the preprocessed text."""
+    # "cc -E" keeps #pragma lines of the system headers (clang with the MinGW headers ends
+    # <stdint.h> with "#pragma pack(pop)"). They are lines of their own and no declarations;
+    # left in, one would sit between the last ';' and the first nc_ prototype and hide it.
+    text = re.sub(r"(?m)^[ \t]*#[ \t]*pragma\b[^\n]*$", " ", text)
     text = re.sub(r"\s+", " ", text)
     structs, enums = {}, {}
 
@@ -103,16 +190,52 @@ def parse_header(scheme, text):
                 items.append((ident, value))
             enums[name] = items
         else:
+            # A field is (name, type, array length or 0, pointer role or None). The type is a
+            # primitive, an enum or structure declared earlier, or "ptr" for a pointer to bytes
+            # or text; what a pointer field means is stated in rules.STRUCT_POINTERS.
             fields = []
+            roles = dict(rules.STRUCT_POINTERS.get(name, {}))
             for decl in filter(None, (x.strip() for x in body.split(";"))):
-                fm = re.match(r"^(uint8_t|uint16_t|uint32_t|uint64_t|int|unsigned|size_t) (\w+)(?:\[(.+)\])?$", decl)
-                if not fm:
+                dm = re.match(r"^(const )?(\w+) (.+)$", decl)
+                if not dm:
                     raise GenError("%s: unsupported field %r in struct %s" % (scheme, decl, name))
-                fields.append((fm.group(2), fm.group(1), const_int(fm.group(3)) if fm.group(3) else 0))
-            structs[name] = fields
+                ftype = dm.group(2)
+                for item in (x.strip() for x in dm.group(3).split(",")):
+                    fm = re.match(r"^(\*?) ?(\w+)(?: ?\[(.+)\])?$", item)
+                    if not fm:
+                        raise GenError("%s: unsupported field %r in struct %s" % (scheme, decl, name))
+                    fname, arr = fm.group(2), const_int(fm.group(3)) if fm.group(3) else 0
+                    if fm.group(1):
+                        if not dm.group(1) or ftype not in ("uint8_t", "char") or arr:
+                            raise GenError("%s: unsupported pointer field %r in struct %s" % (scheme, decl, name))
+                        if fname not in roles:
+                            raise GenError("%s: pointer field %s.%s has no entry in rules.STRUCT_POINTERS"
+                                           % (scheme, name, fname))
+                        fields.append((fname, "ptr", 0, roles.pop(fname)))
+                    elif dm.group(1):
+                        raise GenError("%s: const field %r in struct %s" % (scheme, decl, name))
+                    elif ftype in PRIMITIVES or ftype in enums or (ftype in structs and not arr):
+                        fields.append((fname, ftype, arr, None))
+                    else:
+                        raise GenError("%s: unsupported field %r in struct %s" % (scheme, decl, name))
+            if roles:
+                raise GenError("%s: rules.STRUCT_POINTERS names unknown field(s) of %s: %s"
+                               % (scheme, name, ", ".join(sorted(roles))))
+            names = [f[0] for f in fields]
+            for fname, _, _, role in fields:
+                if role is not None and role[0] in ("buf", "static"):
+                    lf = [f for f in fields if f[0] == role[1]]
+                    if not lf or lf[0][1] != "size_t" or lf[0][2]:
+                        raise GenError("%s: %s.%s: length field %r is not a size_t field" % (scheme, name, fname, role[1]))
+            if len(set(names)) != len(names):
+                raise GenError("%s: duplicate field in struct %s" % (scheme, name))
+            structs[name] = tuple(fields)
         return " "
 
-    text = re.sub(r"typedef (struct|enum)(?: \w+)? ?\{(.*?)\} ?(\w+) ?;", take_typedef, text)
+    # The body must not contain braces: with ".*?" a system typedef that this pattern does not
+    # end (two declarators, "typedef struct tagLC_ID {...} LC_ID, *LPLC_ID;" in the MinGW
+    # headers) would run on to the closing brace of the next nc_ struct and swallow it.
+    text = re.sub(r"typedef (struct|enum)(?: \w+)? ?\{([^{}]*)\} ?(\w+) ?;", take_typedef, text)
     text = re.sub(r"typedef [^;{}]*;", " ", text)  # remaining typedefs (function pointers, system types)
 
     functions = []
@@ -123,16 +246,20 @@ def parse_header(scheme, text):
         if name in seen:
             continue
         seen.add(name)
-        if ret not in ("int", "void"):
+        rm = re.match(r"^(const )?(\w+) ?(\*?)$", ret)
+        if not rm:
             raise GenError("%s: unsupported return type %r of %s" % (scheme, ret, name))
+        ret = "%s%s%s" % (rm.group(1) or "", rm.group(2), " *" if rm.group(3) else "")
         plist = []
         if params and params != "void":
             for p in params.split(","):
-                pm = re.match(r"^(const )?(\w+) ?(\*?) ?(\w+)(?: ?\[ ?(\d+) ?\])?$", p.strip())
+                pm = re.match(r"^(const )?(\w+) ?(\*{0,2}) ?(\w+)(?: ?\[ ?([^\]]+?) ?\])?$", p.strip())
                 if not pm:
                     raise GenError("%s: cannot parse parameter %r of %s" % (scheme, p.strip(), name))
-                plist.append({"const": bool(pm.group(1)), "type": pm.group(2), "ptr": bool(pm.group(3)),
-                              "name": pm.group(4), "array": int(pm.group(5)) if pm.group(5) else None})
+                if pm.group(5) and pm.group(3):
+                    raise GenError("%s: array of pointers in parameter %r of %s" % (scheme, p.strip(), name))
+                plist.append({"const": bool(pm.group(1)), "type": pm.group(2), "ptr": len(pm.group(3)),
+                              "name": pm.group(4), "array": const_int(pm.group(5)) if pm.group(5) else None})
         functions.append({"name": name, "ret": ret, "params": plist})
     # nothing with an nc_ name and a parameter list may be left unparsed
     mentioned = set(re.findall(r"\b(nc_\w+) ?\(", text))
@@ -145,12 +272,16 @@ def parse_header(scheme, text):
 # ------------------------------------------------------------------------- classification
 def ctype_of(p):
     """The parameter's C type as it appears in a function-pointer type."""
-    if p["array"] is not None or p["ptr"]:
-        return "%s%s *" % ("const " if p["const"] else "", p["type"])
-    return p["type"]
+    stars = "*" * (p["ptr"] + (1 if p["array"] is not None else 0))
+    return "%s%s%s" % ("const " if p["const"] else "", p["type"], " " + stars if stars else "")
+
+
+_BINARY = ("add", "sub", "sub0", "mul", "div")
 
 
 def resolve(expr, prefix, macros, where):
+    if isinstance(expr, bool):
+        raise GenError("%s: bad size expression %r" % (where, expr))
     if isinstance(expr, int):
         return expr
     if isinstance(expr, str):
@@ -161,12 +292,47 @@ def resolve(expr, prefix, macros, where):
         if expr not in macros:
             raise GenError("%s: macro %s is not defined in the headers" % (where, expr))
         return expr
-    if isinstance(expr, tuple):
-        if expr[0] in ("len", "arg"):
+    if isinstance(expr, tuple) and expr:
+        if expr[0] in ("len", "arg") and len(expr) == 2:
             return expr
-        if expr[0] in ("add", "sub"):
+        if expr[0] in _BINARY and len(expr) == 3:
             return (expr[0], resolve(expr[1], prefix, macros, where), resolve(expr[2], prefix, macros, where))
+        if expr[0] == "lookup" and len(expr) in (3, 4):
+            return expr     # checked against the looked-up function once every header is read
     raise GenError("%s: bad size expression %r" % (where, expr))
+
+
+def lookups_in(expr):
+    if isinstance(expr, tuple):
+        if expr[0] == "lookup":
+            yield expr
+        elif expr[0] in _BINARY:
+            yield from lookups_in(expr[1])
+            yield from lookups_in(expr[2])
+
+
+def return_policy(scheme, rest, method, fn, structs, enums):
+    """How the return value is reported (see rules.RESULT_POLICY)."""
+    ret, name = fn["ret"], fn["name"]
+    special = [pol for r_scheme, r_re, pol in rules.RESULT_VALUES if r_scheme == scheme and re.fullmatch(r_re, rest)]
+    if len(special) > 1:
+        raise GenError("%s: more than one entry of rules.RESULT_VALUES matches" % name)
+    if ret == "void":
+        policy = "void"
+    elif ret == "int":
+        policy = special[0] if special else next(pol for pat, pol in rules.RESULT_POLICY if re.fullmatch(pat, method))
+        special = []
+    elif ret == "size_t":
+        policy = "size"
+    elif ret in enums:
+        policy = "value"
+    elif ret.startswith("const ") and ret.endswith(" *") and ret[6:-2] in structs:
+        policy = "static:" + ret[6:-2]
+    else:
+        raise GenError("%s: unsupported return type %r of %s" % (scheme, ret, name))
+    if special:
+        raise GenError("%s: rules.RESULT_VALUES applies to functions returning int only" % name)
+    return policy
 
 
 def classify(scheme, fn, ps_prefixes, macros, structs, enums):
@@ -179,7 +345,7 @@ def classify(scheme, fn, ps_prefixes, macros, structs, enums):
     ps, prefix = None, None
     for cand in sorted(ps_prefixes, key=len, reverse=True):
         low = cand[len("NC_%s_" % scheme.upper()):].lower()
-        if rest.startswith(low + "_"):
+        if low and rest.startswith(low + "_"):
             ps, prefix = low, cand
             break
     method = rest[len(ps) + 1:] if ps else rest
@@ -191,76 +357,157 @@ def classify(scheme, fn, ps_prefixes, macros, structs, enums):
                 prules.setdefault(k, v)
     params = fn["params"]
     by_name = {p["name"]: p for p in params}
+    if len(by_name) != len(params):
+        raise GenError("%s: two parameters have the same name" % name)
     unused = set(prules) - set(by_name)
     if unused:
         raise GenError("%s: rule for unknown parameter(s) %s" % (name, ", ".join(sorted(unused))))
-
     def is_buf(p):
-        return p["type"] == "uint8_t" and (p["ptr"] or p["array"] is not None)
+        """One level of pointer (or an array) to bytes or characters."""
+        return p["type"] in ("uint8_t", "char") and (p["ptr"] == 1 or p["array"] is not None) and p["ptr"] < 2
+
+    def is_scalar(p):
+        return not p["ptr"] and p["array"] is None
+
+    def size_param(pn, pointer):
+        q = by_name.get(pn)
+        if q is not None and q["type"] == "size_t" and q["array"] is None and q["ptr"] == (1 if pointer else 0):
+            return q
+        return None
+
+    # Roles that one parameter gives to another: the length of a pointer result, the write
+    # position of an output buffer, the length of a pinned input.
+    ptr_len, cursors = {}, {}
+    for p in params:
+        r = prules.get(p["name"])
+        if p["ptr"] == 2:
+            ln = r[1] if (r is not None and r[0] == "outptr") else p["name"] + "len"
+            if size_param(ln, True) is None:
+                raise GenError("%s(%s): the length of this pointer result is not a size_t*" % (name, p["name"]))
+            ptr_len[ln] = p["name"]
+        if r is not None and r[0] == "cursor":
+            cursors[r[1]] = p["name"]
 
     out = []
     for p in params:
         pn, where = p["name"], "%s(%s)" % (name, p["name"])
         rule = prules.get(pn)
-        if is_buf(p):
+        if p["ptr"] == 2:           # ---- pointer result: const uint8_t **x with size_t *xlen
+            if not (p["const"] and p["type"] == "uint8_t" and p["array"] is None):
+                raise GenError("%s: unsupported parameter type %r" % (where, ctype_of(p)))
+            if rule is not None and rule[0] != "outptr":
+                raise GenError("%s: a pointer result takes an 'outptr' rule only" % where)
+            ln = [k for k, v in ptr_len.items() if v == pn][0]
+            out.append(("outptr", pn, ln))
+        elif is_buf(p) and rule is not None and rule[0] == "val":
+            if p["const"] or p["type"] != "uint8_t" or p["array"] is not None:
+                raise GenError("%s: 'val' is for a uint8_t* that receives one value" % where)
+            out.append(("outval", pn, "uint8_t"))
+        elif is_buf(p):
             lenp = by_name.get(pn + "len")
             if p["const"]:  # ---- input buffer
-                if rule is not None:
+                plain_len = size_param(pn + "len", False) is not None
+                named_len = any(r[0] in ("lenof", "count") and len(r) > 1 and r[1] == pn for r in prules.values())
+                if rule is not None and rule[0] == "pin":
+                    target = by_name.get(rule[1])
+                    if target is None or target["type"] not in structs or target["ptr"] != 1 or target["const"]:
+                        raise GenError("%s: 'pin' must name a non-const structure parameter" % where)
+                    role = [f[3] for f in structs[target["type"]] if f[0] == rule[2]]
+                    if not role or role[0] is None or role[0][0] != "buf":
+                        raise GenError("%s: 'pin' must name a pointer field with a length" % where)
+                    if not (plain_len or named_len):
+                        raise GenError("%s: a pinned input needs its length parameter" % where)
+                    out.append(("pin", pn, rule[1], rule[2]))
+                elif rule is not None and rule[0] == "nullable":
+                    if not (plain_len or named_len):
+                        raise GenError("%s: 'nullable' is for an input with a length parameter" % where)
+                    out.append(("in", pn, None, True))
+                elif rule is not None:
                     if rule[0] not in ("fix", "opt"):
-                        raise GenError("%s: an input buffer needs a 'fix' or 'opt' rule" % where)
+                        raise GenError("%s: an input buffer needs a 'fix', 'opt' or 'nullable' rule" % where)
                     out.append(("in", pn, resolve(rule[1], prefix, macros, where), rule[0] == "opt"))
                 elif p["array"] is not None:
                     out.append(("in", pn, p["array"], False))
-                elif lenp is not None and lenp["type"] == "size_t" and not lenp["ptr"]:
+                elif plain_len or named_len:
                     out.append(("in", pn, None, False))
-                elif any(r[0] in ("lenof", "count") and r[1] == pn for r in prules.values()):
-                    out.append(("in", pn, None, False))
+                elif p["type"] == "char":
+                    out.append(("cstr", pn))    # NUL-terminated text: a label, a name
                 elif ps and pn in rules.PS_SIZES:
                     out.append(("in", pn, resolve(rules.PS_SIZES[pn], prefix, macros, where), False))
                 else:
                     raise GenError("%s: no length rule for this input buffer; add one to rules.py" % where)
             else:           # ---- output buffer
-                lenptr = lenp["name"] if (lenp is not None and lenp["type"] == "size_t" and lenp["ptr"]) else None
+                lenptr = lenp["name"] if size_param(pn + "len", True) is not None else None
+                if pn in cursors:
+                    if lenptr is not None:
+                        raise GenError("%s: an output with a write position cannot have a length result" % where)
+                    lenptr = cursors[pn]
+                capp = size_param(pn + "cap", False)
                 if rule is not None:
                     if rule[0] != "cap":
                         raise GenError("%s: an output buffer needs a 'cap' rule" % where)
                     cap = resolve(rule[1], prefix, macros, where)
                 elif p["array"] is not None:
                     cap = p["array"]
-                elif lenp is not None and lenp["type"] == "size_t" and not lenp["ptr"]:
+                elif capp is not None:
+                    cap = ("arg", capp["name"])     # the C function is told the real capacity
+                elif size_param(pn + "len", False) is not None:
                     cap = ("arg", lenp["name"])
                 elif ps and pn in rules.PS_SIZES:
                     cap = resolve(rules.PS_SIZES[pn], prefix, macros, where)
                 else:
                     raise GenError("%s: no capacity rule for this output buffer; add one to rules.py" % where)
                 out.append(("out", pn, cap, lenptr))
-        elif p["type"] == "size_t" and p["ptr"]:
+        elif p["type"] == "size_t" and p["ptr"] == 1 and p["array"] is None:
             target = by_name.get(pn[:-3]) if pn.endswith("len") else None
-            if target is None or not is_buf(target) or target["const"]:
-                raise GenError("%s: size_t* that is not the length of an output buffer" % where)
-            out.append(("outlen", pn, target["name"]))
-        elif p["type"] == "size_t":
-            target = by_name.get(pn[:-3]) if pn.endswith("len") else None
+            if rule is not None and rule[0] == "cursor":
+                target = by_name.get(rule[1])
+                if target is None or not is_buf(target) or target["const"]:
+                    raise GenError("%s: 'cursor' must name an output buffer" % where)
+                out.append(("cursor", pn, target["name"]))
+            elif rule is not None:
+                raise GenError("%s: bad rule %r for a size_t*" % (where, rule))
+            elif pn in ptr_len:
+                out.append(("outptrlen", pn, ptr_len[pn]))
+            elif target is not None and is_buf(target) and not target["const"]:
+                out.append(("outlen", pn, target["name"]))
+            else:
+                raise GenError("%s: size_t* that is not the length of an output" % where)
+        elif p["type"] == "size_t" and is_scalar(p):
+            target = by_name.get(pn[:-3]) if pn.endswith("len") or pn.endswith("cap") else None
             if rule is not None and rule[0] == "lenof":
                 out.append(("len", pn, rule[1]))
             elif rule is not None and rule[0] == "count":
                 out.append(("count", pn, rule[1], resolve(rule[2], prefix, macros, where)))
             elif rule is not None and rule[0] == "max":
                 out.append(("size", pn, resolve(rule[1], prefix, macros, where)))
+            elif rule is not None and rule[0] == "num":
+                out.append(("size", pn, None))
             elif rule is not None:
                 raise GenError("%s: bad rule %r for a size_t" % (where, rule))
-            elif target is not None and is_buf(target) and target["const"]:
+            elif pn.endswith("len") and target is not None and is_buf(target) and target["const"]:
                 out.append(("len", pn, target["name"]))
-            elif target is not None and is_buf(target):
+            elif target is not None and is_buf(target) and not target["const"]:
                 out.append(("size", pn, None))
             else:
                 raise GenError("%s: size_t with unknown meaning; add a rule to rules.py" % where)
-        elif not p["ptr"] and (p["type"] == "int" or p["type"] in enums):
+        elif is_scalar(p) and (p["type"] == "int" or p["type"] in enums):
             if rule is not None:
                 raise GenError("%s: no rule is defined for integer parameters" % where)
             out.append(("int", pn))
-        elif p["ptr"] and p["type"] in structs:
+        elif is_scalar(p) and p["type"] in UINTS:
+            if rule is not None:
+                raise GenError("%s: no rule is defined for integer parameters" % where)
+            out.append(("uint", pn, p["type"]))
+        elif p["ptr"] == 1 and p["array"] is None and p["type"] in structs:
+            if rule is not None:
+                raise GenError("%s: no rule is defined for structure parameters" % where)
             out.append(("struct", pn, p["type"], p["const"]))
+        elif p["ptr"] == 1 and p["array"] is None and not p["const"] \
+                and (p["type"] in ("int",) + UINTS or p["type"] in enums):
+            if rule is not None:
+                raise GenError("%s: no rule is defined for value results" % where)
+            out.append(("outval", pn, "int" if p["type"] in enums else p["type"]))
         else:
             raise GenError("%s: unsupported parameter type %r" % (where, ctype_of(p)))
 
@@ -269,38 +516,95 @@ def classify(scheme, fn, ps_prefixes, macros, structs, enums):
 
     def check_expr(e, where):
         if isinstance(e, tuple):
-            if e[0] == "len" and kinds.get(e[1]) != "in":
+            if e[0] == "len" and kinds.get(e[1]) not in ("in", "pin"):
                 raise GenError("%s: ('len', %r) does not name an input buffer" % (where, e[1]))
             if e[0] == "arg" and kinds.get(e[1]) != "size":
                 raise GenError("%s: ('arg', %r) does not name a size_t input" % (where, e[1]))
-            if e[0] in ("add", "sub"):
+            if e[0] in _BINARY:
                 check_expr(e[1], where)
                 check_expr(e[2], where)
 
     for e in out:
         if e[0] == "out":
             check_expr(e[2], name)
-        if e[0] in ("len", "count") and kinds.get(e[2]) != "in":
+        if e[0] in ("in",) and not isinstance(e[2], (int, str, type(None))):
+            raise GenError("%s: the size of input %s must be a number or a macro" % (name, e[1]))
+        if e[0] in ("len", "count") and kinds.get(e[2]) not in ("in", "pin"):
             raise GenError("%s: %s is the length of %r, which is not an input buffer" % (name, e[1], e[2]))
-    for e in out:  # every variable-length input must have its length passed
-        if e[0] == "in" and e[2] is None and not any(x[0] in ("len", "count") and x[2] == e[1] for x in out):
-            raise GenError("%s: input %s has neither a fixed length nor a length parameter" % (name, e[1]))
+    for e in out:  # every variable-length input must have its length passed, exactly once
+        carried = sum(1 for x in out if x[0] in ("len", "count") and x[2] == e[1])
+        if (e[0] == "pin" or (e[0] == "in" and e[2] is None)) and carried != 1:
+            raise GenError("%s: input %s has neither a fixed length nor exactly one length parameter" % (name, e[1]))
+    for e in out:  # every output has at most one place that reports its length
+        if e[0] == "out" and sum(1 for x in out if x[0] in ("outlen", "cursor") and x[2] == e[1]) > 1:
+            raise GenError("%s: output %s has more than one length result" % (name, e[1]))
 
-    policy = "void"
-    if fn["ret"] == "int":
-        policy = next(pol for pat, pol in rules.RESULT_POLICY if re.fullmatch(pat, method))
-    elif any(e[0] == "outlen" for e in out):
-        raise GenError("%s: void function with a returned length" % name)
+    policy = return_policy(scheme, rest, method, fn, structs, enums)
+    results = [e for e in out if e[0] in ("out", "outval", "outptr")]
+    if policy == "void" and any(e[0] in ("outlen", "outptr", "outval", "cursor") for e in out):
+        raise GenError("%s: void function with a returned length or value" % name)
+    if policy not in ("raise", "void") and results:
+        raise GenError("%s: a function that returns a value cannot have outputs as well" % name)
     return {"scheme": scheme, "ps": ps, "method": method, "ret": fn["ret"], "policy": policy,
             "params": tuple(out), "ctypes": tuple(ctype_of(p) for p in params)}
+
+
+def check_lookups(functions, structs, enums):
+    """A capacity may be the result of another C function of the interface, called with one
+    integer argument: ("lookup", function, argument[, field]). Checks that the function is a
+    pure size lookup and that the argument exists; runs when every header has been read."""
+    def int_field(stype, path, where):
+        for part in path.split("."):
+            if stype not in structs:
+                raise GenError("%s: %r is not a field path of a structure" % (where, path))
+            match = [f for f in structs[stype] if f[0] == part]
+            if not match or match[0][2]:
+                raise GenError("%s: no scalar field %r in %s" % (where, part, stype))
+            stype = match[0][1]
+        if stype not in PRIMITIVES and stype not in enums:
+            raise GenError("%s: field %r is not an integer" % (where, path))
+
+    for name, f in functions.items():
+        kinds = {e[1]: e for e in f["params"]}
+        for e in f["params"]:
+            if e[0] != "out":
+                continue
+            for look in lookups_in(e[2]):
+                where = "%s(%s)" % (name, e[1])
+                target = functions.get(look[1])
+                if target is None:
+                    raise GenError("%s: lookup function %s is not part of the interface" % (where, look[1]))
+                tparams = target["params"]
+                if len(tparams) != 1 or tparams[0][0] not in ("int", "uint"):
+                    raise GenError("%s: %s is not a function of one integer" % (where, look[1]))
+                if len(look) == 3:
+                    if target["policy"] != "size":
+                        raise GenError("%s: %s does not return a size" % (where, look[1]))
+                else:
+                    if not target["policy"].startswith("static:"):
+                        raise GenError("%s: %s does not return a table row" % (where, look[1]))
+                    row = [x for x in structs[target["policy"][7:]] if x[0] == look[3]]
+                    if not row or row[0][1] != "size_t" or row[0][2]:
+                        raise GenError("%s: %r is not a size_t field of the row" % (where, look[3]))
+                arg = look[2]
+                if isinstance(arg, str):
+                    if kinds.get(arg, ("",))[0] not in ("int", "uint"):
+                        raise GenError("%s: lookup argument %r is not an integer input" % (where, arg))
+                elif isinstance(arg, tuple) and len(arg) == 3 and arg[0] == "field":
+                    if kinds.get(arg[1], ("",))[0] != "struct":
+                        raise GenError("%s: lookup argument %r does not name a structure" % (where, arg))
+                    int_field(kinds[arg[1]][2], arg[2], where)
+                else:
+                    raise GenError("%s: bad lookup argument %r" % (where, arg))
 
 
 # ------------------------------------------------------------------------------- driver
 def collect(cc, include_dir):
     functions, structs, enums, macros, common = {}, {}, {}, [], {}
+    raw, foreign = {}, {}
     for scheme in ("common",) + SCHEMES:
         header = "nc_%s.h" % scheme
-        path = os.path.join(include_dir, header)
+        path = inside(include_dir, header)
         if not os.path.isfile(path):
             raise GenError("missing header %s" % path)
         fns, sts, ens = parse_header(scheme, preprocess(cc, include_dir, header))
@@ -312,19 +616,33 @@ def collect(cc, include_dir):
                 raise GenError("nc_common.h functions changed: %s (update rules.COMMON_FUNCTIONS and "
                                "newciphers/_native/_lib.py)" % ", ".join(sorted(common)))
             continue
-        for k, v in sts.items():
-            structs[k] = v
-        for k, v in ens.items():
-            enums[k] = v
+        # A header may include another one of the list (nc_kdf.h reads nc_hash.h): the same
+        # declarations then appear again and must be the same.
+        for table, new in ((structs, sts), (enums, ens)):
+            for k, v in new.items():
+                if k in table and table[k] != v:
+                    raise GenError("%s is declared differently in %s" % (k, header))
+                table[k] = v
         ps_prefixes = [m[:-len("_PUBLICKEYBYTES")] for m in hm if m.endswith("_PUBLICKEYBYTES")]
         for f in fns:
             if f["name"] in common:
                 continue
+            owner = max((s for s in SCHEMES if f["name"].startswith("nc_%s_" % s)), key=len, default=None)
+            if owner is None:
+                raise GenError("%s (in %s) belongs to no scheme" % (f["name"], header))
+            if owner != scheme:
+                foreign.setdefault(f["name"], (header, f))
+                continue
             if f["name"] in functions:
                 raise GenError("%s declared twice" % f["name"])
+            raw[f["name"]] = f
             functions[f["name"]] = classify(scheme, f, ps_prefixes, set(macros), structs, enums)
         if not any(v["scheme"] == scheme for v in functions.values()):
             raise GenError("no functions found in %s" % header)
+    for name, (header, f) in foreign.items():   # seen through an #include: must be the same prototype
+        if name not in raw or raw[name] != f:
+            raise GenError("%s is declared in %s but not, or differently, in the header of its scheme" % (name, header))
+    check_lookups(functions, structs, enums)
     return functions, structs, enums, macros
 
 
@@ -339,15 +657,30 @@ def render_py(functions, structs, enums, macros, digest):
            "",
            "Parameter entries (C order):",
            '    ("in", name, size | None, nullable)     input buffer; size None = any length',
+           '    ("cstr", name)                          NUL-terminated text (const char * without a length)',
+           '    ("pin", name, struct, field)            input buffer that the structure keeps a pointer to',
            '    ("len", name, of)                       size_t = len(of)',
            '    ("count", name, of, unit)               size_t = len(of) / unit',
            '    ("out", name, capacity, lenptr | None)  output buffer',
            '    ("outlen", name, of)                    size_t* receiving the length written to "of"',
+           '    ("cursor", name, of)                    size_t* write position in "of": 0 before, length after',
+           '    ("outval", name, ctype)                 pointer to one integer that the function sets',
+           '    ("outptr", name, lenptr)                const uint8_t** set to a place inside an input buffer',
+           '    ("outptrlen", name, of)                 size_t* receiving the length of pointer result "of"',
            '    ("int", name)                           C int or enum',
+           '    ("uint", name, ctype)                   unsigned C integer',
            '    ("size", name, max | None)              size_t chosen by the caller',
            '    ("struct", name, type, const)           pointer to a C structure',
            "Sizes are numbers, names of integer macros (looked up in the loaded library) or small",
-           'expressions ("len" | "arg" | "add" | "sub", ...).',
+           'expressions: ("len", input), ("arg", size), ("add" | "sub" | "sub0" | "mul" | "div", a, b),',
+           '("lookup", function, argument[, field]) = result of a size function of the library itself.',
+           "",
+           "Policies (how the C return value is reported): raise, bool, void as before; flag = int that",
+           "is a yes/no answer; size = size_t; value = enum; static:<struct> = pointer to a constant",
+           "table row or NULL.",
+           "",
+           "Structure fields: (name, type, array length or 0, role). Pointer fields have the type",
+           '"ptr" and a role: ("buf", length field), ("fix", size), ("cstr",), ("static", length field).',
            '"""',
            "",
            "GENERATOR_VERSION = %d" % GENERATOR_VERSION,
@@ -415,9 +748,10 @@ def render_c(functions, structs, enums, macros, digest):
     for ename in sorted(enums):
         for ident, _ in enums[ename]:
             L.append("    NCN_C(%s)," % ident)
+        L.append('    {"sizeof:%s", (uint64_t)sizeof(%s), 0},' % (ename, ename))
     for sname in sorted(structs):
         L.append('    {"sizeof:%s", (uint64_t)sizeof(%s), 0},' % (sname, sname))
-        for fname, _, _ in structs[sname]:
+        for fname, _, _, _ in structs[sname]:
             L.append('    {"offsetof:%s.%s", (uint64_t)offsetof(%s, %s), 0},' % (sname, fname, sname, fname))
     L += ['    {"sizeof:size_t", (uint64_t)sizeof(size_t), 0},',
           '    {"sizeof:int", (uint64_t)sizeof(int), 0},',
@@ -445,6 +779,8 @@ def main(argv=None):
     ap.add_argument("--list", action="store_true", help="print the bound functions")
     a = ap.parse_args(argv)
     try:
+        py_out = own_dir_file(a.py_out)
+        c_out = own_dir_file(a.c_out) if a.c_out is not None else None
         functions, structs, enums, macros = collect(find_cc(a.cc), a.include_dir)
         digest = api_hash(functions, structs, enums, macros)
         py = render_py(functions, structs, enums, macros, digest)
@@ -457,20 +793,20 @@ def main(argv=None):
             print(n)
     if a.check:
         try:
-            with open(a.py_out, encoding="utf-8") as f:
+            with open(py_out, encoding="utf-8") as f:
                 current = f.read()
         except OSError:
             current = None
         if current != py:
-            print("gen_bindings: %s is out of date; run gen_bindings.py and rebuild the library" % a.py_out,
+            print("gen_bindings: %s is out of date; run gen_bindings.py and rebuild the library" % py_out,
                   file=sys.stderr)
             return 1
         print("gen_bindings: up to date (%d functions, API hash %s)" % (len(functions), digest[:16]))
         return 0
-    for path, text in ((a.py_out, py), (a.c_out, c)):
+    for path, text in ((py_out, py), (c_out, c)):
         if path is None:
             continue
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
             with open(path, encoding="utf-8", newline="") as f:
                 if f.read() == text:

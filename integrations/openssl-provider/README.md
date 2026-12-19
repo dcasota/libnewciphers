@@ -1,0 +1,436 @@
+# ncprovider: libnewciphers as an OpenSSL 3 provider
+
+libnewciphers does not contain a TLS stack. For C and Python, TLS comes from OpenSSL, and this
+directory makes the library's algorithms available to OpenSSL 3 as a loadable **provider**
+(`ncprovider.so`, `ncprovider.dll`): through the EVP API (`EVP_PKEY_*`, `openssl genpkey`,
+`openssl req`, ...) and, for the hybrid key-exchange groups and ML-DSA certificates, in
+TLS 1.3 (`SSL_CTX_set1_groups_list`, `openssl s_server -groups ...`, Python's `ssl` module).
+
+It is a project of its own (own `CMakeLists.txt`). The library builds without OpenSSL and the
+root build never enters this directory.
+
+OpenSSL 3.5 and later have ML-KEM, ML-DSA, SLH-DSA and the hybrid TLS groups themselves: for
+the final standards a stock OpenSSL 3.5 already does TLS with post-quantum key exchange, without
+this provider. What the provider adds:
+
+1. TLS key exchange and signatures running on **this library's implementation** (the one whose
+   constant-time evidence is in `docs/CT_EVIDENCE.md`),
+2. algorithms OpenSSL does not have: **HQC** and **X-Wing** as KEMs,
+3. the post-quantum algorithms for **OpenSSL 3.0 - 3.4**, which lack them.
+
+## What is exposed
+
+All algorithms carry the property `provider=ncprovider`.
+
+| Algorithm (OpenSSL name) | Operations | Standard / code point | Key files | Offered | Status |
+|---|---|---|---|---|---|
+| `ML-KEM-512`, `ML-KEM-768`, `ML-KEM-1024` | KEYMGMT, KEM | FIPS 203 | SPKI / PKCS#8 (RFC 9935), DER and PEM | overlap | final standard |
+| `X25519MLKEM768` | KEYMGMT, KEM, **TLS 1.3 group** | RFC 10024, group 0x11EC (4588) | none (ephemeral) | overlap | final standard |
+| `SecP256r1MLKEM768` | KEYMGMT, KEM, **TLS 1.3 group** | RFC 10024, group 0x11EB (4587) | none | overlap | final standard |
+| `SecP384r1MLKEM1024` | KEYMGMT, KEM, **TLS 1.3 group** | RFC 10024, group 0x11ED (4589) | none | overlap | final standard |
+| `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` | KEYMGMT, SIGNATURE, **TLS 1.3 signature algorithm** (OpenSSL >= 3.2), X.509 | FIPS 204; SignatureScheme mldsa44 0x0904, mldsa65 0x0905, mldsa87 0x0906 | SPKI / PKCS#8 (RFC 9881) | overlap | final standard |
+| `SLH-DSA-SHA2-128s` ... `SLH-DSA-SHAKE-256f` (12 sets) | KEYMGMT, SIGNATURE, X.509 | FIPS 205 | SPKI / PKCS#8 (RFC 9909) | overlap | final standard; not a TLS signature algorithm here |
+| `HQC-1`, `HQC-3`, `HQC-5` | KEYMGMT, KEM | HQC submission v5.1.1 (selected by NIST, FIPS 207 not yet published) | none: no standard OID | always | **not a final standard**: encodings will change |
+| `X-Wing` | KEYMGMT, KEM | draft-connolly-cfrg-xwing-kem-11 | none | always | **PROVISIONAL** (Internet-Draft) |
+
+"Offered: overlap" is explained in the next section. The names and aliases of the algorithms
+OpenSSL 3.5 has itself are exactly OpenSSL's (`ML-KEM-768:MLKEM768:id-alg-ml-kem-768:2.16.840.1.101.3.4.4.2`
+and so on), so both implementations are the same algorithm for OpenSSL and the property query
+decides which one runs.
+
+Not exposed:
+
+- The round-3 signature candidates (MAYO, UOV, QR-UOV, SNOVA, FAEST, MQOM, SDitH, SQIsign): they
+  have no object identifiers and no TLS code points, and their parameter sets are still moving.
+  They stay available through the C API of the library only.
+- HashML-DSA / HashSLH-DSA (pre-hash variants), external-mu signing.
+- X-Wing and HQC as TLS groups (no final code points).
+- SLH-DSA as a TLS 1.3 signature algorithm (the code points are an Internet-Draft; OpenSSL 3.5
+  does not have them either). SLH-DSA certificates can be created and verified.
+- Symmetric algorithms, hashes, X25519 and ECDH on their own: OpenSSL's are used.
+
+### The three TLS groups are not general KEMs
+
+`X25519MLKEM768`, `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` can also be called through
+`EVP_PKEY_encapsulate` / `EVP_PKEY_decapsulate` (that is how libssl uses them, and OpenSSL's own
+implementation offers the same). Their "shared secret" is the plain concatenation of the two
+component secrets (64 or 80 bytes) and **must only be fed into the TLS 1.3 key schedule or
+another KDF**, never used as a key (see `include/nc_hybrid.h`). For a general-purpose hybrid KEM
+use `X-Wing`.
+
+## Which implementation runs: `overlap` and the property query
+
+Two things decide whether OpenSSL's own code or this library runs an algorithm that both have.
+
+**1. `overlap`: what the provider offers.** HQC and X-Wing are always offered. The algorithms
+that OpenSSL >= 3.5 has itself (ML-KEM, ML-DSA, SLH-DSA, the three TLS groups, with their
+encoders, decoders and TLS capabilities) are offered
+
+- always, when the libcrypto that loads the provider is older than 3.5 (nothing overlaps),
+- with OpenSSL >= 3.5 **only on request**:
+  - `overlap = on` in the provider's section of `openssl.cnf`, or
+  - the same as a parameter of `OSSL_PROVIDER_load_ex()`, or
+  - if neither is given, the environment variable `NCPROVIDER_OVERLAP=on` (meant for
+    `openssl ... -provider ncprovider` on the command line).
+
+`overlap = off` hides them on every version; `auto` is the default described above; any other
+value makes the provider refuse to load. The provider parameter `nc-overlap` (int) reports the
+state.
+
+The reason for the switch: without a property query OpenSSL does not define which of two
+implementations of the same algorithm a fetch returns or which decoder reads a key from a file
+or a certificate. Observed with 3.5.9: an unqualified fetch (KEM, key management, signature)
+returned the implementation of the provider that was loaded first, while keys read from PEM
+files went to this provider's decoders in either load order. With the switch off, loading the
+provider for HQC or X-Wing cannot change anything else.
+
+**2. The property query: which of the offered implementations is used.**
+
+| Property query | Meaning |
+|---|---|
+| `?provider=ncprovider` | prefer this provider where it has the algorithm, OpenSSL's own for everything else. **Use this one.** |
+| `provider=ncprovider` | this provider or failure. Only for a single fetch of an algorithm it has (`EVP_PKEY_CTX_new_from_name(ctx, "ML-KEM-768", "provider=ncprovider")`); as a default it breaks everything else (digests, ciphers, file loading). |
+| `provider=default` | OpenSSL's own implementation, even with `overlap = on`. |
+| (none) | with `overlap = on` and OpenSSL >= 3.5: not defined by OpenSSL. Do not rely on it. |
+
+Where to put it: `default_properties` in `openssl.cnf` (whole process),
+`EVP_set_default_properties(libctx, ...)` (one library context), the `propq` argument of
+`SSL_CTX_new_ex()` (one TLS context: libssl uses it for the key exchange, the signature
+algorithms and the certificates it parses), or the `propq` argument of individual EVP calls.
+
+**How to check** which implementation ran: the provider counts its successful operations.
+`OSSL_PROVIDER_get_params()` with the int parameters `nc-keygen-count`, `nc-encaps-count`,
+`nc-decaps-count`, `nc-sign-count`, `nc-verify-count` (per provider instance; they wrap around).
+A TLS client that used this provider for the key exchange shows one more key generation and one
+more decapsulation per handshake, a server one more encapsulation. The tests use exactly this.
+
+## Build
+
+Requirements: CMake >= 3.16, a C11 compiler, OpenSSL >= 3.0 with its development headers.
+
+```sh
+cd integrations/openssl-provider
+cmake -S . -B build -G Ninja                 # builds the needed parts of libnewciphers from ../..
+cmake --build build
+ctest --test-dir build --output-on-failure   # see "Tests"
+```
+
+- Another OpenSSL than the system one: `-DOPENSSL_ROOT_DIR=/opt/openssl-3.4`.
+- Against an installed libnewciphers instead of the source tree:
+  `-DNCPROV_USE_INSTALLED_NEWCIPHERS=ON` (`find_package(newciphers)` with the components
+  mlkem, mldsa, slhdsa, hqc, hybrid, keys; add `-DCMAKE_PREFIX_PATH=<prefix>`).
+  This mode was configured in the design but **not tested** (see "What was not tested").
+- `-DNCPROV_BUILD_TESTS=OFF` builds the module only.
+
+The module links libnewciphers statically and exports one symbol, `OSSL_provider_init`. It links
+libcrypto dynamically and **must be loaded by the libcrypto (same major.minor version) it was
+built for**. A module built for one OpenSSL must not be loaded into a process that uses
+another one (for example a Python whose `ssl` module brings its own OpenSSL).
+
+## Install and configure
+
+```sh
+cmake --install build      # copies ncprovider.so into OpenSSL's module directory
+openssl version -m         # shows that directory (MODULESDIR)
+```
+
+Without installing: `-provider-path <dir>` on the `openssl` command line, the environment
+variable `OPENSSL_MODULES=<dir>`, `OSSL_PROVIDER_set_default_search_path()`, or an absolute
+`module = ...` path in the configuration file.
+
+`openssl.cnf` snippet (the file named by `OPENSSL_CONF`, or the system file). The default
+provider must be activated explicitly once any provider section exists:
+
+```ini
+openssl_conf = openssl_init
+
+[openssl_init]
+providers = provider_sect
+alg_section = evp_properties
+
+[provider_sect]
+default = default_sect
+ncprovider = ncprovider_sect
+
+[default_sect]
+activate = 1
+
+[ncprovider_sect]
+activate = 1
+# module = /absolute/path/ncprovider.so     # if it is not in the module directory
+overlap = on            # also offer ML-KEM / ML-DSA / SLH-DSA / the TLS groups on OpenSSL >= 3.5
+
+[evp_properties]
+default_properties = ?provider=ncprovider   # and prefer them over OpenSSL's own
+```
+
+To use the provider only for HQC and X-Wing, leave out `overlap` and `[evp_properties]`.
+
+## Use
+
+Command line (no configuration file; `NCPROVIDER_OVERLAP` is only needed with OpenSSL >= 3.5):
+
+```sh
+P="-provider-path build -provider default -provider ncprovider"
+openssl list -providers $P
+export NCPROVIDER_OVERLAP=on
+openssl genpkey $P -propquery '?provider=ncprovider' -algorithm ML-DSA-65 -out key.pem
+openssl req -x509 -new $P -propquery '?provider=ncprovider' -key key.pem -subj /CN=localhost -days 30 -out cert.pem
+openssl s_server $P -propquery '?provider=ncprovider' -tls1_3 -groups X25519MLKEM768 -cert cert.pem -key key.pem -accept 4433
+openssl s_client $P -propquery '?provider=ncprovider' -tls1_3 -groups X25519MLKEM768 -CAfile cert.pem -connect localhost:4433
+```
+
+With the configuration file above none of the `-provider` / `-propquery` options are needed.
+
+C, TLS with this library's X25519MLKEM768:
+
+```c
+OSSL_LIB_CTX *libctx = OSSL_LIB_CTX_new();
+OSSL_PARAM on[] = { OSSL_PARAM_construct_utf8_string("overlap", "on", 0), OSSL_PARAM_construct_end() };
+OSSL_PROVIDER_load(libctx, "default");
+OSSL_PROVIDER_load_ex(libctx, "ncprovider", on);          /* OpenSSL >= 3.2; before: OSSL_PROVIDER_load */
+SSL_CTX *ctx = SSL_CTX_new_ex(libctx, "?provider=ncprovider", TLS_client_method());
+SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION);
+SSL_CTX_set1_groups_list(ctx, "X25519MLKEM768:X25519");
+```
+
+C, a KEM that OpenSSL does not have:
+
+```c
+EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, "HQC-3", NULL);
+EVP_PKEY_keygen_init(g); EVP_PKEY_keygen(g, &pkey);
+EVP_PKEY_CTX *e = EVP_PKEY_CTX_new_from_pkey(libctx, pkey, NULL);
+EVP_PKEY_encapsulate_init(e, NULL);
+EVP_PKEY_encapsulate(e, ct, &ctlen, ss, &sslen);          /* NULL buffers first to get the sizes */
+```
+
+Parameters:
+
+| Where | Parameter | |
+|---|---|---|
+| key (get, import, export) | `pub`, `priv` | raw public key; raw private key in the library's format (expanded key for ML-KEM / ML-DSA) |
+| key (get, import, export, keygen) | `seed` | ML-KEM (64 bytes, d\|\|z) and ML-DSA (32 bytes, xi) only; a key generated here always has it |
+| key (get, set) | `encoded-pub-key` | KEMs: the public key / TLS key share; setting it validates the peer's share |
+| key (get) | `bits`, `security-bits`, `max-size`, `mandatory-digest` (`""` for signature keys) | |
+| signature context | `context-string` (0..255 bytes), `deterministic` (int) | FIPS 204 / FIPS 205 context string; deterministic variant instead of the hedged default |
+| signature context (get) | `algorithm-id` | DER AlgorithmIdentifier for X.509 |
+
+Signatures are the pure variants over the whole message: `EVP_DigestSignInit_ex(ctx, NULL, NULL,
+...)` with **no digest name** (a digest name is refused), then `EVP_DigestSign` (one shot) or
+update/final. Update/final buffers the message in memory (limit 1 GiB), because these schemes
+cannot be driven by a running digest through this interface.
+
+Key files: private keys are written as unencrypted PKCS#8 in the **seed form** when the seed is
+known (the form RFC 9935 / RFC 9881 recommend), otherwise as the expanded key; all three forms
+(seed, expandedKey, both) are read, and for "both" the expanded key must be the expansion of the
+seed.
+
+Encrypted key files: the provider's encoder does not encrypt. A direct request for an encrypted
+private key (`openssl genpkey -aes256 ...`, `PEM_write_bio_PrivateKey` with a cipher) is
+**refused with an error**; it never results in a clear-text file. The working way is OpenSSL's
+PKCS#8 tool around the provider's encoder, `openssl pkcs8 -topk8 -in key.pem -out key.enc.pem`
+(PBES2), and reading such a file works like any other key file: OpenSSL decrypts, this
+provider decodes (tested with 3.0.22, 3.2.6, 3.4.8 and 3.5.9).
+
+`openssl pkey -text` of a key of this provider prints the public key only, never private key
+bytes.
+
+## Python
+
+Python's `ssl` module uses the OpenSSL it was built with (`ssl.OPENSSL_VERSION`). Findings on
+the machines used here (Windows: CPython 3.14.10, MSVC build, with its own `libcrypto-3.dll`
+in `DLLs\`; WSL / Photon OS 5: CPython 3.14.10 on the system OpenSSL; both report OpenSSL
+3.5.9):
+
+- With OpenSSL >= 3.5 **stock Python does post-quantum hybrid key exchange without any
+  provider**. Observed on WSL: a default `ssl.SSLContext(PROTOCOL_TLS_CLIENT)` connecting to a
+  stock `openssl s_server` makes the server report `Peer Temp Key: X25519MLKEM768`; and the
+  test below forces that group on both sides through the configuration file.
+- Python 3.14 has **no API to choose a group**: `SSLContext.set_groups()` does not exist and
+  `SSLContext.set_ecdh_curve("X25519MLKEM768")` raises `ValueError: unknown elliptic curve name`.
+  It also cannot report the negotiated group (`SSLSocket.group()` does not exist).
+- What works on every Python: the OpenSSL configuration file. OpenSSL applies
+  `[system_default_sect]` to every `SSL_CTX`, including Python's, and loads the providers named
+  there. Set `OPENSSL_CONF` before the interpreter starts (the file is read once per process):
+
+  ```ini
+  # in addition to the provider sections shown above
+  [openssl_init]
+  ssl_conf = ssl_sect
+  [ssl_sect]
+  system_default = system_default_sect
+  [system_default_sect]
+  Groups = X25519MLKEM768:X25519
+  ```
+
+- The provider works in Python **when Python uses the same OpenSSL the module was built for**
+  (a distribution Python and the distribution's OpenSSL). Tested on WSL: server and client
+  negotiate X25519MLKEM768 with this provider on either side against stock OpenSSL on the
+  other, and on both sides; the provider's counters, read with `ctypes` from the libcrypto of
+  the `ssl` module, show one encapsulation on the server and one key generation plus one
+  decapsulation on the client.
+- **Not done:** the Windows build of Python carries its own `libcrypto-3.dll`. A module
+  built against another OpenSSL build (MSYS2 / Git for Windows) would pull a second libcrypto
+  into the process. Loading the provider into that Python needs a module built against the
+  very OpenSSL build Python ships (headers and import library of that build); this was not
+  done. On Windows only the stock part of the test was run (it passes).
+
+`tests/test_python_tls.py` demonstrates all of this with the standard library only.
+
+## Tests
+
+`ctest --test-dir build` runs four tests. Parts that need a newer OpenSSL are skipped with a
+line starting with `SKIP:` that says what was skipped and why.
+
+| Test | Content |
+|---|---|
+| `evp` (`tests/test_evp.c`) | provider parameters and the `overlap` switch; for all 10 KEMs: generate, encapsulate, decapsulate, raw import / export, seed import, wrong lengths, small buffers, modified ciphertext; key shares through `encoded-pub-key` incl. invalid ML-KEM keys and points; ML-KEM against OpenSSL's ML-KEM in both directions (raw keys, seeds, PKCS#8, SPKI); the three TLS groups against OpenSSL's at the EVP level in both role assignments; for 15 signature parameter sets: sign, verify, tampering, context string, deterministic and hedged, update/final, PEM round trips, and against OpenSSL's ML-DSA / SLH-DSA in both directions; 8 threads on shared keys. About 2 minutes (the SLH-DSA "s" sets); `test_evp <dir> quick` shortens it. |
+| `tls` (`tests/test_tls.c`) | TLS 1.3 handshakes in one process over memory BIOs between a library context with only OpenSSL's default provider and one that prefers ncprovider: the three RFC 10024 groups with an ECDSA P-256 certificate, in both role assignments and ncprovider on both sides, with HelloRetryRequest; application data in both directions; the negotiated group; the provider's counters; tampered key shares with the resulting alerts; OpenSSL's pure MLKEM groups on this provider's ML-KEM; ML-DSA-44/65/87 certificates in both role assignments. |
+| `cli` (`tests/test_cli.sh`) | the `openssl` command: loading with `-provider` and through a configuration file, the `overlap` switch through the environment, `genpkey`, `pkey`, `req -x509`, `verify`, `pkeyutl`, and `s_server` / `s_client` connections where one side uses ncprovider and the other the stock configuration, for the three groups and with ML-DSA certificates. |
+| `python` (`tests/test_python_tls.py`) | see "Python". |
+
+### Results
+
+OpenSSL versions the provider was **built against and tested with** (Linux x86_64, Photon OS 5
+in WSL 2; GCC 12.5 and clang 22; no compiler warnings with `-Wall -Wextra -Wpedantic -Wshadow`
+and with `-DNCPROV_EXTRA_WARNINGS=ON`):
+
+| OpenSSL | Where from | `evp` | `tls` | `cli` | `python` |
+|---|---|---|---|---|---|
+| **3.5.9** | system package (Photon OS 5) | pass, 1120 checks, nothing skipped | pass, 239 checks, nothing skipped | pass, 35 checks, nothing skipped | pass, all parts (Python 3.14.10 uses this OpenSSL) |
+| **3.4.8** | built from the release tarball | pass, 884 checks | pass, 107 checks | pass, 26 checks | stock part only |
+| **3.2.6** | built from the release tarball | pass, 884 checks | pass, 107 checks | pass, 26 checks | stock part only |
+| **3.0.22** | built from the release tarball | pass, 862 checks | pass, 86 checks | pass, 25 checks | stock part only |
+
+The three older versions were downloaded from github.com/openssl/openssl (releases), checked
+against the published SHA-256 files and built locally. With them the tests skip, as they
+announce: everything that needs OpenSSL's own post-quantum implementation as the other side
+(ML-KEM, ML-DSA, SLH-DSA, hybrid groups: needs 3.5), so that TLS runs ncprovider against
+ncprovider there; with 3.0.22 also ML-DSA certificates in TLS (needs 3.2); and the provider
+part of the Python test, because the system Python uses OpenSSL 3.5.9 and a module built for
+another version must not be loaded into it.
+
+The same tests (`evp` in its quick form, `tls`) run clean under AddressSanitizer and
+UndefinedBehaviorSanitizer (GCC, OpenSSL 3.5.9; libcrypto itself not instrumented).
+
+Windows 11, MinGW-w64 GCC 13.2, with the OpenSSL 3.5.8 DLLs of Git for Windows:
+`ncprovider.dll` builds without warnings, `openssl list -providers` of that OpenSSL shows it,
+and `test_tls` (239 checks) and `test_evp quick` (1036 checks) pass. This was a **cross-check,
+not a supported build recipe**: the machine has no development headers for that OpenSSL build,
+so the public headers of OpenSSL 3.5.9 from the Linux system were used (with the word-size
+macro of `configuration.h` corrected) and the DLLs were linked directly. A regular Windows
+build needs the headers and import libraries of the OpenSSL that will load the module. The
+`cli` test and the provider part of the `python` test were not run on Windows.
+
+Handshake results with OpenSSL 3.5.9 (`tls` test; "native" = OpenSSL's default provider only):
+
+| Group | client ncprovider, server native | client native, server ncprovider | both ncprovider | HelloRetryRequest (3 combinations) |
+|---|---|---|---|---|
+| X25519MLKEM768 (0x11EC) | ok | ok | ok | ok |
+| SecP256r1MLKEM768 (0x11EB) | ok | ok | ok | ok |
+| SecP384r1MLKEM1024 (0x11ED) | ok | ok | ok | ok |
+
+Every "ok" means: handshake complete, TLS 1.3, cipher TLS_AES_256_GCM_SHA384, certificate
+verified, the negotiated group is the expected one on both sides, application data read
+correctly in both directions, and the provider's counters moved on exactly the side that was
+configured to use it.
+
+| Tampering (peer = ncprovider) | Result |
+|---|---|
+| client share: ML-KEM encapsulation key with a coefficient >= q | server sends `illegal_parameter` (47) |
+| client share: EC point not on the curve (SecP groups) | server sends `illegal_parameter` (47) |
+| server share: one bit of the ML-KEM ciphertext | client sends `bad_record_mac` (20): implicit rejection gives another secret |
+| server share: invalid EC point / X25519 value with an all-zero result | client sends `internal_error` (80), see "Limits" |
+
+ML-DSA-44 / -65 / -87 certificates: handshake ok with the server on ncprovider and the client
+native, the reverse, and both on ncprovider; the peer signature type reported by libssl is
+`id-ml-dsa-44/65/87`, the provider's sign counter moves by one per handshake on the server side.
+
+### What was not tested
+
+- OpenSSL 3.1, 3.3, 3.6 and later; LibreSSL, BoringSSL, AWS-LC (they have no provider interface).
+- macOS; MSVC. Windows only as described under "Results".
+- `-DNCPROV_USE_INSTALLED_NEWCIPHERS=ON` (building against an installed libnewciphers).
+- Interoperability with other TLS implementations (only OpenSSL on the other side) and with
+  other post-quantum providers (oqs-provider) loaded at the same time.
+- Client certificates (mutual TLS) with ML-DSA; certificate chains longer than a self-signed
+  certificate; OCSP, CRLs; `openssl cms`, `openssl ca`, PKCS#12.
+- DTLS (the groups and signature algorithms are declared TLS 1.3 only), QUIC.
+- The FIPS provider next to this one.
+- Constant-time measurement of the provider itself (see "Security notes").
+- Performance.
+
+## Security notes
+
+- **The provider is glue.** It marshals parameters, checks lengths and calls libnewciphers. It
+  has no arithmetic on secrets and no branch on secret values: it branches on lengths, on the
+  presence of key parts and on the library's public verdicts (peer value rejected, signature
+  invalid, RNG failure, imported key inconsistent). Consistency checks of imported keys
+  (seed against expanded key, public against private) use `CRYPTO_memcmp`. This is by
+  inspection; the provider was not put through the Valgrind harness. The constant-time
+  evidence of the library functions it calls is in `docs/CT_EVIDENCE.md`. Its section 6,
+  "The libraries added after the audit", lists the targets that have been run for the
+  hybrid, X25519 and ECDH parts (Valgrind, normal mode only); those targets were added to
+  `tests/ct/ct_check.c` together with those parts.
+- **Lengths from the peer** are checked before the fixed-length library functions are called:
+  a key share must have exactly the length of the group, a ciphertext exactly the ciphertext
+  length, a signature exactly the signature length. A client key share is validated when
+  libssl hands it over (FIPS 203 Sec. 7.2 check, full point validation for the SecP groups).
+- **Errors**: every failing function returns 0 with an entry in the OpenSSL error queue, and
+  wipes the output buffers it may have written (ciphertext, shared secret, signature).
+- **Memory**: private keys, seeds and the DER / PEM images of private keys are kept in
+  OpenSSL's secure heap when the application enabled it (`CRYPTO_secure_malloc_init`),
+  otherwise in the normal heap, and are wiped before they are freed.
+- **Randomness** comes from libnewciphers' `nc_randombytes()`, i.e. directly from the
+  operating system (getrandom / BCryptGenRandom), **not from OpenSSL's DRBG**. A custom
+  `RAND` method or `RAND` provider configured in OpenSSL has no effect on keys, encapsulations
+  and hedged signatures made by this provider.
+- **Threads**: no global mutable state. Keys are reference counted with atomic operations and
+  not modified after creation, except through `EVP_PKEY_set1_encoded_public_key` / `fromdata`
+  on a key that nothing else uses yet, as with OpenSSL's own keys.
+- **FIPS**: ncprovider is **not a FIPS 140 module** and makes no such claim. Its algorithms
+  have the property `provider=ncprovider` and no `fips=yes`; a process that requires
+  `fips=yes` will not fetch them.
+- **Provisional and unstandardised algorithms**: X-Wing follows an Internet-Draft (pinned to
+  draft-connolly-cfrg-xwing-kem-11) and may change. HQC follows the submission v5.1.1, not the
+  future FIPS 207; it has no object identifier, so its keys exist only as raw bytes. Do not use
+  either for data that has to be read by other software later.
+- **`overlap` and unqualified fetches**: see above. With `overlap = on` on OpenSSL >= 3.5
+  always give a property query.
+- Certificates and keys are parsed by OpenSSL (X.509) and by `nc_keys` (SubjectPublicKeyInfo,
+  PKCS#8, strict DER). Input is limited to 64 KiB per key structure.
+
+## Limits
+
+- **Alert for an invalid server key share.** RFC 10024 Sec. 4.3 wants `illegal_parameter` when
+  the client rejects the server's share. libssl turns every failure of the decapsulation call
+  into `internal_error` (80), for its own implementation as well; a provider cannot choose the
+  alert. The handshake is aborted in any case. On the server side (client share) the alert is
+  `illegal_parameter` as specified.
+- No legacy ("type-specific") key formats; the keys are provider-only keys without the legacy
+  `EVP_PKEY` method tables.
+- OpenSSL 3.0 and 3.1 have no provider signature algorithms in TLS: ML-DSA certificates work
+  for X.509 and EVP there, not in a handshake. The hybrid groups work from 3.0 on.
+- An SLH-DSA private key is taken as it is: its public half is read from the key, the root is
+  not recomputed (that would be a full key generation, slow for the "s" sets).
+- `EVP_PKEY_sign` / `EVP_PKEY_verify` take the message, not a digest.
+- The operation counters are for diagnosis and tests; they are not a security mechanism.
+
+## Files
+
+| | |
+|---|---|
+| `CMakeLists.txt` | the build |
+| `src/ncprov.h` | internal declarations, the algorithm lists |
+| `src/ncprov.c` | `OSSL_provider_init`, parameters, `overlap`, TLS-GROUP / TLS-SIGALG capabilities, object identifiers |
+| `src/ncprov_algs.c` | algorithm table (which library function does what), key object |
+| `src/ncprov_keymgmt.c` | key management: generate, import, export, parameters, key shares |
+| `src/ncprov_ops.c` | KEM and signature operations |
+| `src/ncprov_encdec.c` | encoders and decoders (SPKI, PKCS#8, PEM, text) on `nc_keys` |
+| `src/ncprovider.map`, `src/ncprovider.def` | export lists |
+| `tests/` | the four tests |
+
+The structure follows what the OpenSSL provider interface dictates and what the open-source
+oqs-provider (Open Quantum Safe, MIT) established for post-quantum providers (capabilities for
+groups and signature algorithms, encoders / decoders next to key management). The code is
+written for libnewciphers; no file was copied.

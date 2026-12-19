@@ -31,14 +31,38 @@ if(WIN32)
     target_link_options(newciphers_native PRIVATE -static -static-libgcc)
   endif()
 elseif(APPLE)
-  target_link_options(newciphers_native PRIVATE
-    -Wl,-exported_symbol,_nc_native_functions
-    -Wl,-exported_symbol,_nc_native_constants
-    -Wl,-exported_symbol,_nc_native_api_hash)
+  # Apple's linker restricts the export table to the three entry points. zig's Mach-O linker
+  # (the release toolchain, tools/release) rejects -exported_symbol; the library then also
+  # exports the nc_* functions of the scheme libraries. With the two-level namespace of macOS
+  # that changes nothing for the Python package, which looks up the three names in this file.
+  include(CheckLinkerFlag)
+  check_linker_flag(C "-Wl,-exported_symbol,_main" NC_NATIVE_HAVE_EXPORTED_SYMBOL)
+  if(NC_NATIVE_HAVE_EXPORTED_SYMBOL)
+    target_link_options(newciphers_native PRIVATE
+      -Wl,-exported_symbol,_nc_native_functions
+      -Wl,-exported_symbol,_nc_native_constants
+      -Wl,-exported_symbol,_nc_native_api_hash)
+  else()
+    message(STATUS "newciphers native backend: the linker has no -exported_symbol; the nc_* symbols stay exported")
+  endif()
 else()
   # ELF: keep the symbols of the static libraries out of the dynamic symbol table, so nothing else
   # in the process can interpose them and they cannot clash with another copy of the same code.
+  include(CheckLinkerFlag)
+  check_linker_flag(C "-Wl,--exclude-libs,ALL" NC_NATIVE_HAVE_EXCLUDE_LIBS)
+  if(NC_NATIVE_HAVE_EXCLUDE_LIBS)
+    target_link_options(newciphers_native PRIVATE -Wl,--exclude-libs,ALL)
+  else()
+    # zig's ELF linker driver (the release toolchain, tools/release) rejects --exclude-libs.
+    # A version script has the same effect on the dynamic symbol table: the three entry
+    # points are global, everything else is local.
+    file(WRITE "${CMAKE_BINARY_DIR}/newciphers_native.map"
+      "{ global: nc_native_functions; nc_native_constants; nc_native_api_hash; local: *; };\n")
+    target_link_options(newciphers_native PRIVATE
+      "-Wl,--version-script=${CMAKE_BINARY_DIR}/newciphers_native.map")
+    message(STATUS "newciphers native backend: no --exclude-libs, using a version script")
+  endif()
   target_link_options(newciphers_native PRIVATE
-    -Wl,--exclude-libs,ALL -Wl,-Bsymbolic -Wl,--no-undefined -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
+    -Wl,-Bsymbolic -Wl,--no-undefined -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
 endif()
 message(STATUS "newciphers native backend: newciphers_native <- ${NC_ALL_LIBS}")

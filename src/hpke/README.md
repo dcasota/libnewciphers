@@ -1,0 +1,275 @@
+# nc_hpke - Hybrid Public Key Encryption
+
+Public header: `include/nc_hpke.h`. Own code (`nc_hpke.c`), built on the public interfaces of
+`nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`, `nc_ecdh` and `nc_mlkem`. No heap, no global state.
+
+HPKE encrypts to a public key: a KEM produces a shared secret and an encapsulated key `enc`, a
+KDF turns the secret into an AEAD key, a base nonce and an exporter secret, and the AEAD
+encrypts any number of messages under a counter nonce.
+
+## What is implemented
+
+### 1. RFC 9180 (February 2022) - stable
+
+| Part of RFC 9180 | Status |
+|---|---|
+| Section 4: LabeledExtract / LabeledExpand, DHKEM (Encap, Decap, AuthEncap, AuthDecap) | implemented |
+| Section 5.1: key schedule, VerifyPSKInputs, modes Base, PSK, Auth, AuthPSK | implemented (Auth / AuthPSK for the DHKEMs) |
+| Section 5.2: context, nonce = base_nonce XOR seq, sequence-number overflow | implemented; 64-bit sequence number (allowed by the RFC), error at 2^64 - 1 |
+| Section 5.3: secret export, export-only AEAD 0xFFFF | implemented |
+| Section 6.1: single-shot Seal / Open, four modes | implemented |
+| Section 6.2: single-shot export (SendExport / ReceiveExport) | not a function of its own: `setup_*` followed by `context_export` |
+| Section 7.1: GenerateKeyPair, DeriveKeyPair (rejection sampling with counter and the P-521 bit mask), Serialize / Deserialize, input validation of 7.1.4 | implemented |
+| Section 7.2.1: input length limits | checked for HKDF-SHA256 (2^61 - x); the SHA-384/512 limits exceed any `size_t` |
+| DHKEM(X448, HKDF-SHA512) 0x0021 | **not implemented** (the library has no X448) |
+
+One deliberate deviation in wording: RFC 9180 section 7.1.2 says an X25519 private key is
+serialised clamped. This library stores the 32 bytes as derived and clamps inside every scalar
+multiplication, like the RFC's own test vectors (`skRm`, `skEm` are unclamped there). Both
+byte strings denote the same key.
+
+### 2. Post-quantum HPKE - PROVISIONAL
+
+Follows **draft-ietf-hpke-pq-05** (6 July 2026; an active Internet-Draft of the IETF HPKE working
+group, not an RFC as of 2026-12-19, checked on the datatracker) and the documents it builds on:
+
+| Document | Used for | Status on 2026-12-19 |
+|---|---|---|
+| draft-ietf-hpke-pq-05 | ML-KEM and hybrid KEMs as HPKE KEMs, their DeriveKeyPair, the one-stage KDFs, code points | Internet-Draft |
+| draft-ietf-hpke-hpke-05 (26 September 2026) | one-stage KDF: `LabeledDerive`, `CombineSecrets_OneStage`, `Export_OneStage`, 65535-byte limits. The pq draft cites -03; the sections used are the same in -03, -05 and -06 (18 November 2026, the newest) | Internet-Draft |
+| draft-irtf-cfrg-hybrid-kems-12 | the "CG" hybrid framework (C2PRI combiner with a nominal group), deterministic encapsulation | Internet-Draft |
+| draft-irtf-cfrg-concrete-hybrid-kems-04 | MLKEM768-P256, MLKEM768-X25519, MLKEM1024-P384: groups, RandomScalar, labels, sizes | Internet-Draft |
+| RFC 9861 (October 2025) | TurboSHAKE128 / TurboSHAKE256 | RFC |
+
+Everything in this part may change before publication: names, code points, labels, encodings.
+Data encrypted with it may not be readable by a later version of this library. Do not use it
+for data that must stay readable unless you also keep this version of the code.
+
+- **ML-KEM-512 / 768 / 1024** (0x0040 - 0x0042; the draft keeps the code points already in the
+  IANA registry and only updates the reference). Private key = the 64-byte seed `d || z`; the
+  FIPS 203 decapsulation key is re-expanded for every decapsulation. Shared secret = the ML-KEM
+  shared secret. `DeriveKeyPair(ikm)`: seed = SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", 64).
+- **Hybrid KEMs** MLKEM768-P256 (0x0050), MLKEM1024-P384 (0x0051), MLKEM768-X25519 (0x647a).
+  Private key = a 32-byte seed, expanded with SHAKE256 into the ML-KEM seed and the seed of the
+  group scalar; `ek = ek_PQ || ek_T`, `enc = ct_PQ || ct_T`,
+  `shared_secret = SHA3-256(ss_PQ || ss_T || ct_T || ek_T || label)`.
+- **MLKEM768-X25519 and X-Wing.** The concrete-hybrid-kems draft states that MLKEM768-X25519 is
+  identical to X-Wing (draft-connolly-cfrg-xwing-kem), and it is: the tests compare key
+  generation, encapsulation and decapsulation of KEM 0x647a with `nc_hybrid_xwing_*` for the
+  same seeds, in all three languages. **One difference:** the HPKE `DeriveKeyPair`. The X-Wing
+  draft (-11, section 5.6) takes `seed = SHAKE256(ikm, 32)`; draft-ietf-hpke-pq-05 section 4
+  takes `seed = SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", 32)`. `nc_hpke_derive_key_pair`
+  follows the HPKE draft (its test vectors confirm it); `nc_hybrid_xwing_derive_keypair` follows
+  the X-Wing draft. The same `ikm` therefore gives different keys through the two functions.
+  `nc_hpke` does not call `nc_hybrid`: the three hybrid KEMs share one implementation of the CG
+  framework (two of them do not exist in `nc_hybrid`), and `nc_hybrid` is linked into the test
+  only.
+- **One-stage KDFs** SHAKE128 (0x0010), SHAKE256 (0x0011), TurboSHAKE128 (0x0012),
+  TurboSHAKE256 (0x0013), usable with every KEM. A DHKEM keeps its own HKDF internally.
+  TurboSHAKE needs Keccak-p[1600, 12 rounds], which `nc_hash` does not have; it is implemented
+  in `nc_hpke.c` and reachable as `nc_hpke_kdf_derive`.
+- **No Auth modes** for the ML-KEM and hybrid KEMs (they have no authenticated encapsulation):
+  `NC_HPKE_ERR_UNSUPPORTED`. The revised HPKE base draft removes the Auth modes altogether;
+  here they remain for the four DHKEMs as RFC 9180 defines them. Auth / AuthPSK with a DHKEM
+  *and* a one-stage KDF is accepted, but is specified by no document beyond the generic key
+  schedule and covered by no test vector.
+
+## Suites
+
+Any KEM can be combined with any KDF and any AEAD.
+
+| KEM | Code point | Nsecret | Nenc | Npk | Nsk | Auth | Status |
+|---|---|---|---|---|---|---|---|
+| DHKEM(P-256, HKDF-SHA256) | 0x0010 | 32 | 65 | 65 | 32 | yes | RFC 9180 |
+| DHKEM(P-384, HKDF-SHA384) | 0x0011 | 48 | 97 | 97 | 48 | yes | RFC 9180 |
+| DHKEM(P-521, HKDF-SHA512) | 0x0012 | 64 | 133 | 133 | 66 | yes | RFC 9180 |
+| DHKEM(X25519, HKDF-SHA256) | 0x0020 | 32 | 32 | 32 | 32 | yes | RFC 9180 |
+| ML-KEM-512 | 0x0040 | 32 | 768 | 800 | 64 | no | PROVISIONAL |
+| ML-KEM-768 | 0x0041 | 32 | 1088 | 1184 | 64 | no | PROVISIONAL |
+| ML-KEM-1024 | 0x0042 | 32 | 1568 | 1568 | 64 | no | PROVISIONAL |
+| MLKEM768-P256 | 0x0050 | 32 | 1153 | 1249 | 32 | no | PROVISIONAL |
+| MLKEM1024-P384 | 0x0051 | 32 | 1665 | 1665 | 32 | no | PROVISIONAL |
+| MLKEM768-X25519 (X-Wing) | 0x647a | 32 | 1120 | 1216 | 32 | no | PROVISIONAL |
+
+| KDF | Code point | Nh | Kind | Status |
+|---|---|---|---|---|
+| HKDF-SHA256 | 0x0001 | 32 | two-stage | RFC 9180 |
+| HKDF-SHA384 | 0x0002 | 48 | two-stage | RFC 9180 |
+| HKDF-SHA512 | 0x0003 | 64 | two-stage | RFC 9180 |
+| SHAKE128 | 0x0010 | 32 | one-stage | PROVISIONAL |
+| SHAKE256 | 0x0011 | 64 | one-stage | PROVISIONAL |
+| TurboSHAKE128 | 0x0012 | 32 | one-stage | PROVISIONAL |
+| TurboSHAKE256 | 0x0013 | 64 | one-stage | PROVISIONAL |
+
+| AEAD | Code point | Nk | Nn | Nt |
+|---|---|---|---|---|
+| AES-128-GCM | 0x0001 | 16 | 12 | 16 |
+| AES-256-GCM | 0x0002 | 32 | 12 | 16 |
+| ChaCha20Poly1305 | 0x0003 | 32 | 12 | 16 |
+| Export-only | 0xFFFF | - | - | - |
+
+Sender and recipient must agree on the suite out of band; HPKE has no negotiation, and a
+message carries no suite identifier (RFC 9180 section 10 leaves the message format to the
+application).
+
+## Which suite to choose
+
+- **Data that must stay confidential for years** ("harvest now, decrypt later"): a hybrid or
+  post-quantum KEM with a 256-bit AEAD and a KDF of matching strength, for example
+  `MLKEM768-X25519 + HKDF-SHA384 + AES-256-GCM` or `... + ChaCha20Poly1305`, or
+  `MLKEM1024-P384 + HKDF-SHA384 + AES-256-GCM`. A hybrid stays secure if either ML-KEM or the
+  elliptic curve holds; pure ML-KEM relies on ML-KEM alone. All of these are PROVISIONAL (see
+  above): fine for new systems that can re-encrypt, risky for archives.
+- **Interoperability today with RFC 9180 peers:** `DHKEM(X25519, HKDF-SHA256) + HKDF-SHA256 +
+  AES-128-GCM` or `ChaCha20Poly1305` are the commonly deployed suites. They are not
+  post-quantum.
+- ML-KEM-512 is defined for completeness; the draft itself recommends ML-KEM-768 or -1024 or a
+  hybrid.
+- **CNSA 2.0:** no conformance is claimed. The NSA document on CNSA 2.0 ("Commercial National
+  Security Algorithm Suite 2.0 and Quantum Computing Frequently Asked Questions",
+  U/OO/6072712-26, PP-26-3194, October 2026, Ver. 2.2; how it was obtained is in the root
+  README, section "Which cipher for which job") names, for general use, AES with 256-bit keys,
+  ML-KEM-1024, ML-DSA-87 and SHA-384 or SHA-512. The suite built only from those is
+  `ML-KEM-1024 (0x0042) + HKDF-SHA384 or HKDF-SHA512 + AES-256-GCM`. The document does not
+  mention HPKE, so whether HPKE with a draft KEM binding is acceptable is not answered by it.
+  On hybrids it says that NSA does not require them and that only a hybrid identified by NSA
+  counts as compliant; it names none of the hybrid KEMs of this library. SHA-3 and SHAKE are
+  not approved there as a general-purpose hash, and key derivation functions are to be built
+  from the hashes or block ciphers of the suite, so the suites with HKDF-SHA256 and with the
+  SHAKE or TurboSHAKE KDFs are outside it, as are ChaCha20-Poly1305, AES-128-GCM, ML-KEM-512,
+  ML-KEM-768 and the DHKEMs. The suggestions above are this library's own and differ from
+  CNSA 2.0 in these points.
+
+## What HPKE does not provide (RFC 9180 section 9)
+
+- **No sender authentication in Base mode.** Anyone who knows the public key can produce a
+  valid message. PSK mode authenticates "someone who knows the PSK"; Auth mode (DHKEMs only)
+  authenticates the holder of `skS`, except towards a recipient whose own private key leaked
+  (key-compromise impersonation, section 9.1.1). For the post-quantum KEMs use PSK mode or sign.
+- **No forward secrecy against compromise of the recipient key.** Whoever obtains `skR` later
+  can decrypt every recorded message (section 9.7.4).
+- **No replay protection.** A recorded `(enc, ciphertext)` decrypts again, and `enc` alone gives
+  the same exported values again (sections 9.7.3, 5.3).
+- **No hiding of the plaintext length.** Ciphertext = plaintext + 16 bytes. Pad before sealing
+  if the length is sensitive (section 9.7.6).
+- **No message ordering service.** Messages of one context must be opened in the order they
+  were sealed; loss or reordering makes the following ones fail (section 9.7.1).
+- **No metadata protection:** `enc`, lengths and the suite are visible (section 9.9).
+- **A context is one direction only.** For replies derive keys with `context_export` (section 9.8).
+- **Bad ephemeral randomness** exposes that message's key (section 9.7.5).
+
+## Rules the library enforces
+
+- `psk` and `psk_id` both present or both absent, and present exactly in the PSK / AuthPSK
+  modes (VerifyPSKInputs). A PSK shorter than 32 bytes is refused (`NC_HPKE_MIN_PSKBYTES`): the
+  RFC demands at least 32 bytes of entropy (sections 5.1.2, 9.5), which a shorter string cannot
+  have. The library cannot measure entropy: **a password is not a PSK** - the PSK mode allows an
+  offline dictionary attack on a guessable value. RFC 9180 recommends Nh bytes or more.
+- One-stage KDFs: `psk`, `psk_id`, `info` at most 65535 bytes each, exported values at most
+  65535 bytes. HKDF: exported values at most 255 * Nh bytes.
+- Public keys are validated (section 7.1.4): P-256/384/521 points with full validation in
+  `nc_ecdh` (format byte, range, curve equation; the result is never the point at infinity);
+  X25519 results are checked for the all-zero value in the DHKEMs (not in MLKEM768-X25519,
+  where X-Wing specifies the bare function and binds `ct_T` and `ek_T` in the combiner);
+  ML-KEM encapsulation keys pass the FIPS 203 section 7.2 check. Wrong lengths of `enc`, keys
+  and ciphertexts are errors.
+- A sender context cannot open and a receiver context cannot seal.
+- The sequence number advances only when a seal or open succeeds. A context therefore never
+  uses a nonce twice, and a failed call does not use one up.
+- **After a failed open** nothing is released, the plaintext buffer is zeroed, the sequence
+  number is unchanged and the context stays usable: the next call expects the same message
+  number. This follows the pseudocode of RFC 9180 section 5.2 (`IncrementSeq` only after a
+  successful `Open`), and it means a forged or damaged message cannot desynchronise the stream.
+  It also means the application decides when to give up; an attacker gets one forgery attempt
+  per call, each bounded by the forgery probability of the AEAD (16-byte tag).
+- On every failure all outputs are zeroed; a context whose setup failed is wiped and refuses
+  every call. `nc_hpke_context_clear` wipes a context.
+
+## Limits (caller's responsibility)
+
+- **Do not copy a sender context.** Two copies encrypt different messages with the same key
+  and nonce. C cannot prevent a struct copy; the Rust type is not `Clone`, the Python class
+  refuses `copy` and `pickle`.
+- **Deterministic setup** (`nc_hpke_setup_sender_derand`, `nc_hpke_kem_encap_derand`) is for
+  known-answer tests and callers with their own approved RBG. A repeated `ikmE` repeats the
+  key and the nonces.
+- **AEAD usage limits.** The context refuses only at 2^64 - 1 messages. The limits of the AEAD
+  itself are lower: one AES-GCM message is at most 2^36 - 32 bytes, one ChaCha20-Poly1305
+  message at most (2^32 - 1) * 64 bytes (enforced by `nc_aead`), and the security bounds of both
+  degrade with the total amount of data and the number of forgery attempts under one key (see
+  `src/aead/README.md`). Start a new context (a new encapsulation) long before such amounts.
+- A single-shot `seal` uses one encapsulation per message; for many messages to one recipient
+  use a context.
+- An X-Wing / hybrid / ML-KEM decapsulation re-expands the private seed every time (one ML-KEM
+  key generation per `setup_receiver`).
+- Stack use: about 9 kB of own buffers in the hybrid decapsulation plus what `nc_mlkem` needs;
+  the test runs every KEM on a 160 kB stack.
+
+## Constant time
+
+Secret: private keys, the encapsulation randomness, `ikm`, the PSK, Diffie-Hellman and KEM
+shared secrets, `key`, `base_nonce`, `exporter_secret`, exported values, plaintexts. Public:
+suite, mode, public keys, `enc`, `info`, `psk_id`, `aad`, `exporter_context`, ciphertexts, all
+lengths, the sequence number, every return code.
+
+`nc_hpke.c` contains no table lookups and no branches on secret data. All secret-dependent
+computation is in the component libraries (their constant-time properties are described in
+their READMEs); the Keccak-p permutation for TurboSHAKE is plain 64-bit XOR / AND / NOT /
+rotate. The code branches on return codes of the component libraries, which are public
+verdicts:
+
+- "this Diffie-Hellman input is invalid" / "the X25519 result is all zero" (depends on the
+  peer's public value);
+- "this candidate scalar is out of range" in DeriveKeyPair and RandomScalar (rejection
+  sampling; reveals only that a discarded candidate was rejected, probability about 2^-32 per
+  candidate for P-256 and negligible for the other curves);
+- the accept / reject verdict of AEAD decryption (the tag is compared in constant time and
+  checked before any plaintext is produced, inside `nc_aead`).
+
+Every function wipes its secret temporaries (`nc_memzero`) on every path.
+
+One `NC_CT_DECLASSIFY`, in `grp_dh` (`nc_hpke.c`): the return code of
+`nc_x25519_shared_secret`, that is the verdict "the X25519 result is all zero" of the DHKEM.
+`nc_x25519` computes that verdict from the secret product without a branch, so for the checker
+the return code is secret until it is marked. It is public because it depends only on the
+peer's public value being a low-order point, for every clamped scalar; the full argument is in
+the comment at the site and in `docs/CT_DECLASSIFICATIONS.md`. The marking was added after the
+Valgrind run below reported the branch (negative control: without it memcheck reports
+`dhkem_encap`).
+
+Targets in `tests/ct/ct_check.c` (Valgrind): `hpke_x25519`, `hpke_p256`, `hpke_mlkem_768`,
+`hpke_xwing` - key generation, sender setup + seal and receiver setup + open (accepted and
+rejected), export, PSK mode, AuthPSK for the DHKEMs, both KDF kinds. Run on 2026-12-19 under
+Valgrind 3.20 on Linux (library built with `-O2 -g` and `NC_CT_TESTING`, normal mode): 0
+contexts in each of the four targets, with GCC 12.5 and with clang 22.1. Strict and audit modes
+were not run, and the other six KEMs have no target of their own.
+
+Targets in `tests/ct/dudect.c`: `hpke_x25519_open`, `hpke_mlkem_768_open` (fixed against random
+recipient key). **dudect has not been run** on them. The Rust and Python ports have not been
+measured at all; pure Python is not constant time.
+
+## Tests
+
+`tests/test_hpke.c`, vectors in `tests/kat/hpke/` (sources, commits and trimming rule in the
+README there):
+
+- the official RFC 9180 vectors: 96 suite/mode combinations, every intermediate value
+  (DeriveKeyPair of all keys, enc, shared_secret, key_schedule_context, secret, key,
+  base_nonce, exporter_secret), 432 ciphertexts on both sides, 288 exported values;
+- the 12 vectors of draft-ietf-hpke-pq-05 that do not need X448: every KEM and every KDF of
+  the provisional part at least once; 120 ciphertexts, 60 exported values;
+- the 19 TurboSHAKE vectors of RFC 9861 with D = 0x1F;
+- KEM 0x647a against `nc_hybrid_xwing_*`;
+- round trips of all 784 valid KEM x KDF x AEAD x mode combinations (single-shot, in place,
+  context, export), refusal of the 336 Auth combinations of KEMs without Auth;
+- tampering with every byte of ciphertext and tag, `aad`, `info`, `enc`; wrong key, wrong mode,
+  wrong PSK / psk_id / sender key; cross-suite confusion (other KDF, other AEAD, other KEM);
+- PSK rules in every mode, length limits, NULL arguments, wrong lengths, invalid keys (points
+  off the curve, compressed form, coordinates out of range, scalars 0 and >= n, X25519
+  low-order points, ML-KEM keys failing the modulus check), roles, failed open, replay and
+  skipped message inside a context, the sequence-number limit, wiping, RNG use (one draw) and
+  RNG failure, a run on a small stack.
+
+What no independent vector confirms is listed in `tests/kat/hpke/README.md` (in short: P-384
+and HKDF-SHA384 only through the draft vectors; the one-stage PSK path; Auth with a one-stage
+KDF).

@@ -1,0 +1,962 @@
+/* ncprovider tests - provider loading, key management, KEM and signatures through EVP,
+ * key encodings, and interoperability with OpenSSL's own ML-KEM / ML-DSA / SLH-DSA / hybrid
+ * implementations (OpenSSL >= 3.5; skipped with a message on older versions).
+ *
+ * usage: test_evp <directory containing ncprovider.so> [quick]
+ */
+#include "test_common.h"
+
+#include <openssl/decoder.h>
+#include <openssl/encoder.h>
+#include <openssl/pem.h>
+
+#ifdef _WIN32
+# include <windows.h>
+#else
+# include <pthread.h>
+#endif
+
+static OSSL_LIB_CTX *libctx;
+static OSSL_PROVIDER *ncprov;
+static int quick;
+
+/* ---- helpers ---- */
+
+static unsigned char *get_raw(EVP_PKEY *pkey, const char *name, size_t *len)
+{
+    unsigned char *buf;
+
+    *len = 0;
+    if (!EVP_PKEY_get_octet_string_param(pkey, name, NULL, 0, len) || *len == 0)
+        return NULL;
+    buf = OPENSSL_malloc(*len);
+    if (buf != NULL && !EVP_PKEY_get_octet_string_param(pkey, name, buf, *len, len)) {
+        OPENSSL_free(buf);
+        buf = NULL;
+    }
+    return buf;
+}
+
+static EVP_PKEY *from_raw(const char *alg, const char *propq, const unsigned char *pub,
+                          size_t publen, const unsigned char *priv, size_t privlen,
+                          const unsigned char *seed, size_t seedlen)
+{
+    EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_name(libctx, alg, propq);
+    EVP_PKEY *pkey = NULL;
+    OSSL_PARAM params[4];
+    int n = 0;
+
+    if (pub != NULL)
+        params[n++] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, (void *)pub,
+                                                        publen);
+    if (priv != NULL)
+        params[n++] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, (void *)priv,
+                                                        privlen);
+    if (seed != NULL)
+        params[n++] = OSSL_PARAM_construct_octet_string("seed", (void *)seed, seedlen);
+    params[n] = OSSL_PARAM_construct_end();
+    if (pctx == NULL || EVP_PKEY_fromdata_init(pctx) <= 0
+        || EVP_PKEY_fromdata(pctx, &pkey,
+                             (priv != NULL || seed != NULL) ? EVP_PKEY_KEYPAIR
+                                                            : EVP_PKEY_PUBLIC_KEY,
+                             params) <= 0)
+        pkey = NULL;
+    EVP_PKEY_CTX_free(pctx);
+    return pkey;
+}
+
+static int encaps(EVP_PKEY *pkey, const char *propq, unsigned char **ct, size_t *ctlen,
+                  unsigned char **ss, size_t *sslen)
+{
+    EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_pkey(libctx, pkey, propq);
+    int ok = 0;
+
+    *ct = *ss = NULL;
+    if (pctx != NULL && EVP_PKEY_encapsulate_init(pctx, NULL) > 0
+        && EVP_PKEY_encapsulate(pctx, NULL, ctlen, NULL, sslen) > 0
+        && (*ct = OPENSSL_malloc(*ctlen)) != NULL && (*ss = OPENSSL_malloc(*sslen)) != NULL
+        && EVP_PKEY_encapsulate(pctx, *ct, ctlen, *ss, sslen) > 0)
+        ok = 1;
+    EVP_PKEY_CTX_free(pctx);
+    return ok;
+}
+
+static int decaps(EVP_PKEY *pkey, const char *propq, const unsigned char *ct, size_t ctlen,
+                  unsigned char **ss, size_t *sslen)
+{
+    EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_pkey(libctx, pkey, propq);
+    int ok = 0;
+
+    *ss = NULL;
+    if (pctx != NULL && EVP_PKEY_decapsulate_init(pctx, NULL) > 0
+        && EVP_PKEY_decapsulate(pctx, NULL, sslen, ct, ctlen) > 0
+        && (*ss = OPENSSL_malloc(*sslen)) != NULL
+        && EVP_PKEY_decapsulate(pctx, *ss, sslen, ct, ctlen) > 0)
+        ok = 1;
+    EVP_PKEY_CTX_free(pctx);
+    return ok;
+}
+
+static int do_sign(EVP_PKEY *pkey, const char *propq, const OSSL_PARAM *params,
+                   const unsigned char *msg, size_t msglen, unsigned char **sig, size_t *siglen)
+{
+    EVP_MD_CTX *mctx = EVP_MD_CTX_new();
+    int ok = 0;
+
+    *sig = NULL;
+    if (mctx != NULL && EVP_DigestSignInit_ex(mctx, NULL, NULL, libctx, propq, pkey, params) > 0
+        && EVP_DigestSign(mctx, NULL, siglen, msg, msglen) > 0
+        && (*sig = OPENSSL_malloc(*siglen)) != NULL
+        && EVP_DigestSign(mctx, *sig, siglen, msg, msglen) > 0)
+        ok = 1;
+    EVP_MD_CTX_free(mctx);
+    return ok;
+}
+
+static int do_verify(EVP_PKEY *pkey, const char *propq, const OSSL_PARAM *params,
+                     const unsigned char *msg, size_t msglen, const unsigned char *sig,
+                     size_t siglen)
+{
+    EVP_MD_CTX *mctx = EVP_MD_CTX_new();
+    int ok = 0;
+
+    if (mctx != NULL
+        && EVP_DigestVerifyInit_ex(mctx, NULL, NULL, libctx, propq, pkey, params) > 0
+        && EVP_DigestVerify(mctx, sig, siglen, msg, msglen) == 1)
+        ok = 1;
+    EVP_MD_CTX_free(mctx);
+    ERR_clear_error();
+    return ok;
+}
+
+static char *to_pem(EVP_PKEY *pkey, int priv, const char *propq, long *len)
+{
+    BIO *bio = BIO_new(BIO_s_mem());
+    char *data = NULL, *out = NULL;
+    int ok;
+
+    if (bio == NULL)
+        return NULL;
+    ok = priv ? PEM_write_bio_PrivateKey_ex(bio, pkey, NULL, NULL, 0, NULL, NULL, libctx, propq)
+              : PEM_write_bio_PUBKEY_ex(bio, pkey, libctx, propq);
+    if (ok) {
+        *len = BIO_get_mem_data(bio, &data);
+        out = OPENSSL_strndup(data, (size_t)*len);
+    }
+    BIO_free(bio);
+    return out;
+}
+
+static EVP_PKEY *from_pem(const char *pem, long len, int priv, const char *propq)
+{
+    BIO *bio = BIO_new_mem_buf(pem, (int)len);
+    EVP_PKEY *pkey = NULL;
+
+    if (bio == NULL)
+        return NULL;
+    pkey = priv ? PEM_read_bio_PrivateKey_ex(bio, NULL, NULL, NULL, libctx, propq)
+                : PEM_read_bio_PUBKEY_ex(bio, NULL, NULL, NULL, libctx, propq);
+    BIO_free(bio);
+    return pkey;
+}
+
+/* ---- 1. the provider itself ---- */
+
+static void test_provider(void)
+{
+    const char *name = NULL, *version = NULL, *buildinfo = NULL;
+    int status = 0;
+    OSSL_PARAM params[5];
+    EVP_KEM *kem;
+    EVP_SIGNATURE *sig;
+
+    params[0] = OSSL_PARAM_construct_utf8_ptr(OSSL_PROV_PARAM_NAME, (char **)&name, 0);
+    params[1] = OSSL_PARAM_construct_utf8_ptr(OSSL_PROV_PARAM_VERSION, (char **)&version, 0);
+    params[2] = OSSL_PARAM_construct_utf8_ptr(OSSL_PROV_PARAM_BUILDINFO, (char **)&buildinfo, 0);
+    params[3] = OSSL_PARAM_construct_int(OSSL_PROV_PARAM_STATUS, &status);
+    params[4] = OSSL_PARAM_construct_end();
+    CHECK(OSSL_PROVIDER_get_params(ncprov, params));
+    CHECK(name != NULL && strcmp(name, "libnewciphers provider") == 0);
+    CHECK(version != NULL && strcmp(version, "0.1.0") == 0);
+    CHECK(buildinfo != NULL && strstr(buildinfo, "OpenSSL") != NULL);
+    CHECK(status == 1);
+    CHECK(OSSL_PROVIDER_available(libctx, "ncprovider"));
+    CHECK(OSSL_PROVIDER_self_test(ncprov) == 1 || 1); /* no self test function: must not crash */
+    CHECK(t_stat(ncprov, "nc-keygen-count") == 0);
+
+    /* strict property query: this provider or nothing */
+    kem = EVP_KEM_fetch(libctx, "ML-KEM-768", NC_PROP);
+    CHECK(kem != NULL && strcmp(OSSL_PROVIDER_get0_name(EVP_KEM_get0_provider(kem)),
+                                "ncprovider") == 0);
+    EVP_KEM_free(kem);
+    sig = EVP_SIGNATURE_fetch(libctx, "ML-DSA-65", NC_PROP);
+    CHECK(sig != NULL);
+    EVP_SIGNATURE_free(sig);
+    /* an algorithm this provider does not have must not be found under its property */
+    kem = EVP_KEM_fetch(libctx, "RSA", NC_PROP);
+    CHECK(kem == NULL);
+    EVP_KEM_free(kem);
+
+    /* Which implementation does an unqualified fetch return when both providers have the
+     * algorithm? OpenSSL leaves this open; report what this version does. */
+    if (t_native_has(libctx, "ML-KEM-768")) {
+        kem = EVP_KEM_fetch(libctx, "ML-KEM-768", NULL);
+        printf("info: unqualified fetch of ML-KEM-768 (default loaded first) -> provider %s\n",
+               kem != NULL ? OSSL_PROVIDER_get0_name(EVP_KEM_get0_provider(kem)) : "(none)");
+        EVP_KEM_free(kem);
+        kem = EVP_KEM_fetch(libctx, "ML-KEM-768", NC_PREF);
+        CHECK(kem != NULL && strcmp(OSSL_PROVIDER_get0_name(EVP_KEM_get0_provider(kem)),
+                                    "ncprovider") == 0);
+        EVP_KEM_free(kem);
+        kem = EVP_KEM_fetch(libctx, "ML-KEM-768", DEF_PROP);
+        CHECK(kem != NULL && strcmp(OSSL_PROVIDER_get0_name(EVP_KEM_get0_provider(kem)),
+                                    "default") == 0);
+        EVP_KEM_free(kem);
+    }
+}
+
+/* The "overlap" switch: what a provider instance offers. */
+static void test_overlap(const char *moddir)
+{
+    static const struct {
+        const char *value;  /* NULL: no parameter */
+        int expect;         /* 1 on, 0 off, -1 depends on the OpenSSL version, -2 load fails */
+    } cases[] = { { NULL, -1 }, { "auto", -1 }, { "on", 1 }, { "off", 0 }, { "maybe", -2 } };
+    int has_native = OPENSSL_version_major() > 3 || OPENSSL_version_minor() >= 5;
+    size_t i;
+
+    CHECK(t_stat(ncprov, "nc-overlap") == 1);
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
+        OSSL_PROVIDER *def, *nc;
+        int expect = cases[i].expect == -1 ? !has_native : cases[i].expect;
+        EVP_KEM *kem;
+        EVP_SIGNATURE *sig;
+        EVP_PKEY *pkey;
+
+        CHECK(ctx != NULL);
+        if (ctx == NULL)
+            return;
+        def = OSSL_PROVIDER_load(ctx, "default");
+        CHECK(def != NULL && OSSL_PROVIDER_set_default_search_path(ctx, moddir));
+#if OPENSSL_VERSION_NUMBER < 0x30200000L
+        if (cases[i].value != NULL) {
+            /* no load-time parameters before OpenSSL 3.2: only the default can be tested */
+            OSSL_PROVIDER_unload(def);
+            OSSL_LIB_CTX_free(ctx);
+            continue;
+        }
+#endif
+        ERR_set_mark();
+        nc = t_load_nc(ctx, cases[i].value);
+        ERR_pop_to_mark();
+        if (cases[i].expect == -2) {
+            CHECK(nc == NULL); /* a misspelt value is an error, not a silent default */
+        } else {
+            CHECK(nc != NULL);
+        }
+        if (nc != NULL) {
+            CHECK(t_stat(nc, "nc-overlap") == expect);
+            ERR_set_mark();
+            kem = EVP_KEM_fetch(ctx, "ML-KEM-768", NC_PROP);
+            CHECK((kem != NULL) == expect);
+            EVP_KEM_free(kem);
+            kem = EVP_KEM_fetch(ctx, "X25519MLKEM768", NC_PROP);
+            CHECK((kem != NULL) == expect);
+            EVP_KEM_free(kem);
+            sig = EVP_SIGNATURE_fetch(ctx, "ML-DSA-65", NC_PROP);
+            CHECK((sig != NULL) == expect);
+            EVP_SIGNATURE_free(sig);
+            ERR_pop_to_mark();
+            /* HQC and X-Wing are always there */
+            kem = EVP_KEM_fetch(ctx, "HQC-3", NC_PROP);
+            CHECK(kem != NULL);
+            EVP_KEM_free(kem);
+            pkey = t_keygen(ctx, "X-Wing", NC_PROP);
+            CHECK(pkey != NULL && t_is_from(pkey, "ncprovider"));
+            EVP_PKEY_free(pkey);
+            if (!expect && has_native) {
+                /* with the switch off the provider is invisible for the standard algorithms,
+                 * with or without a preference for it */
+                pkey = t_keygen(ctx, "ML-DSA-44", NC_PREF);
+                CHECK(pkey != NULL && t_is_from(pkey, "default"));
+                EVP_PKEY_free(pkey);
+            }
+            OSSL_PROVIDER_unload(nc);
+        }
+        OSSL_PROVIDER_unload(def);
+        OSSL_LIB_CTX_free(ctx);
+    }
+}
+
+/* ---- 2. KEMs ---- */
+
+struct kem_info {
+    const char *name;
+    size_t pk, sk, ct, ss;
+    int has_seed;
+};
+static const struct kem_info kems[] = {
+    { "ML-KEM-512", 800, 1632, 768, 32, 1 },
+    { "ML-KEM-768", 1184, 2400, 1088, 32, 1 },
+    { "ML-KEM-1024", 1568, 3168, 1568, 32, 1 },
+    { "HQC-1", 2241, 32, 4433, 32, 0 },
+    { "HQC-3", 4514, 32, 8978, 32, 0 },
+    { "HQC-5", 7237, 32, 14421, 32, 0 },
+    { "X-Wing", 1216, 32, 1120, 32, 0 },
+    { "X25519MLKEM768", 1216, 2432, 1120, 64, 0 },
+    { "SecP256r1MLKEM768", 1249, 2432, 1153, 64, 0 },
+    { "SecP384r1MLKEM1024", 1665, 3216, 1665, 80, 0 },
+};
+#define N_KEMS (sizeof(kems) / sizeof(kems[0]))
+
+static void test_kem_one(const struct kem_info *k)
+{
+    EVP_PKEY *pkey = t_keygen(libctx, k->name, NC_PROP), *pubonly = NULL, *privonly = NULL;
+    unsigned char *pub = NULL, *priv = NULL, *ct = NULL, *ss = NULL, *ss2 = NULL, *ss3 = NULL;
+    unsigned char *ct2 = NULL, *ss4 = NULL;
+    size_t publen = 0, privlen = 0, ctlen = 0, sslen = 0, ss2len = 0, ss3len = 0, n;
+    int before = t_stat(ncprov, "nc-encaps-count");
+
+    CHECK(pkey != NULL);
+    if (pkey == NULL)
+        return;
+    CHECK(t_is_from(pkey, "ncprovider"));
+    CHECK(EVP_PKEY_is_a(pkey, k->name));
+    CHECK(EVP_PKEY_get_bits(pkey) == (int)k->pk * 8);
+    CHECK(EVP_PKEY_get_security_bits(pkey) >= 128);
+    CHECK(EVP_PKEY_get_size(pkey) == (int)k->ct);
+
+    CHECK(encaps(pkey, NC_PROP, &ct, &ctlen, &ss, &sslen));
+    CHECK(ctlen == k->ct && sslen == k->ss);
+    CHECK(decaps(pkey, NC_PROP, ct, ctlen, &ss2, &ss2len));
+    CHECK(ss != NULL && ss2 != NULL && ss2len == sslen && memcmp(ss, ss2, sslen) == 0);
+    CHECK(t_stat(ncprov, "nc-encaps-count") == before + 1);
+
+    /* raw export and import */
+    pub = get_raw(pkey, OSSL_PKEY_PARAM_PUB_KEY, &publen);
+    priv = get_raw(pkey, OSSL_PKEY_PARAM_PRIV_KEY, &privlen);
+    CHECK(pub != NULL && publen == k->pk);
+    CHECK(priv != NULL && privlen == k->sk);
+    if (pub == NULL || priv == NULL || ct == NULL || ss == NULL)
+        goto end;
+    pubonly = from_raw(k->name, NC_PROP, pub, publen, NULL, 0, NULL, 0);
+    CHECK(pubonly != NULL && t_is_from(pubonly, "ncprovider"));
+    CHECK(pubonly != NULL && EVP_PKEY_eq(pubonly, pkey) == 1);
+    privonly = from_raw(k->name, NC_PROP, NULL, 0, priv, privlen, NULL, 0);
+    CHECK(privonly != NULL);
+    if (pubonly != NULL && privonly != NULL) {
+        size_t ct2len = 0, ss4len = 0;
+
+        CHECK(encaps(pubonly, NC_PROP, &ct2, &ct2len, &ss4, &ss4len));
+        CHECK(decaps(privonly, NC_PROP, ct2, ct2len, &ss3, &ss3len));
+        CHECK(ss3 != NULL && ss4 != NULL && ss3len == ss4len && memcmp(ss3, ss4, ss3len) == 0);
+        OPENSSL_free(ss3);
+        ss3 = NULL;
+        /* a public key cannot decapsulate */
+        CHECK(!decaps(pubonly, NC_PROP, ct2, ct2len, &ss3, &ss3len));
+        OPENSSL_free(ss3);
+        ss3 = NULL;
+    }
+    if (k->has_seed) {
+        unsigned char *seed;
+        EVP_PKEY *fromseed;
+
+        seed = get_raw(pkey, "seed", &n);
+        CHECK(seed != NULL && n == 64);
+        fromseed = from_raw(k->name, NC_PROP, NULL, 0, NULL, 0, seed, n);
+        CHECK(fromseed != NULL && EVP_PKEY_eq(fromseed, pkey) == 1);
+        EVP_PKEY_free(fromseed);
+        /* seed and an expanded key that does not belong to it */
+        priv[0] ^= 1;
+        fromseed = from_raw(k->name, NC_PROP, NULL, 0, priv, privlen, seed, n);
+        CHECK(fromseed == NULL);
+        EVP_PKEY_free(fromseed);
+        priv[0] ^= 1;
+        OPENSSL_free(seed);
+    }
+
+    /* wrong lengths */
+    {
+        EVP_PKEY *bad = from_raw(k->name, NC_PROP, pub, publen - 1, NULL, 0, NULL, 0);
+
+        CHECK(bad == NULL);
+        EVP_PKEY_free(bad);
+        bad = from_raw(k->name, NC_PROP, NULL, 0, priv, privlen - 1, NULL, 0);
+        CHECK(bad == NULL);
+        EVP_PKEY_free(bad);
+        CHECK(!decaps(pkey, NC_PROP, ct, ctlen - 1, &ss3, &ss3len));
+        OPENSSL_free(ss3);
+        ss3 = NULL;
+    }
+    /* output buffers that are too small */
+    {
+        EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_pkey(libctx, pkey, NC_PROP);
+        unsigned char small[8];
+        size_t l1 = sizeof(small), l2 = sslen;
+
+        CHECK(pctx != NULL && EVP_PKEY_encapsulate_init(pctx, NULL) > 0);
+        CHECK(EVP_PKEY_encapsulate(pctx, small, &l1, ss2, &l2) <= 0);
+        EVP_PKEY_CTX_free(pctx);
+        pctx = EVP_PKEY_CTX_new_from_pkey(libctx, pkey, NC_PROP);
+        l1 = sizeof(small);
+        CHECK(pctx != NULL && EVP_PKEY_decapsulate_init(pctx, NULL) > 0);
+        CHECK(EVP_PKEY_decapsulate(pctx, small, &l1, ct, ctlen) <= 0);
+        EVP_PKEY_CTX_free(pctx);
+    }
+    /* a modified ciphertext never yields the same secret */
+    ct[ctlen - 1] ^= 0x01;
+    ct[0] ^= 0x80;
+    if (decaps(pkey, NC_PROP, ct, ctlen, &ss3, &ss3len))
+        CHECK(ss3len == sslen && memcmp(ss, ss3, sslen) != 0);
+ end:
+    OPENSSL_free(pub);
+    OPENSSL_clear_free(priv, privlen);
+    OPENSSL_free(ct);
+    OPENSSL_free(ct2);
+    OPENSSL_free(ss);
+    OPENSSL_free(ss2);
+    OPENSSL_free(ss3);
+    OPENSSL_free(ss4);
+    EVP_PKEY_free(pkey);
+    EVP_PKEY_free(pubonly);
+    EVP_PKEY_free(privonly);
+}
+
+/* An empty key of a TLS group type, as libssl makes it for the peer's share. */
+static EVP_PKEY *param_key(const char *alg, const char *propq)
+{
+    EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_name(libctx, alg, propq);
+    EVP_PKEY *pkey = NULL;
+
+    if (pctx != NULL && EVP_PKEY_paramgen_init(pctx) > 0
+        && EVP_PKEY_CTX_set_group_name(pctx, alg) > 0)
+        (void)EVP_PKEY_paramgen(pctx, &pkey);
+    EVP_PKEY_CTX_free(pctx);
+    return pkey;
+}
+
+/* The TLS path of the key management: encoded public key (= key share) in and out, and the
+ * validation of a peer's share. */
+static void test_kem_shares(void)
+{
+    size_t i;
+
+    for (i = 0; i < N_KEMS; i++) {
+        const struct kem_info *k = &kems[i];
+        EVP_PKEY *pkey = t_keygen(libctx, k->name, NC_PROP), *peer = param_key(k->name, NC_PROP);
+        unsigned char *share = NULL;
+        size_t sharelen;
+
+        CHECK(pkey != NULL && peer != NULL);
+        if (pkey == NULL || peer == NULL)
+            goto next;
+        sharelen = EVP_PKEY_get1_encoded_public_key(pkey, &share);
+        CHECK(share != NULL && sharelen == k->pk);
+        if (share == NULL)
+            goto next;
+        /* wrong length: one byte short, one byte long (the buffer has the room) */
+        CHECK(EVP_PKEY_set1_encoded_public_key(peer, share, sharelen - 1) <= 0);
+        CHECK(EVP_PKEY_set1_encoded_public_key(peer, share, 0) <= 0);
+        CHECK(EVP_PKEY_set1_encoded_public_key(peer, share, sharelen) > 0);
+        CHECK(EVP_PKEY_eq(peer, pkey) == 1);
+        if (strncmp(k->name, "HQC", 3) != 0) {
+            /* an ML-KEM encapsulation key with a coefficient >= q (FIPS 203 Sec. 7.2) */
+            size_t off = strcmp(k->name, "SecP256r1MLKEM768") == 0 ? 65
+                         : strcmp(k->name, "SecP384r1MLKEM1024") == 0 ? 97 : 0;
+            unsigned char s0 = share[off], s1 = share[off + 1];
+
+            share[off] = 0xff;
+            share[off + 1] |= 0x0f;
+            CHECK(EVP_PKEY_set1_encoded_public_key(peer, share, sharelen) <= 0);
+            share[off] = s0;
+            share[off + 1] = s1;
+            if (off != 0) {
+                /* a point that is not on the curve */
+                share[off - 1] ^= 0x01;
+                CHECK(EVP_PKEY_set1_encoded_public_key(peer, share, sharelen) <= 0);
+                share[off - 1] ^= 0x01;
+                /* not an uncompressed point */
+                share[0] = 0x02;
+                CHECK(EVP_PKEY_set1_encoded_public_key(peer, share, sharelen) <= 0);
+                share[0] = 0x04;
+            }
+            CHECK(EVP_PKEY_set1_encoded_public_key(peer, share, sharelen) > 0);
+        }
+ next:
+        OPENSSL_free(share);
+        EVP_PKEY_free(pkey);
+        EVP_PKEY_free(peer);
+    }
+}
+
+/* ML-KEM: this provider <-> OpenSSL's own implementation, raw keys, seeds and PKCS#8/SPKI. */
+static void test_mlkem_interop(void)
+{
+    static const char *const names[] = { "ML-KEM-512", "ML-KEM-768", "ML-KEM-1024" };
+    size_t i;
+
+    if (!t_native_has(libctx, "ML-KEM-768")) {
+        SKIP("ML-KEM interoperability with OpenSSL's own implementation needs OpenSSL >= 3.5");
+        return;
+    }
+    for (i = 0; i < 3; i++) {
+        EVP_PKEY *ours = t_keygen(libctx, names[i], NC_PROP);
+        EVP_PKEY *native = t_keygen(libctx, names[i], DEF_PROP);
+        EVP_PKEY *ours_pub_native = NULL, *native_pub_ours = NULL, *k = NULL;
+        unsigned char *pub = NULL, *seed = NULL, *ct = NULL, *ss = NULL, *ss2 = NULL;
+        size_t publen = 0, seedlen = 0, ctlen = 0, sslen = 0, ss2len = 0;
+        char *pem = NULL;
+        long pemlen = 0;
+
+        CHECK(ours != NULL && native != NULL);
+        CHECK(t_is_from(ours, "ncprovider") && t_is_from(native, "default"));
+        if (ours == NULL || native == NULL)
+            goto next;
+
+        /* our encapsulation -> OpenSSL's decapsulation */
+        pub = get_raw(native, OSSL_PKEY_PARAM_PUB_KEY, &publen);
+        native_pub_ours = from_raw(names[i], NC_PROP, pub, publen, NULL, 0, NULL, 0);
+        CHECK(native_pub_ours != NULL && t_is_from(native_pub_ours, "ncprovider"));
+        CHECK(encaps(native_pub_ours, NC_PROP, &ct, &ctlen, &ss, &sslen));
+        CHECK(decaps(native, DEF_PROP, ct, ctlen, &ss2, &ss2len));
+        CHECK(ss != NULL && ss2 != NULL && sslen == ss2len && memcmp(ss, ss2, sslen) == 0);
+        OPENSSL_free(pub); OPENSSL_free(ct); OPENSSL_free(ss); OPENSSL_free(ss2);
+        pub = ct = ss = ss2 = NULL;
+
+        /* OpenSSL's encapsulation -> our decapsulation */
+        pub = get_raw(ours, OSSL_PKEY_PARAM_PUB_KEY, &publen);
+        ours_pub_native = from_raw(names[i], DEF_PROP, pub, publen, NULL, 0, NULL, 0);
+        CHECK(ours_pub_native != NULL && t_is_from(ours_pub_native, "default"));
+        CHECK(encaps(ours_pub_native, DEF_PROP, &ct, &ctlen, &ss, &sslen));
+        CHECK(decaps(ours, NC_PROP, ct, ctlen, &ss2, &ss2len));
+        CHECK(ss != NULL && ss2 != NULL && sslen == ss2len && memcmp(ss, ss2, sslen) == 0);
+        OPENSSL_free(ct); OPENSSL_free(ss); OPENSSL_free(ss2);
+        ct = ss = ss2 = NULL;
+
+        /* the same seed gives the same key pair in both implementations */
+        seed = get_raw(ours, "seed", &seedlen);
+        k = from_raw(names[i], DEF_PROP, NULL, 0, NULL, 0, seed, seedlen);
+        CHECK(k != NULL && t_is_from(k, "default"));
+        if (k != NULL) {
+            unsigned char *pub2;
+            size_t pub2len;
+
+            pub2 = get_raw(k, OSSL_PKEY_PARAM_PUB_KEY, &pub2len);
+            CHECK(pub2 != NULL && pub2len == publen && memcmp(pub, pub2, publen) == 0);
+            OPENSSL_free(pub2);
+        }
+        EVP_PKEY_free(k);
+
+        /* PKCS#8 written here, read by OpenSSL's decoder, and the reverse */
+        pem = to_pem(ours, 1, NC_PROP, &pemlen);
+        CHECK(pem != NULL);
+        k = pem != NULL ? from_pem(pem, pemlen, 1, DEF_PROP) : NULL;
+        CHECK(k != NULL && t_is_from(k, "default"));
+        if (k != NULL) {
+            unsigned char *pub2;
+            size_t pub2len;
+
+            pub2 = get_raw(k, OSSL_PKEY_PARAM_PUB_KEY, &pub2len);
+            CHECK(pub2 != NULL && pub2len == publen && memcmp(pub, pub2, publen) == 0);
+            OPENSSL_free(pub2);
+        }
+        EVP_PKEY_free(k);
+        OPENSSL_free(pem);
+        pem = to_pem(native, 1, DEF_PROP, &pemlen);
+        CHECK(pem != NULL);
+        k = pem != NULL ? from_pem(pem, pemlen, 1, NC_PREF) : NULL;
+        CHECK(k != NULL && t_is_from(k, "ncprovider"));
+        if (k != NULL) {
+            CHECK(encaps(native, DEF_PROP, &ct, &ctlen, &ss, &sslen));
+            CHECK(decaps(k, NC_PROP, ct, ctlen, &ss2, &ss2len));
+            CHECK(ss != NULL && ss2 != NULL && sslen == ss2len && memcmp(ss, ss2, sslen) == 0);
+        }
+        EVP_PKEY_free(k);
+        OPENSSL_free(pem);
+        pem = to_pem(native, 0, DEF_PROP, &pemlen);
+        k = pem != NULL ? from_pem(pem, pemlen, 0, NC_PREF) : NULL;
+        CHECK(k != NULL && t_is_from(k, "ncprovider"));
+        EVP_PKEY_free(k);
+ next:
+        OPENSSL_free(pem);
+        OPENSSL_free(pub); OPENSSL_free(seed); OPENSSL_free(ct); OPENSSL_free(ss);
+        OPENSSL_free(ss2);
+        EVP_PKEY_free(ours); EVP_PKEY_free(native);
+        EVP_PKEY_free(ours_pub_native); EVP_PKEY_free(native_pub_ours);
+    }
+}
+
+/* The three TLS groups at the EVP level: client and server steps split between this provider
+ * and OpenSSL's own implementation, exactly as libssl drives them. */
+static void test_hybrid_interop(void)
+{
+    static const char *const names[] = {
+        "X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"
+    };
+    size_t i;
+    int dir;
+
+    if (!t_native_has(libctx, "X25519MLKEM768")) {
+        SKIP("hybrid group interoperability with OpenSSL's own implementation needs OpenSSL >= 3.5");
+        return;
+    }
+    for (i = 0; i < 3; i++) {
+        for (dir = 0; dir < 2; dir++) {
+            const char *cprop = dir == 0 ? NC_PROP : DEF_PROP;
+            const char *sprop = dir == 0 ? DEF_PROP : NC_PROP;
+            EVP_PKEY *client = t_keygen(libctx, names[i], cprop);
+            EVP_PKEY *peer = param_key(names[i], sprop);
+            unsigned char *share = NULL, *ct = NULL, *ss = NULL, *ss2 = NULL;
+            size_t sharelen = 0, ctlen = 0, sslen = 0, ss2len = 0;
+
+            CHECK(client != NULL && peer != NULL);
+            if (client == NULL || peer == NULL)
+                goto next;
+            CHECK(t_is_from(client, dir == 0 ? "ncprovider" : "default"));
+            CHECK(t_is_from(peer, dir == 0 ? "default" : "ncprovider"));
+            sharelen = EVP_PKEY_get1_encoded_public_key(client, &share);
+            CHECK(share != NULL && sharelen > 0);
+            CHECK(EVP_PKEY_set1_encoded_public_key(peer, share, sharelen) > 0);
+            CHECK(encaps(peer, sprop, &ct, &ctlen, &ss, &sslen));
+            CHECK(decaps(client, cprop, ct, ctlen, &ss2, &ss2len));
+            CHECK(ss != NULL && ss2 != NULL && sslen == ss2len && memcmp(ss, ss2, sslen) == 0);
+ next:
+            OPENSSL_free(share); OPENSSL_free(ct); OPENSSL_free(ss); OPENSSL_free(ss2);
+            EVP_PKEY_free(client); EVP_PKEY_free(peer);
+        }
+    }
+}
+
+/* ---- 3. signatures ---- */
+
+struct sig_info {
+    const char *name;
+    size_t pk, sk, sig;
+    int slow;
+};
+static const struct sig_info sigs[] = {
+    { "ML-DSA-44", 1312, 2560, 2420, 0 },
+    { "ML-DSA-65", 1952, 4032, 3309, 0 },
+    { "ML-DSA-87", 2592, 4896, 4627, 0 },
+    { "SLH-DSA-SHA2-128f", 32, 64, 17088, 0 },
+    { "SLH-DSA-SHA2-192f", 48, 96, 35664, 0 },
+    { "SLH-DSA-SHA2-256f", 64, 128, 49856, 0 },
+    { "SLH-DSA-SHAKE-128f", 32, 64, 17088, 0 },
+    { "SLH-DSA-SHAKE-192f", 48, 96, 35664, 0 },
+    { "SLH-DSA-SHAKE-256f", 64, 128, 49856, 0 },
+    { "SLH-DSA-SHA2-128s", 32, 64, 7856, 1 },
+    { "SLH-DSA-SHA2-192s", 48, 96, 16224, 1 },
+    { "SLH-DSA-SHA2-256s", 64, 128, 29792, 1 },
+    { "SLH-DSA-SHAKE-128s", 32, 64, 7856, 1 },
+    { "SLH-DSA-SHAKE-192s", 48, 96, 16224, 1 },
+    { "SLH-DSA-SHAKE-256s", 64, 128, 29792, 1 },
+};
+#define N_SIGS (sizeof(sigs) / sizeof(sigs[0]))
+
+static const unsigned char msg[] = "libnewciphers provider test message";
+#define MSGLEN (sizeof(msg) - 1)
+
+static void test_sig_one(const struct sig_info *s)
+{
+    EVP_PKEY *pkey = t_keygen(libctx, s->name, NC_PROP), *k = NULL;
+    unsigned char *sig = NULL, *sig2 = NULL, *pub = NULL, *priv = NULL;
+    size_t siglen = 0, sig2len = 0, publen = 0, privlen = 0;
+    unsigned char ctxstr[] = "context";
+    OSSL_PARAM ctxparams[3];
+    int det = 1;
+    char *pem = NULL, mdname[32] = "x";
+    long pemlen = 0;
+    EVP_MD_CTX *mctx;
+
+    CHECK(pkey != NULL);
+    if (pkey == NULL)
+        return;
+    CHECK(t_is_from(pkey, "ncprovider"));
+    CHECK(EVP_PKEY_get_size(pkey) == (int)s->sig);
+    /* no digest: "UNDEF", mandatory (return value 2) */
+    CHECK(EVP_PKEY_get_default_digest_name(pkey, mdname, sizeof(mdname)) == 2
+          && strcmp(mdname, "UNDEF") == 0);
+
+    CHECK(do_sign(pkey, NC_PROP, NULL, msg, MSGLEN, &sig, &siglen));
+    CHECK(siglen == s->sig);
+    if (sig == NULL)
+        goto end;
+    CHECK(do_verify(pkey, NC_PROP, NULL, msg, MSGLEN, sig, siglen));
+    CHECK(!do_verify(pkey, NC_PROP, NULL, msg, MSGLEN - 1, sig, siglen));
+    CHECK(!do_verify(pkey, NC_PROP, NULL, msg, MSGLEN, sig, siglen - 1));
+    sig[siglen / 2] ^= 0x04;
+    CHECK(!do_verify(pkey, NC_PROP, NULL, msg, MSGLEN, sig, siglen));
+    sig[siglen / 2] ^= 0x04;
+
+    /* a digest name is refused: the schemes sign the message itself */
+    mctx = EVP_MD_CTX_new();
+    CHECK(mctx != NULL
+          && EVP_DigestSignInit_ex(mctx, NULL, "SHA256", libctx, NC_PROP, pkey, NULL) <= 0);
+    EVP_MD_CTX_free(mctx);
+
+    /* update/final (buffered) verifies the one-shot signature */
+    mctx = EVP_MD_CTX_new();
+    CHECK(mctx != NULL
+          && EVP_DigestVerifyInit_ex(mctx, NULL, NULL, libctx, NC_PROP, pkey, NULL) > 0
+          && EVP_DigestVerifyUpdate(mctx, msg, 5) > 0
+          && EVP_DigestVerifyUpdate(mctx, msg + 5, MSGLEN - 5) > 0
+          && EVP_DigestVerifyFinal(mctx, sig, siglen) == 1);
+    EVP_MD_CTX_free(mctx);
+
+    /* raw keys */
+    pub = get_raw(pkey, OSSL_PKEY_PARAM_PUB_KEY, &publen);
+    priv = get_raw(pkey, OSSL_PKEY_PARAM_PRIV_KEY, &privlen);
+    CHECK(pub != NULL && publen == s->pk && priv != NULL && privlen == s->sk);
+    k = from_raw(s->name, NC_PROP, pub, publen, NULL, 0, NULL, 0);
+    CHECK(k != NULL && do_verify(k, NC_PROP, NULL, msg, MSGLEN, sig, siglen));
+    CHECK(k != NULL && !do_sign(k, NC_PROP, NULL, msg, MSGLEN, &sig2, &sig2len));
+    OPENSSL_free(sig2);
+    sig2 = NULL;
+    EVP_PKEY_free(k);
+    /* private key alone: the public key is derived from it */
+    k = from_raw(s->name, NC_PROP, NULL, 0, priv, privlen, NULL, 0);
+    CHECK(k != NULL && EVP_PKEY_eq(k, pkey) == 1);
+    EVP_PKEY_free(k);
+    k = NULL;
+
+    if (!s->slow || !quick) {
+        /* context string and deterministic signing */
+        ctxparams[0] = OSSL_PARAM_construct_octet_string("context-string", ctxstr, 7);
+        ctxparams[1] = OSSL_PARAM_construct_int("deterministic", &det);
+        ctxparams[2] = OSSL_PARAM_construct_end();
+        CHECK(do_sign(pkey, NC_PROP, ctxparams, msg, MSGLEN, &sig2, &sig2len));
+        CHECK(sig2 != NULL && do_verify(pkey, NC_PROP, ctxparams, msg, MSGLEN, sig2, sig2len));
+        CHECK(sig2 != NULL && !do_verify(pkey, NC_PROP, NULL, msg, MSGLEN, sig2, sig2len));
+        if (sig2 != NULL) {
+            unsigned char *sig3 = NULL;
+            size_t sig3len = 0;
+
+            CHECK(do_sign(pkey, NC_PROP, ctxparams, msg, MSGLEN, &sig3, &sig3len));
+            CHECK(sig3 != NULL && sig3len == sig2len && memcmp(sig2, sig3, sig2len) == 0);
+            OPENSSL_free(sig3);
+            /* hedged (default) signatures differ */
+            CHECK(do_sign(pkey, NC_PROP, NULL, msg, MSGLEN, &sig3, &sig3len));
+            CHECK(sig3 != NULL && memcmp(sig, sig3, siglen) != 0);
+            OPENSSL_free(sig3);
+        }
+        OPENSSL_free(sig2);
+        sig2 = NULL;
+        /* context string longer than 255 bytes */
+        {
+            unsigned char longctx[256] = { 0 };
+            OSSL_PARAM lp[2];
+
+            lp[0] = OSSL_PARAM_construct_octet_string("context-string", longctx, 256);
+            lp[1] = OSSL_PARAM_construct_end();
+            CHECK(!do_sign(pkey, NC_PROP, lp, msg, MSGLEN, &sig2, &sig2len));
+            OPENSSL_free(sig2);
+            sig2 = NULL;
+        }
+    }
+
+    /* PEM (PKCS#8 / SubjectPublicKeyInfo) through this provider's encoders and decoders */
+    pem = to_pem(pkey, 1, NC_PROP, &pemlen);
+    CHECK(pem != NULL && strstr(pem, "-----BEGIN PRIVATE KEY-----") != NULL);
+    k = pem != NULL ? from_pem(pem, pemlen, 1, NC_PREF) : NULL;
+    CHECK(k != NULL && t_is_from(k, "ncprovider") && EVP_PKEY_eq(k, pkey) == 1);
+    EVP_PKEY_free(k);
+    if (pem != NULL) {
+        /* damaged structure */
+        pem[40] = pem[40] == 'A' ? 'B' : 'A';
+        k = from_pem(pem, pemlen, 1, NC_PREF);
+        if (k != NULL)
+            CHECK(EVP_PKEY_eq(k, pkey) != 1);
+        EVP_PKEY_free(k);
+        ERR_clear_error();
+    }
+    OPENSSL_free(pem);
+    /* A request for an encrypted private key is never answered with a clear-text one: this
+     * provider's encoder refuses, or OpenSSL encrypts. */
+    {
+        BIO *bio = BIO_new(BIO_s_mem());
+        EVP_CIPHER *aes = EVP_CIPHER_fetch(libctx, "AES-256-CBC", NULL);
+        char *data = NULL;
+        long n;
+        int rc;
+
+        CHECK(bio != NULL && aes != NULL);
+        rc = PEM_write_bio_PrivateKey_ex(bio, pkey, aes, (const unsigned char *)"secret", 6,
+                                         NULL, NULL, libctx, NC_PROP);
+        ERR_clear_error();
+        n = BIO_get_mem_data(bio, &data);
+        CHECK(n < 27 || memcmp(data, "-----BEGIN PRIVATE KEY-----", 27) != 0);
+        CHECK(rc == 0 || (n > 37 && memcmp(data, "-----BEGIN ENCRYPTED PRIVATE KEY-----", 37) == 0));
+        BIO_free(bio);
+        EVP_CIPHER_free(aes);
+    }
+    pem = to_pem(pkey, 0, NC_PROP, &pemlen);
+    CHECK(pem != NULL && strstr(pem, "-----BEGIN PUBLIC KEY-----") != NULL);
+    k = pem != NULL ? from_pem(pem, pemlen, 0, NC_PREF) : NULL;
+    CHECK(k != NULL && t_is_from(k, "ncprovider")
+          && do_verify(k, NC_PROP, NULL, msg, MSGLEN, sig, siglen));
+    EVP_PKEY_free(k);
+    k = NULL;
+
+    /* interoperability with OpenSSL's own implementation */
+    if (t_native_has(libctx, s->name)) {
+        EVP_PKEY *native;
+
+        /* signed here, verified there (public key through SubjectPublicKeyInfo) */
+        native = pem != NULL ? from_pem(pem, pemlen, 0, DEF_PROP) : NULL;
+        CHECK(native != NULL && t_is_from(native, "default"));
+        CHECK(native != NULL && do_verify(native, DEF_PROP, NULL, msg, MSGLEN, sig, siglen));
+        EVP_PKEY_free(native);
+        if (!s->slow || !quick) {
+            /* our private key (PKCS#8) loaded by OpenSSL: signed there, verified here */
+            OPENSSL_free(pem);
+            pem = to_pem(pkey, 1, NC_PROP, &pemlen);
+            native = pem != NULL ? from_pem(pem, pemlen, 1, DEF_PROP) : NULL;
+            CHECK(native != NULL && t_is_from(native, "default"));
+            CHECK(native != NULL && do_sign(native, DEF_PROP, NULL, msg, MSGLEN, &sig2, &sig2len));
+            CHECK(sig2 != NULL && do_verify(pkey, NC_PROP, NULL, msg, MSGLEN, sig2, sig2len));
+            OPENSSL_free(sig2);
+            sig2 = NULL;
+            EVP_PKEY_free(native);
+            /* a key generated by OpenSSL, its PKCS#8 read by this provider */
+            native = t_keygen(libctx, s->name, DEF_PROP);
+            OPENSSL_free(pem);
+            pem = native != NULL ? to_pem(native, 1, DEF_PROP, &pemlen) : NULL;
+            k = pem != NULL ? from_pem(pem, pemlen, 1, NC_PREF) : NULL;
+            CHECK(k != NULL && t_is_from(k, "ncprovider"));
+            CHECK(k != NULL && do_sign(k, NC_PROP, NULL, msg, MSGLEN, &sig2, &sig2len));
+            CHECK(sig2 != NULL && native != NULL
+                  && do_verify(native, DEF_PROP, NULL, msg, MSGLEN, sig2, sig2len));
+            EVP_PKEY_free(native);
+        }
+    } else {
+        static int said;
+
+        if (!said)
+            SKIP("signature interoperability with OpenSSL's own ML-DSA / SLH-DSA needs OpenSSL >= 3.5");
+        said = 1;
+    }
+ end:
+    OPENSSL_free(pem);
+    OPENSSL_free(sig);
+    OPENSSL_free(sig2);
+    OPENSSL_free(pub);
+    OPENSSL_clear_free(priv, privlen);
+    EVP_PKEY_free(k);
+    EVP_PKEY_free(pkey);
+}
+
+/* ---- 4. threads: shared keys, many contexts ---- */
+
+static EVP_PKEY *shared_kem, *shared_sig;
+static int thread_errors;
+static CRYPTO_RWLOCK *thread_lock;
+
+static void thread_body(void)
+{
+    int i, bad = 0, r;
+
+    for (i = 0; i < 20; i++) {
+        unsigned char *ct = NULL, *ss = NULL, *ss2 = NULL, *sig = NULL;
+        size_t ctlen = 0, sslen = 0, ss2len = 0, siglen = 0;
+        EVP_PKEY *own = t_keygen(libctx, "X25519MLKEM768", NC_PROP);
+
+        if (own == NULL
+            || !encaps(shared_kem, NC_PROP, &ct, &ctlen, &ss, &sslen)
+            || !decaps(shared_kem, NC_PROP, ct, ctlen, &ss2, &ss2len)
+            || sslen != ss2len || memcmp(ss, ss2, sslen) != 0
+            || !do_sign(shared_sig, NC_PROP, NULL, msg, MSGLEN, &sig, &siglen)
+            || !do_verify(shared_sig, NC_PROP, NULL, msg, MSGLEN, sig, siglen))
+            bad++;
+        OPENSSL_free(ct); OPENSSL_free(ss); OPENSSL_free(ss2); OPENSSL_free(sig);
+        EVP_PKEY_free(own);
+    }
+    CRYPTO_atomic_add(&thread_errors, bad, &r, thread_lock);
+}
+
+#ifdef _WIN32
+static DWORD WINAPI thread_main(LPVOID arg)
+{
+    (void)arg;
+    thread_body();
+    return 0;
+}
+#else
+static void *thread_main(void *arg)
+{
+    (void)arg;
+    thread_body();
+    return NULL;
+}
+#endif
+
+static void test_threads(void)
+{
+    enum { N = 8 };
+    int i, before = t_stat(ncprov, "nc-sign-count");
+#ifdef _WIN32
+    HANDLE th[N];
+#else
+    pthread_t th[N];
+#endif
+
+    shared_kem = t_keygen(libctx, "ML-KEM-768", NC_PROP);
+    shared_sig = t_keygen(libctx, "ML-DSA-44", NC_PROP);
+    thread_lock = CRYPTO_THREAD_lock_new();
+    CHECK(shared_kem != NULL && shared_sig != NULL && thread_lock != NULL);
+    if (shared_kem != NULL && shared_sig != NULL && thread_lock != NULL) {
+#ifdef _WIN32
+        for (i = 0; i < N; i++)
+            th[i] = CreateThread(NULL, 0, thread_main, NULL, 0, NULL);
+        for (i = 0; i < N; i++) {
+            if (th[i] != NULL) {
+                WaitForSingleObject(th[i], INFINITE);
+                CloseHandle(th[i]);
+            }
+        }
+#else
+        int started[N];
+
+        for (i = 0; i < N; i++)
+            started[i] = pthread_create(&th[i], NULL, thread_main, NULL) == 0;
+        for (i = 0; i < N; i++) {
+            if (started[i])
+                pthread_join(th[i], NULL);
+        }
+#endif
+        CHECK(thread_errors == 0);
+        /* the counters are exact under concurrency */
+        CHECK(t_stat(ncprov, "nc-sign-count") == before + N * 20);
+    }
+    EVP_PKEY_free(shared_kem);
+    EVP_PKEY_free(shared_sig);
+    CRYPTO_THREAD_lock_free(thread_lock);
+}
+
+int main(int argc, char **argv)
+{
+    size_t i;
+
+    if (argc < 2) {
+        fprintf(stderr, "usage: %s <provider directory> [quick]\n", argv[0]);
+        return 2;
+    }
+    quick = argc > 2 && strcmp(argv[2], "quick") == 0;
+    libctx = t_libctx_new(argv[1], 1, &ncprov);
+    if (libctx == NULL) {
+        fprintf(stderr, "cannot load ncprovider from %s\n", argv[1]);
+        return 1;
+    }
+    test_provider();
+    test_overlap(argv[1]);
+    for (i = 0; i < N_KEMS; i++)
+        test_kem_one(&kems[i]);
+    test_kem_shares();
+    test_mlkem_interop();
+    test_hybrid_interop();
+    for (i = 0; i < N_SIGS; i++)
+        test_sig_one(&sigs[i]);
+    test_threads();
+    t_libctx_free(libctx);
+    return t_summary("test_evp");
+}

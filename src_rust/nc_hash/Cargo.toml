@@ -1,0 +1,10 @@
+[package]
+name = "nc_hash"
+version = "0.1.0"
+edition = "2021"
+description = "libnewciphers hash functions: SHA-2 (FIPS 180-4), SHA-3 and SHAKE (FIPS 202) with a generic layer selected by identifier."
+license = "MIT"
+publish = false
+
+[dependencies]
+nc_common = { path = "../nc_common" }

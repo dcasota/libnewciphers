@@ -36,8 +36,15 @@ What the native backend does and does not protect:
 - **Keys in Python objects cannot be wiped.** Keys, shared secrets and plaintexts are returned as
   immutable `bytes`; they stay in memory until the object is freed, and the freed memory is not
   cleared. Mutable buffers that the binding itself creates (output buffers, copies of
-  `bytearray` / `memoryview` arguments, C contexts of `Rijndael256` and the incremental Ascon
-  classes) are wiped with `nc_memzero`. Memory is not locked: it can reach swap or a core dump.
+  `bytearray` / `memoryview` arguments, the C contexts of `Rijndael256`, the incremental Ascon
+  classes, `Hash`, `Hmac` and `HpkeContext`, the C structures that describe a key for
+  `newciphers.keys`) are wiped with `nc_memzero`: after the call, on `clear()`, and when the
+  object is collected. Such a structure cannot be copied or pickled. Memory is not locked: it can
+  reach swap or a core dump.
+- **A native `HpkeContext` keeps its keys in C.** Key, base nonce and exporter secret never
+  become Python objects; the context refuses `copy` and `pickle` (two copies would encrypt with
+  the same nonce). Reading them through the private attributes that the vector tests use is
+  possible only in the mode `native+reference`.
 - **Lengths are public.** Message, signature and key lengths, the error/success result and the
   total running time of variable-length operations are visible, as in the C library.
 - **The RNG hook is a test facility.** While `set_randombytes_hook` is installed, the C library
@@ -45,6 +52,10 @@ What the native backend does and does not protect:
   Python objects and the callback is not constant-time. The hook is process-wide in both backends.
 - **Pure-only operations** (QR-UOV `sign(..., spec_compat=True)`, private helpers the tests call)
   have no C counterpart. In `native` mode they raise `ReferenceOnlyError`.
+- **Public values are handled in Python.** Lengths, algorithm and suite identifiers, error codes,
+  the accept / reject verdict, and what the C headers themselves call public (a wrapped-key
+  container, the structure of a DER document, a PEM label) are checked, converted and returned by
+  the binding. A decoded private key is, as everywhere, returned as immutable `bytes`.
 - **Not measured:** the timing evidence was gathered on the static C library. A Valgrind
   (ctgrind) run of the shared library through the Python binding has not been done yet; the
   dudect-style measurement through the Python API (`native/ct_timing.py`, numbers below) is a
@@ -96,6 +107,11 @@ absolute path (no `PATH` / `LD_LIBRARY_PATH` search, no download):
 2. `newciphers/_native/lib/`, where `build.py --install` copies it. The file is a build product
    and is ignored by git; never commit it.
 
+The library contains third-party scheme code, so `build.py` always writes a `licenses/`
+directory next to it (the MIT licence of libnewciphers and the licence files of every scheme),
+and `--install` copies that directory into the package too. Pass both on together whenever you
+give the library to someone else.
+
 Notes per platform:
 
 - **Windows (MinGW-w64, tested with GCC 13.2):** use a build directory with a plain ASCII path
@@ -103,7 +119,11 @@ Notes per platform:
   `KERNEL32.dll`, `msvcrt.dll` and `bcrypt.dll`. MSVC is not supported by the C library.
 - **Linux (GCC or clang) and macOS (Apple clang):** the same command. The link step hides every
   symbol except three (`-Wl,--exclude-libs,ALL -Bsymbolic` on ELF, `-exported_symbol` on macOS).
-  These two builds are written but have **not been run** by the author of the binding.
+  The binding was developed on Windows. The release tooling (`../tools/release`) built
+  `newciphers_native` for linux-x86_64 and ran both native test suites there, on the snapshot
+  with the sixteen original schemes, and cross-built it for the other five platforms
+  (linux-arm64, windows-x86_64, windows-arm64, macos-x86_64, macos-arm64). The windows-arm64
+  and the two macOS libraries were never executed.
 - Python and the library must have the same word size (both 64-bit); the loader checks it.
 
 How the pieces fit:
@@ -112,6 +132,14 @@ How the pieces fit:
   public function, the role and length of each parameter. Lengths that a prototype cannot express
   are stated in `native/rules.py`; a buffer without a known length stops the generator. It writes
   `newciphers/_native/_spec.py` (committed) and `nc_native_exports.c` (in the build directory).
+  Besides buffers and integers it understands: functions that return a size, a yes/no answer,
+  an enum or a row of a constant table; output buffers whose length is given by a size function
+  of the library itself (`nc_hash_digest_len(id)`, `nc_hpke_kem_npk(kem)`: the binding calls it
+  with the public identifier and allocates exactly that); outputs that are passed with their
+  capacity; structures that contain other structures or pointers (the meaning of every pointer
+  field is stated in `rules.py`); and the decoders that return pointers into their input (such
+  a pointer is followed only if it lies inside an input buffer of the same call). A private
+  header such as `src/aead/nc_aead_internal.h` is not in `../include` and is never bound.
 - `nc_native_exports.c` is compiled into the library. It assigns every function to a typed
   function pointer, so the **C compiler rejects the build if the generator misread a prototype**,
   and it exports the table of functions, the values of all size macros and the layout of the
@@ -133,13 +161,24 @@ functions keep no shared state except the process-wide RNG override.
 
 | Check | Result |
 |---|---|
-| Whole suite, `NEWCIPHERS_BACKEND=native+reference` (all known-answer tests through the C library) | 453 tests, OK, 8 skipped (the `NC_FULL_KAT=1` ones) |
-| Whole suite, `NEWCIPHERS_BACKEND=pure` | 453 tests, OK, 8 skipped |
-| Native against pure, same random bytes, keys / signatures / ciphertexts compared bit for bit (`NC_FULL_KAT=1`) | all 115 signature parameter sets and all 6 KEM sets identical |
-| Error behaviour of both backends side by side (`NC_FULL_KAT=1`) | 5805 invalid calls, no difference in the rules of PORTING.md (863 wrong-type calls where a pure port is laxer than `NcError`) |
-| Every function of `../include/nc_*.h` called through the Python API | 590 of 590 |
+| Native library built from the final tree | 0 build warnings; `gen_bindings.py --check`: up to date, 761 functions, API hash `7cb9da4de3308ae0` |
+| `tests.test_native_backend` in the strict default mode `native` | 34 tests, OK |
+| Whole suite, `NEWCIPHERS_BACKEND=native+reference` (all known-answer tests through the C library) | 594 tests, OK, 8 skipped (the `NC_FULL_KAT=1` ones) |
+| Whole suite, `NEWCIPHERS_BACKEND=pure` | 594 tests, OK, 8 skipped (the `NC_FULL_KAT=1` ones) |
+| Native against pure, same random bytes, keys / signatures / ciphertexts compared bit for bit | default run: 13 signature and 4 KEM parameter sets identical. With `NC_FULL_KAT=1` (all 115 signature sets and all 6 KEM sets): identical in the run made before the eight packages below were added; not repeated since |
+| Hash, HMAC / HKDF, AES-GCM, ChaCha20-Poly1305, AES key wrap, X25519, ECDH (3 curves), hybrid groups (4 sets): native against pure on random and derandomised inputs and with the same DRBG bytes, stateful classes included | identical |
+| HPKE: every function, all modes, native against pure from the same randomness; error codes | identical for 4 suites in the default run and for 70 suites (10 KEMs x 7 KDF / AEAD pairs) with `NC_FULL_KAT=1` |
+| Key encodings, import checks, wrapped keys (KWP, HPKE Base and PSK), re-wrap, key hierarchy: native against pure; error codes; every octet of a KWP container modified | identical; the 122 rows of the algorithm table of the C library equal the Python table field by field |
+| Error behaviour of both backends side by side | default run: 2097 invalid calls, no difference in the rules of PORTING.md (78 wrong-type calls where a pure port is laxer than `NcError`). With `NC_FULL_KAT=1`: 6505 invalid calls, no difference (863 laxer wrong-type calls) |
+| Every function of `../include/nc_*.h` called through the Python API | 761 of 761 |
+| The generator refuses what it does not fully understand (a buffer without a length, a pointer field without a stated meaning, a size lookup that is not a size function) | 17 mutated rule sets, all refused |
 | Library missing, wrong file, built from other headers, misspelt backend name | hard errors, no key material produced (subprocess tests) |
-| Eight threads, four schemes; GIL released during a C call | OK |
+| Eight threads; ML-KEM, ML-DSA, HQC, Ascon, X25519, hashing, AES-GCM, HPKE contexts, wrapped keys; GIL released during a C call | OK |
+
+Three differences between the pure port and the C library were removed on the same day, before
+the runs above: an unavailable HPKE suite in `keys.envelope.wrap` is now the error
+"unsupported", as in C; a key-encryption key of the wrong length in `kwp_unwrap` is a length
+error, not "auth"; and the HPKE lookups no longer accept `1.0` or `True` as an identifier.
 
 Timing through the Python API (`native/ct_timing.py`, Welch t-test, fixed against random
 secret; |t| > 10 would indicate a secret-dependent difference, |t| < 4.5 means nothing detected):
@@ -162,8 +201,10 @@ script and are documented in it: comparing keys with different public parts meas
 rejection sampling of the ML-KEM matrix (|t| up to 53), and a fixed class that is always copied
 from the same Python object is about 80 ns faster for cache reasons (|t| up to 17).
 
-Not done: a build on Linux or macOS; a Valgrind (ctgrind) run of the shared library through the
-binding; timing measurements of the other schemes.
+Not done: a run of the library on macOS or on any arm64 platform (the Linux x86_64 library was
+built and tested by the release tooling, see "Building the native library"); a Valgrind
+(ctgrind) run of the shared library through the binding; timing measurements of the other
+schemes.
 
 ## Running the tests
 
@@ -189,9 +230,11 @@ Pure Python is slow, so long known-answer sets are cut to their first vectors by
 Set the environment variable `NC_FULL_KAT=1` to run them in full.
 
 Tests of the backend itself: `tests/test_native_backend.py` (selection, missing or wrong
-library, RNG hook, argument checks, threads) and `tests/test_native_cross.py` (every parameter
-set natively, native against pure bit for bit, error behaviour of both backends side by side,
-and a check that every function of `../include/nc_*.h` was called through the Python API).
+library, RNG hook, argument checks, structures and contexts, threads) and
+`tests/test_native_cross.py` (every parameter set natively, native against pure bit for bit,
+the classical primitives, HPKE and the key encodings in both backends with their error codes,
+error behaviour of both backends side by side, and a check that every function of
+`../include/nc_*.h` was called through the Python API).
 `python native/ct_timing.py --backend native|pure` is the dudect-style timing comparison.
 
 ## Layout
@@ -257,7 +300,7 @@ set_randombytes_hook(None)                              # back to the system RNG
 
 The table describes the pure port; `newciphers/<scheme>/README.md` is the authoritative, more
 detailed source for each scheme. The native backend covers every function and parameter set of
-`../include/nc_*.h` (590 functions at the time of writing; `tests/test_native_cross.py` fails if
+`../include/nc_*.h` (761 functions at the time of writing; `tests/test_native_cross.py` fails if
 one is not reachable through the Python API).
 
 | Scheme | Status of the pure port (default test run; more with `NC_FULL_KAT=1`) |
@@ -278,5 +321,6 @@ one is not reachable through the Python API).
 | mqom | complete: 18 sets; 3 vectors per category-1 set and 1 per category-3/5 set, 10 per set with `NC_FULL_KAT=1` |
 | sdith | complete: 12 sets; 20 vectors (3 per category-1 set, 1 per category-3/5 set), 80 with `NC_FULL_KAT=1` |
 | sqisign | complete: levels 1/3/5; key generation and signing for 3/2/1 vectors and 5 verifications per level, all 100 per level with `NC_FULL_KAT=1` |
+| hash, kdf, aead, x25519, ecdh, hybrid, hpke, keys | the classical primitives, the hybrid groups, HPKE and the key encodings / wrapped keys: scope, vectors and limits in `newciphers/<name>/README.md` |
 
 The shared code (`newciphers.common`) is complete and tested.

@@ -9,9 +9,19 @@
                       by default; ``NC_FULL_KAT=1`` runs every set that has a pure port.
 4. ``Symmetric``      Ascon, wGCM, accordion modes and Rijndael-256 on random inputs, both
                       backends, including the stateful interfaces.
-5. ``ErrorParity``    wrong lengths and wrong types give the same kind of result in both backends,
+5. ``Classical``      hash functions, HMAC / HKDF, AES-GCM / ChaCha20-Poly1305 / key wrap, X25519,
+                      ECDH on the NIST curves and the hybrid groups: both backends bit for bit
+                      (random inputs, derandomised interfaces, the same DRBG bytes), the stateful
+                      classes ``Hash``, ``Hmac``, ``AeadNoncegen``, and the error cases.
+6. ``Hpke``           every HPKE function in both backends from the same randomness (four suites
+                      by default, 70 with ``NC_FULL_KAT=1``), the context rules (no copies) and the
+                      error codes.
+7. ``Keys``           the algorithm table of the C library against the Python one, DER, PEM,
+                      SubjectPublicKeyInfo, PKCS#8, the raw container, the import checks, wrapped
+                      keys and the key hierarchy in both backends, with the error codes.
+8. ``ErrorParity``    wrong lengths and wrong types give the same kind of result in both backends,
                       for every function that exists in both.
-6. ``ZzCoverage``     every function of ``include/nc_*.h`` was called through the Python API by
+9. ``ZzCoverage``     every function of ``include/nc_*.h`` was called through the Python API by
                       the tests above (runs last; needs the whole module to run).
 
 Needs the native library (``native/build.py``); without it the module is skipped.
@@ -45,6 +55,8 @@ FAST = {
     "mqom": ("cat1_gf16_fast_ct",),
     "sdith": ("cat1_fast",),
     "sqisign": ("lvl1",),
+    "ecdh": ("p256",),
+    "hybrid": ("xwing", "x25519mlkem768"),
 }
 
 _spec = _schemes = _lib = None
@@ -605,6 +617,918 @@ class Symmetric(unittest.TestCase):
             self.assertEqual(pure_ctx.encrypt_block(bytes(32)), a)
 
 
+class Classical(unittest.TestCase):
+    """Hash, HMAC / HKDF, AEAD, X25519, ECDH and the hybrid groups: both backends, bit for bit,
+    on random and derandomised inputs, including the stateful classes and the error cases."""
+
+    def tearDown(self):
+        set_randombytes_hook(None)
+
+    def both(self, fn):
+        with backend.use("pure"):
+            pure = fn()
+        with backend.use("native"):
+            native = fn()
+        self.assertEqual(pure, native)
+        return native
+
+    def both_rng(self, fn):
+        """The same with the same DRBG bytes behind the RNG of both backends."""
+        out = []
+        for mode in ("pure", "native"):
+            set_randombytes_hook(NistCtrDrbg(hashlib.sha384(b"newciphers classical").digest()).random_bytes)
+            try:
+                with backend.use(mode):
+                    out.append(fn())
+            finally:
+                set_randombytes_hook(None)
+        self.assertEqual(out[0], out[1])
+        return out[1]
+
+    def outcome(self, fn):
+        try:
+            return ("value", fn())
+        except NcError:
+            return ("NcError", None)
+
+    def same_outcome(self, fn):
+        with backend.use("pure"):
+            pure = self.outcome(fn)
+        with backend.use("native"):
+            native = self.outcome(fn)
+        self.assertEqual(pure, native)
+        return native
+
+    def test_hash(self):
+        from newciphers import hash as nh
+        rnd = random.Random(11)
+        fixed = ("sha224", "sha256", "sha384", "sha512", "sha512_256", "sha3_224", "sha3_256", "sha3_384", "sha3_512")
+        refs = {"sha224": hashlib.sha224, "sha256": hashlib.sha256, "sha384": hashlib.sha384,
+                "sha512": hashlib.sha512, "sha3_224": hashlib.sha3_224, "sha3_256": hashlib.sha3_256,
+                "sha3_384": hashlib.sha3_384, "sha3_512": hashlib.sha3_512}
+        for _ in range(12):
+            data = rnd.randbytes(rnd.choice((0, 1, 55, 56, 63, 64, 111, 112, 135, 136, 137, 300)))
+            for i, name in enumerate(fixed, 1):
+                digest = self.both(lambda: getattr(nh, "hash_" + name)(data))
+                if name in refs:
+                    self.assertEqual(digest, refs[name](data).digest())
+                self.assertEqual(self.both(lambda: nh.hash_digest(i, data)), digest)
+                self.assertEqual(len(digest), self.both(lambda: nh.hash_digest_len(i)))
+            outlen = rnd.randrange(0, 400)
+            a = self.both(lambda: nh.hash_shake128(outlen, data))
+            b = self.both(lambda: nh.hash_shake256(outlen, data))
+            self.assertEqual((a, b), (hashlib.shake_128(data).digest(outlen), hashlib.shake_256(data).digest(outlen)))
+            self.assertEqual(self.both(lambda: nh.hash_xof(nh.SHAKE128, outlen, data)), a)
+            self.assertEqual(self.both(lambda: nh.hash_xof(nh.SHAKE256, outlen, bytearray(data))), b)
+        for ident in (-1, 0, 1, 5, 9, 10, 11, 12, 1 << 40, "sha256", None, 2.0):
+            self.both(lambda: (nh.hash_digest_len(ident), nh.hash_block_len(ident)))
+        self.both(lambda: nh.hash_sha256(None))                     # None = empty input
+        # incremental: pieces, copies, the XOF squeezed in pieces
+        for ident in list(range(1, 12)):
+            parts = [rnd.randbytes(rnd.randrange(0, 200)) for _ in range(rnd.randrange(0, 5))]
+            cuts = [rnd.randrange(0, 150) for _ in range(3)]
+
+            def flow():
+                h = nh.Hash(ident)
+                for p in parts:
+                    h.update(p)
+                twin = h.copy()
+                twin.update(b"tail")
+                if nh.hash_digest_len(ident):
+                    return h.final(), twin.final(), int(h.id)
+                out = [h.squeeze(c) for c in cuts], twin.squeeze(40), int(h.id)
+                h.clear()
+                return out
+
+            got = self.both(flow)
+            with backend.use("native"):
+                whole = b"".join(parts)
+                if nh.hash_digest_len(ident):
+                    self.assertEqual(got[:2], (nh.hash_digest(ident, whole), nh.hash_digest(ident, whole + b"tail")))
+                else:
+                    self.assertEqual(b"".join(got[0]), nh.hash_xof(ident, sum(cuts), whole))
+        bad = [lambda: nh.hash_digest(0, b"x"), lambda: nh.hash_digest(nh.SHAKE128, b"x"), lambda: nh.hash_digest(12, b"x"),
+               lambda: nh.hash_xof(nh.SHA256, 8, b"x"), lambda: nh.hash_xof(nh.SHAKE128, -1, b"x"),
+               lambda: nh.hash_sha256("text"), lambda: nh.hash_shake128(True, b"x"), lambda: nh.Hash(0),
+               lambda: nh.Hash("sha256"), lambda: nh.Hash(nh.SHA256).squeeze(4),
+               lambda: nh.Hash(nh.SHAKE256).final(), lambda: nh.Hash(nh.SHA256).update("text")]
+        for i, fn in enumerate(bad):
+            with self.subTest(case=i):
+                self.assertEqual(self.same_outcome(fn)[0], "NcError")
+        for mode in ("pure", "native"):
+            with self.subTest(mode=mode), backend.use(mode):
+                h = nh.Hash(nh.SHA3_256)
+                h.update(b"abc")
+                self.assertEqual(h.final(), hashlib.sha3_256(b"abc").digest())
+                for use in (lambda: h.update(b"x"), h.final, h.copy):       # ended by final
+                    with self.assertRaises(NcError):
+                        use()
+                x = nh.Hash(nh.SHAKE128)
+                x.update(b"abc")
+                with self.assertRaises(NcError):
+                    x.final()                                   # an XOF has no digest ...
+                self.assertEqual(x.squeeze(5), hashlib.shake_128(b"abc").digest(5))     # ... and stays usable
+                with self.assertRaises(NcError):
+                    x.update(b"more")                           # no input after the first squeeze
+                x.clear()
+                with self.assertRaises(NcError):
+                    x.squeeze(1)
+
+    def test_kdf(self):
+        import hmac as std_hmac
+        from newciphers import hash as nh, kdf
+        rnd = random.Random(12)
+        names = {1: "sha224", 2: "sha256", 3: "sha384", 4: "sha512", 6: "sha3_224", 7: "sha3_256", 8: "sha3_384",
+                 9: "sha3_512"}
+        for ident in range(1, 10):
+            for _ in range(4):
+                key, msg = rnd.randbytes(rnd.choice((0, 1, 20, 64, 65, 128, 200))), rnd.randbytes(rnd.randrange(0, 300))
+                tag = self.both(lambda: kdf.kdf_hmac(ident, key, msg))
+                if ident in names:
+                    self.assertEqual(tag, std_hmac.new(key, msg, names[ident]).digest())
+                digest = len(tag)
+                short = max(digest // 2, 16) if digest >= 32 else min(digest // 2, 16)
+                self.assertIs(self.both(lambda: kdf.kdf_hmac_verify(ident, tag, key, msg)), True)
+                self.assertIs(self.both(lambda: kdf.kdf_hmac_verify(ident, tag[:short], key, msg)), True)
+                self.assertIs(self.both(lambda: kdf.kdf_hmac_verify(ident, flip(tag, 3), key, msg)), False)
+                self.assertIs(self.both(lambda: kdf.kdf_hmac_verify(ident, tag, key, msg + b"x")), False)
+                for bad in (tag[:min(digest // 2, 16) - 1], tag + b"\0", b""):
+                    self.assertEqual(self.same_outcome(lambda: kdf.kdf_hmac_verify(ident, bad, key, msg))[0], "NcError")
+                parts = [msg[:len(msg) // 3], msg[len(msg) // 3:]]
+
+                def flow():
+                    h = kdf.Hmac(ident, key)
+                    h.update(parts[0])
+                    twin = h.copy()
+                    third = h.copy()
+                    h.update(parts[1])
+                    twin.update(parts[1])
+                    third.update(b"other")
+                    return h.final(), twin.final_verify(tag), third.final_verify(tag), kdf.Hmac(ident, None).final()
+
+                got = self.both(flow)
+                self.assertEqual(got[:3], (tag, True, False))
+                salt, ikm, info = rnd.randbytes(rnd.choice((0, 13, 80))), rnd.randbytes(rnd.randrange(0, 90)), rnd.randbytes(rnd.randrange(0, 60))
+                okmlen = rnd.choice((0, 1, digest, digest + 1, 3 * digest + 7, 255 * digest))
+                prk = self.both(lambda: kdf.kdf_hkdf_extract(ident, salt, ikm))
+                okm = self.both(lambda: kdf.kdf_hkdf_expand(ident, okmlen, prk, info))
+                self.assertEqual(self.both(lambda: kdf.kdf_hkdf(ident, okmlen, salt, ikm, info)), okm)
+                self.assertEqual((len(prk), len(okm)), (digest, okmlen))
+        bad = [lambda: kdf.kdf_hmac(nh.SHAKE128, b"k", b"m"), lambda: kdf.kdf_hmac(0, b"k", b"m"),
+               lambda: kdf.kdf_hmac(2, "k", b"m"), lambda: kdf.kdf_hmac_verify(nh.SHAKE256, bytes(32), b"k", b"m"),
+               lambda: kdf.kdf_hmac_verify(2, "tag", b"k", b"m"), lambda: kdf.kdf_hmac_verify("sha", bytes(32), b"k", b"m"),
+               lambda: kdf.kdf_hkdf_expand(2, 255 * 32 + 1, bytes(32), b""), lambda: kdf.kdf_hkdf_expand(2, 16, bytes(31), b""),
+               lambda: kdf.kdf_hkdf(2, -1, b"", b"", b""), lambda: kdf.kdf_hkdf(11, 16, b"", b"", b""),
+               lambda: kdf.kdf_hkdf_extract(10, b"", b""), lambda: kdf.Hmac(10, b"k"), lambda: kdf.Hmac(2, 5)]
+        for i, fn in enumerate(bad):
+            with self.subTest(case=i):
+                self.assertEqual(self.same_outcome(fn)[0], "NcError")
+        for mode in ("pure", "native"):
+            with self.subTest(mode=mode), backend.use(mode):
+                h = kdf.Hmac(nh.SHA256, b"key")
+                h.update(b"msg")
+                with self.assertRaises(NcError):
+                    h.final_verify(bytes(15))                   # a tag length that is never accepted ...
+                with self.assertRaises(NcError):
+                    h.final()                                   # ... and the object is ended by the attempt
+                g = kdf.Hmac(nh.SHA256, b"key")
+                g.clear()
+                for use in (lambda: g.update(b"x"), g.final, g.copy, lambda: g.final_verify(bytes(32))):
+                    with self.assertRaises(NcError):
+                        use()
+
+    def test_aead(self):
+        from newciphers import aead
+        rnd = random.Random(13)
+        for _ in range(25):
+            key = rnd.randbytes(rnd.choice((16, 24, 32)))
+            nonce, aad, pt = rnd.randbytes(12), rnd.randbytes(rnd.randrange(0, 50)), rnd.randbytes(rnd.randrange(0, 150))
+            taglen = rnd.choice((12, 13, 14, 15, 16))
+            ct, tag = self.both(lambda: aead.aead_aes_gcm_encrypt(key, nonce, aad, pt, taglen))
+            self.assertEqual((len(ct), len(tag)), (len(pt), taglen))
+            self.assertEqual(self.both(lambda: aead.aead_aes_gcm_decrypt(key, nonce, aad, ct, tag)), pt)
+            self.assertEqual(self.both(lambda: aead.aead_aes_gcm_encrypt(key, nonce, aad, pt))[0], ct)    # default tag
+            iv = rnd.randbytes(rnd.choice((1, 8, 12, 13, 60)))
+            ct2, tag2 = self.both(lambda: aead.aead_aes_gcm_encrypt_iv(key, iv, aad, pt, taglen))
+            self.assertEqual(self.both(lambda: aead.aead_aes_gcm_decrypt_iv(key, iv, aad, ct2, tag2)), pt)
+            sealed = self.both(lambda: aead.aead_aes_gcm_seal(key, nonce, aad, pt))
+            self.assertEqual(self.both(lambda: aead.aead_aes_gcm_open(key, nonce, aad, sealed)), pt)
+            k32 = rnd.randbytes(32)
+            ct3, tag3 = self.both(lambda: aead.aead_chacha20_poly1305_encrypt(k32, nonce, aad, pt))
+            self.assertEqual(self.both(lambda: aead.aead_chacha20_poly1305_decrypt(k32, nonce, aad, ct3, tag3)), pt)
+            sealed3 = self.both(lambda: aead.aead_chacha20_poly1305_seal(k32, nonce, aad, pt))
+            self.assertEqual(sealed3, ct3 + tag3)
+            self.assertEqual(self.both(lambda: aead.aead_chacha20_poly1305_open(k32, nonce, aad, sealed3)), pt)
+            counter = rnd.choice((0, 1, 7, 0xFFFFFFF0))
+            stream = self.both(lambda: aead.aead_chacha20_xor(k32, nonce, counter, pt))
+            self.assertEqual(self.both(lambda: aead.aead_chacha20_xor(k32, nonce, counter, stream)), pt)
+            self.assertEqual(len(self.both(lambda: aead.aead_poly1305(k32, pt))), 16)
+            kek = rnd.randbytes(rnd.choice((16, 24, 32)))
+            block = rnd.randbytes(8 * rnd.randrange(2, 9))
+            wrapped = self.both(lambda: aead.aead_aes_kw_wrap(kek, block))
+            self.assertEqual(len(wrapped), len(block) + 8)
+            self.assertEqual(self.both(lambda: aead.aead_aes_kw_unwrap(kek, wrapped)), block)
+            odd = rnd.randbytes(rnd.randrange(1, 70))
+            padded = self.both(lambda: aead.aead_aes_kwp_wrap(kek, odd))
+            self.assertEqual(len(padded), aead.aes_kwp_ctbytes(len(odd)))
+            self.assertEqual(self.both(lambda: aead.aead_aes_kwp_unwrap(kek, padded)), odd)
+            bad = [lambda: aead.aead_aes_gcm_decrypt(key, nonce, aad, ct, flip(tag)),
+                   lambda: aead.aead_aes_gcm_decrypt(key, nonce, aad + b"x", ct, tag),
+                   lambda: aead.aead_aes_gcm_decrypt_iv(key, iv + b"x", aad, ct2, tag2),
+                   lambda: aead.aead_aes_gcm_open(key, nonce, aad, flip(sealed, -1)),
+                   lambda: aead.aead_chacha20_poly1305_decrypt(k32, nonce, aad, ct3, flip(tag3)),
+                   lambda: aead.aead_chacha20_poly1305_open(k32, nonce, aad, flip(sealed3)),
+                   lambda: aead.aead_aes_kw_unwrap(kek, flip(wrapped, 9)),
+                   lambda: aead.aead_aes_kwp_unwrap(kek, flip(padded, 3))]
+            for i, fn in enumerate(bad):
+                self.assertEqual(self.same_outcome(fn)[0], "NcError", "case %d" % i)
+        self.both(lambda: aead.aead_aes_gcm_seal(bytes(32), bytes(12), None, None))      # None = empty
+        bad = [lambda: aead.aead_aes_gcm_encrypt(bytes(15), bytes(12), b"", b"x"),
+               lambda: aead.aead_aes_gcm_encrypt(bytes(16), bytes(11), b"", b"x"),
+               lambda: aead.aead_aes_gcm_encrypt(bytes(16), bytes(12), b"", b"x", 11),
+               lambda: aead.aead_aes_gcm_encrypt(bytes(16), bytes(12), b"", b"x", 17),
+               lambda: aead.aead_aes_gcm_encrypt_iv(bytes(16), b"", b"", b"x"),
+               lambda: aead.aead_aes_gcm_decrypt(bytes(16), bytes(12), b"", b"x", bytes(11)),
+               lambda: aead.aead_aes_gcm_open(bytes(16), bytes(12), b"", bytes(15)),
+               lambda: aead.aead_chacha20_poly1305_encrypt(bytes(31), bytes(12), b"", b"x"),
+               lambda: aead.aead_chacha20_poly1305_decrypt(bytes(32), bytes(12), b"", b"x", bytes(15)),
+               lambda: aead.aead_chacha20_poly1305_open(bytes(32), bytes(12), b"", bytes(15)),
+               lambda: aead.aead_chacha20_xor(bytes(32), bytes(12), 0xFFFFFFFF, bytes(65)),
+               lambda: aead.aead_poly1305(bytes(33), b"x"),
+               lambda: aead.aead_aes_kw_wrap(bytes(16), bytes(15)), lambda: aead.aead_aes_kw_wrap(bytes(17), bytes(16)),
+               lambda: aead.aead_aes_kw_unwrap(bytes(16), bytes(16)), lambda: aead.aead_aes_kwp_wrap(bytes(16), b""),
+               lambda: aead.aead_aes_kwp_unwrap(bytes(16), bytes(8)), lambda: aead.aead_aes_gcm_seal("key", bytes(12), b"", b"")]
+        for i, fn in enumerate(bad):
+            with self.subTest(case=i):
+                self.assertEqual(self.same_outcome(fn)[0], "NcError")
+
+    def test_aead_nonce_generator(self):
+        from newciphers import aead
+        for mode in ("pure", "native"):
+            with self.subTest(mode=mode), backend.use(mode):
+                g = aead.aead_noncegen_init_deterministic(b"\x01\x02\x03\x04")
+                nonces = [aead.aead_noncegen_next(g) for _ in range(3)]
+                self.assertEqual(nonces, [b"\x01\x02\x03\x04" + i.to_bytes(8, "big") for i in range(3)])
+                self.assertEqual((g.count, g.random, g.fixed), (3, 0, b"\x01\x02\x03\x04"))
+                g.count = aead.NONCE_MAX_DETERMINISTIC
+                with self.assertRaises(NcError):
+                    g.next()
+                r = aead.aead_noncegen_init_random()
+                a, b = r.next(), aead.aead_noncegen_next(r)
+                self.assertEqual((len(a), len(b), r.count, r.random), (12, 12, 2, 1))
+                self.assertNotEqual(a, b)
+                r.count = aead.NONCE_MAX_RANDOM
+                with self.assertRaises(NcError):
+                    r.next()
+                self.assertEqual(len(aead.aead_random_nonce()), 12)
+                for bad in (bytes(3), bytes(5), "x", None):
+                    with self.assertRaises(NcError):
+                        aead.aead_noncegen_init_deterministic(bad)
+                with self.assertRaises(NcError):
+                    aead.aead_noncegen_next("not a generator")
+
+        def flow():
+            r = aead.aead_noncegen_init_random()
+            return r.next(), r.next(), aead.aead_random_nonce()
+        self.both_rng(flow)
+
+    def test_x25519(self):
+        from newciphers import x25519 as x
+        rnd = random.Random(14)
+        for _ in range(8):
+            sk, sk2, u = rnd.randbytes(32), rnd.randbytes(32), rnd.randbytes(32)
+            pk = self.both(lambda: x.x25519_public_from_private(sk))
+            pk2 = self.both(lambda: x.x25519_public_from_private(bytearray(sk2)))
+            ss = self.both(lambda: x.x25519_shared_secret(sk, pk2))
+            self.assertEqual(self.both(lambda: x.x25519_shared_secret(sk2, pk)), ss)
+            self.assertEqual(self.both(lambda: x.x25519_shared_secret_raw(sk, pk2)), ss)
+            self.assertEqual(self.both(lambda: x.x25519_scalarmult(sk, pk2)), ss)
+            self.both(lambda: x.x25519_scalarmult(sk, u))
+            self.assertIs(self.both(lambda: x.x25519_check_nonzero(ss)), True)
+        self.assertIs(self.both(lambda: x.x25519_check_nonzero(bytes(32))), False)
+        low = bytes(32)                                         # a point of low order
+        self.assertEqual(self.both(lambda: x.x25519_shared_secret_raw(bytes(range(32)), low)), bytes(32))
+        bad = [lambda: x.x25519_shared_secret(bytes(range(32)), low), lambda: x.x25519_shared_secret(bytes(31), bytes(32)),
+               lambda: x.x25519_public_from_private(bytes(33)), lambda: x.x25519_scalarmult("k", bytes(32)),
+               lambda: x.x25519_check_nonzero(bytes(31)), lambda: x.x25519_check_nonzero(None)]
+        for i, fn in enumerate(bad):
+            with self.subTest(case=i):
+                self.assertEqual(self.same_outcome(fn)[0], "NcError")
+        pk, sk = self.both_rng(x.x25519_keypair)
+        self.assertEqual(self.both(lambda: x.x25519_public_from_private(sk)), pk)
+
+    def test_ecdh(self):
+        from newciphers import ecdh
+        for name, curve in sorted(ecdh.PARAMETER_SETS.items()):
+            with self.subTest(curve=name):
+                def flow(curve=curve):
+                    pk, sk = curve.keypair()
+                    pk2, sk2 = curve.keypair()
+                    return pk, sk, pk2, sk2, curve.shared_secret(sk, pk2)
+                pk, sk, pk2, sk2, ss = self.both_rng(flow)
+                self.assertEqual((len(pk), len(sk), len(ss)), (curve.PUBLICKEYBYTES, curve.SECRETKEYBYTES, curve.BYTES))
+                self.assertEqual((len(pk), len(sk), len(ss)), tuple(
+                    const("NC_ECDH_%s_%s" % (name.upper(), n)) for n in ("PUBLICKEYBYTES", "SECRETKEYBYTES", "BYTES")))
+                self.assertEqual(self.both(lambda: curve.shared_secret(sk2, pk)), ss)
+                self.assertEqual(self.both(lambda: curve.public_from_private(sk)), pk)
+                self.assertIs(self.both(lambda: curve.validate_public(pk)), True)
+                off_curve = flip(pk, -1)
+                for not_a_key in (off_curve, b"\x02" + pk[1:], pk[:-1], pk + b"\0", b"", "text", None, 5):
+                    self.assertIs(self.both(lambda: curve.validate_public(not_a_key)), False)
+                n = len(sk)
+                bad = [lambda: curve.shared_secret(sk, off_curve), lambda: curve.shared_secret(bytes(n), pk2),
+                       lambda: curve.shared_secret(b"\xff" * n, pk2), lambda: curve.shared_secret(sk, pk2[:-1]),
+                       lambda: curve.public_from_private(bytes(n)), lambda: curve.public_from_private(sk + b"\0"),
+                       lambda: curve.shared_secret("sk", pk2)]
+                for i, fn in enumerate(bad):
+                    self.assertEqual(self.same_outcome(fn)[0], "NcError", "case %d" % i)
+
+    def test_hybrid(self):
+        from newciphers import hybrid
+        rnd = random.Random(15)
+        for name, o in sorted(hybrid.PARAMETER_SETS.items()):
+            with self.subTest(set=name):
+                prefix = "NC_HYBRID_%s_" % name.upper()
+                sizes = tuple(const(prefix + n) for n in ("PUBLICKEYBYTES", "SECRETKEYBYTES", "CIPHERTEXTBYTES", "BYTES"))
+                self.assertEqual((o.PUBLICKEYBYTES, o.SECRETKEYBYTES, o.CIPHERTEXTBYTES, o.BYTES), sizes)
+
+                def flow(o=o):
+                    pk, sk = o.keypair()
+                    ct, ss = o.encaps(pk)
+                    return pk, sk, ct, ss, o.decaps(ct, sk)
+                pk, sk, ct, ss, ss2 = self.both_rng(flow)
+                self.assertEqual((len(pk), len(sk), len(ct), len(ss)), sizes)
+                self.assertEqual(ss, ss2)
+                # derandomised: a valid ECDH scalar for the P-curve groups (big-endian, small)
+                kc, ec = const(prefix + "KEYPAIR_SEEDBYTES"), const(prefix + "ENCAPS_SEEDBYTES")
+                kcoins = rnd.randbytes(kc) if name in ("xwing", "x25519mlkem768") else rnd.randbytes(64) + bytes(8) + rnd.randbytes(kc - 72)
+                ecoins = rnd.randbytes(ec) if name in ("xwing", "x25519mlkem768") else rnd.randbytes(32) + bytes(8) + rnd.randbytes(ec - 40)
+                dpk, dsk = self.both(lambda: o.keypair_derand(kcoins))
+                dct, dss = self.both(lambda: o.encaps_derand(dpk, ecoins))
+                self.assertEqual(self.both(lambda: o.decaps(dct, dsk)), dss)
+                # implicit rejection: a byte of the ML-KEM ciphertext (the SecP shares start with the point)
+                damaged = flip(dct, 200 if name.startswith("secp") else 40)
+                self.assertNotEqual(self.both(lambda: o.decaps(damaged, dsk)), dss)
+                bad = [lambda: o.encaps(pk[:-1]), lambda: o.encaps(b"\xff" * len(pk)), lambda: o.decaps(ct[:-1], sk),
+                       lambda: o.decaps(ct, sk + b"\0"), lambda: o.keypair_derand(kcoins[:-1]),
+                       lambda: o.encaps_derand(dpk, ecoins + b"\0"), lambda: o.encaps("pk"), lambda: o.decaps(ct, None)]
+                if name.startswith("secp"):
+                    bad_point = flip(dct, 5)                       # the ECDH point comes first: no longer on the curve
+                    bad.append(lambda: o.decaps(bad_point, dsk))
+                    bad.append(lambda: o.keypair_derand(kcoins[:64] + bytes(kc - 64)))       # scalar 0
+                if name == "x25519mlkem768":
+                    bad.append(lambda: o.decaps(dct[:-32] + bytes(32), dsk))                 # all-zero X25519 result
+                for i, fn in enumerate(bad):
+                    self.assertEqual(self.same_outcome(fn)[0], "NcError", "case %d" % i)
+        xw = hybrid.xwing
+        ikm = rnd.randbytes(47)
+        pk, sk = self.both(lambda: xw.derive_keypair(ikm))
+        self.assertEqual(self.both(lambda: xw.keypair_derand(sk)), (pk, sk))
+        self.assertEqual(sk, hashlib.shake_256(ikm).digest(32))
+        self.assertEqual((xw.HPKE_KEM_ID, hybrid.x25519mlkem768.GROUP), (const("NC_HYBRID_XWING_HPKE_KEM_ID"),
+                                                                        const("NC_HYBRID_X25519MLKEM768_GROUP")))
+
+
+class Hpke(unittest.TestCase):
+    """HPKE: both backends from the same randomness, every function, error codes."""
+
+    SUITES_FAST = ((0x0020, 1, 1), (0x0010, 1, 3), (0x0041, 0x11, 2), (0x647A, 2, 2))
+    PSK, PSK_ID = bytes(range(40)), b"psk id"
+
+    def tearDown(self):
+        set_randombytes_hook(None)
+
+    def suites(self):
+        if not FULL:
+            return self.SUITES_FAST
+        return tuple((kem, kdf, aead) for kem in (0x10, 0x11, 0x12, 0x20, 0x40, 0x41, 0x42, 0x50, 0x51, 0x647A)
+                     for kdf, aead in ((1, 1), (2, 2), (3, 3), (0x10, 1), (0x11, 2), (0x12, 3), (0x13, 0xFFFF)))
+
+    def both(self, fn, seed=b"newciphers hpke"):
+        out = []
+        for mode in ("pure", "native"):
+            set_randombytes_hook(NistCtrDrbg(hashlib.sha384(seed).digest()).random_bytes)
+            try:
+                with backend.use(mode):
+                    out.append(fn())
+            finally:
+                set_randombytes_hook(None)
+        self.assertEqual(out[0], out[1])
+        return out[1]
+
+    def code(self, fn):
+        from newciphers import hpke
+        try:
+            fn()
+        except hpke.HpkeError as e:
+            return e.code
+        return 0
+
+    def same_code(self, fn, expect=None):
+        with backend.use("pure"):
+            pure = self.code(fn)
+        with backend.use("native"):
+            native = self.code(fn)
+        self.assertEqual(pure, native)
+        self.assertNotEqual(native, 0)
+        if expect is not None:
+            self.assertEqual(native, expect)
+        return native
+
+    def test_lookups(self):
+        from newciphers import hpke
+        idents = (0, 1, 2, 3, 4, 0x10, 0x11, 0x12, 0x13, 0x20, 0x21, 0x40, 0x41, 0x42, 0x50, 0x51, 0x647A, 0xFFFF,
+                  -1, 1 << 16, 1 << 40, None, "x", 1.5)
+        for name in ("kem_nsecret", "kem_nenc", "kem_npk", "kem_nsk", "kem_nrandom", "kem_has_auth", "kdf_nh",
+                     "kdf_is_one_stage", "aead_nk", "aead_nn", "aead_nt"):
+            fn = getattr(hpke, "hpke_" + name)
+            for ident in idents:
+                with self.subTest(name=name, ident=ident):
+                    self.both(lambda: (fn(ident), type(fn(ident)).__name__))
+        suites = [(0x20, 1, 1), (0x647A, 2, 2), (0x10, 0x10, 0xFFFF), (0x21, 1, 1), (0x20, 4, 1), (0x20, 1, 4),
+                  (1, 2), "abc", None, (0x20, 1, "x"), (0x20, 1, 1 << 20), hpke.HpkeSuite(0x41, 3, 3)]
+        for su in suites:
+            with self.subTest(suite=su):
+                self.both(lambda: (hpke.hpke_suite_is_supported(su), hpke.hpke_suite_is_provisional(su)))
+
+    def test_every_function(self):
+        from newciphers import hpke
+        rnd = random.Random(16)
+        for kem, kdf, aead_id in self.suites():
+            su = hpke.HpkeSuite(kem, kdf, aead_id)
+            has_auth = hpke.hpke_kem_has_auth(kem)
+            with self.subTest(suite=su):
+                ikm, ikm_s = rnd.randbytes(hpke.hpke_kem_nsk(kem) + 5), rnd.randbytes(70)
+                pk, sk = self.both(lambda: hpke.hpke_derive_key_pair(kem, ikm))
+                pk_s, sk_s = self.both(lambda: hpke.hpke_derive_key_pair(kem, ikm_s))
+                self.assertEqual((len(pk), len(sk)), (hpke.hpke_kem_npk(kem), hpke.hpke_kem_nsk(kem)))
+                self.assertEqual(self.both(lambda: hpke.hpke_public_from_private(kem, sk)), pk)
+                self.assertEqual(self.both(lambda: hpke.hpke_deserialize_public_key(kem, bytearray(pk))), pk)
+                self.assertEqual(self.both(lambda: hpke.hpke_deserialize_private_key(kem, sk)), sk)
+                gpk, gsk = self.both(lambda: hpke.hpke_generate_key_pair(kem))
+                self.assertEqual(self.both(lambda: hpke.hpke_public_from_private(kem, gsk)), gpk)
+                ikm_e = rnd.randbytes(hpke.hpke_kem_nrandom(kem))
+                ss, enc = self.both(lambda: hpke.hpke_kem_encap_derand(kem, pk, None, ikm_e))
+                self.assertEqual((len(ss), len(enc)), (hpke.hpke_kem_nsecret(kem), hpke.hpke_kem_nenc(kem)))
+                self.assertEqual(self.both(lambda: hpke.hpke_kem_decap(kem, enc, sk)), ss)
+                if has_auth:
+                    ss_a, enc_a = self.both(lambda: hpke.hpke_kem_encap_derand(kem, pk, sk_s, ikm_e))
+                    self.assertEqual(self.both(lambda: hpke.hpke_kem_decap(kem, enc_a, sk, pk_s)), ss_a)
+                    self.assertNotEqual(ss_a, ss)
+                info, aad, pts = rnd.randbytes(20), rnd.randbytes(9), [rnd.randbytes(rnd.randrange(0, 80)) for _ in range(3)]
+                modes = [(0, b"", b"", None, None), (1, self.PSK, self.PSK_ID, None, None)]
+                if has_auth:
+                    modes += [(2, b"", b"", sk_s, pk_s), (3, self.PSK, self.PSK_ID, sk_s, pk_s)]
+                for mode, psk, psk_id, auth_sk, auth_pk in modes:
+                    def flow():
+                        enc, cs = hpke.hpke_setup_sender_derand(su, mode, pk, info, psk, psk_id, auth_sk, ikm_e)
+                        cr = hpke.hpke_setup_receiver(su, mode, enc, sk, info, psk, psk_id, auth_pk)
+                        out = [enc, cs.role, cr.role, tuple(cs.suite), cs.export(b"ctx", 33),
+                               hpke.hpke_context_export(cr, 70, b"other")]
+                        if aead_id != hpke.AEAD_EXPORT_ONLY:
+                            for i, pt in enumerate(pts):
+                                ct = cs.seal(aad, pt) if i else hpke.hpke_context_seal(cs, aad, pt)
+                                out.append(ct)
+                                out.append(cr.open(aad, ct) if i else hpke.hpke_context_open(cr, aad, ct))
+                            out += [cs.seq, cr.seq]
+                        hpke.hpke_context_clear(cs)
+                        cr.clear()
+                        return out + [cs.role, cr.role, cs.seq]
+                    got = self.both(flow)
+                    self.assertEqual(got[1:3], [hpke.ROLE_SENDER, hpke.ROLE_RECEIVER])
+                    if aead_id != hpke.AEAD_EXPORT_ONLY:
+                        self.assertEqual(got[7::2][:3], pts)
+
+                    # the randomised setup draws the same bytes in both backends
+                    def rand_flow():
+                        enc, cs = hpke.hpke_setup_sender(su, mode, pk, info, psk, psk_id, auth_sk)
+                        cr = hpke.hpke_setup_receiver(su, mode, enc, sk, info, psk, psk_id, auth_pk)
+                        return enc, cs.export(b"", 32), cr.export(b"", 32)
+                    r = self.both(rand_flow)
+                    self.assertEqual(r[1], r[2])
+                # key schedule on its own, with the intermediate values of the known-answer tests
+                def schedule():
+                    trace = hpke.HpkeKatTrace()
+                    c = hpke.hpke_key_schedule(su, hpke.ROLE_SENDER, 1, ss, info, self.PSK, self.PSK_ID, trace)
+                    d = hpke.hpke_key_schedule(su, hpke.ROLE_RECEIVER, 0, ss, info)
+                    return trace.key_schedule_context, trace.secret, c.export(b"x", 16), d.export(b"x", 16), c.role, d.role
+                self.both(schedule)
+                if aead_id == hpke.AEAD_EXPORT_ONLY:
+                    self.same_code(lambda: hpke.hpke_seal(su, pk, info, aad, b"x"), hpke.ERR_UNSUPPORTED)
+                    continue
+                pt = pts[0] + b"single shot"
+                enc, ct = self.both(lambda: hpke.hpke_seal(su, pk, info, aad, pt))
+                self.assertEqual(self.both(lambda: hpke.hpke_open(su, enc, sk, info, aad, ct)), pt)
+                enc_p, ct_p = self.both(lambda: hpke.hpke_seal_psk(su, pk, info, aad, pt, self.PSK, self.PSK_ID))
+                self.assertEqual(self.both(lambda: hpke.hpke_open_psk(su, enc_p, sk, info, aad, ct_p, self.PSK, self.PSK_ID)), pt)
+                self.same_code(lambda: hpke.hpke_open(su, enc, sk, info, aad, flip(ct, -1)), hpke.ERR_OPEN)
+                self.same_code(lambda: hpke.hpke_open(su, enc, sk, info + b"x", aad, ct), hpke.ERR_OPEN)
+                self.same_code(lambda: hpke.hpke_open(su, enc, sk, info, aad, ct[:15]), hpke.ERR_OPEN)
+                self.same_code(lambda: hpke.hpke_open_psk(su, enc_p, sk, info, aad, ct_p, bytes(40), self.PSK_ID), hpke.ERR_OPEN)
+                self.same_code(lambda: hpke.hpke_open(su, enc[:-1], sk, info, aad, ct), hpke.ERR_KEY)
+                self.same_code(lambda: hpke.hpke_seal(su, pk[:-1], info, aad, pt), hpke.ERR_KEY)
+                self.same_code(lambda: hpke.hpke_seal_psk(su, pk, info, aad, pt, bytes(31), self.PSK_ID), hpke.ERR_FAIL)
+                self.same_code(lambda: hpke.hpke_seal_psk(su, pk, info, aad, pt, self.PSK, b""), hpke.ERR_FAIL)
+                if has_auth:
+                    enc_a, ct_a = self.both(lambda: hpke.hpke_seal_auth(su, pk, info, aad, pt, sk_s))
+                    self.assertEqual(self.both(lambda: hpke.hpke_open_auth(su, enc_a, sk, info, aad, ct_a, pk_s)), pt)
+                    self.same_code(lambda: hpke.hpke_open_auth(su, enc_a, sk, info, aad, ct_a, pk), hpke.ERR_OPEN)
+                    enc_b, ct_b = self.both(lambda: hpke.hpke_seal_auth_psk(su, pk, info, aad, pt, self.PSK, self.PSK_ID, sk_s))
+                    self.assertEqual(self.both(
+                        lambda: hpke.hpke_open_auth_psk(su, enc_b, sk, info, aad, ct_b, self.PSK, self.PSK_ID, pk_s)), pt)
+                    self.same_code(lambda: hpke.hpke_seal_auth(su, pk, info, aad, pt, None), hpke.ERR_FAIL)
+                    self.same_code(lambda: hpke.hpke_setup_sender(su, 0, pk, info, b"", b"", sk_s), hpke.ERR_FAIL)
+                else:
+                    self.same_code(lambda: hpke.hpke_seal_auth(su, pk, info, aad, pt, sk), hpke.ERR_UNSUPPORTED)
+                    self.same_code(lambda: hpke.hpke_setup_receiver(su, 2, enc, sk, info, b"", b"", pk), hpke.ERR_UNSUPPORTED)
+                    self.same_code(lambda: hpke.hpke_kem_encap_derand(kem, pk, sk, ikm_e), hpke.ERR_UNSUPPORTED)
+                if hpke.hpke_kdf_is_one_stage(kdf):
+                    self.assertEqual(self.both(lambda: hpke.hpke_kdf_derive(kdf, 77, ikm)),
+                                     self.both(lambda: hpke.hpke_kdf_derive(kdf, 100, ikm))[:77])
+                else:
+                    self.same_code(lambda: hpke.hpke_kdf_derive(kdf, 16, ikm), hpke.ERR_UNSUPPORTED)
+
+    def test_context_rules_and_error_codes(self):
+        import copy
+        import pickle
+        from newciphers import hpke
+        su = hpke.HpkeSuite(0x0020, 1, 1)
+        with backend.use("native"):
+            pk, sk = hpke.hpke_generate_key_pair(su.kem)
+        for mode in ("pure", "native"):
+            with self.subTest(mode=mode), backend.use(mode):
+                enc, cs = hpke.hpke_setup_sender(su, 0, pk)
+                cr = hpke.hpke_setup_receiver(su, 0, enc, sk)
+                self.assertIsInstance(cs, hpke.HpkeContext)
+                for attempt in (copy.copy, copy.deepcopy, pickle.dumps):     # a copy would repeat nonces
+                    with self.assertRaises(NcError):
+                        attempt(cs)
+                    with self.assertRaises(NcError):
+                        attempt(cr)
+                ct = cs.seal(b"", b"one")
+                self.assertEqual(self.code(lambda: cr.seal(b"", b"x")), hpke.ERR_FAIL)        # wrong role
+                self.assertEqual(self.code(lambda: cs.open(b"", ct)), hpke.ERR_FAIL)
+                self.assertEqual(self.code(lambda: cr.open(b"", flip(ct))), hpke.ERR_OPEN)
+                self.assertEqual(cr.seq, 0)                                                   # not advanced by a failure
+                self.assertEqual(cr.open(b"", ct), b"one")
+                self.assertEqual((cs.seq, cr.seq), (1, 1))
+                self.assertEqual(self.code(lambda: cr.open(b"", ct)), hpke.ERR_OPEN)          # replay: next nonce
+                self.assertEqual(self.code(lambda: cs.export(b"", 255 * 32 + 1)), hpke.ERR_FAIL)
+                self.assertEqual(self.code(lambda: cs.seal("aad", b"x")), hpke.ERR_FAIL)
+                cs.clear()
+                self.assertEqual((cs.role, cs.seq), (0, 0))
+                for use in (lambda: cs.seal(b"", b"x"), lambda: cs.export(b"", 8)):
+                    self.assertEqual(self.code(use), hpke.ERR_FAIL)
+        cases = [
+            (lambda: hpke.hpke_generate_key_pair(0x21), hpke.ERR_UNSUPPORTED),
+            (lambda: hpke.hpke_generate_key_pair("x"), hpke.ERR_UNSUPPORTED),
+            (lambda: hpke.hpke_derive_key_pair(1 << 20, b"ikm"), hpke.ERR_UNSUPPORTED),
+            (lambda: hpke.hpke_public_from_private(0x20, bytes(31)), hpke.ERR_KEY),
+            (lambda: hpke.hpke_public_from_private(0x10, bytes(32)), hpke.ERR_KEY),
+            (lambda: hpke.hpke_public_from_private(0x20, "sk"), hpke.ERR_FAIL),
+            (lambda: hpke.hpke_deserialize_public_key(0x10, bytes(65)), hpke.ERR_KEY),
+            (lambda: hpke.hpke_deserialize_public_key(0x41, b"\xff" * 1184), hpke.ERR_KEY),
+            (lambda: hpke.hpke_deserialize_private_key(0x11, b"\xff" * 48), hpke.ERR_KEY),
+            (lambda: hpke.hpke_setup_sender((0x20, 1), 0, pk), hpke.ERR_FAIL),
+            (lambda: hpke.hpke_setup_sender((0x20, 9, 1), 0, pk), hpke.ERR_UNSUPPORTED),
+            (lambda: hpke.hpke_setup_sender(su, 4, pk), hpke.ERR_FAIL),
+            (lambda: hpke.hpke_setup_sender(su, 1, pk), hpke.ERR_FAIL),
+            (lambda: hpke.hpke_setup_sender(su, 2, pk), hpke.ERR_FAIL),
+            (lambda: hpke.hpke_setup_sender(su, 0, pk, b"", bytes(32), b""), hpke.ERR_FAIL),
+            (lambda: hpke.hpke_setup_receiver(su, 0, bytes(32), sk), hpke.ERR_KEY),            # low-order point
+            (lambda: hpke.hpke_setup_receiver(su, 0, pk, sk, b"", b"", b"", pk), hpke.ERR_FAIL),
+            (lambda: hpke.hpke_key_schedule(su, 3, 0, bytes(32)), hpke.ERR_FAIL),
+            (lambda: hpke.hpke_key_schedule(su, 1, 0, bytes(31)), hpke.ERR_FAIL),
+            (lambda: hpke.hpke_kem_decap(0x20, bytes(31), sk), hpke.ERR_KEY),
+            (lambda: hpke.hpke_kem_encap_derand(0x41, bytes(1184), None, bytes(31)), hpke.ERR_FAIL),
+        ]
+        for i, (fn, expect) in enumerate(cases):
+            with self.subTest(case=i):
+                self.same_code(fn, expect)
+
+
+class Keys(unittest.TestCase):
+    """Key encodings, import checks, wrapped keys and the key hierarchy in both backends."""
+
+    def tearDown(self):
+        set_randombytes_hook(None)
+
+    def both(self, fn, seed=None):
+        out = []
+        for mode in ("pure", "native"):
+            if seed is not None:
+                set_randombytes_hook(NistCtrDrbg(hashlib.sha384(seed).digest()).random_bytes)
+            try:
+                with backend.use(mode):
+                    out.append(fn())
+            finally:
+                set_randombytes_hook(None)
+        self.assertEqual(out[0], out[1])
+        return out[1]
+
+    def code(self, fn):
+        from newciphers import keys
+        try:
+            fn()
+        except keys.KeysError as e:
+            return e.code
+        return "no error"
+
+    def same_code(self, fn, expect=None):
+        with backend.use("pure"):
+            pure = self.code(fn)
+        with backend.use("native"):
+            native = self.code(fn)
+        self.assertEqual(pure, native)
+        self.assertNotEqual(native, "no error")
+        if expect is not None:
+            self.assertEqual(native, expect)
+
+    def test_algorithm_table_is_the_one_of_the_c_library(self):
+        from newciphers import keys
+        count = const("NC_KEYS_ALG_COUNT")
+        self.assertEqual(count, len(keys.ALGS))
+        with backend.use("native"):
+            rows = [keys.keys_alg_at(i) for i in range(count)]
+            self.assertIsNone(keys.keys_alg_at(count))
+            self.assertEqual(keys.keys_alg_at.newciphers_native, "nc_keys_alg_at")
+        self.assertEqual(tuple(rows), keys.ALGS)                    # every field of every row
+        for row in keys.ALGS:
+            self.assertEqual(const("NC_KEYS_ALG_" + row.name.upper()), int(row.alg))
+            self.assertEqual(self.both(lambda: keys.alg_info(row.alg)), row)
+            self.assertEqual(self.both(lambda: keys.alg_info(int(row.alg))), row)
+            self.assertEqual(self.both(lambda: keys.alg_from_name(row.name)), row.alg)
+            if row.std_name:
+                self.assertEqual(self.both(lambda: keys.alg_from_name(row.std_name)), row.alg)
+            if row.oid:
+                self.assertEqual(self.both(lambda: keys.alg_from_oid(row.oid)), row.alg)
+                self.assertEqual(self.both(lambda: keys.alg_from_oid(bytearray(row.oid))), row.alg)
+        for unknown in (0, 0x0104, 0x9999, -1, 1 << 40, None, "mlkem_768"):
+            self.assertIsNone(self.both(lambda: keys.alg_info(unknown)))
+        for unknown in ("", "ML-KEM-769", "mlkem_768 ", "ML-KEM-768\x00x", "schön", 5, None, b"mlkem_768"):
+            self.assertIsNone(self.both(lambda: keys.alg_from_name(unknown)))
+        for unknown in (b"", b"\x2b\x65", bytes.fromhex("608648016503040404")):
+            self.assertIsNone(self.both(lambda: keys.alg_from_oid(unknown)))
+
+    def test_der(self):
+        from newciphers import keys
+        from newciphers.keys import der
+        rnd = random.Random(17)
+        doc = der.tlv(der.SEQUENCE, der.tlv(der.INTEGER, b"\x01") + der.tlv(der.OID, bytes.fromhex("2b656e"))
+                      + der.tlv(der.BIT_STRING, b"\x00" + bytes(40)) + der.tlv(der.OCTET_STRING, bytes(300))
+                      + der.tlv(der.ctx_cons(0), der.tlv(der.NULL, b"")))
+
+        def walk():
+            top = der.Reader(doc)
+            seq = top.expect(der.SEQUENCE)
+            r = der.Reader(seq)
+            out = [top.at_end(), r.at_end(), r.pos]
+            out.append(der.get_uint(r.expect(der.INTEGER)))
+            oid = r.expect(der.OID)
+            der.check_oid(oid)
+            out.append(der.get_bits(r.expect(der.BIT_STRING)))
+            save = r.pos
+            try:
+                r.expect(der.INTEGER)
+            except keys.KeysError as e:
+                out.append((e.code, r.pos == save))                 # the reader does not advance on failure
+            out.append(r.read())
+            out.append(r.read())
+            out += [r.at_end(), r.pos, oid]
+            try:
+                r.read()
+            except keys.KeysError as e:
+                out.append(e.code)
+            r.pos = save                                            # the cursor is public and may be moved back
+            out.append(r.read()[0])
+            der.check_tree(doc)
+            return out
+
+        got = self.both(walk)
+        self.assertEqual(got[:4], [True, False, 0, 1])
+        for tag, n in ((0x04, 0), (0x30, 1), (0x04, 127), (0x04, 128), (0x30, 255), (0xA0, 256), (0x04, 65535),
+                       (0x81, 65536), (0x04, 0xFFFFFFFF)):
+            self.assertEqual(self.both(lambda: der.header(tag, n))[0], tag)
+        for n in (0, 1, 127, 128, 300):
+            content = rnd.randbytes(n)
+            element = self.both(lambda: der.tlv(der.OCTET_STRING, content))
+            self.assertTrue(element.endswith(content) and element[0] == der.OCTET_STRING)
+            self.assertEqual(self.both(lambda: der.Reader(element).read()), (der.OCTET_STRING, content))
+        self.same_code(lambda: der.header(0x1F, 1), "arg")
+        self.same_code(lambda: der.header(0x04, 1 << 32), "arg")
+        for blob in (b"", b"\x30", b"\x30\x80", b"\x30\x81\x05", b"\x30\x82\x00\x05" + bytes(5), b"\x1f\x01\x00",
+                     b"\x30\x03\x02\x01", b"\x04\x85\x01\x00\x00\x00\x00"):
+            self.same_code(lambda: der.Reader(blob).read(), "format")           # header rules
+        for blob in (b"\x30\x02\x05\x01", b"\x05\x01\x00", b"\x01\x01\x05", b"\x10\x00", b"\x24\x00", b"\x00\x00",
+                     b"".join(b"\x30" + bytes([2 * (18 - i)]) for i in range(1, 18)) + b"\x05\x00"):
+            self.same_code(lambda: der.check_tree(blob), "format")              # content rules, nesting bound
+        self.same_code(lambda: der.Reader(b"\x04\x00").expect(der.INTEGER), "format")
+        for val in (b"", b"\x80", b"\x00\x01", bytes(5), b"\xff"):
+            self.same_code(lambda: der.get_uint(val), "format")
+        for val in (b"\x00", b"\x7f", b"\x00\x80", b"\x7f\xff\xff\xff"):
+            self.both(lambda: der.get_uint(val))
+        for val in (b"", b"\x80\x01", b"\x2b\x81"):
+            self.same_code(lambda: der.check_oid(val), "format")
+        for val in (b"", b"\x08\x00", b"\x01", b"\x03\x07"):
+            self.same_code(lambda: der.get_bits(val), "format")
+        self.assertEqual(self.both(lambda: der.get_bits(b"\x03\xf8")), (b"\xf8", 3))
+        self.assertEqual(self.both(lambda: der.get_bits(b"\x00")), (b"", 0))
+        for _ in range(60):                                         # a small mutation fuzzer over both readers
+            blob = bytearray(doc[:rnd.randrange(1, 60)])
+            for _ in range(rnd.randrange(1, 4)):
+                blob[rnd.randrange(len(blob))] = rnd.randrange(256)
+            blob = bytes(blob)
+            self.both(lambda: (self.code(lambda: der.check_tree(blob)), self.code(lambda: der.Reader(blob).read())))
+
+    def keypairs(self):
+        """(algorithm, public key, private key in the library's format, seed or None)."""
+        from newciphers import keys, mldsa, mlkem, slhdsa, x25519
+        seed64, seed32 = bytes(range(64)), bytes(range(100, 132))
+        with backend.use("native"):
+            out = []
+            for name in ("mlkem_512", "mlkem_768", "mlkem_1024"):
+                pk, sk = getattr(mlkem, name).keypair_derand(seed64)
+                out.append((keys.alg_from_name(name), pk, sk, seed64))
+            for name in ("mldsa_44", "mldsa_65", "mldsa_87"):
+                pk, sk = getattr(mldsa, name).keypair_internal(seed32)
+                out.append((keys.alg_from_name(name), pk, sk, seed32))
+            for name in ("sha2_128f", "shake_128f", "sha2_192s", "shake_256f"):
+                pk, sk = slhdsa.PARAMETER_SETS[name].keypair()
+                out.append((keys.alg_from_name("slhdsa_" + name), pk, sk, None))
+            xsk = bytes(range(32))
+            out.append((keys.Alg.X25519, x25519.x25519_public_from_private(xsk), xsk, None))
+        return out
+
+    def test_encodings(self):
+        from newciphers import keys
+        from newciphers.keys import pem
+        for alg, pk, sk, seed in self.keypairs():
+            with self.subTest(alg=alg.name):
+                spki = self.both(lambda: keys.spki_encode(alg, pk))
+                self.assertEqual(self.both(lambda: keys.spki_decode(spki)), (alg, pk))
+                self.assertEqual(self.both(lambda: tuple(keys.spki_parse(bytearray(spki))))[2], pk)
+                text = self.both(lambda: pem.encode(pem.PUBLIC, spki))
+                self.assertEqual(self.both(lambda: pem.decode(pem.PUBLIC, text)), spki)
+                self.assertEqual(self.both(lambda: pem.decode(pem.PUBLIC, text.decode("ascii").replace("\n", "\r\n"))), spki)
+                forms = [keys.PrivateKey(alg, keys.RAW, None, sk)] if seed is None else [
+                    keys.PrivateKey(alg, keys.SEED, seed), keys.PrivateKey(alg, keys.EXPANDED, None, sk),
+                    keys.PrivateKey(alg, keys.BOTH, seed, sk)]
+                forms.append(forms[-1]._replace(public=pk))
+                for k in forms:
+                    blob = self.both(lambda: keys.pkcs8_encode(k))
+                    back = self.both(lambda: tuple(keys.pkcs8_decode(blob)))
+                    self.assertEqual(back, tuple(k))
+                    raw = self.both(lambda: tuple(keys.pkcs8_parse(blob)))
+                    self.assertEqual((raw[0], raw[5]), (1 if k.public else 0, k.public))
+                    ptext = self.both(lambda: pem.encode(pem.PRIVATE, blob))
+                    self.assertEqual(self.both(lambda: pem.decode(pem.PRIVATE, ptext)), blob)
+                    self.same_code(lambda: keys.pkcs8_decode(blob[:-1]), "format")
+                    self.same_code(lambda: keys.pkcs8_decode(blob + b"\0"), "format")
+                    self.same_code(lambda: pem.decode(pem.PUBLIC, ptext), "format")
+                for is_private, key in ((False, pk), (True, sk)) + (((True, seed),) if seed else ()):
+                    box = self.both(lambda: keys.raw_encode(alg, is_private, key))
+                    self.assertEqual(self.both(lambda: keys.raw_decode(box)), (alg, is_private, key))
+                    self.same_code(lambda: keys.raw_decode(box[:-1]), "format")
+                self.same_code(lambda: keys.spki_encode(alg, pk[:-1]), "length")
+                self.same_code(lambda: keys.spki_decode(spki[:-1]), "format")
+                self.same_code(lambda: keys.raw_encode(alg, True, pk + sk + b"x"), "length")
+                self.same_code(lambda: keys.pkcs8_encode(forms[0]._replace(form="other")), "arg")
+                self.same_code(lambda: keys.pkcs8_encode(forms[0]._replace(has_attributes=True)), "arg")
+        hqc = keys.alg_from_name("hqc_1")
+        cases = [(lambda: keys.spki_encode(hqc, bytes(2241)), "unsupported"), (lambda: keys.spki_encode(0x9999, b"x"), "arg"),
+                 (lambda: keys.spki_encode(keys.Alg.X25519, "pk"), "arg"), (lambda: keys.spki_decode("der"), "arg"),
+                 (lambda: keys.pkcs8_encode("key"), "arg"),
+                 (lambda: keys.pkcs8_encode(keys.PrivateKey(hqc, keys.RAW, None, bytes(32))), "unsupported"),
+                 (lambda: keys.pkcs8_encode(keys.PrivateKey(keys.Alg.X25519, keys.RAW, None, bytes(31))), "length"),
+                 (lambda: keys.pkcs8_encode(keys.PrivateKey(keys.Alg.X25519, keys.SEED, bytes(32))), "arg"),
+                 (lambda: keys.pkcs8_encode(keys.PrivateKey(keys.Alg.X25519, keys.RAW, None, "sk")), "arg"),
+                 (lambda: keys.raw_encode(hqc, 1, bytes(32)), "arg"), (lambda: keys.raw_encode(0x9999, True, bytes(32)), "arg"),
+                 (lambda: keys.raw_decode(b"NCRK\x02\x01" + bytes(6)), "format"), (lambda: keys.raw_decode(bytes(11)), "format"),
+                 (lambda: pem.encode("bad--label", b"x"), "arg"), (lambda: pem.encode(pem.PUBLIC, b""), "arg"),
+                 (lambda: pem.encode(5, b"x"), "arg"), (lambda: pem.encode("nul\x00label", b"x"), "arg"),
+                 (lambda: pem.decode(pem.PUBLIC, b"-----BEGIN PUBLIC KEY-----\n"), "format"),
+                 (lambda: pem.decode(pem.PUBLIC, "-----BEGIN PUBLIC KEY-----\nä\n-----END PUBLIC KEY-----\n"), "format"),
+                 (lambda: pem.decode("", b"x"), "arg")]
+        for i, (fn, expect) in enumerate(cases):
+            with self.subTest(case=i):
+                self.same_code(fn, expect)
+        self.both(lambda: keys.raw_encode(hqc, True, bytes(32)))         # the raw container takes every algorithm
+
+    def test_import_checks(self):
+        from newciphers import keys
+        from newciphers.keys import check
+        importers = {0x01: check.mlkem_import, 0x02: check.mldsa_import, 0x03: check.slhdsa_import}
+        for alg, pk, sk, seed in self.keypairs():
+            fn = importers.get(int(alg) >> 8)
+            if fn is None or (not FULL and alg.name not in ("MLKEM_768", "MLDSA_44", "SLHDSA_SHAKE_128F", "SLHDSA_SHA2_128F")):
+                continue
+            with self.subTest(alg=alg.name):
+                forms = [keys.PrivateKey(alg, keys.RAW, None, sk, pk)] if seed is None else [
+                    keys.PrivateKey(alg, keys.SEED, seed), keys.PrivateKey(alg, keys.EXPANDED, None, sk, pk),
+                    keys.PrivateKey(alg, keys.BOTH, seed, sk)]
+                for k in forms:
+                    self.assertEqual(self.both(lambda: fn(k), seed=b"import"), (pk, sk))
+                self.same_code(lambda: fn(forms[-1]._replace(public=flip(pk, 9))), "mismatch")
+                if seed is not None:
+                    self.same_code(lambda: fn(forms[-1]._replace(key=flip(sk, 70))), "mismatch")
+                    self.same_code(lambda: fn(forms[0]._replace(seed=seed[:-1])), "length")
+                else:
+                    self.same_code(lambda: fn(forms[0]._replace(key=flip(sk, len(sk) - 1))), "mismatch")
+                self.same_code(lambda: fn(forms[0]._replace(alg=keys.Alg.X25519)), "arg")
+                self.same_code(lambda: fn("key"), "arg")
+
+    def test_envelope_and_hierarchy(self):
+        from newciphers import hpke, keys
+        from newciphers.keys import envelope as env, hierarchy
+        rnd = random.Random(18)
+        master = rnd.randbytes(48)
+        for purpose, key_id, epoch, outlen, hash_id in (("kek", b"tenant-17", 3, 32, hierarchy.SHA384),
+                                                        (b"aead-key", b"", 0, 1, hierarchy.SHA256),
+                                                        ("p" * 255, bytes(255), (1 << 64) - 1, 255 * 64, hierarchy.SHA512)):
+            sub = self.both(lambda: hierarchy.derive(master, purpose, key_id, epoch, outlen, hash_id))
+            self.assertEqual(len(sub), outlen)
+            self.both(lambda: hierarchy.derive_info(purpose, key_id, epoch, outlen))
+        self.assertEqual(self.both(lambda: hierarchy.derive(master, "kek")), self.both(
+            lambda: hierarchy.derive(master, b"kek", b"", 0, 32, hierarchy.SHA384)))
+        for fn, expect in ((lambda: hierarchy.derive(master[:31], "kek"), "length"), (lambda: hierarchy.derive("m", "kek"), "arg"),
+                           (lambda: hierarchy.derive(master, ""), "length"), (lambda: hierarchy.derive(master, "kek", bytes(256)), "length"),
+                           (lambda: hierarchy.derive(master, "kek", b"", -1), "arg"), (lambda: hierarchy.derive(master, "kek", b"", 0, 0), "length"),
+                           (lambda: hierarchy.derive(master, "kek", b"", 0, 255 * 32 + 1, hierarchy.SHA256), "length"),
+                           (lambda: hierarchy.derive(master, "kek", b"", 0, 32, 7), "unsupported"),
+                           (lambda: hierarchy.derive_info(5), "arg"), (lambda: hierarchy.derive_info("kek", b"", 1 << 64), "arg")):
+            self.same_code(fn, expect)
+
+        kek = self.both(lambda: hierarchy.derive(master, "kek", b"tenant-17", 3))
+        data_key = rnd.randbytes(32)
+        xsk = bytes(range(32))
+        pkcs8 = keys.pkcs8_encode(keys.PrivateKey(keys.Alg.X25519, keys.RAW, None, xsk))
+        raw = keys.raw_encode(keys.alg_from_name("hqc_1"), True, bytes(32))
+        to_kek = env.WrapTo.with_kek(kek, b"tenant-17/3")
+        with_kek = env.UnwrapWith(kek=kek)
+        payloads = ((data_key, 0, env.FORM_OPAQUE, b"file-0042"), (pkcs8, keys.Alg.X25519, env.FORM_PKCS8, b""),
+                    (raw, keys.alg_from_name("hqc_1"), env.FORM_RAW, bytes(255)), (rnd.randbytes(1), 0, env.FORM_OPAQUE, b"x"))
+        for key, key_alg, key_form, key_id in payloads:
+            c = self.both(lambda: env.wrap(to_kek, key, key_alg, key_form, key_id))         # KWP is deterministic
+            got, info = self.both(lambda: env.unwrap(with_kek, c))
+            self.assertEqual((got, info.key_id, info.kek_id, info.method, info.suite), (key, key_id, b"tenant-17/3", env.METHOD_KWP, None))
+            self.assertEqual(self.both(lambda: env.wrapped_parse(bytearray(c))), info)
+            self.assertEqual(self.both(lambda: env.from_pem(env.to_pem(c))), c)
+        plain = self.both(lambda: env.kwp_wrap(kek, data_key))
+        self.assertEqual(self.both(lambda: env.kwp_unwrap(kek, plain)), data_key)
+        self.same_code(lambda: env.kwp_unwrap(kek, flip(plain)), "auth")
+        self.same_code(lambda: env.kwp_unwrap(kek[:-1], plain), "length")   # not a key at all: an argument error, as in kwp_wrap
+        self.same_code(lambda: env.kwp_unwrap(kek, plain[:-1]), "auth")
+        self.same_code(lambda: env.kwp_unwrap(kek, plain[:8]), "length")
+        self.same_code(lambda: env.kwp_wrap(kek[:-1], data_key), "length")
+        self.same_code(lambda: env.kwp_wrap(kek, b""), "length")
+
+        suites = (env.SUITE_CLASSICAL_X25519, env.SUITE_DEFAULT) if not FULL else (
+            env.SUITE_CLASSICAL_X25519, env.SUITE_DEFAULT, env.SUITE_MLKEM1024, env.SUITE_CLASSICAL_P384)
+        psk, psk_id = rnd.randbytes(32), b"psk-1"
+        c_kwp = env.wrap(to_kek, data_key, key_id=b"k")
+        for suite in suites:
+            with self.subTest(suite=suite):
+                with backend.use("native"):
+                    pk, sk = hpke.hpke_derive_key_pair(suite.kem, rnd.randbytes(64))
+                for to, with_ in ((env.WrapTo.recipient(pk, suite, kek_id=b"r"), env.UnwrapWith(sk=sk)),
+                                  (env.WrapTo.recipient(pk, suite, psk, psk_id), env.UnwrapWith(sk=sk, psk=psk, psk_id=psk_id))):
+                    c = self.both(lambda: env.wrap(to, pkcs8, keys.Alg.X25519, env.FORM_PKCS8, b"id"), seed=b"wrap")
+                    got, info = self.both(lambda: env.unwrap(with_, c))
+                    self.assertEqual((got, info.suite, info.key_alg, info.key_form), (pkcs8, suite, keys.Alg.X25519, env.FORM_PKCS8))
+                    self.assertEqual(self.both(lambda: env.wrapped_parse(c)), info)
+                    moved = self.both(lambda: env.rewrap(with_, to_kek, c))                  # to the KEK: deterministic
+                    self.assertEqual(self.both(lambda: env.unwrap(with_kek, moved))[0], pkcs8)
+                    back = self.both(lambda: env.rewrap(with_kek, to, c_kwp), seed=b"rewrap")
+                    self.assertEqual(self.both(lambda: env.unwrap(with_, back))[0], data_key)
+                    for i in (0, 5, 13, 25, len(c) - 1):
+                        self.both(lambda: self.code(lambda: env.unwrap(with_, flip(c, i))))
+                    self.same_code(lambda: env.unwrap(with_kek, c), "auth")                  # a method the caller holds no key for
+                    self.same_code(lambda: env.unwrap(env.UnwrapWith(sk=flip(sk, 1)), moved), "auth")
+                self.same_code(lambda: env.wrap(env.WrapTo.recipient(pk[:-1], suite), data_key), "arg")
+                self.same_code(lambda: env.wrap(env.WrapTo.recipient(pk, suite, bytes(31), b"id"), data_key), "arg")
+        cases = [(lambda: env.wrap("to", data_key), "arg"), (lambda: env.wrap(to_kek, b""), "length"),
+                 (lambda: env.wrap(to_kek, "key"), "arg"), (lambda: env.wrap(to_kek, data_key, key_id=bytes(256)), "length"),
+                 (lambda: env.wrap(env.WrapTo.with_kek(kek[:-1]), data_key), "length"),
+                 (lambda: env.wrap(env.WrapTo.with_kek(kek, bytes(256)), data_key), "length"),
+                 (lambda: env.wrap(to_kek, data_key, keys.Alg.X25519), "arg"),
+                 (lambda: env.wrap(to_kek, data_key, keys.Alg.X25519, env.FORM_PKCS8), "format"),
+                 (lambda: env.wrap(to_kek, data_key, 0, 9), None),
+                 (lambda: env.wrap(env.WrapTo.recipient(bytes(32), (0x20, 1, 0xFFFF)), data_key), "unsupported"),
+                 (lambda: env.wrap(env.WrapTo.recipient(bytes(32), (0x21, 1, 1)), data_key), "unsupported"),
+                 (lambda: env.unwrap("with", c_kwp), "arg"), (lambda: env.unwrap(with_kek, c_kwp[:-1]), "format"),
+                 (lambda: env.unwrap(with_kek, "c"), "arg"), (lambda: env.unwrap(env.UnwrapWith(kek=flip(kek)), c_kwp), "auth"),
+                 (lambda: env.unwrap(env.UnwrapWith(kek=kek[:-1]), c_kwp), "length"),
+                 (lambda: env.unwrap(env.UnwrapWith(sk=bytes(32)), c_kwp), "auth"),
+                 (lambda: env.unwrap(env.UnwrapWith(), c_kwp), "auth"),
+                 (lambda: env.wrapped_parse(b"NCWK" + bytes(20)), "unsupported"), (lambda: env.wrapped_parse(bytes(40)), "format"),
+                 (lambda: env.rewrap(with_kek, "to", c_kwp), "arg"), (lambda: env.rewrap(with_kek, to_kek, flip(c_kwp, 30)), "auth")]
+        for i, (fn, expect) in enumerate(cases):
+            with self.subTest(case=i):
+                self.same_code(fn, expect)
+        for i in range(len(c_kwp)):                                 # every octet of a KWP container
+            self.both(lambda: self.code(lambda: env.unwrap(with_kek, flip(c_kwp, i))))
+
+
 class ErrorParity(unittest.TestCase):
     """Wrong lengths and types: the same kind of result from both backends.
 
@@ -639,7 +1563,9 @@ class ErrorParity(unittest.TestCase):
                     op = getattr(module, "%s_%s" % (scheme, method), None)
                 if op is None or getattr(op, "newciphers_pure", None) is None:
                     continue
-                inputs = [p for p in params if p[0] in ("in", "int", "size")]
+                if any(p[0] in ("cstr", "pin", "outptr", "outval", "cursor") for p in params):
+                    continue        # shapes of the key encodings: compared one by one in class Keys
+                inputs = [p for p in params if p[0] in ("in", "int", "uint", "size")]
                 base = []
                 for p in inputs:
                     if p[0] == "in":
@@ -702,10 +1628,12 @@ class ZzCoverage(unittest.TestCase):
     def test_every_c_function_is_wired(self):
         wired = backend.info()["wired"]
         self.assertEqual(sorted(wired), sorted(_spec.SCHEMES))
-        text = " ".join(str(v) for s in wired.values() for v in s["native"].values())
-        missing = [n for n in _spec.FUNCTIONS if n not in text]
-        self.assertEqual(missing, [])
-        self.assertEqual(len(_spec.SCHEMES), 16)
+        named = {n for s in wired.values() for v in s["native"].values() for n in str(v).replace("/", " ").split()}
+        self.assertEqual(sorted(set(_spec.FUNCTIONS) - named), [])
+        self.assertEqual(sorted(named - set(_spec.FUNCTIONS)), [])      # and nothing that does not exist
+        # helpers that stay pure Python in every mode are listed by name, with the reason in _schemes.py
+        self.assertEqual(sorted(_schemes.NEUTRAL), ["accordion", "aead"])
+        self.assertEqual(len(_spec.SCHEMES), 24)
 
     def test_every_c_function_was_called(self):
         never = sorted(set(_spec.FUNCTIONS) - _trace)

@@ -622,7 +622,13 @@ fn run_file(kind: &str) -> std::collections::BTreeMap<String, usize> {
     // QB_VECTOR_DIR may point to a directory with (larger) vector files of the same format.
     let dir = std::env::var("QB_VECTOR_DIR").unwrap_or_else(|_| format!("{}/tests/data", env!("CARGO_MANIFEST_DIR")));
     let path = format!("{}/qb_{}_{}.txt", dir, kind, super::super::params::VARIANT);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
+    // The file must really be inside that directory (links and ".." resolved).
+    let base = std::fs::canonicalize(&dir).unwrap_or_else(|e| panic!("cannot resolve {dir}: {e}"));
+    let real = std::fs::canonicalize(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
+    if !real.starts_with(&base) {
+        panic!("{path} is outside {dir}");
+    }
+    let text = std::fs::read_to_string(&real).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
     let mut counts = std::collections::BTreeMap::new();
     for (ln, line) in text.lines().enumerate() {
         if line.starts_with('#') || line.trim().is_empty() {

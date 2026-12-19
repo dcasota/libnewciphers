@@ -8,10 +8,14 @@ and independently reviewed in:
 - ML-KEM / ML-DSA / SLH-DSA – listed with justification in `src/mlkem/README.md`,
   `src/mldsa/README.md`, `src/slhdsa/README.md` (upstream CT hooks, FIPS 203/204/205 references)
 
+The markings of the libraries added after the audit (`nc_aead`, `nc_ecdh`, `nc_hpke`, `nc_keys`)
+are listed with their justification in this file, in the section "Markings of the libraries added
+after the audit". They have **not** been through the independent review.
+
 Mechanical checks of the markings (public-output containment, key independence) and the overall
 evidence are described in `docs/CT_EVIDENCE.md`.
 
-## Totals (counted in the source tree on 2026-12-18, after the production-readiness audit)
+## Totals (counted in the source tree on 2026-12-19; the sixteen schemes as after the production-readiness audit, plus the libraries added since)
 
 Counted with a search for the marking macros (`NC_CT_DECLASSIFY`, `faest_declassify`,
 `CT_TESTING_MAKE_PUBLIC`, `MLK_/MLD_/SLH_CT_TESTING_DECLASSIFY`) over `src/`, macro definitions
@@ -34,11 +38,24 @@ excluded. "Active" = compiled into the default build with `NC_CT_TESTING`.
 | – | ML-KEM | 6 | `indcpa.c:495/573`, `kem.c:98/100/184/253` |
 | – | ML-DSA | 18 | `poly.c:1003`, `poly_kl.c:242/250/259/266`, `sign.c` 13 |
 | – | SLH-DSA | 7 | `nc_slhdsa_api.c:107`, `upstream/slh_dsa.c:323/531/566/630/675/727` |
+| new | `nc_aead` | 5 | `nc_aead.c:368/719/832/920/928` |
+| new | `nc_ecdh` | 6 | `ecdh_curve.inc:304/308/344/379/421/434` (one template, compiled once per curve: 18 in the object code) |
+| new | `nc_hpke` | 1 | `nc_hpke.c:454` |
+| new | `nc_keys` | 4 | `nc_keys_pem.c:63/243`, `nc_keys_check_util.h:19`, `nc_keys_envelope.c:49` |
+| new | `nc_hash`, `nc_kdf`, `nc_x25519`, `nc_hybrid` | 0 | no markings |
 
 **Group A + B: 134 active sites** (A 93, B 41). **With the three FIPS schemes: 165.**
+**With the 16 sites of the libraries added after the audit: 181.**
 Counted per distinct value rather than per line, FAEST's 72 per-file sites are 6 values (the same
 six lines in each of the 12 generated parameter files), which gives 68 distinct markings in
-groups A + B.
+groups A + B. The 16 new sites are 14 distinct values: in `ecdh_curve.inc` the bits `valid` and
+`finite` are each marked in two functions.
+
+The numbers of the sixteen schemes were counted on 2026-12-18. The search was repeated on
+2026-12-19 on the tree with the new libraries: the same counts (after the inactive sites listed
+below) and, where spot-checked (Ascon, wGCM, HQC, ML-KEM, ML-DSA), the same lines. The sites of the new libraries were counted on
+2026-12-19 with the same search over `src/aead`, `src/ecdh`, `src/hpke`, `src/keys`, `src/hash`,
+`src/kdf`, `src/x25519` and `src/hybrid`.
 
 Not active in the default build: QR-UOV `linsys.c:118` (the rank; only with
 `-DNC_QRUOV_SPEC_COMPAT=ON`, where it replaces `qruov_common.c:131`), UOV `ov.c:247`,
@@ -79,3 +96,61 @@ ML-DSA: the audit exposed `nc_mldsa_<ps>_pk_from_sk`, which makes two existing u
 reachable: `sign.c:1764` (the Boolean result of the key-validity check) and `sign.c:1776` (the
 recomputed public key). The marking lines themselves were not changed by the audit. They are
 exercised by the `mldsa<nn>_ext` targets of `ct_check` and by `ct_audit mldsa_65_pk_from_sk`.
+
+## Markings of the libraries added after the audit
+
+Sixteen sites in `nc_aead`, `nc_ecdh`, `nc_hpke` and `nc_keys`. `nc_hash`, `nc_kdf`, `nc_x25519`
+and `nc_hybrid` have none: they handle their verdicts without a branch and leave the marking of
+return values to the caller or the test harness.
+
+Status of these sites: each has a written argument in a comment at the site, repeated below, and
+all of them were exercised by the Valgrind run of 2026-12-19 in normal mode (`docs/CT_EVIDENCE.md`,
+section 6: 0 reports with GCC 12.5 and clang 22.1). They were **not** seen by the independent
+reviewers, the strict mode was not run on the new targets as a whole, and `ct_audit` (public-output
+containment, key independence) was not run on them.
+
+### `src/aead/nc_aead.c` (5)
+
+| Site | Value | Why it is public |
+|---|---|---|
+| `:368` (AES-GCM decryption) | `ok`: 1-bit result of the constant-time comparison of the computed tag with the received tag | Accept or reject is public by design: it is the return value. The comparison accumulates the differences over the whole tag and is reduced to one bit without a branch; the tag is checked before any keystream is applied. |
+| `:719` (`nc_aead_chacha20_poly1305_decrypt`) | `ok`: 1-bit tag verdict | The same: only the verdict is marked, and it is the return value. Nothing is decrypted before it. |
+| `:832` (`nc_aead_aes_kw_unwrap`) | `ok`: 1-bit result of the constant-time comparison of the recovered initial value with the constant of SP 800-38F | Accept or reject of the unwrapping is the return value. On reject the output is zeroed. |
+| `:920` (`nc_aead_aes_kwp_unwrap`) | `ok`: 1-bit verdict of the three KWP checks together (initial value, range of the length field, zero padding) | Accept or reject is the return value. The three checks are computed in constant time and combined before anything is revealed; the length field is secret until then, so the padding is tested under a mask `index >= length` over the last eight bytes, not in a loop bounded by the length. |
+| `:928` (`nc_aead_aes_kwp_unwrap`, after acceptance) | `mli`: the plaintext length from the KWP length field | It is an output of the function (`*ptlen`), and it is marked only after the verdict is "accept". On reject it is never marked. |
+
+### `src/ecdh/ecdh_curve.inc` (6 lines, 4 values; the template is compiled once per curve)
+
+| Site | Value | Why it is public |
+|---|---|---|
+| `:379` (`keypair`) | `accept`: 1 bit, "the candidate c is at most n - 2" | The comparison is constant-time; only its result is revealed. A rejected candidate is discarded and wiped and never becomes part of a key, so the bit describes a value that is not used. For the accepted candidate the bit says c <= n - 2, which holds for every private key by definition of the key space. Candidates are independent draws, so the number of rejections says nothing about the accepted one. It is the rejection flag that FIPS 186-5 A.4.2 and SP 800-56A 5.6.1.2.2 make visible anyway. Rejection probability: below 2^-32 (P-256), 2^-190 (P-384), 2^-260 (P-521). |
+| `:344` (`public_from_private`), `:421` (`shared_secret`) | `valid`: 1 bit, "the private key is in [1, n - 1]" | Constant-time comparison. The bit is 1 for every key that `keypair` produces. A 0 says only that the caller passed a value that is not a private key (0 or at least n); the function then stops with an error, which the caller sees in any case. |
+| `:308` (`ec_base_mult`), `:434` (`shared_secret`) | `finite`: 1 bit, "the result is not the point at infinity" | For d in [1, n - 1] and a point of prime order n (the base point, or a peer key that passed the full validation) d·Q is never the point at infinity, so the bit is the constant 1 for all valid inputs. It implements the error exit of SP 800-56A 5.7.1.2 step 2 and is kept as a defence against a fault or a bug. |
+| `:304` (`ec_base_mult`) | `out`: the public key 0x04 ‖ X ‖ Y | It is the public output of `keypair` and `public_from_private`. |
+
+### `src/hpke/nc_hpke.c` (1)
+
+| Site | Value | Why it is public |
+|---|---|---|
+| `:454` (`grp_dh`, X25519 with the all-zero check) | `r`: the return code of `nc_x25519_shared_secret`, that is the verdict "the X25519 result is all zero" | The verdict is a function of the peer's public value alone. `nc_x25519` clamps the scalar to k = 8·m with 2^251 <= m < 2^252. The result is zero exactly when [k]P is the neutral element. The curve has order 8·l and its twist 4·l' with primes l, l' > 2^252 > m, so neither divides k: [k]P is neutral exactly when the order of P divides 8, for every clamped scalar. The verdict therefore says "the peer's value is one of the low-order points" and nothing about the private key. RFC 9180 section 7.1.4 requires this check and an error, which the caller sees in any case. The bytes of the shared secret stay secret: `nc_x25519` computes the verdict and masks the output without a branch; only the return code is marked, at the place where it is first branched on. |
+
+This marking was added as a result of the Valgrind check, which reported the branch on that
+return code (`dhkem_encap`; an earlier stand-alone run of the wrapped-key target had shown it in
+`dhkem_encap` and `nc_hpke_kem_decap`). Negative control: without the marking memcheck reports
+`dhkem_encap` again. `nc_hybrid`, which uses the same X25519 check for the TLS group
+X25519MLKEM768, needs no marking, because it handles the verdict without a branch.
+
+### `src/keys` (4)
+
+| Site | Value | Why it is public |
+|---|---|---|
+| `nc_keys_pem.c:63` (`char_class`) | `cls`: the class of one character of a PEM text (base64 alphabet, white space, `=`, `-`, other) | The class describes the layout of the PEM text: where the base64 characters, the line ends and the padding are. That layout is fixed by the length of the encoded structure. The class says nothing about which base64 character it is; the values are mapped by arithmetic and masks, without a table indexed by secret data. |
+| `nc_keys_pem.c:243` (PEM decoding) | `tail_ok`: 1 bit, "the unused low bits of the last base64 group are zero" | These 2 or 4 bits are not part of the encoded data. In a valid file they are zero by definition, and whether a file is valid is public. |
+| `nc_keys_check_util.h:19` (`nc_keys_differ`, used by the import checks of ML-KEM, ML-DSA and SLH-DSA) | `r`: 1-bit result of the constant-time comparison in a consistency check (seed against expanded key, embedded against derived public key) | It is the outcome of the check: a key that fails it is rejected, and whether an imported key is accepted is visible to everybody. |
+| `nc_keys_envelope.c:49` (`differ`) | `r`: 1-bit result of the constant-time comparison of the SHA-384 of the received container header with the value that was unwrapped | It is the accept or reject of a KWP container (its header binding), which is the return value of unwrapping. Nothing is released before it. |
+
+Remark on `nc_keys_pem.c:63`: this is the broadest of the new markings, one value per input
+character and not one verdict per call. The argument rests on the statement that all lengths
+are fixed by algorithm and form (`src/keys/README.md`, "Constant time and secrets"). During
+development the body of the `keys` target was also run with the markings ignored; the only
+reports were at the two sites of `nc_keys_pem.c`, as documented there.

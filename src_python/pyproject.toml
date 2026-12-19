@@ -36,7 +36,9 @@ license = {text = "MIT"}
 include-package-data = false
 
 [tool.setuptools.package-data]
-"newciphers._native" = ["lib/newciphers_native.dll", "lib/newciphers_native.so", "lib/newciphers_native.dylib"]
+# The library contains third-party scheme code; build.py --install puts its licences next to it.
+"newciphers._native" = ["lib/newciphers_native.dll", "lib/newciphers_native.so", "lib/newciphers_native.dylib",
+                       "lib/licenses/*", "lib/licenses/third_party/*/*", "lib/licenses/third_party/*/*/*"]
 
 [tool.setuptools.dynamic]
 # single source of the version: newciphers/__init__.py

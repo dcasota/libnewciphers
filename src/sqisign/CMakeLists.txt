@@ -124,6 +124,14 @@ foreach(ps ${SQ_PARAMS})
     -O2 -funroll-loops -fno-strict-aliasing -fvisibility=hidden)
   list(APPEND SQ_OBJS $<TARGET_OBJECTS:${t}>)
 endforeach()
+# The public nc_sqisign_* functions are defined in nc_sqisign_api.c and must stay visible: with
+# -fvisibility=hidden on them too, an ELF or Mach-O shared library (NC_BUILD_SHARED) contains
+# SQIsign but exports none of it, and so does a DLL linked by clang/lld (found with
+# test_all_shared on Linux and with clang for Windows; MinGW GCC ignores visibility, so it
+# never showed). A source option comes after the target options on the command line and wins.
+# The upstream code of the scheme stays hidden.
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/nc_sqisign_api.c PROPERTIES
+  COMPILE_OPTIONS -fvisibility=default)
 
 add_library(nc_sqisign STATIC ${SQ_OBJS})
 target_include_directories(nc_sqisign PUBLIC ${NC_ROOT_DIR}/include)

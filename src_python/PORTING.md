@@ -82,16 +82,32 @@ What a scheme package must keep true so that the wiring stays mechanical:
 - Public methods of a parameter-set object, and functions in `__all__`, that have no C counterpart are
   treated as pure-only (refused in mode `native`). Helpers that touch no key material are listed in
   `NEUTRAL` in `newciphers/_native/_schemes.py`.
-- Stateful public classes (`Rijndael256`, the incremental Ascon classes, `WgcmIvgen`) have a hand-written
-  native counterpart in `newciphers/_native/_schemes.py`; a new public method needs one there too (the
-  wiring refuses to start if one is missing).
+- Stateful public classes (`Rijndael256`, the incremental Ascon classes, `WgcmIvgen`, `Hash`, `Hmac`,
+  `AeadNoncegen`, `HpkeContext`, `keys.der.Reader`) have a hand-written native counterpart in
+  `newciphers/_native/_schemes.py`; a new public method needs one there too (the wiring refuses to start if
+  one is missing). A native object that holds key material keeps it in a C structure, wipes it on `clear()`
+  and when it is collected, and cannot be copied or pickled.
+- A package whose Python API has another shape than the C one is wired function by function in
+  `_schemes.py` (`_wire_hpke`, `_wire_keys`): a suite is a tuple in Python and a structure in C, errors
+  carry the C code (`HpkeError.code`, `KeysError.code`), keys and parse results are named tuples in Python
+  and structures of pointers in C, and several C outputs are returned in another order
+  (`hpke_setup_sender -> (enc, ctx)`). A new public function of such a package needs an entry there; the
+  wiring refuses to start if a C function of the package has no Python operation.
 - `newciphers.common.rng` must keep the module attribute `_hook` and `randombytes`: the native backend reads
   them to pass the RNG hook on to the C library.
 
 After a change to `../include/nc_*.h`:
 1. `python native/gen_bindings.py` (needs a C compiler for `cc -E`). It regenerates
    `newciphers/_native/_spec.py`. If it stops with "no length rule", add the length of the named buffer to
-   `native/rules.py`; never add a default there. Commit `_spec.py`.
+   `native/rules.py`; never add a default there. Commit `_spec.py`. What the generator reads from a
+   prototype and what a rule can say is listed at the top of `rules.py`: besides fixed sizes and sizes
+   computed from input lengths, a capacity may be the result of a size function of the library itself
+   (`("lookup", "nc_hash_digest_len", "id")`), an output may come with its capacity
+   (`uint8_t *out, size_t outcap, size_t *outlen`), a function may return a size, a yes/no answer
+   (`rules.RESULT_VALUES`), an enum or a row of a constant table, and a structure may contain other
+   structures and pointers; the meaning of every pointer field is stated in `rules.STRUCT_POINTERS`. A new
+   scheme header is added to `SCHEMES` in `gen_bindings.py`. Anything the generator does not understand
+   stops it.
 2. `python native/build.py --build-dir <dir>` to rebuild the shared library (a library built from older
    headers is refused at load time: the interface hash differs).
 3. `python native/run_suite.py --backend native+reference` (the last test of `test_native_cross.py` fails if

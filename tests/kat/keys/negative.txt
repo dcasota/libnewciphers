@@ -1,0 +1,99 @@
+# file kind alg form expect pair # what was changed
+# SELF-MADE by src/keys/tools/make_negative_vectors.py (not from a standard)
+negative/der_trailing_byte.pem priv - - format - # one octet after the outer SEQUENCE
+negative/der_trailing_in_seq.pem priv - - format - # an extra NULL element at the end of OneAsymmetricKey
+negative/der_truncated.pem priv - - format - # last octet removed (length runs past the end)
+negative/der_outer_len_short.pem priv - - format - # outer length one too small
+negative/der_len_not_minimal.pem priv - - format - # outer length in long form (81 54) although it fits the short form
+negative/der_len_leading_zero.pem priv - - format - # outer length with a leading zero octet (82 00 54)
+negative/der_indefinite.pem priv - - format - # indefinite length (BER) on the outer SEQUENCE
+negative/der_len_5_octets.pem priv - - format - # length of length = 5
+negative/der_multi_octet_tag.pem priv - - format - # multi-octet tag
+negative/der_empty_input_seq.pem priv - - format - # empty SEQUENCE
+negative/p8_version_2.pem priv - - format - # version 2
+negative/p8_version_not_minimal.pem priv - - format - # version encoded as 02 02 00 00
+negative/p8_version_negative.pem priv - - format - # version -1
+negative/p8_version_empty.pem priv - - format - # INTEGER without content
+negative/p8_version_wrong_type.pem priv - - format - # version is an OCTET STRING
+negative/p8_params_null.pem priv - - format - # AlgorithmIdentifier with NULL parameters (RFC 9935: MUST be absent)
+negative/p8_params_two.pem priv - - format - # two elements after the OID in AlgorithmIdentifier
+negative/p8_oid_unknown.pem priv - - unsupported - # OID 2.16.840.1.101.3.4.4.9 (not assigned to an algorithm of this library)
+negative/p8_oid_not_minimal.pem priv - - format - # OID whose first subidentifier starts with 0x80
+negative/p8_oid_incomplete.pem priv - - format - # OID whose last octet has the continuation bit set
+negative/p8_oid_empty.pem priv - - format - # empty OID
+negative/p8_alg_not_sequence.pem priv - - format - # privateKeyAlgorithm is a bare OID
+negative/p8_private_is_bitstring.pem priv - - format - # privateKey is a BIT STRING
+negative/p8_unknown_field.pem priv - - format - # unknown context tag [2] after privateKey
+negative/p8_v1_with_public.pem priv - - format - # publicKey present but version 0 (RFC 5958: v2 required)
+negative/p8_v2_without_public.pem priv - - format - # version 1 but no publicKey
+negative/p8_public_unused_bits.pem priv - - format - # publicKey BIT STRING with 1 unused bit
+negative/p8_public_short.pem priv - - length - # publicKey one octet short
+negative/p8_public_explicit.pem priv - - format - # publicKey with an EXPLICIT tag (A1 { BIT STRING })
+negative/p8_public_then_attributes.pem priv - - format - # attributes after publicKey (wrong order)
+negative/p8_attributes_bad_der.pem priv - - format - # attributes whose content is not well-formed DER
+negative/p8_attributes_deep.pem priv - - format - # attributes nested 40 levels deep (bound: 16)
+negative/mlkem_seed_63.pem priv - - length - # seed [0] with 63 octets
+negative/mlkem_seed_65.pem priv - - length - # seed [0] with 65 octets
+negative/mlkem_seed_as_octet_string.pem priv - - length - # 64 octets tagged OCTET STRING: that is the expandedKey alternative, which needs 1632
+negative/mlkem_seed_constructed_tag.pem priv - - format - # seed tagged A0 (constructed [0])
+negative/mlkem_choice_tag_1.pem priv - - format - # context tag [1] instead of [0]
+negative/mlkem_choice_trailing.pem priv - - format - # second element after the CHOICE inside privateKey
+negative/mlkem_choice_empty.pem priv - - format - # empty privateKey OCTET STRING
+negative/mlkem_bare_seed.pem priv - - format - # privateKey is 64 zero octets without any tag
+negative/mlkem_both_swapped.pem priv - - length - # both: expandedKey and seed in the wrong order
+negative/mlkem_both_three.pem priv - - format - # both: a third element
+negative/mlkem_both_seed_only.pem priv - - format - # both: expandedKey missing
+negative/mlkem_both_tagged_seed.pem priv - - format - # both: seed carries the [0] tag (inside 'both' it is a plain OCTET STRING)
+negative/mlkem_expanded_short.pem priv - - length - # expandedKey with 1631 octets
+negative/slhdsa_key_short.pem priv - - length - # SLH-DSA-SHA2-128s private key with 63 octets
+negative/slhdsa_key_wrapped.pem priv - - length - # SLH-DSA private key wrapped in a second OCTET STRING (RFC 9909: no wrapping)
+negative/x25519_key_unwrapped.pem priv - - format - # X25519 private key without the inner CurvePrivateKey OCTET STRING
+negative/x25519_key_31.pem priv - - length - # X25519 CurvePrivateKey with 31 octets
+negative/x25519_params_null.pem priv - - format - # X25519 with NULL parameters (RFC 8410: MUST be absent)
+negative/spki_trailing_byte.pem pub - - format - # one octet after the SEQUENCE
+negative/spki_truncated.pem pub - - format - # last octet removed
+negative/spki_key_short.pem pub - - length - # ML-KEM-512 public key with 799 octets
+negative/spki_unused_bits.pem pub - - format - # BIT STRING with 4 unused bits
+negative/spki_unused_bits_8.pem pub - - format - # BIT STRING with unused-bits octet 8
+negative/spki_bits_empty.pem pub - - format - # BIT STRING without content
+negative/spki_octet_string.pem pub - - format - # public key in an OCTET STRING (the early-draft mistake RFC 8410 appendix A mentions)
+negative/spki_params_null.pem pub - - format - # NULL parameters
+negative/spki_extra_field.pem pub - - format - # third element in SubjectPublicKeyInfo
+negative/spki_oid_unknown.pem pub - - unsupported - # unknown OID
+negative/spki_is_private_key.pem pub - - format - # a PKCS#8 structure under the PUBLIC KEY label
+negative/spki_slhdsa_key_long.pem pub - - length - # SLH-DSA-SHA2-128s public key with 33 octets
+negative/pem_wrong_label.pem priv - - pem - # label RSA PRIVATE KEY
+negative/pem_public_label.pem priv - - pem - # label PUBLIC KEY where PRIVATE KEY is expected
+negative/pem_label_mismatch.pem priv - - pem - # BEGIN and END labels differ
+negative/pem_four_dashes.pem priv - - pem - # BEGIN line with four dashes
+negative/pem_end_six_dashes.pem priv - - pem - # END line with six trailing dashes
+negative/pem_no_end.pem priv - - pem - # END line missing
+negative/pem_no_begin.pem priv - - pem - # BEGIN line missing
+negative/pem_empty_body.pem priv - - pem - # no base64 content
+negative/pem_bad_char.pem priv - - pem - # '*' in the base64 text
+negative/pem_urlsafe_char.pem priv - - pem - # '_' (URL-safe alphabet) in the base64 text
+negative/pem_high_bit_char.pem priv - - pem - # octet 0xC1 in the base64 text
+negative/pem_no_padding.pem priv - - pem - # padding '=' removed
+negative/pem_extra_padding.pem priv - - pem - # one '=' too many
+negative/pem_three_padding.pem priv - - pem - # three '='
+negative/pem_padding_inside.pem priv - - pem - # '=' in the middle
+negative/pem_data_after_padding.pem priv - - pem - # base64 characters after '='
+negative/pem_noncanonical_bits.pem priv - - pem - # unused bits of the last base64 group not zero
+negative/pem_text_before.pem priv - - pem - # explanatory text before the BEGIN line
+negative/pem_text_after.pem priv - - pem - # text after the END line
+negative/pem_two_blocks.pem priv - - pem - # two PEM blocks
+negative/pem_header.pem priv - - pem - # RFC 1421 header inside the block
+negative/pem_begin_no_eol.pem priv - - pem - # no line end after the BEGIN line
+negative/pem_nul_inside.pem priv - - pem - # NUL octet in the base64 text
+negative/pem_empty_file.pem priv - - pem - # empty file
+negative/pem_only_begin.pem priv - - pem - # only the BEGIN line
+negative/pem_lowercase_begin.pem priv - - pem - # lower-case boundary
+variant/pem_crlf.pem priv mlkem_512 seed ok - # CRLF line ends
+variant/pem_cr.pem priv mlkem_512 seed ok - # CR line ends
+variant/pem_one_line.pem priv mlkem_512 seed ok - # base64 on one line
+variant/pem_width_76.pem priv mlkem_512 seed ok - # 76-character lines
+variant/pem_width_1.pem priv mlkem_512 seed ok - # one character per line
+variant/pem_trailing_space.pem priv mlkem_512 seed ok - # white space at the line ends
+variant/pem_blank_lines.pem priv mlkem_512 seed ok - # blank lines and leading white space
+variant/pem_no_final_eol.pem priv mlkem_512 seed ok - # no line end after the END line
+variant/pem_padding_own_line.pem priv mlkem_512 seed ok - # '=' on a line of its own (RFC 7468 figure 1: 'not good, but valid')

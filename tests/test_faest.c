@@ -72,7 +72,7 @@ static void sha256_update(sha256_ctx* c, const void* data, size_t len) {
   c->len += len;
   while (len) {
     size_t k = 64 - c->n < len ? 64 - c->n : len;
-    memcpy(c->buf + c->n, p, k);
+    for (size_t i = 0; i < k; i++) c->buf[c->n + i] = p[i]; /* k <= 64 - c->n */
     c->n += k; p += k; len -= k;
     if (c->n == 64) {
       sha256_block(c, c->buf);
@@ -628,6 +628,11 @@ static int test_kat(const ps_t* p, int full) {
   }
   size_t cap = 2 * (33 * KAT_N * KAT_N + KAT_N * (p->siglen + 400)) + 4096, explen;
   char* exp = malloc(cap);
+  if (!exp) {
+    fclose(f);
+    FAIL("[%s] out of memory", p->name);
+    return fails;
+  }
   explen    = fread(exp, 1, cap, f);
   fclose(f);
   sha256_hex(exp, explen, hexd);
@@ -662,7 +667,8 @@ int main(void) {
   /* NC_FULL_KAT=1: also regenerate all 100 records of every official file (digest comparison;
    * takes a long time with this reference implementation) */
   const char* env = getenv("NC_FULL_KAT");
-  const int full  = env && strcmp(env, "1") == 0;
+  int full        = 0;
+  if (env != NULL) full = strcmp(env, "1") == 0;
   aes_init_sbox();
   for (size_t i = 0; i < sizeof(PARAMS) / sizeof(PARAMS[0]); i++) {
     const ps_t* p = &PARAMS[i];

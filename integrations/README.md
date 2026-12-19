@@ -1,0 +1,31 @@
+# Integrations
+
+libnewciphers is a library of algorithms. **It does not ship a TLS stack**, and that is a
+decision, not a gap: a TLS implementation is a large protocol state machine with its own long
+history of vulnerabilities (parsing, state confusion, downgrade, certificate validation), and
+writing another one would add risk without adding anything the established stacks lack. TLS
+therefore comes from the stack that the language ecosystem already trusts, and the library
+plugs its cryptography into that stack through the stack's own extension interface:
+
+| Directory | Stack | Languages | What it is |
+|---|---|---|---|
+| [`openssl-provider/`](openssl-provider/README.md) | OpenSSL 3 (3.0 and later) | C, C++, Python (`ssl` module) and everything else that uses OpenSSL | `ncprovider`, a loadable OpenSSL provider: ML-KEM, ML-DSA, SLH-DSA, HQC and X-Wing through the EVP API; the hybrid TLS 1.3 groups X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 (RFC 10024) and ML-DSA certificates in TLS 1.3, implemented by the C library |
+| [`rustls/`](rustls/README.md) | rustls | Rust | `nc_rustls`, a rustls `CryptoProvider` on the Rust port of the library |
+
+Each integration is a project of its own with its own build, tests and README. Neither is part
+of the library build: the C library builds without OpenSSL, the Rust workspace without rustls.
+
+Rust versions: the Rust workspace (`src_rust`) builds with Rust 1.83. `rustls/` does not build
+with 1.83, because one of its dependencies needs edition 2024; it builds with 1.85, and its
+`Cargo.toml` declares `rust-version = "1.85"`. Versions between were not tried.
+
+Good to know before choosing one:
+
+- For the final standards, current stacks already have post-quantum key exchange themselves:
+  OpenSSL 3.5 and later negotiate X25519MLKEM768 by default. The integrations are for running
+  that key exchange (and ML-DSA authentication) on this library's implementations, for the
+  algorithms the stacks do not have, and for older OpenSSL versions.
+- The integrations add the library's algorithms to a stack; the stack still does the
+  protocol, the certificate validation and, unless stated otherwise in the integration's
+  README, the symmetric cryptography.
+- Each README lists exactly which versions were tested and what was not tested.

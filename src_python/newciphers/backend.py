@@ -154,7 +154,8 @@ def native_error():
 
 
 def native_struct(type_name):
-    """A zeroed C structure (for example ``"nc_ascon_hash_ctx"``) for the native C-style functions."""
+    """A zeroed C structure (for example ``"nc_ascon_hash_ctx"``) for the native C-style functions.
+    It is wiped when it is collected and cannot be copied or pickled."""
     from ._native import _ffi
     return _ffi.Struct(_library(), type_name)
 
@@ -272,7 +273,7 @@ def wire(module):
 
 
 def wire_all():
-    """Import and wire every scheme package (import cost: all sixteen packages)."""
+    """Import and wire every scheme package (import cost: all of them, see ``_spec.SCHEMES``)."""
     from ._native import _spec
     return {s: wire("newciphers." + s) for s in _spec.SCHEMES}
 

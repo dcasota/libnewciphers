@@ -78,7 +78,9 @@ endif()
 
 # Scheme selection: -DNC_ONLY=<scheme> (or a semicolon list) builds just these; NC_EXCLUDE skips some.
 set(NC_ONLY "" CACHE STRING "Build only these scheme directories (semicolon list; empty = all)")
-set(NC_SCHEMES mlkem mldsa slhdsa rijndael256 accordion wgcm ascon hqc faest mayo uov qruov snova mqom sdith sqisign)
+# Order matters only for readability: a directory pulls in the ones it depends on itself
+# (if(NOT TARGET nc_x) add_subdirectory(...)), as wgcm does with rijndael256.
+set(NC_SCHEMES hash kdf aead x25519 ecdh mlkem mldsa slhdsa rijndael256 accordion wgcm ascon hqc faest mayo uov qruov snova mqom sdith sqisign hybrid hpke keys)
 set(NC_EXCLUDE "" CACHE STRING "Semicolon list of schemes to skip")
 if(NC_EXCLUDE)
   list(REMOVE_ITEM NC_SCHEMES ${NC_EXCLUDE})
@@ -104,6 +106,14 @@ foreach(s ${NC_SCHEMES})
   if(TARGET nc_${s} AND NOT nc_${s} IN_LIST NC_ALL_LIBS)
     list(APPEND NC_ALL_LIBS nc_${s})
     list(APPEND NC_BUILT_SCHEMES ${s})
+  endif()
+endforeach()
+
+# Extra libraries that a scheme directory defines besides nc_<scheme> (src/keys: the envelope
+# layer and the optional per-scheme import checks). They are part of the package too.
+foreach(t nc_keys_envelope nc_keys_mlkem nc_keys_mldsa nc_keys_slhdsa)
+  if(TARGET ${t} AND NOT ${t} IN_LIST NC_ALL_LIBS)
+    list(APPEND NC_ALL_LIBS ${t})
   endif()
 endforeach()
 
@@ -208,10 +218,71 @@ endforeach()
     ${CMAKE_CURRENT_BINARY_DIR}/newciphersConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/newciphersConfigVersion.cmake
     DESTINATION ${NC_CMAKE_DIR})
+
+  # Licences. The libraries contain third-party scheme code, so every installation (and every
+  # archive made from it with cpack) carries the MIT licence of libnewciphers and, for each
+  # scheme that was built, every licence / notice / authors file of the code it is based on.
+  set(NC_LICENSE_DIR ${CMAKE_INSTALL_DATADIR}/licenses/newciphers)
+  # Schemes written for this library: covered by the root LICENSE, no upstream licence needed.
+  set(NC_OWN_CODE_SCHEMES rijndael256 wgcm accordion hash kdf aead hybrid hpke keys)
+  install(FILES ${NC_ROOT_DIR}/LICENSE ${NC_ROOT_DIR}/LIMITATIONS.md DESTINATION ${NC_LICENSE_DIR})
+  set(NC_LICENSE_INDEX
+"Licences of this libnewciphers installation (version ${PROJECT_VERSION})
+======================================================================
+
+LICENSE            MIT licence of the code written for libnewciphers
+LIMITATIONS.md     verification status and known limitations
+
+Third-party code in the libraries, one directory per scheme under third_party/.
+The schemes keep the licence of the code they are based on.
+
+")
+  foreach(s ${NC_BUILT_SCHEMES})
+    file(GLOB_RECURSE _nc_lic RELATIVE ${NC_ROOT_DIR}/src/${s}
+      ${NC_ROOT_DIR}/src/${s}/LICENSE* ${NC_ROOT_DIR}/src/${s}/LICENCE*
+      ${NC_ROOT_DIR}/src/${s}/NOTICE* ${NC_ROOT_DIR}/src/${s}/COPYING*
+      ${NC_ROOT_DIR}/src/${s}/AUTHORS* ${NC_ROOT_DIR}/src/${s}/COPYRIGHT*)
+    list(SORT _nc_lic)
+    if(NOT _nc_lic AND NOT s IN_LIST NC_OWN_CODE_SCHEMES)
+      message(FATAL_ERROR "libnewciphers: src/${s} contains third-party code but no licence file; "
+                          "refusing to generate install rules without it")
+    endif()
+    if(_nc_lic)
+      string(APPEND NC_LICENSE_INDEX "${s}\n")
+    else()
+      string(APPEND NC_LICENSE_INDEX "${s}\n    written for libnewciphers, see LICENSE\n")
+    endif()
+    foreach(f ${_nc_lic})
+      get_filename_component(_nc_d "${f}" DIRECTORY)
+      install(FILES ${NC_ROOT_DIR}/src/${s}/${f} DESTINATION ${NC_LICENSE_DIR}/third_party/${s}/${_nc_d})
+      string(APPEND NC_LICENSE_INDEX "    third_party/${s}/${f}\n")
+    endforeach()
+  endforeach()
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_LICENSES.txt "${NC_LICENSE_INDEX}")
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_LICENSES.txt DESTINATION ${NC_LICENSE_DIR})
+
+  # Binary archives: "cpack" in the build directory (or "cmake --build . --target package")
+  # packs exactly what "cmake --install" installs, licences included.
+  if(NC_IS_TOP_LEVEL)
+    set(CPACK_PACKAGE_NAME "libnewciphers")
+    set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Recent NIST post-quantum and symmetric schemes behind one C API")
+    set(CPACK_RESOURCE_FILE_LICENSE ${NC_ROOT_DIR}/LICENSE)
+    set(CPACK_GENERATOR "TGZ;ZIP")
+    # Archive name: libnewciphers-<version>-<suffix>. The release workflow passes the suffix
+    # (-DNC_PACKAGE_SUFFIX=linux-x86_64); the default describes the build machine.
+    if(NOT NC_PACKAGE_SUFFIX)
+      string(TOLOWER "${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}-${CMAKE_C_COMPILER_ID}${CMAKE_C_COMPILER_VERSION}" NC_PACKAGE_SUFFIX)
+    endif()
+    set(CPACK_PACKAGE_FILE_NAME "libnewciphers-${PROJECT_VERSION}-${NC_PACKAGE_SUFFIX}")
+    set(CPACK_PACKAGE_CHECKSUM SHA256)
+    include(CPack)
+  endif()
 endif()
 
 # All-in-one link test: only when every scheme it references is being built
-set(NC_ALL_TEST_NEEDS nc_mlkem nc_mldsa nc_slhdsa nc_rijndael256 nc_accordion nc_wgcm nc_ascon nc_hqc nc_faest nc_mayo nc_uov nc_qruov nc_snova nc_mqom nc_sdith nc_sqisign)
+set(NC_ALL_TEST_NEEDS nc_mlkem nc_mldsa nc_slhdsa nc_rijndael256 nc_accordion nc_wgcm nc_ascon nc_hqc nc_faest nc_mayo nc_uov nc_qruov nc_snova nc_mqom nc_sdith nc_sqisign
+    nc_hash nc_kdf nc_aead nc_x25519 nc_ecdh nc_hybrid nc_hpke nc_keys nc_keys_envelope nc_keys_mlkem)
 set(NC_ALL_TEST_OK ON)
 foreach(t ${NC_ALL_TEST_NEEDS})
   if(NOT TARGET ${t})

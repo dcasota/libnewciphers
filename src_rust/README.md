@@ -11,7 +11,12 @@ the same keys, ciphertexts and signatures. Each crate proves this with the known
 
 ## Build and test
 
-You need a recent stable Rust toolchain (edition 2021). From this directory:
+You need a stable Rust toolchain, version 1.83 or newer (edition 2021).
+`cargo +1.83 check --workspace --all-targets` in this directory succeeds; Rust 1.78 is refused,
+because `nc_ecdh`, `nc_hybrid` and `nc_x25519` declare `rust-version = "1.83"`. The workspace and
+the other crates declare no minimum. The rustls integration, `../integrations/rustls`, needs
+more: it does not build with 1.83 (one of its dependencies needs edition 2024) and builds with
+1.85, which its `Cargo.toml` declares; versions between were not tried. From this directory:
 
 ```
 cargo test --release
@@ -38,6 +43,9 @@ Always test with `--release`: several schemes run large vector sets that are slo
 
 The known-answer files are not copied; the tests read them from `../tests/kat/<scheme>/`.
 
+The rustls integration, `../integrations/rustls` (crate `nc_rustls`), is built on these crates
+but is **not** a member of this workspace: it depends on rustls and has its own lock file.
+
 ## Using a scheme
 
 Every parameter set is a module named like the suffix of the C functions:
@@ -62,8 +70,10 @@ wiped with `nc_common::ct::memzero`. AES in `nc_common` is bitsliced and uses no
 
 **The Rust port has NOT been checked with Valgrind or dudect.** Safe Rust also has no volatile
 writes, so wiping memory and hiding values from the optimizer rely on `std::hint::black_box`, which
-is a best-effort barrier. SQIsign is not constant-time in the C library either. The complete
-list of limitations of all three languages is in `../LIMITATIONS.md`.
+is a best-effort barrier. SQIsign is not constant-time in the C library either. `nc_aead` has no
+hardware backend in Rust (AES-NI and the ARMv8 extensions need `unsafe`); AES-GCM and AES key
+wrap always run the portable code. The complete list of limitations of all three languages is
+in `../LIMITATIONS.md`.
 
 ## Random numbers and errors
 
@@ -98,3 +108,14 @@ allocation fails, safe Rust aborts the process, where the C library returns an e
 | `nc_mqom` | complete: 18 sets, 10 vectors per set |
 | `nc_sdith` | complete: 12 sets, 80 vectors (10 per category-1 set, 5 per category-3/5 set) |
 | `nc_sqisign` | complete: levels 1/3/5; 300 stored signatures verified, key generation and signing for 100/50/30 vectors by default and all with `NC_FULL_KAT=1`; layer-by-layer comparison with C |
+| `nc_hash` | complete: SHA-2, SHA-3, SHAKE; all NIST CAVP files including the Monte Carlo tests |
+| `nc_kdf` | complete: HMAC and HKDF; RFC 4231, NIST CAVP (1275 vectors), RFC 5869, Wycheproof |
+| `nc_aead` | complete: AES-GCM, ChaCha20-Poly1305, AES key wrap KW and KWP, nonce generator; NIST CAVP, RFC and Wycheproof vectors; portable code only, bit-by-bit GHASH with the feature `ghash-bitwise` |
+| `nc_x25519` | complete: RFC 7748 vectors (1,000,000 iterations with `NC_FULL_KAT=1`), 518 Wycheproof cases, both field implementations |
+| `nc_ecdh` | complete: P-256, P-384, P-521; NIST CAVP, RFC 5903, 1,806 Wycheproof tests, both field implementations |
+| `nc_hybrid` | complete: X-Wing (**provisional**, draft -11; the three draft vectors) and the three TLS groups of RFC 10024 (36 OpenSSL interoperability samples; the RFC has no vectors) |
+| `nc_hpke` | complete: RFC 9180 (96 official vectors) and the **provisional** post-quantum part (12 vectors of draft-ietf-hpke-pq-05, 19 TurboSHAKE vectors) |
+| `nc_keys` | complete: DER, SubjectPublicKeyInfo, PKCS#8, PEM and raw container (172 vector files); import checks with the features `mlkem`, `mldsa`, `slhdsa`; wrapped keys, key hierarchy and re-wrap with the feature `envelope` |
+
+Whole workspace on 2026-12-19 (Windows 11, `cargo test --workspace --release`): all 77 test
+binaries and doc-test groups ok, 0 failed, no compiler warnings.

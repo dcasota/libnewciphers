@@ -1,0 +1,20 @@
+[package]
+name = "nc_hpke"
+version = "0.1.0"
+edition = "2021"
+description = "libnewciphers HPKE: RFC 9180 (Base, PSK, Auth, AuthPSK) and, PROVISIONAL, the post-quantum KEMs and one-stage KDFs of draft-ietf-hpke-pq-05."
+license = "MIT"
+publish = false
+
+[dependencies]
+nc_common = { path = "../nc_common" }
+nc_hash = { path = "../nc_hash" }
+nc_kdf = { path = "../nc_kdf" }
+nc_aead = { path = "../nc_aead" }
+nc_x25519 = { path = "../nc_x25519" }
+nc_ecdh = { path = "../nc_ecdh" }
+nc_mlkem = { path = "../nc_mlkem" }
+
+[dev-dependencies]
+# tests only: MLKEM768-X25519 (0x647a) is cross-checked against the X-Wing of nc_hybrid
+nc_hybrid = { path = "../nc_hybrid" }

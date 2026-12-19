@@ -21,6 +21,38 @@
  *   faest_128f_ext        FAEST sign_with_randomness (secret rho) and validate_keypair
  *   ascon_aead128_ex      Ascon-AEAD128 options: nonce masking (32-byte key) and truncated tag
  *   ascon_hash_inc        incremental Ascon-Hash256 / XOF128 / CXOF128 on secret input
+ *   aead_aes_gcm          nc_aead AES-GCM encrypt / decrypt (accept and reject), three key sizes,
+ *                         96-bit nonce and GHASH-derived J0, truncated tag, combined form
+ *   aead_chacha20_poly1305  nc_aead ChaCha20-Poly1305 encrypt / decrypt (accept and reject), raw
+ *                         ChaCha20 and Poly1305
+ *   aead_aes_kw           nc_aead AES key wrap KW and KWP: wrap, unwrap (accept and reject)
+ *                         (the nc_aead AES targets force the portable backend; aead_aes_gcm_hw and
+ *                         aead_aes_kw_hw run the hardware backend where there is one)
+ *   x25519                X25519 keypair, public_from_private, shared_secret (accept and reject),
+ *                         shared_secret_raw, scalarmult, check_nonzero; private keys secret
+ *   ecdh_p256, ecdh_p384, ecdh_p521   nc_ecdh keypair (with a rejected candidate),
+ *                         public_from_private, shared_secret (accept and reject); private keys
+ *                         and shared secrets secret, peer keys and verdicts public
+ *   hybrid_xwing, hybrid_x25519mlkem768, hybrid_secp256r1mlkem768, hybrid_secp384r1mlkem1024
+ *                         nc_hybrid keypair / encaps / decaps (valid, modified ML-KEM part,
+ *                         rejected ECDH part), the derandomised functions with secret coins;
+ *                         private keys, coins and secrets secret, peer values and verdicts public
+ *   hash                  nc_hash: every hash and XOF, one-shot and incremental, on secret input
+ *   kdf_hmac              nc_kdf HMAC for every hash: secret key (short, block-sized, longer than
+ *                         a block) and secret message; verify with a right and a wrong tag
+ *   kdf_hkdf              nc_kdf HKDF extract / expand / one call: secret IKM and PRK
+ *   hpke_x25519, hpke_p256, hpke_mlkem_768, hpke_xwing
+ *                         nc_hpke with DHKEM(X25519), DHKEM(P-256), ML-KEM-768 and MLKEM768-X25519:
+ *                         key generation, sender setup + seal, receiver setup + open (accept and
+ *                         reject), export, PSK mode, Auth mode for the DHKEMs; private keys, PSK,
+ *                         encapsulation randomness, plaintext and exported values secret; public
+ *                         keys, enc, info, aad, ciphertext and verdicts public
+ *   keys                  nc_keys: PKCS#8 encode / decode, PEM encode / decode and the raw container
+ *                         for ML-KEM, ML-DSA (seed, expanded, both), SLH-DSA and X25519 private
+ *                         keys; key octets secret, structure, lengths and PEM layout public
+ *   keys_env              nc_keys key management: wrap / unwrap / re-wrap of a secret key under a
+ *                         KEK (AES-256-KWP) and to HPKE recipients (X-Wing, ML-KEM-1024, P-384;
+ *                         Base and PSK), rejected containers, key hierarchy; container public
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,6 +75,14 @@
 #include "nc_rijndael256.h"
 #include "nc_accordion.h"
 #include "nc_wgcm.h"
+#include "nc_keys.h"
+#include "nc_aead.h"
+#include "nc_x25519.h"
+#include "nc_ecdh.h"
+#include "nc_hybrid.h"
+#include "nc_hash.h"
+#include "nc_kdf.h"
+#include "nc_hpke.h"
 
 #define SECRET(p, n) VALGRIND_MAKE_MEM_UNDEFINED((p), (n))
 #define PUBLIC(p, n) VALGRIND_MAKE_MEM_DEFINED((p), (n))
@@ -443,6 +483,743 @@ static int run_symmetric(const char *t) {
     return -1;
 }
 
+/* X25519 (RFC 7748), target "x25519". Secret: the private keys (RNG output) and the shared
+ * secrets. Public: the public keys (own and peer) and the verdict of the all-zero check, i.e.
+ * the return value of nc_x25519_shared_secret / nc_x25519_check_nonzero (RFC 7748 Sec. 6.1: the
+ * protocol aborts on it). Steps: keypair, public_from_private, shared_secret with a valid peer
+ * key (accepted), shared_secret_raw, scalarmult, check_nonzero on the secret result, and
+ * shared_secret with a low-order peer key (rejected; the wiped output is all zero by contract
+ * and therefore public). */
+static int run_x25519(void) {
+    uint8_t pk[NC_X25519_PUBLICKEYBYTES], sk[NC_X25519_SECRETKEYBYTES];
+    uint8_t pk2[NC_X25519_PUBLICKEYBYTES], sk2[NC_X25519_SECRETKEYBYTES];
+    uint8_t t[NC_X25519_BYTES], ss1[NC_X25519_BYTES], ss2[NC_X25519_BYTES];
+    uint8_t low[NC_X25519_PUBLICKEYBYTES] = {1};     /* u = 1: a point of order 4 */
+    int r;
+    fprintf(stderr, "[ct] x25519 keypair\n");
+    r = nc_x25519_keypair(pk, sk);                    /* sk stays secret (poisoned RNG output) */
+    PUBLIC(pk, sizeof pk); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "keypair failed\n"); return 2; }
+    r = nc_x25519_keypair(pk2, sk2);
+    PUBLIC(pk2, sizeof pk2); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "keypair failed\n"); return 2; }
+    fprintf(stderr, "[ct] x25519 public_from_private\n");
+    r = nc_x25519_public_from_private(t, sk);
+    PUBLIC(t, sizeof t); PUBLIC(&r, sizeof r);
+    if (r || memcmp(t, pk, sizeof t)) { fprintf(stderr, "public_from_private failed\n"); return 2; }
+    fprintf(stderr, "[ct] x25519 shared_secret (valid peer key)\n");
+    r = nc_x25519_shared_secret(ss1, sk, pk2);
+    PUBLIC(&r, sizeof r);                             /* the verdict is public */
+    if (r) { fprintf(stderr, "shared_secret failed\n"); return 2; }
+    r = nc_x25519_shared_secret(ss2, sk2, pk);
+    PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "shared_secret failed\n"); return 2; }
+    fprintf(stderr, "[ct] x25519 shared_secret_raw, scalarmult\n");
+    r = nc_x25519_shared_secret_raw(t, sk, pk2);
+    r |= nc_x25519_scalarmult(t, sk, pk2);
+    PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "shared_secret_raw / scalarmult failed\n"); return 2; }
+    fprintf(stderr, "[ct] x25519 check_nonzero (secret input)\n");
+    r = nc_x25519_check_nonzero(ss1);
+    PUBLIC(&r, sizeof r);                             /* the verdict is public */
+    if (r) { fprintf(stderr, "check_nonzero failed\n"); return 2; }
+    fprintf(stderr, "[ct] x25519 shared_secret (low-order peer key: rejected)\n");
+    r = nc_x25519_shared_secret(t, sk, low);
+    PUBLIC(&r, sizeof r); PUBLIC(t, sizeof t);        /* verdict; output wiped to zero by contract */
+    if (!r) { fprintf(stderr, "shared_secret accepted a low-order point\n"); return 2; }
+    for (size_t i = 0; i < sizeof t; i++)
+        if (t[i]) { fprintf(stderr, "output not wiped\n"); return 2; }
+    PUBLIC(ss1, sizeof ss1); PUBLIC(ss2, sizeof ss2); /* end of the secret-handling part */
+    if (memcmp(ss1, ss2, sizeof ss1)) { fprintf(stderr, "shared secrets differ\n"); return 2; }
+    return 0;
+}
+
+/* nc_aead, targets "aead_aes_gcm", "aead_chacha20_poly1305", "aead_aes_kw".
+ * Secret: the key (key-encryption key) and the plaintext (key data to wrap). Public: nonce / IV,
+ * associated data, every length, the ciphertext and the tag once they are output, and the
+ * accept / reject verdict of decryption and unwrapping (declassified inside the library: it is
+ * the return value). Each AEAD target runs encrypt, decrypt of the valid ciphertext (accept) and
+ * decrypt with a forged tag (reject; the wiped output is all zero by contract and therefore
+ * public); AES-GCM for the three key sizes, a 96-bit nonce, a 13-byte IV (GHASH-derived J0, which
+ * depends on the secret H) and a truncated tag. The key wrap target runs KW and KWP wrap, unwrap
+ * (accept) and unwrap of a modified ciphertext (reject); for KWP the padding and length checks
+ * work on secret decrypted data. Returns -1 for a target name that is not one of these.
+ *
+ * Backend: nc_aead picks AES-NI + PCLMULQDQ (or ARMv8 CE) at run time when the CPU has it. The
+ * three targets above FORCE THE PORTABLE CODE (bitsliced AES, integer-multiplication GHASH), which
+ * is the code this check is about. "aead_aes_gcm_hw" and "aead_aes_kw_hw" run the same steps on
+ * the hardware backend (they fail with exit code 2 if there is none; memcheck must then model the
+ * AES and carry-less-multiply instructions, so treat a finding there with that in mind). The
+ * selector is the library's private test entry point (src/aead/nc_aead_internal.h, declared here
+ * because that header is not on this program's include path): 1 = portable, 2 = hardware. */
+int nc_aead_internal_set_backend(int backend);
+static int run_aead(const char *t) {
+    uint8_t key[32], nonce[13], aad[37], buf[100], ct[120], out[120], tag[16];
+    size_t i, wl = 0, ul = 0;
+    int r, r1, r2;
+    if (!strcmp(t, "aead_aes_gcm_hw") || !strcmp(t, "aead_aes_kw_hw")) {
+        if (nc_aead_internal_set_backend(2)) { fprintf(stderr, "no nc_aead hardware backend\n"); return 2; }
+        t = !strcmp(t, "aead_aes_gcm_hw") ? "aead_aes_gcm" : "aead_aes_kw";
+    } else if (nc_aead_internal_set_backend(1)) {
+        return 2;
+    }
+    memset(nonce, 1, sizeof nonce); memset(aad, 3, sizeof aad); memset(buf, 2, sizeof buf);
+    poisoned_rng(key, sizeof key);              /* key secret */
+    SECRET(buf, sizeof buf);                    /* plaintext secret too */
+    if (!strcmp(t, "aead_aes_gcm")) {
+        static const size_t KL[4] = {16, 24, 32, 32}, IL[4] = {12, 12, 12, 13}, TL[4] = {16, 12, 16, 14};
+        for (int v = 0; v < 4; v++) {
+            fprintf(stderr, "[ct] aes-gcm key %u iv %u tag %u\n", (unsigned)KL[v], (unsigned)IL[v], (unsigned)TL[v]);
+            r = nc_aead_aes_gcm_encrypt_iv(key, KL[v], nonce, IL[v], aad, sizeof aad, buf, 100, ct, tag, TL[v]);
+            PUBLIC(ct, 100); PUBLIC(tag, TL[v]); PUBLIC(&r, sizeof r);
+            if (r) return 2;
+            r1 = nc_aead_aes_gcm_decrypt_iv(key, KL[v], nonce, IL[v], aad, sizeof aad, ct, 100, out, tag, TL[v]);
+            tag[3] ^= 1;
+            r2 = nc_aead_aes_gcm_decrypt_iv(key, KL[v], nonce, IL[v], aad, sizeof aad, ct, 100, out, tag, TL[v]);
+            PUBLIC(out, 100);                   /* rejected: wiped to zero by contract */
+            if (r1 != 0 || r2 == 0) { fprintf(stderr, "aes-gcm verdict wrong\n"); return 2; }
+            for (i = 0; i < 100; i++) if (out[i]) { fprintf(stderr, "output not wiped\n"); return 2; }
+        }
+        /* combined form */
+        if (nc_aead_aes_gcm_seal(key, 32, nonce, aad, sizeof aad, buf, 100, ct)) return 2;
+        PUBLIC(ct, 116);
+        return nc_aead_aes_gcm_open(key, 32, nonce, aad, sizeof aad, ct, 116, out) ? 2 : 0;
+    }
+    if (!strcmp(t, "aead_chacha20_poly1305")) {
+        uint8_t otk[32], mac[16];
+        r = nc_aead_chacha20_poly1305_encrypt(key, nonce, aad, sizeof aad, buf, 100, ct, tag);
+        PUBLIC(ct, 100); PUBLIC(tag, 16); PUBLIC(&r, sizeof r);
+        if (r) return 2;
+        r1 = nc_aead_chacha20_poly1305_decrypt(key, nonce, aad, sizeof aad, ct, 100, out, tag);
+        tag[3] ^= 1;
+        r2 = nc_aead_chacha20_poly1305_decrypt(key, nonce, aad, sizeof aad, ct, 100, out, tag);
+        PUBLIC(out, 100);                       /* rejected: wiped to zero by contract */
+        if (r1 != 0 || r2 == 0) { fprintf(stderr, "chacha20-poly1305 verdict wrong\n"); return 2; }
+        for (i = 0; i < 100; i++) if (out[i]) { fprintf(stderr, "output not wiped\n"); return 2; }
+        if (nc_aead_chacha20_poly1305_seal(key, nonce, aad, sizeof aad, buf, 100, ct)) return 2;
+        PUBLIC(ct, 116);
+        if (nc_aead_chacha20_poly1305_open(key, nonce, aad, sizeof aad, ct, 116, out)) return 2;
+        /* the raw primitives: secret key and data; secret one-time key and message */
+        if (nc_aead_chacha20_xor(key, nonce, 7, buf, 100, out)) return 2;
+        poisoned_rng(otk, sizeof otk);
+        return nc_aead_poly1305(otk, buf, 100, mac) ? 2 : 0;
+    }
+    if (!strcmp(t, "aead_aes_kw")) {
+        static const size_t KL[3] = {16, 24, 32}, PL[3] = {1, 13, 40};   /* KWP: 1 block, 2 and 5 semiblocks */
+        for (int v = 0; v < 3; v++) {
+            fprintf(stderr, "[ct] aes-kw / kwp key %u\n", (unsigned)KL[v]);
+            if (nc_aead_aes_kw_wrap(key, KL[v], buf, 40, ct)) return 2;
+            PUBLIC(ct, 48);
+            r1 = nc_aead_aes_kw_unwrap(key, KL[v], ct, 48, out);
+            ct[20] ^= 1;
+            r2 = nc_aead_aes_kw_unwrap(key, KL[v], ct, 48, out);
+            PUBLIC(out, 40);                    /* rejected: wiped to zero by contract */
+            if (r1 != 0 || r2 == 0) { fprintf(stderr, "aes-kw verdict wrong\n"); return 2; }
+            if (nc_aead_aes_kwp_wrap(key, KL[v], buf, PL[v], ct, &wl)) return 2;
+            PUBLIC(ct, wl);
+            r1 = nc_aead_aes_kwp_unwrap(key, KL[v], ct, wl, out, &ul);
+            if (r1 != 0 || ul != PL[v]) { fprintf(stderr, "aes-kwp unwrap failed\n"); return 2; }
+            ct[5] ^= 1;
+            r2 = nc_aead_aes_kwp_unwrap(key, KL[v], ct, wl, out, &ul);
+            PUBLIC(out, wl - 8);                /* rejected: wiped to zero by contract */
+            if (r2 == 0 || ul != 0) { fprintf(stderr, "aes-kwp verdict wrong\n"); return 2; }
+            for (i = 0; i < wl - 8; i++) if (out[i]) { fprintf(stderr, "output not wiped\n"); return 2; }
+        }
+        return 0;
+    }
+    return -1;
+}
+
+/* nc_hash and nc_kdf, targets "hash", "kdf_hmac", "kdf_hkdf".
+ * Secret: the hashed message; the HMAC key and message; the HKDF input keying material, the
+ * pseudorandom key and the output. Public: every length, the hash identifier, HKDF salt and
+ * info, and the verdict of a tag verification (the return value of nc_kdf_hmac_verify /
+ * nc_kdf_hmac_final_verify; a MAC is useless if the verifier may not act on it). The verdict is
+ * declassified here, in the harness, not in the library: the library computes it without a
+ * branch and only returns it. Returns -1 for a target name that is not one of the three. */
+static int run_hashkdf(const char *t) {
+    static const nc_hash_id IDS[9] = {NC_HASH_SHA224, NC_HASH_SHA256, NC_HASH_SHA384, NC_HASH_SHA512,
+                                      NC_HASH_SHA512_256, NC_HASH_SHA3_224, NC_HASH_SHA3_256,
+                                      NC_HASH_SHA3_384, NC_HASH_SHA3_512};
+    static uint8_t sec[400], out[600], okm[255 * 64];
+    uint8_t salt[40], info[40], tag[NC_KDF_HMAC_MAX_BYTES], prk[NC_HASH_MAX_BYTES];
+    int r = 0, v;
+    memset(salt, 3, sizeof salt); memset(info, 4, sizeof info);
+    poisoned_rng(sec, sizeof sec);                       /* message / key / IKM: secret */
+    if (!strcmp(t, "hash")) {
+        static const size_t LEN[] = {0, 1, 55, 56, 63, 64, 65, 111, 112, 127, 128, 129, 135, 136, 137, 300};
+        nc_hash_ctx c, d;
+        for (size_t a = 0; a < 9; a++) {
+            for (size_t l = 0; l < sizeof LEN / sizeof *LEN; l++) {
+                r |= nc_hash_digest(IDS[a], out, sec, LEN[l]);
+                r |= nc_hash_init(&c, IDS[a]);
+                r |= nc_hash_update(&c, sec, LEN[l] / 3);
+                r |= nc_hash_copy(&d, &c);
+                r |= nc_hash_update(&c, sec + LEN[l] / 3, LEN[l] - LEN[l] / 3);
+                r |= nc_hash_final(&c, out);
+                r |= nc_hash_final(&d, out);
+            }
+        }
+        r |= nc_hash_sha224(out, sec, 100); r |= nc_hash_sha256(out, sec, 100);
+        r |= nc_hash_sha384(out, sec, 100); r |= nc_hash_sha512(out, sec, 100);
+        r |= nc_hash_sha512_256(out, sec, 100);
+        r |= nc_hash_sha3_224(out, sec, 100); r |= nc_hash_sha3_256(out, sec, 100);
+        r |= nc_hash_sha3_384(out, sec, 100); r |= nc_hash_sha3_512(out, sec, 100);
+        for (size_t l = 0; l < sizeof LEN / sizeof *LEN; l++) {
+            r |= nc_hash_shake128(out, 400, sec, LEN[l]);
+            r |= nc_hash_shake256(out, 400, sec, LEN[l]);
+            r |= nc_hash_init(&c, l % 2 ? NC_HASH_SHAKE128 : NC_HASH_SHAKE256);
+            r |= nc_hash_update(&c, sec, LEN[l] / 2);
+            r |= nc_hash_update(&c, sec + LEN[l] / 2, LEN[l] - LEN[l] / 2);
+            r |= nc_hash_squeeze(&c, out, 7);
+            r |= nc_hash_copy(&d, &c);
+            r |= nc_hash_squeeze(&c, out + 7, 500);
+            r |= nc_hash_squeeze(&d, out + 7, 200);
+            nc_hash_clear(&c);
+            nc_hash_clear(&d);
+        }
+        return r ? 2 : 0;
+    }
+    if (!strcmp(t, "kdf_hmac")) {
+        nc_kdf_hmac_ctx c, d;
+        for (size_t a = 0; a < 9; a++) {
+            const size_t L = nc_hash_digest_len(IDS[a]), B = nc_hash_block_len(IDS[a]);
+            const size_t KL[] = {0, 16, L, B - 1, B, B + 1, 2 * B + 3};  /* incl. the hashed-key path */
+            for (size_t k = 0; k < sizeof KL / sizeof *KL; k++) {
+                const uint8_t *key = sec, *msg = sec + 300;          /* both secret */
+                fprintf(stderr, "[ct] hmac id %d keylen %u\n", (int)IDS[a], (unsigned)KL[k]);
+                r |= nc_kdf_hmac(IDS[a], tag, key, KL[k], msg, 100);
+                r |= nc_kdf_hmac(IDS[a], tag, key, KL[k], msg, 0);
+                r |= nc_kdf_hmac_init(&c, IDS[a], key, KL[k]);
+                r |= nc_kdf_hmac_update(&c, msg, 33);
+                r |= nc_kdf_hmac_copy(&d, &c);
+                r |= nc_kdf_hmac_update(&c, msg + 33, 67);
+                r |= nc_kdf_hmac_final(&c, tag);                     /* tag of msg[0..100): stays secret */
+                /* right tag, full and truncated: must verify */
+                v = nc_kdf_hmac_verify(IDS[a], tag, L, key, KL[k], msg, 100);
+                PUBLIC(&v, sizeof v);                                /* the verdict is public */
+                if (v) return 2;
+                v = nc_kdf_hmac_verify(IDS[a], tag, L / 2 < 16 ? L / 2 : 16, key, KL[k], msg, 100);
+                PUBLIC(&v, sizeof v);
+                if (v) return 2;
+                /* the tag of another message (secret, wrong): must be rejected */
+                r |= nc_kdf_hmac_update(&d, msg + 33, 67);
+                out[0] = 0;
+                r |= nc_kdf_hmac(IDS[a], out, key, KL[k], msg, 99);
+                v = nc_kdf_hmac_final_verify(&d, out, L);
+                PUBLIC(&v, sizeof v);
+                if (!v) return 2;
+                /* a public (attacker-chosen) wrong tag against the secret right one */
+                memset(out, 0x5a, L);
+                v = nc_kdf_hmac_verify(IDS[a], out, L, key, KL[k], msg, 100);
+                PUBLIC(&v, sizeof v);
+                if (!v) return 2;
+            }
+        }
+        return r ? 2 : 0;
+    }
+    if (!strcmp(t, "kdf_hkdf")) {
+        for (size_t a = 0; a < 9; a++) {
+            const size_t L = nc_hash_digest_len(IDS[a]);
+            const size_t OL[] = {0, 1, L - 1, L, L + 1, 3 * L + 5, 255 * L};
+            fprintf(stderr, "[ct] hkdf id %d\n", (int)IDS[a]);
+            r |= nc_kdf_hkdf_extract(IDS[a], prk, salt, sizeof salt, sec, 48);   /* prk: secret */
+            r |= nc_kdf_hkdf_extract(IDS[a], prk, NULL, 0, sec, 48);             /* no salt */
+            r |= nc_kdf_hkdf_extract(IDS[a], prk, sec + 100, 32, sec, 48);       /* secret salt (HPKE, TLS) */
+            for (size_t o = 0; o < sizeof OL / sizeof *OL; o++) {
+                r |= nc_kdf_hkdf_expand(IDS[a], okm, OL[o], prk, L, info, sizeof info);
+                r |= nc_kdf_hkdf_expand(IDS[a], okm, OL[o], prk, L, NULL, 0);
+                r |= nc_kdf_hkdf(IDS[a], okm, OL[o], salt, sizeof salt, sec, 200, info, sizeof info);
+            }
+            r |= nc_kdf_hkdf(IDS[a], okm, 64, NULL, 0, sec, 32, NULL, 0);
+            r |= nc_kdf_hkdf_expand(IDS[a], okm, 64, sec, 2 * L + 9, info, 7);   /* long secret PRK */
+        }
+        return r ? 2 : 0;
+    }
+    return -1;
+}
+
+/* nc_ecdh (ECDH on P-256 / P-384 / P-521), targets "ecdh_p256", "ecdh_p384", "ecdh_p521".
+ * Secret: the private scalars (RNG output, including candidates that key generation rejects)
+ * and the shared secrets. Public: the public keys (own and peer), the verdict of the
+ * public-key validation, and the three verdict bits the library declassifies itself
+ * (rejection flag of a key-generation candidate, "private key in [1, n-1]", "result is not the
+ * point at infinity"; see src/ecdh/README.md). Steps: keypair whose first candidate is all 0xff
+ * (secret, rejected) followed by an accepted one; a second keypair; public_from_private;
+ * shared_secret on both sides (accepted); shared_secret with a peer key that is not on the curve
+ * (rejected before the private key is used; output wiped, hence public); public_from_private and
+ * shared_secret with the secret scalar 0 (rejected; only the verdict is revealed). */
+typedef struct {
+    const char *name;
+    size_t flen, pklen;
+    int (*keypair)(uint8_t *, uint8_t *);
+    int (*public_from_private)(uint8_t *, const uint8_t *);
+    int (*shared_secret)(uint8_t *, const uint8_t *, const uint8_t *);
+} ecdh_ct_t;
+static const ecdh_ct_t ECDHS[] = {
+    {"ecdh_p256", NC_ECDH_P256_BYTES, NC_ECDH_P256_PUBLICKEYBYTES, nc_ecdh_p256_keypair,
+     nc_ecdh_p256_public_from_private, nc_ecdh_p256_shared_secret},
+    {"ecdh_p384", NC_ECDH_P384_BYTES, NC_ECDH_P384_PUBLICKEYBYTES, nc_ecdh_p384_keypair,
+     nc_ecdh_p384_public_from_private, nc_ecdh_p384_shared_secret},
+    {"ecdh_p521", NC_ECDH_P521_BYTES, NC_ECDH_P521_PUBLICKEYBYTES, nc_ecdh_p521_keypair,
+     nc_ecdh_p521_public_from_private, nc_ecdh_p521_shared_secret},
+};
+static int ecdh_ff_first = 0;
+/* poisoned RNG whose first output is all 0xff: a secret candidate that keypair must reject */
+static int ecdh_rejecting_rng(uint8_t *buf, size_t n) {
+    if (ecdh_ff_first) {
+        ecdh_ff_first = 0;
+        memset(buf, 0xff, n);
+        SECRET(buf, n);
+        return NC_OK;
+    }
+    return poisoned_rng(buf, n);
+}
+static int run_ecdh(const ecdh_ct_t *e) {
+    uint8_t pk[NC_ECDH_P521_PUBLICKEYBYTES], sk[NC_ECDH_P521_SECRETKEYBYTES];
+    uint8_t pk2[NC_ECDH_P521_PUBLICKEYBYTES], sk2[NC_ECDH_P521_SECRETKEYBYTES];
+    uint8_t t[NC_ECDH_P521_PUBLICKEYBYTES], ss1[NC_ECDH_P521_BYTES], ss2[NC_ECDH_P521_BYTES];
+    uint8_t bad[NC_ECDH_P521_PUBLICKEYBYTES], zero[NC_ECDH_P521_SECRETKEYBYTES];
+    int r;
+    fprintf(stderr, "[ct] %s keypair (first candidate rejected)\n", e->name);
+    ecdh_ff_first = 1;
+    nc_randombytes_set_hook(ecdh_rejecting_rng);
+    r = e->keypair(pk, sk);                           /* sk stays secret (poisoned RNG output) */
+    nc_randombytes_set_hook(poisoned_rng);
+    PUBLIC(pk, e->pklen); PUBLIC(&r, sizeof r);
+    if (r || ecdh_ff_first) { fprintf(stderr, "keypair failed\n"); return 2; }
+    r = e->keypair(pk2, sk2);
+    PUBLIC(pk2, e->pklen); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "keypair failed\n"); return 2; }
+    fprintf(stderr, "[ct] %s public_from_private\n", e->name);
+    r = e->public_from_private(t, sk);
+    PUBLIC(t, e->pklen); PUBLIC(&r, sizeof r);
+    if (r || memcmp(t, pk, e->pklen)) { fprintf(stderr, "public_from_private failed\n"); return 2; }
+    fprintf(stderr, "[ct] %s shared_secret (valid peer key)\n", e->name);
+    r = e->shared_secret(ss1, sk, pk2);
+    PUBLIC(&r, sizeof r);                             /* the verdict is public */
+    if (r) { fprintf(stderr, "shared_secret failed\n"); return 2; }
+    r = e->shared_secret(ss2, sk2, pk);
+    PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "shared_secret failed\n"); return 2; }
+    fprintf(stderr, "[ct] %s shared_secret (peer key not on the curve: rejected)\n", e->name);
+    memcpy(bad, pk2, e->pklen);
+    bad[e->pklen - 1] ^= 1;                           /* public data */
+    r = e->shared_secret(t, sk, bad);
+    PUBLIC(&r, sizeof r); PUBLIC(t, e->flen);         /* verdict; output wiped to zero by contract */
+    if (!r) { fprintf(stderr, "shared_secret accepted an invalid point\n"); return 2; }
+    for (size_t i = 0; i < e->flen; i++)
+        if (t[i]) { fprintf(stderr, "output not wiped\n"); return 2; }
+    fprintf(stderr, "[ct] %s secret scalar 0 (rejected)\n", e->name);
+    memset(zero, 0, sizeof zero);
+    SECRET(zero, sizeof zero);
+    r = e->public_from_private(t, zero);
+    PUBLIC(&r, sizeof r);
+    if (!r) { fprintf(stderr, "public_from_private accepted 0\n"); return 2; }
+    r = e->shared_secret(t, zero, pk2);
+    PUBLIC(&r, sizeof r);
+    if (!r) { fprintf(stderr, "shared_secret accepted 0\n"); return 2; }
+    PUBLIC(ss1, e->flen); PUBLIC(ss2, e->flen);       /* end of the secret-handling part */
+    if (memcmp(ss1, ss2, e->flen)) { fprintf(stderr, "shared secrets differ\n"); return 2; }
+    return 0;
+}
+
+/* nc_hybrid (X-Wing and the TLS 1.3 groups of RFC 10024), targets "hybrid_xwing",
+ * "hybrid_x25519mlkem768", "hybrid_secp256r1mlkem768", "hybrid_secp384r1mlkem1024".
+ * Secret: all RNG output (seeds, ML-KEM coins, ECDH private keys), the decapsulation key or
+ * private state, the coins of the derandomised functions, both component secrets and the
+ * combined secret. Public: encapsulation key / client share, ciphertext / server share (the
+ * peer's values), every return value (the verdicts "peer value rejected", "RNG failed",
+ * "private state invalid"), and an output buffer that was wiped after a failure.
+ * Steps: keypair, encaps, decaps (valid); decaps with a modified ML-KEM part (implicit
+ * rejection: no error); decaps with a rejected ECDH part (X25519 groups: a low-order point,
+ * whose all-zero result is computed from the secret key - for X-Wing it is not an error, for
+ * X25519MLKEM768 it is; P groups: a point not on the curve, rejected before any secret is
+ * used); keypair_derand and encaps_derand with secret coins; encaps to an encapsulation key
+ * that fails the FIPS 203 Sec. 7.2 check; for X-Wing also derive_keypair on secret input. */
+typedef struct {
+    const char *name;
+    size_t pk, sk, ct, ss, kcoins, ecoins;
+    size_t kem_ct_off, ec_ct_off, ec_pk; /* parts of the ciphertext / server share */
+    size_t kem_pk_off;                   /* ML-KEM encapsulation key inside pk */
+    int low_order_is_error;              /* -1: P curve (invalid point), 0: X-Wing, 1: X25519 group */
+    int (*keypair)(uint8_t *, uint8_t *);
+    int (*keypair_derand)(uint8_t *, uint8_t *, const uint8_t *);
+    int (*encaps)(uint8_t *, uint8_t *, const uint8_t *);
+    int (*encaps_derand)(uint8_t *, uint8_t *, const uint8_t *, const uint8_t *);
+    int (*decaps)(uint8_t *, const uint8_t *, const uint8_t *);
+} hybrid_ct_t;
+#define HYB(nm, fn, FN, kco, eco, ecpk, kpo, low) \
+    {nm, NC_HYBRID_##FN##_PUBLICKEYBYTES, NC_HYBRID_##FN##_SECRETKEYBYTES, NC_HYBRID_##FN##_CIPHERTEXTBYTES, \
+     NC_HYBRID_##FN##_BYTES, NC_HYBRID_##FN##_KEYPAIR_SEEDBYTES, NC_HYBRID_##FN##_ENCAPS_SEEDBYTES, \
+     kco, eco, ecpk, kpo, low, nc_hybrid_##fn##_keypair, nc_hybrid_##fn##_keypair_derand, \
+     nc_hybrid_##fn##_encaps, nc_hybrid_##fn##_encaps_derand, nc_hybrid_##fn##_decaps}
+static const hybrid_ct_t HYBRIDS[] = {
+    HYB("hybrid_xwing", xwing, XWING, 0, 1088, 32, 0, 0),
+    HYB("hybrid_x25519mlkem768", x25519mlkem768, X25519MLKEM768, 0, 1088, 32, 0, 1),
+    HYB("hybrid_secp256r1mlkem768", secp256r1mlkem768, SECP256R1MLKEM768, 65, 0, 65, 65, -1),
+    HYB("hybrid_secp384r1mlkem1024", secp384r1mlkem1024, SECP384R1MLKEM1024, 97, 0, 97, 97, -1),
+};
+static int run_hybrid(const hybrid_ct_t *h) {
+    uint8_t *pk = malloc(h->pk), *sk = malloc(h->sk), *ct = malloc(h->ct), *ct2 = malloc(h->ct);
+    uint8_t *pk2 = malloc(h->pk), *sk2 = malloc(h->sk);
+    uint8_t ss1[80], ss2[80], ss3[80], coins[112];
+    int r, ret = 2;
+    if (!pk || !sk || !ct || !ct2 || !pk2 || !sk2) { fprintf(stderr, "out of memory\n"); goto out; }
+    fprintf(stderr, "[ct] %s keypair\n", h->name);
+    r = h->keypair(pk, sk);                          /* sk stays secret */
+    PUBLIC(pk, h->pk); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "keypair failed\n"); goto out; }
+    fprintf(stderr, "[ct] %s encaps\n", h->name);
+    r = h->encaps(ct, ss1, pk);
+    PUBLIC(ct, h->ct); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "encaps failed\n"); goto out; }
+    fprintf(stderr, "[ct] %s decaps\n", h->name);
+    r = h->decaps(ss2, ct, sk);
+    PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "decaps failed\n"); goto out; }
+    fprintf(stderr, "[ct] %s decaps (modified ML-KEM part, implicit rejection)\n", h->name);
+    memcpy(ct2, ct, h->ct);
+    ct2[h->kem_ct_off + 100] ^= 0x01;
+    r = h->decaps(ss3, ct2, sk);
+    PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "decaps of a modified ciphertext failed\n"); goto out; }
+    fprintf(stderr, "[ct] %s decaps (low-order X25519 point / invalid curve point)\n", h->name);
+    memcpy(ct2, ct, h->ct);
+    if (h->low_order_is_error < 0) ct2[h->ec_ct_off + h->ec_pk - 1] ^= 0x01;   /* not on the curve */
+    else { memset(ct2 + h->ec_ct_off, 0, 32); ct2[h->ec_ct_off] = 1; }         /* u = 1: order 4 */
+    r = h->decaps(ss3, ct2, sk);
+    PUBLIC(&r, sizeof r);                            /* the verdict is public */
+    if (h->low_order_is_error == 0) {
+        if (r) { fprintf(stderr, "X-Wing must not reject a low-order point\n"); goto out; }
+    } else {
+        if (r != NC_HYBRID_ERR_PEER) { fprintf(stderr, "invalid ECDH part not rejected\n"); goto out; }
+        PUBLIC(ss3, h->ss);                          /* wiped to zero by contract */
+        for (size_t i = 0; i < h->ss; i++)
+            if (ss3[i]) { fprintf(stderr, "output not wiped\n"); goto out; }
+    }
+    fprintf(stderr, "[ct] %s keypair_derand, encaps_derand (secret coins)\n", h->name);
+    poisoned_rng(coins, h->kcoins);
+    if (h->low_order_is_error < 0) coins[64] &= 0x7f;   /* scalar below the group order */
+    r = h->keypair_derand(pk2, sk2, coins);
+    PUBLIC(pk2, h->pk); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "keypair_derand failed\n"); goto out; }
+    poisoned_rng(coins, h->ecoins);
+    if (h->low_order_is_error < 0) coins[32] &= 0x7f;
+    r = h->encaps_derand(ct2, ss3, pk2, coins);
+    PUBLIC(ct2, h->ct); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "encaps_derand failed\n"); goto out; }
+    r = h->decaps(ss3, ct2, sk2);
+    PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "decaps failed\n"); goto out; }
+    if (h->low_order_is_error == 0) {
+        fprintf(stderr, "[ct] %s derive_keypair (secret input keying material)\n", h->name);
+        poisoned_rng(coins, 48);
+        r = nc_hybrid_xwing_derive_keypair(pk2, sk2, coins, 48);
+        PUBLIC(pk2, h->pk); PUBLIC(&r, sizeof r);
+        if (r) { fprintf(stderr, "derive_keypair failed\n"); goto out; }
+    }
+    fprintf(stderr, "[ct] %s encaps (encapsulation key fails the FIPS 203 check)\n", h->name);
+    memcpy(pk2, pk, h->pk);
+    pk2[h->kem_pk_off] = 0xff; pk2[h->kem_pk_off + 1] |= 0x0f;   /* coefficient >= q; public data */
+    r = h->encaps(ct2, ss3, pk2);
+    PUBLIC(&r, sizeof r);
+    if (r != NC_HYBRID_ERR_PEER) { fprintf(stderr, "invalid encapsulation key not rejected\n"); goto out; }
+    PUBLIC(ss1, h->ss); PUBLIC(ss2, h->ss);          /* end of the secret-handling part */
+    if (memcmp(ss1, ss2, h->ss)) { fprintf(stderr, "shared secrets differ\n"); goto out; }
+    ret = 0;
+out:
+    free(pk); free(sk); free(ct); free(ct2); free(pk2); free(sk2);
+    return ret;
+}
+
+/* ---- nc_keys: PKCS#8 / PEM / raw container with secret key bytes ----
+ * Secret: the octets of the seed and of the private key. Public: the algorithm, the form, all
+ * lengths and therefore every tag and length octet of the DER structure, the layout of the
+ * PEM text (which characters are base64 characters, line ends, padding) and whether an input
+ * is accepted.
+ * A base64 character can hold bits of a (public) length octet next to key bits; memcheck
+ * tracks the arithmetic that maps such a character only approximately, so after a PEM decode
+ * the structure octets of the result carry "undefined" bits although they are public. The
+ * harness therefore re-marks the decoded DER by position: everything outside the key ranges
+ * (known from the encoding step) is public, the key ranges stay secret. */
+static int run_keys_form(nc_keys_alg alg, int form, int with_pub) {
+    static uint8_t seed[64], key[8192], pub[4096], der[16384], der2[16384], raw[8192 + 16];
+    static char pem[24000];
+    const nc_keys_alg_info *a = nc_keys_alg_get(alg);
+    nc_keys_private k, d, d2;
+    const uint8_t *rk;
+    nc_keys_alg ralg;
+    size_t n = 0, n2 = 0, plen = 0, rlen = 0;
+    int r, rpriv;
+
+    fprintf(stderr, "[ct] keys %s form %d%s\n", a->name, form, with_pub ? " +publicKey" : "");
+    memset(&k, 0, sizeof k);
+    k.alg = alg;
+    k.form = form;
+    poisoned_rng(seed, sizeof seed);
+    poisoned_rng(key, a->sk_len);
+    memset(pub, 0x5a, a->pk_len);
+    if (form == NC_KEYS_FORM_SEED || form == NC_KEYS_FORM_BOTH) { k.seed = seed; k.seed_len = a->seed_len; }
+    if (form != NC_KEYS_FORM_SEED) { k.key = key; k.key_len = a->sk_len; }
+    if (with_pub) { k.pub = pub; k.pub_len = a->pk_len; }
+
+    r = nc_keys_pkcs8_encode(&k, der, sizeof der, &n);
+    if (r) { fprintf(stderr, "pkcs8_encode failed\n"); return 2; }
+    r = nc_keys_pkcs8_decode(der, n, &d);
+    if (r || d.form != form) { fprintf(stderr, "pkcs8_decode failed\n"); return 2; }
+    r = nc_keys_pem_encode(NC_KEYS_PEM_PRIVATE, der, n, pem, sizeof pem, &plen);
+    if (r) { fprintf(stderr, "pem_encode failed\n"); return 2; }
+    r = nc_keys_pem_decode(NC_KEYS_PEM_PRIVATE, pem, plen, der2, sizeof der2, &n2);
+    if (r || n2 != n) { fprintf(stderr, "pem_decode failed\n"); return 2; }
+    /* structure octets are public (see above), key ranges stay secret */
+    PUBLIC(der2, n2);
+    if (d.seed) SECRET(der2 + (d.seed - der), d.seed_len);
+    if (d.key) SECRET(der2 + (d.key - der), d.key_len);
+    r = nc_keys_pkcs8_decode(der2, n2, &d2);
+    if (r || d2.form != form || d2.key_len != d.key_len || d2.seed_len != d.seed_len) {
+        fprintf(stderr, "pkcs8_decode after PEM failed\n");
+        return 2;
+    }
+    r = nc_keys_pkcs8_encode(&d2, der, sizeof der, &n);
+    if (r || n != n2) { fprintf(stderr, "re-encode failed\n"); return 2; }
+    /* rejected inputs: wrong label, truncated text, output too small (wipes the output) */
+    if (nc_keys_pem_decode(NC_KEYS_PEM_PUBLIC, pem, plen, der2, sizeof der2, &n2) == 0 ||
+        nc_keys_pem_decode(NC_KEYS_PEM_PRIVATE, pem, plen - 3, der2, sizeof der2, &n2) == 0 ||
+        nc_keys_pem_decode(NC_KEYS_PEM_PRIVATE, pem, plen, der2, n - 1, &n2) == 0 ||
+        nc_keys_pkcs8_encode(&k, der2, n - 1, &n2) == 0) {
+        fprintf(stderr, "invalid input accepted\n");
+        return 2;
+    }
+    /* raw container (the library's own format) with the same secret key */
+    if (k.key) {
+        r = nc_keys_raw_encode(alg, 1, key, a->sk_len, raw, sizeof raw, &rlen);
+        if (r == 0) r = nc_keys_raw_decode(raw, rlen, &ralg, &rpriv, &rk, &n2);
+        if (r || ralg != alg || !rpriv || n2 != a->sk_len) { fprintf(stderr, "raw container failed\n"); return 2; }
+    }
+    PUBLIC(seed, sizeof seed); PUBLIC(key, sizeof key); PUBLIC(der, sizeof der);   /* end of the secret part */
+    PUBLIC(der2, sizeof der2); PUBLIC(pem, sizeof pem); PUBLIC(raw, sizeof raw);
+    return 0;
+}
+
+static int run_keys(void) {
+    static const nc_keys_alg CHOICE[] = {NC_KEYS_ALG_MLKEM_512, NC_KEYS_ALG_MLKEM_768, NC_KEYS_ALG_MLKEM_1024,
+                                         NC_KEYS_ALG_MLDSA_44, NC_KEYS_ALG_MLDSA_65, NC_KEYS_ALG_MLDSA_87};
+    static const nc_keys_alg RAWS[] = {NC_KEYS_ALG_SLHDSA_SHA2_128S, NC_KEYS_ALG_SLHDSA_SHAKE_192F,
+                                       NC_KEYS_ALG_SLHDSA_SHA2_256S, NC_KEYS_ALG_X25519};
+    int r = 0;
+    for (size_t i = 0; i < sizeof CHOICE / sizeof *CHOICE && !r; i++)
+        for (int form = NC_KEYS_FORM_SEED; form <= NC_KEYS_FORM_BOTH && !r; form++)
+            for (int wp = 0; wp < 2 && !r; wp++) r = run_keys_form(CHOICE[i], form, wp);
+    for (size_t i = 0; i < sizeof RAWS / sizeof *RAWS && !r; i++)
+        for (int wp = 0; wp < 2 && !r; wp++) r = run_keys_form(RAWS[i], NC_KEYS_FORM_RAW, wp);
+    return r;
+}
+
+/* nc_hpke, targets "hpke_x25519", "hpke_p256", "hpke_mlkem_768", "hpke_xwing".
+ * Secret: the private keys and the encapsulation randomness (poisoned RNG output), the PSK, the
+ * plaintext, the exported values, and everything derived inside (shared secret, key, base
+ * nonce, exporter secret: the context). Public: the suite, public keys, enc, info, psk_id, aad,
+ * the ciphertext once output, the sequence number and every return code (in particular the
+ * verdict of open). Steps: GenerateKeyPair; PSK-mode sender setup + two seals; receiver setup +
+ * two opens; an open of a modified ciphertext (rejected, plaintext wiped); export on both
+ * sides; for the DHKEMs the same once in Auth mode (static sender key secret). The KDF is
+ * HKDF-SHA256 for the first pass and SHAKE256 (one-stage) for the Auth / second pass. */
+static int run_hpke(uint16_t kem, uint16_t aead) {
+    static uint8_t pk[NC_HPKE_MAX_NPK], pkS[NC_HPKE_MAX_NPK], enc[NC_HPKE_MAX_NENC];
+    uint8_t sk[NC_HPKE_MAX_NSK], skS[NC_HPKE_MAX_NSK], psk[32], pt[48], ct[48 + NC_HPKE_NT], back[48];
+    uint8_t ex1[32], ex2[32];
+    static const uint8_t info[] = "ct_check info", aad[] = "ct_check aad", psk_id[] = "psk id";
+    size_t npk = nc_hpke_kem_npk(kem), nsk = nc_hpke_kem_nsk(kem), nenc = nc_hpke_kem_nenc(kem);
+    nc_hpke_suite su = {kem, NC_HPKE_KDF_HKDF_SHA256, aead};
+    nc_hpke_ctx cs, cr;
+    int r, pass, auth = nc_hpke_kem_has_auth(kem);
+    fprintf(stderr, "[ct] hpke %04x generate_key_pair\n", kem);
+    r = nc_hpke_generate_key_pair(kem, pk, sk);             /* sk stays secret */
+    PUBLIC(pk, npk); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "generate_key_pair failed\n"); return 2; }
+    r = nc_hpke_generate_key_pair(kem, pkS, skS);
+    PUBLIC(pkS, npk); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "generate_key_pair failed\n"); return 2; }
+    poisoned_rng(psk, sizeof psk);
+    poisoned_rng(pt, sizeof pt);
+    for (pass = 0; pass < 2; pass++) {
+        int mode = pass == 0 ? NC_HPKE_MODE_PSK : (auth ? NC_HPKE_MODE_AUTH_PSK : NC_HPKE_MODE_PSK);
+        const uint8_t *s_sk = mode == NC_HPKE_MODE_AUTH_PSK ? skS : NULL, *s_pk = mode == NC_HPKE_MODE_AUTH_PSK ? pkS : NULL;
+        size_t s_sklen = s_sk ? nsk : 0, s_pklen = s_pk ? npk : 0;
+        if (pass == 1) su.kdf = NC_HPKE_KDF_SHAKE256;
+        fprintf(stderr, "[ct] hpke %04x kdf %04x mode %d: setup_sender, seal\n", kem, su.kdf, mode);
+        r = nc_hpke_setup_sender(&cs, enc, &su, mode, pk, npk, info, sizeof info, psk, sizeof psk,
+                                 psk_id, sizeof psk_id, s_sk, s_sklen);
+        PUBLIC(enc, nenc); PUBLIC(&r, sizeof r);
+        PUBLIC(&cs.seq, sizeof cs.seq); PUBLIC(&cs.role, sizeof cs.role);
+        if (r) { fprintf(stderr, "setup_sender failed\n"); return 2; }
+        fprintf(stderr, "[ct] hpke %04x: setup_receiver\n", kem);
+        r = nc_hpke_setup_receiver(&cr, &su, mode, enc, nenc, sk, nsk, info, sizeof info, psk, sizeof psk,
+                                   psk_id, sizeof psk_id, s_pk, s_pklen);
+        PUBLIC(&r, sizeof r);
+        if (r) { fprintf(stderr, "setup_receiver failed\n"); return 2; }
+        for (int i = 0; i < 2; i++) {
+            r = nc_hpke_context_seal(&cs, aad, sizeof aad, pt, sizeof pt, ct);
+            PUBLIC(ct, sizeof ct); PUBLIC(&r, sizeof r);
+            if (r) { fprintf(stderr, "seal failed\n"); return 2; }
+            fprintf(stderr, "[ct] hpke %04x: open (message %d)\n", kem, i);
+            r = nc_hpke_context_open(&cr, aad, sizeof aad, ct, sizeof ct, back);
+            PUBLIC(&r, sizeof r);                           /* the verdict is public */
+            if (r) { fprintf(stderr, "open failed\n"); return 2; }
+        }
+        fprintf(stderr, "[ct] hpke %04x: open (modified ciphertext: rejected)\n", kem);
+        r = nc_hpke_context_seal(&cs, aad, sizeof aad, pt, sizeof pt, ct);
+        PUBLIC(ct, sizeof ct); PUBLIC(&r, sizeof r);
+        if (r) { fprintf(stderr, "seal failed\n"); return 2; }
+        ct[5] ^= 1;
+        r = nc_hpke_context_open(&cr, aad, sizeof aad, ct, sizeof ct, back);
+        PUBLIC(&r, sizeof r); PUBLIC(back, sizeof back);    /* verdict; output wiped to zero by contract */
+        if (r != NC_HPKE_ERR_OPEN) { fprintf(stderr, "modified ciphertext accepted\n"); return 2; }
+        for (size_t i = 0; i < sizeof back; i++)
+            if (back[i]) { fprintf(stderr, "plaintext not wiped\n"); return 2; }
+        ct[5] ^= 1;
+        r = nc_hpke_context_open(&cr, aad, sizeof aad, ct, sizeof ct, back);
+        PUBLIC(&r, sizeof r);
+        if (r) { fprintf(stderr, "open after a rejected message failed\n"); return 2; }
+        fprintf(stderr, "[ct] hpke %04x: export\n", kem);
+        r = nc_hpke_context_export(&cs, ex1, sizeof ex1, aad, sizeof aad);
+        r |= nc_hpke_context_export(&cr, ex2, sizeof ex2, aad, sizeof aad);
+        PUBLIC(&r, sizeof r);
+        if (r) { fprintf(stderr, "export failed\n"); return 2; }
+        PUBLIC(ex1, sizeof ex1); PUBLIC(ex2, sizeof ex2); PUBLIC(back, sizeof back);   /* end of this pass */
+        {
+            uint8_t ptpub[sizeof pt];
+            memcpy(ptpub, pt, sizeof pt);
+            PUBLIC(ptpub, sizeof ptpub);
+            if (memcmp(ex1, ex2, sizeof ex1) || memcmp(back, ptpub, sizeof ptpub)) {
+                fprintf(stderr, "sender and receiver disagree\n");
+                return 2;
+            }
+        }
+        nc_hpke_context_clear(&cs);
+        nc_hpke_context_clear(&cr);
+    }
+    fprintf(stderr, "[ct] hpke %04x: single-shot seal / open (base mode)\n", kem);
+    r = nc_hpke_seal(&su, enc, ct, pk, npk, info, sizeof info, aad, sizeof aad, pt, sizeof pt);
+    PUBLIC(enc, nenc); PUBLIC(ct, sizeof ct); PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "seal failed\n"); return 2; }
+    r = nc_hpke_open(&su, back, enc, nenc, sk, nsk, info, sizeof info, aad, sizeof aad, ct, sizeof ct);
+    PUBLIC(&r, sizeof r);
+    if (r) { fprintf(stderr, "open failed\n"); return 2; }
+    return 0;
+}
+
+
+/* ---- nc_keys, key management layer: wrap / unwrap / re-wrap and key hierarchy ----
+ * Secret: the wrapped key, the KEK, the HPKE private key, the PSK, the master key and the
+ * derived subkey. Public: the container (header, enc, ciphertext), the recipient public key,
+ * all lengths and identifiers, and every accept / reject verdict.
+ * The wrapped key is an opaque (symmetric) key here: all of its octets are secret. For a
+ * PKCS#8 or raw-container payload the tag and length octets are public by design and are read
+ * after authentication; the encoding of such keys is covered by the target "keys". */
+static int run_keys_env_suite(const nc_keys_suite *suite, int psk_mode) {
+    static uint8_t pk[NC_HPKE_MAX_NPK], sk[NC_HPKE_MAX_NSK], c1[4096], c2[4096], out[8192];
+    uint8_t kek[32], key[48], psk[32], back[160];
+    nc_keys_wrap_to to, to_kek;
+    nc_keys_unwrap_with with, with_kek;
+    nc_keys_wrap_meta meta;
+    size_t n1 = 0, n2 = 0, kl = 0, need;
+    int r;
+
+    fprintf(stderr, "[ct] keys_env %s%04x/%04x/%04x%s\n", suite ? "HPKE " : "KWP ", suite ? suite->kem : 0,
+            suite ? suite->kdf : 0, suite ? suite->aead : 0, psk_mode ? " PSK" : "");
+    poisoned_rng(kek, sizeof kek);
+    poisoned_rng(key, sizeof key);
+    poisoned_rng(psk, sizeof psk);
+    memset(&meta, 0, sizeof meta);
+    meta.key_form = NC_KEYS_KEYFORM_OPAQUE;
+    meta.key_id = (const uint8_t *)"key-1";
+    meta.key_id_len = 5;
+    memset(&to_kek, 0, sizeof to_kek);
+    to_kek.method = NC_KEYS_WRAP_KWP;
+    to_kek.kek = kek;
+    to_kek.kek_id = (const uint8_t *)"kek";
+    to_kek.kek_id_len = 3;
+    memset(&with_kek, 0, sizeof with_kek);
+    with_kek.kek = kek;
+    to = to_kek;
+    with = with_kek;
+    if (suite != NULL) {
+        r = nc_hpke_generate_key_pair(suite->kem, pk, sk);          /* sk stays secret */
+        PUBLIC(pk, sizeof pk); PUBLIC(&r, sizeof r);
+        if (r) { fprintf(stderr, "generate_key_pair failed\n"); return 2; }
+        memset(&to, 0, sizeof to);
+        to.method = psk_mode ? NC_KEYS_WRAP_HPKE_PSK : NC_KEYS_WRAP_HPKE_BASE;
+        to.suite = *suite;
+        to.pk = pk; to.pk_len = nc_hpke_kem_npk(suite->kem);
+        memset(&with, 0, sizeof with);
+        with.sk = sk; with.sk_len = nc_hpke_kem_nsk(suite->kem);
+        if (psk_mode) {
+            to.psk = psk; to.psk_len = 32; to.psk_id = (const uint8_t *)"psk"; to.psk_id_len = 3;
+            with.psk = psk; with.psk_len = 32; with.psk_id = (const uint8_t *)"psk"; with.psk_id_len = 3;
+        }
+    }
+    /* wrap, unwrap */
+    r = nc_keys_wrap(&to, &meta, key, sizeof key, c1, sizeof c1, &n1);
+    PUBLIC(&r, sizeof r); PUBLIC(c1, sizeof c1);                    /* the container is public */
+    if (r) { fprintf(stderr, "wrap failed\n"); return 2; }
+    r = nc_keys_unwrap(&with, c1, n1, back, sizeof back, &kl, NULL);
+    PUBLIC(&r, sizeof r); PUBLIC(&kl, sizeof kl);
+    if (r || kl != sizeof key) { fprintf(stderr, "unwrap failed\n"); return 2; }
+    /* re-wrap to the KEK and from there back to the first destination */
+    need = nc_keys_rewrap_bufsize(&to_kek, c1, n1);
+    r = nc_keys_rewrap(&with, &to_kek, c1, n1, out, need, &n2);
+    PUBLIC(&r, sizeof r); PUBLIC(out, sizeof out);
+    if (r || n2 == 0 || n2 > sizeof c2) { fprintf(stderr, "rewrap to KEK failed\n"); return 2; }
+    memcpy(c2, out, n2);
+    need = nc_keys_rewrap_bufsize(&to, c2, n2);
+    r = nc_keys_rewrap(&with_kek, &to, c2, n2, out, need, &n1);
+    PUBLIC(&r, sizeof r); PUBLIC(out, sizeof out);
+    if (r) { fprintf(stderr, "rewrap from KEK failed\n"); return 2; }
+    r = nc_keys_unwrap(&with, out, n1, back, sizeof back, &kl, NULL);
+    PUBLIC(&r, sizeof r); PUBLIC(&kl, sizeof kl);
+    if (r || kl != sizeof key) { fprintf(stderr, "unwrap after rewrap failed\n"); return 2; }
+    /* rejected containers: modified header, modified ciphertext, wrong kind of key */
+    c1[24] ^= 1;
+    r = nc_keys_unwrap(&with, c1, n1, back, sizeof back, &kl, NULL);
+    PUBLIC(&r, sizeof r); PUBLIC(back, sizeof back);                /* rejected: wiped by contract */
+    if (r != NC_KEYS_ERR_AUTH) { fprintf(stderr, "modified header accepted\n"); return 2; }
+    c1[24] ^= 1; c1[n1 - 1] ^= 1;
+    r = nc_keys_unwrap(&with, c1, n1, back, sizeof back, &kl, NULL);
+    PUBLIC(&r, sizeof r); PUBLIC(back, sizeof back);
+    if (r != NC_KEYS_ERR_AUTH) { fprintf(stderr, "modified ciphertext accepted\n"); return 2; }
+    r = nc_keys_rewrap(&with, &to_kek, c1, n1, out, sizeof out, &n2);
+    PUBLIC(&r, sizeof r); PUBLIC(out, sizeof out);
+    if (r != NC_KEYS_ERR_AUTH) { fprintf(stderr, "rewrap of a modified container accepted\n"); return 2; }
+    PUBLIC(kek, sizeof kek); PUBLIC(key, sizeof key); PUBLIC(psk, sizeof psk); PUBLIC(sk, sizeof sk);
+    return 0;
+}
+
+static int run_keys_env(void) {
+    /* NC_KEYS_SUITE_CLASSICAL_X25519: the verdict of the X25519 all-zero check, on which
+     * nc_hpke branches, is marked public in nc_hpke.c (grp_dh); see the targets "hpke_x25519". */
+    static const nc_keys_suite SUITES[] = {NC_KEYS_SUITE_DEFAULT, NC_KEYS_SUITE_MLKEM1024,
+                                           NC_KEYS_SUITE_CLASSICAL_P384, NC_KEYS_SUITE_CLASSICAL_X25519};
+    static const int HASHES[] = {NC_KEYS_DERIVE_SHA256, NC_KEYS_DERIVE_SHA384, NC_KEYS_DERIVE_SHA512};
+    uint8_t master[48], sub[96];
+    int r = run_keys_env_suite(NULL, 0);
+    for (size_t i = 0; i < sizeof SUITES / sizeof *SUITES && !r; i++)
+        for (int p = 0; p < 2 && !r; p++) r = run_keys_env_suite(&SUITES[i], p);
+    if (r) return r;
+    fprintf(stderr, "[ct] keys_env derive\n");
+    poisoned_rng(master, sizeof master);
+    for (size_t i = 0; i < 3; i++) {
+        r = nc_keys_derive(HASHES[i], master, sizeof master, (const uint8_t *)"purpose", 7,
+                           (const uint8_t *)"id", 2, 5, sub, sizeof sub);
+        PUBLIC(&r, sizeof r);
+        if (r) { fprintf(stderr, "derive failed\n"); return 2; }
+    }
+    r = nc_keys_derive(0, master, 31, (const uint8_t *)"purpose", 7, NULL, 0, 0, sub, 32); /* refused: wiped */
+    PUBLIC(&r, sizeof r); PUBLIC(sub, sizeof sub); PUBLIC(master, sizeof master);
+    return r == NC_KEYS_ERR_LENGTH ? 0 : 2;
+}
+
 int main(int argc, char **argv) {
     static const char *SYM[] = {"ascon_aead128", "ascon_aead128_ex", "ascon_hash256", "ascon_hash_inc",
                                 "rijndael256", "hctr2_aes256",
@@ -452,6 +1229,14 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < sizeof SIGS / sizeof *SIGS; i++) printf("%s\n", SIGS[i].name);
         for (size_t i = 0; i < sizeof MLDSAXS / sizeof *MLDSAXS; i++) printf("%s\n", MLDSAXS[i].name);
         printf("faest_128f_ext\n");
+        printf("keys\n");
+        printf("keys_env\n");
+        printf("aead_aes_gcm\naead_chacha20_poly1305\naead_aes_kw\naead_aes_gcm_hw\naead_aes_kw_hw\n");
+        printf("x25519\n");
+        printf("hpke_x25519\nhpke_p256\nhpke_mlkem_768\nhpke_xwing\n");
+        for (size_t i = 0; i < sizeof ECDHS / sizeof *ECDHS; i++) printf("%s\n", ECDHS[i].name);
+        for (size_t i = 0; i < sizeof HYBRIDS / sizeof *HYBRIDS; i++) printf("%s\n", HYBRIDS[i].name);
+        printf("hash\nkdf_hmac\nkdf_hkdf\n");
         for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++) printf("%s\n", HQCS[i].name);
         for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++) printf("%s\n", MLKEMS[i].name);
         for (size_t i = 0; i < sizeof SYM / sizeof *SYM; i++) printf("%s\n", SYM[i]);
@@ -464,6 +1249,25 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof MLDSAXS / sizeof *MLDSAXS; i++)
         if (!strcmp(argv[1], MLDSAXS[i].name)) return run_mldsa_ext(&MLDSAXS[i]);
     if (!strcmp(argv[1], "faest_128f_ext")) return run_faest_ext();
+    if (!strcmp(argv[1], "keys")) return run_keys();
+    if (!strcmp(argv[1], "keys_env")) return run_keys_env();
+    if (!strncmp(argv[1], "aead_", 5)) {
+        int ae = run_aead(argv[1]);
+        if (ae >= 0) return ae;
+    }
+    if (!strcmp(argv[1], "x25519")) return run_x25519();
+    if (!strcmp(argv[1], "hpke_x25519")) return run_hpke(NC_HPKE_KEM_DHKEM_X25519_HKDF_SHA256, NC_HPKE_AEAD_CHACHA20_POLY1305);
+    if (!strcmp(argv[1], "hpke_p256")) return run_hpke(NC_HPKE_KEM_DHKEM_P256_HKDF_SHA256, NC_HPKE_AEAD_AES_128_GCM);
+    if (!strcmp(argv[1], "hpke_mlkem_768")) return run_hpke(NC_HPKE_KEM_MLKEM_768, NC_HPKE_AEAD_AES_256_GCM);
+    if (!strcmp(argv[1], "hpke_xwing")) return run_hpke(NC_HPKE_KEM_MLKEM768_X25519, NC_HPKE_AEAD_CHACHA20_POLY1305);
+    for (size_t i = 0; i < sizeof ECDHS / sizeof *ECDHS; i++)
+        if (!strcmp(argv[1], ECDHS[i].name)) return run_ecdh(&ECDHS[i]);
+    for (size_t i = 0; i < sizeof HYBRIDS / sizeof *HYBRIDS; i++)
+        if (!strcmp(argv[1], HYBRIDS[i].name)) return run_hybrid(&HYBRIDS[i]);
+    if (!strcmp(argv[1], "hash") || !strncmp(argv[1], "kdf_", 4)) {
+        int hk = run_hashkdf(argv[1]);
+        if (hk >= 0) return hk;
+    }
     for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++)
         if (!strcmp(argv[1], MLKEMS[i].name)) return run_mlkem(&MLKEMS[i]);
     for (size_t i = 0; i < sizeof SIGS / sizeof *SIGS; i++)

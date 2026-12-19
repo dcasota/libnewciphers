@@ -1,0 +1,28 @@
+[package]
+name = "nc_keys"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust port of libnewciphers nc_keys (encoding layer): strict DER, SubjectPublicKeyInfo, PKCS#8 / OneAsymmetricKey (RFC 9935, RFC 9881, RFC 9909, RFC 8410), PEM with constant-time base64, algorithm identifiers."
+license = "MIT"
+publish = false
+
+[dependencies]
+nc_common = { path = "../nc_common" }
+# Only for the optional import checks (seed -> expanded key, public <-> private key). Off by
+# default: the encoding layer itself depends on nc_common alone.
+nc_mlkem = { path = "../nc_mlkem", optional = true }
+nc_mldsa = { path = "../nc_mldsa", optional = true }
+nc_slhdsa = { path = "../nc_slhdsa", optional = true }
+# Only for the key management layer (feature "envelope": wrapped-key container, re-wrap, key
+# hierarchy). Off by default.
+nc_hash = { path = "../nc_hash", optional = true }
+nc_kdf = { path = "../nc_kdf", optional = true }
+nc_aead = { path = "../nc_aead", optional = true }
+nc_hpke = { path = "../nc_hpke", optional = true }
+
+[features]
+default = []
+mlkem = ["dep:nc_mlkem"]
+mldsa = ["dep:nc_mldsa"]
+slhdsa = ["dep:nc_slhdsa"]
+envelope = ["dep:nc_hash", "dep:nc_kdf", "dep:nc_aead", "dep:nc_hpke"]

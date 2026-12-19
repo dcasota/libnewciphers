@@ -17,7 +17,26 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   root of the *consuming* project in that case; scheme directories that still write
   `${CMAKE_SOURCE_DIR}/include` or `${CMAKE_SOURCE_DIR}/tests/...` only keep working because the
   root redefines that name for its own directory scope. Use `NC_ROOT_DIR` in new or edited files.
-- Portable C only (C11, no mandatory AVX2/asm). Optional SIMD only behind a CMake option, default OFF.
+- Portable C (C11, no mandatory AVX2/asm): every function must work on a CPU without any
+  extension. An accelerated path (SIMD, AES or carry-less multiplication instructions) sits
+  behind a CMake option, and that option may be ON by default only if all of the following hold:
+  1. the path is selected by run-time CPU detection, and a portable constant-time implementation
+     remains as the fallback (no global `-maes` / `-mavx2`; the accelerated functions carry
+     `target` attributes), so the binary runs on every CPU;
+  2. its output is bit-identical to that of the portable code;
+  3. it is itself constant time: no secret-dependent branches and no secret-dependent table
+     lookups;
+  4. it is covered by the same known-answer tests as the portable code, and by constant-time
+     targets of its own in `tests/ct/ct_check.c`.
+  An option whose path does not meet all four stays OFF by default.
+  `NC_AEAD_HWACCEL` (`src/aead`: AES-NI with PCLMULQDQ on x86-64, ARMv8 Cryptography Extensions
+  on AArch64) is ON by default under this rule: the backend is chosen at run time, the bitsliced
+  AES and the portable GHASH stay the fallback and are tested by themselves, `test_aead` runs the
+  same vectors on both, and the constant-time targets `aead_aes_gcm_hw` and `aead_aes_kw_hw` run
+  the hardware backend. What is still missing for the AArch64 half of it (tested only under
+  emulation, no timing measurement on ARM) is stated in `src/aead/README.md` and `LIMITATIONS.md`.
+  The AES-NI / AVX2 code of FAEST is not such an option: it is upstream code that upstream's
+  `compat.h` enables and selects at run time by itself (`src/faest/README.md`).
 - Build & test in your own dir: `cmake -S . -B build-<scheme> -G Ninja -DNC_ONLY=<scheme> && cmake --build build-<scheme> && ctest --test-dir build-<scheme> --output-on-failure`
   - `NC_ONLY` takes one scheme or a semicolon list (`-DNC_ONLY="mlkem;mldsa"`); an unknown name is a
     configuration error. `NC_EXCLUDE` (semicolon list) skips schemes. A scheme that another one needs
@@ -25,10 +44,11 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   - Every build with tests also contains the test `common` (`tests/test_common.c`: RNG and wiping
     primitives of the shared core), so `ctest` in a single-scheme build runs at least two tests.
   - The all-in-one link test (`all_link`), `ct_check`, `ct_audit` and `ct_dudect` exist only when
-    every scheme is built.
+    every scheme is built (the list is `NC_ALL_TEST_NEEDS` in the root `CMakeLists.txt`; it
+    includes the libraries `hash`, `kdf`, `aead`, `x25519`, `ecdh`, `hybrid`, `hpke` and `keys`).
 - Must compile warning-clean enough to be sane with `-O2` (don't chase every upstream warning).
 
-## Symbol hygiene (critical — 16 schemes are linked into one binary)
+## Symbol hygiene (critical — all 24 scheme directories are linked into one binary)
 - Every upstream ships its own Keccak/SHAKE, AES, randombytes, etc. These WILL clash.
 - Every non-static symbol in `libnc_<scheme>.a` must start with `nc_<scheme>_` (or `NC_<SCHEME>_`).
   Technique: a private `src/<scheme>/nc_<scheme>_namespace.h` with `#define foo nc_<scheme>_foo` force-included

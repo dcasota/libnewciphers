@@ -1,0 +1,15 @@
+[package]
+name = "nc_aead"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust port of libnewciphers nc_aead: AES-GCM (SP 800-38D), ChaCha20-Poly1305 (RFC 8439), AES Key Wrap KW/KWP (SP 800-38F, RFC 3394, RFC 5649), nonce helper."
+license = "MIT"
+publish = false
+
+[dependencies]
+nc_common = { path = "../nc_common" }
+
+[features]
+# Portable GHASH without any multiplication instruction (for CPUs whose multiplier is not
+# constant-time); about ten times slower. Same switch as NC_AEAD_GHASH_BITWISE in the C library.
+ghash-bitwise = []

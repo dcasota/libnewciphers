@@ -1,0 +1,169 @@
+# Builds, tests and packages libnewciphers for six platforms:
+# Linux, Windows and macOS, each for x86_64 and arm64.
+#
+# - Pushing a tag vX.Y.Z publishes a GitHub release with the archives attached.
+# - "Run workflow" (manual start) is a dry run: it builds, tests and keeps the archives as
+#   workflow artifacts, and publishes nothing unless "publish" is ticked.
+#
+# Every platform is built by the same script, tools/release/build.sh, with the same pinned
+# compiler (zig, see tools/release/README.md), on a runner OF that platform, so that the
+# complete C test suite and the Python native-backend tests really run on all six. The script
+# is the one a developer uses to cross-build all six on one machine; there the binaries of
+# foreign platforms cannot be executed, here they can.
+#
+# The procedure for a release is in docs/RELEASING.md.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a GitHub release for the tag this run was started on"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        # Standard GitHub-hosted runner labels, all available to private repositories
+        # (docs.github.com, "GitHub-hosted runners reference", checked 2026-12-19).
+        # macos-15-intel is announced to be retired on 2027-11-29; macos-26-intel exists.
+        #
+        # scale: factor on the time limits of the tests (slower machines than a developer's).
+        #
+        # OPEN PROBLEM, linux-arm64 and macos-arm64: FAEST has no hardware AES there (its
+        # upstream code has AES-NI for x86 and uses Windows CNG on Windows) and runs a bit-level
+        # portable AES. Measured on x86_64 with AES-NI switched off (2026-12-19, busy machine):
+        # the first six of the twelve parameter sets of tests/test_faest.c took 2 h 39 min; with
+        # AES-NI the whole test takes one minute. The test therefore cannot finish within its
+        # 1800 s limit, and probably not within scale 10 or the 350 minutes of the job. The
+        # job of these two platforms is expected to FAIL in the first dry run until FAEST has
+        # an AES for arm64 or the owner decides otherwise. To build them meanwhile with the
+        # gap stated in the build record and in the release notes, add to their step
+        #   NC_TEST_FILTER: '!faest'        (keep the quotes: a bare ! starts a YAML tag)
+        # (docs/RELEASING.md, "Status of this procedure").
+        include:
+          - { platform: linux-x86_64,   os: ubuntu-24.04,     scale: 2 }
+          - { platform: linux-arm64,    os: ubuntu-24.04-arm, scale: 10 }
+          - { platform: windows-x86_64, os: windows-2022,     scale: 2 }
+          - { platform: windows-arm64,  os: windows-11-arm,   scale: 2 }
+          - { platform: macos-x86_64,   os: macos-15-intel,   scale: 2 }
+          - { platform: macos-arm64,    os: macos-15,         scale: 10 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Ninja
+        run: python -m pip install ninja
+
+      - name: Check the tag against the version
+        run: |
+          VER=$(sed -n 's/^project(libnewciphers VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          test -n "$VER"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$VER" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $VER in CMakeLists.txt"; exit 1
+          fi
+
+      # The pinned zig for this runner, SHA-256 checked against the values in the script.
+      - name: Install the pinned zig
+        run: |
+          ZIG=$(bash tools/release/fetch-zig.sh "$RUNNER_TEMP/zig" | tail -n 1)
+          echo "NC_ZIG=$ZIG" >> "$GITHUB_ENV"
+
+      # NC_TESTS=run: the job fails if the tests cannot be executed on this runner; a platform
+      # can therefore never be published as "tested" without its tests having run here.
+      # Release binaries use the default options only: no test instrumentation and no
+      # specification-exact QR-UOV mode.
+      - name: Build, test, package, check
+        env:
+          NC_TESTS: run
+          NC_JOBS: 4
+          NC_TEST_JOBS: 2
+          NC_TEST_TIMEOUT_SCALE: ${{ matrix.scale }}
+          NC_PYTHON: python
+          NC_WORK: ${{ runner.temp }}/nc-release
+          NC_DIST: ${{ github.workspace }}/dist
+        run: bash tools/release/build.sh ${{ matrix.platform }}
+
+      - name: Keep the test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-${{ matrix.platform }}
+          path: ${{ runner.temp }}/nc-release/${{ matrix.platform }}/c/release-tests
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.platform }}
+          path: |
+            dist/*
+            !dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    name: publish the release
+    needs: build
+    if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          NC_PYTHON=python3 bash tools/release/build.sh checksums dist
+          cat dist/SHA256SUMS.txt
+
+      # The notes are the fixed template plus, per platform, the test lines of the build record
+      # that build.sh wrote on the runner: what the page says about testing is what happened.
+      - name: Release notes
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          : > tested.md
+          for p in linux-x86_64 linux-arm64 windows-x86_64 windows-arm64 macos-x86_64 macos-arm64; do
+            f="dist/libnewciphers-${TAG#v}-$p.buildinfo.txt"
+            test -f "$f"
+            c=$(sed -n 's/^C tests: //p' "$f")
+            y=$(sed -n 's/^Python native tests: //p' "$f")
+            echo "| \`$p\` | $c | $y |" >> tested.md
+          done
+          sed -e "s|{{TAG}}|$TAG|g" -e "s|{{VERSION}}|${TAG#v}|g" -e "s|{{REPO}}|$GITHUB_REPOSITORY|g" \
+              -e '/{{TESTED_TABLE}}/{r tested.md' -e 'd}' \
+              docs/RELEASE_NOTES_TEMPLATE.md > notes.md
+          if grep -q '{{' notes.md; then echo "::error::unreplaced placeholder in the release notes"; exit 1; fi
+          cat notes.md
+
+      # Every 0.x version and every tag with a suffix (v1.0.0-rc1) is a pre-release.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          PRE=""
+          case "$TAG" in v0.*|*-*) PRE="--prerelease" ;; esac
+          gh release create "$TAG" dist/* --title "libnewciphers $TAG" \
+             --notes-file notes.md --generate-notes --verify-tag $PRE

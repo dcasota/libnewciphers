@@ -1,0 +1,564 @@
+/* ncprovider tests - real TLS 1.3 handshakes, in one process, over memory BIOs.
+ *
+ * Two library contexts:
+ *   "native"  only OpenSSL's default provider
+ *   "nc"      default provider + ncprovider, SSL_CTX created with the property query
+ *             "?provider=ncprovider" (prefer this provider wherever it has the algorithm)
+ * The provider's operation counters prove which implementation did the key exchange / the
+ * signature on the "nc" side.
+ *
+ * Part 1: the RFC 10024 groups X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 with an
+ *         ECDSA P-256 certificate, nc <-> native in both role assignments (OpenSSL >= 3.5 for
+ *         the native side) and nc <-> nc; HelloRetryRequest; tampered key shares.
+ * Part 2: ML-DSA certificates (TLS-SIGALG capability, OpenSSL >= 3.2), nc <-> native.
+ *
+ * usage: test_tls <directory containing ncprovider.so>
+ */
+#include "test_common.h"
+
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
+
+static OSSL_LIB_CTX *nat_ctx, *nc_ctx;
+static OSSL_PROVIDER *ncprov;
+static int native_hybrid, native_mldsa;
+
+enum { SIDE_NATIVE = 0, SIDE_NC = 1 };
+enum {
+    TAMPER_NONE = 0,
+    TAMPER_CLIENT_MLKEM,  /* client share: ML-KEM encapsulation key with a coefficient >= q */
+    TAMPER_CLIENT_POINT,  /* client share: EC point not on the curve (SecP groups) */
+    TAMPER_SERVER_CT,     /* server share: one bit of the ML-KEM ciphertext */
+    TAMPER_SERVER_ECDH    /* server share: invalid point / all-zero X25519 value */
+};
+
+typedef struct {
+    SSL *ssl;
+    BIO *rbio, *wbio;
+    int alert_sent, alert_recv, failed;
+} PEER;
+
+static void info_cb(const SSL *ssl, int where, int ret)
+{
+    PEER *p = SSL_get_app_data(ssl);
+
+    if (p == NULL || (where & SSL_CB_ALERT) == 0)
+        return;
+    if ((where & SSL_CB_READ) != 0)
+        p->alert_recv = ret & 0xff;
+    else
+        p->alert_sent = ret & 0xff;
+}
+
+/* ---- certificates ---- */
+
+static X509 *make_cert(OSSL_LIB_CTX *ctx, const char *propq, EVP_PKEY *key, const EVP_MD *md)
+{
+    X509 *x = X509_new_ex(ctx, propq);
+    X509_NAME *name;
+
+    if (x == NULL)
+        return NULL;
+    name = X509_get_subject_name(x);
+    if (!X509_set_version(x, 2)
+        || !ASN1_INTEGER_set(X509_get_serialNumber(x), 1)
+        || X509_gmtime_adj(X509_getm_notBefore(x), -3600) == NULL
+        || X509_gmtime_adj(X509_getm_notAfter(x), 86400) == NULL
+        || !X509_set_pubkey(x, key)
+        || !X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
+                                       (const unsigned char *)"ncprovider test", -1, -1, 0)
+        || !X509_set_issuer_name(x, name)
+        || X509_sign(x, key, md) <= 0) {
+        X509_free(x);
+        return NULL;
+    }
+    return x;
+}
+
+/* The same certificate as an object of another library context. */
+static X509 *copy_cert(OSSL_LIB_CTX *ctx, const char *propq, X509 *x)
+{
+    unsigned char *der = NULL;
+    const unsigned char *p;
+    int len = i2d_X509(x, &der);
+    X509 *c = X509_new_ex(ctx, propq);
+
+    p = der;
+    if (len <= 0 || c == NULL || d2i_X509(&c, &p, len) == NULL) {
+        X509_free(c);
+        c = NULL;
+    }
+    OPENSSL_free(der);
+    return c;
+}
+
+/* ---- handshake machinery ---- */
+
+static SSL_CTX *new_ssl_ctx(int side, int server, const char *groups)
+{
+    SSL_CTX *c = SSL_CTX_new_ex(side == SIDE_NC ? nc_ctx : nat_ctx,
+                                side == SIDE_NC ? NC_PREF : NULL,
+                                server ? TLS_server_method() : TLS_client_method());
+
+    if (c == NULL)
+        return NULL;
+    if (!SSL_CTX_set_min_proto_version(c, TLS1_3_VERSION)
+        || (groups != NULL && !SSL_CTX_set1_groups_list(c, groups))) {
+        SSL_CTX_free(c);
+        return NULL;
+    }
+    SSL_CTX_set_info_callback(c, info_cb);
+    return c;
+}
+
+static int peer_init(PEER *p, SSL_CTX *ctx, int server)
+{
+    memset(p, 0, sizeof(*p));
+    p->alert_sent = p->alert_recv = -1;
+    p->ssl = SSL_new(ctx);
+    p->rbio = BIO_new(BIO_s_mem());
+    p->wbio = BIO_new(BIO_s_mem());
+    if (p->ssl == NULL || p->rbio == NULL || p->wbio == NULL)
+        return 0;
+    SSL_set_bio(p->ssl, p->rbio, p->wbio); /* the SSL owns the BIOs now */
+    SSL_set_app_data(p->ssl, p);
+    if (server)
+        SSL_set_accept_state(p->ssl);
+    else
+        SSL_set_connect_state(p->ssl);
+    return 1;
+}
+
+/* Locate KeyShareEntry.key_exchange in the first record (ClientHello or ServerHello). */
+static unsigned char *find_key_share(unsigned char *buf, size_t len, int server, size_t *kslen,
+                                     unsigned *group)
+{
+    size_t p = 5 + 4 + 2 + 32, end, l;
+
+    if (len < p + 1 || buf[0] != 22)
+        return NULL;
+    p += 1 + (size_t)buf[p]; /* legacy_session_id */
+    if (!server) {
+        if (p + 2 > len)
+            return NULL;
+        p += 2 + (((size_t)buf[p] << 8) | buf[p + 1]); /* cipher_suites */
+        if (p + 1 > len)
+            return NULL;
+        p += 1 + (size_t)buf[p]; /* legacy_compression_methods */
+    } else {
+        p += 3; /* cipher_suite, legacy_compression_method */
+    }
+    if (p + 2 > len)
+        return NULL;
+    end = p + 2 + (((size_t)buf[p] << 8) | buf[p + 1]);
+    p += 2;
+    if (end > len)
+        return NULL;
+    while (p + 4 <= end) {
+        unsigned type = ((unsigned)buf[p] << 8) | buf[p + 1];
+
+        l = ((size_t)buf[p + 2] << 8) | buf[p + 3];
+        if (type == 51) {
+            size_t q = p + 4 + (server ? 0 : 2);
+
+            if (q + 4 > end)
+                return NULL;
+            *group = ((unsigned)buf[q] << 8) | buf[q + 1];
+            *kslen = ((size_t)buf[q + 2] << 8) | buf[q + 3];
+            if (q + 4 + *kslen > end)
+                return NULL;
+            return buf + q + 4;
+        }
+        p += 4 + l;
+    }
+    return NULL;
+}
+
+static int tamper_done;
+
+static void tamper_flight(unsigned char *buf, size_t len, int from_server, int tamper,
+                          unsigned group_id)
+{
+    size_t kslen = 0, ec = group_id == 0x11EB ? 65 : group_id == 0x11ED ? 97 : 0;
+    unsigned group = 0;
+    unsigned char *ks;
+
+    if (tamper == TAMPER_NONE || tamper_done)
+        return;
+    if (from_server != (tamper == TAMPER_SERVER_CT || tamper == TAMPER_SERVER_ECDH))
+        return;
+    ks = find_key_share(buf, len, from_server, &kslen, &group);
+    if (ks == NULL || group != group_id || kslen < 1100)
+        return;
+    switch (tamper) {
+    case TAMPER_CLIENT_MLKEM:
+        ks[ec] = 0xff;
+        ks[ec + 1] |= 0x0f;
+        break;
+    case TAMPER_CLIENT_POINT:
+        ks[ec - 1] ^= 0x01;
+        break;
+    case TAMPER_SERVER_CT:
+        ks[ec + 17] ^= 0x20;
+        break;
+    case TAMPER_SERVER_ECDH:
+        if (ec != 0)
+            ks[ec - 1] ^= 0x01;           /* point not on the curve */
+        else
+            memset(ks + kslen - 32, 0, 32); /* X25519 value of order 1: all-zero result */
+        break;
+    default:
+        return;
+    }
+    tamper_done = 1;
+}
+
+static int transfer(PEER *from, PEER *to, int from_server, int tamper, unsigned group_id)
+{
+    unsigned char buf[65536];
+    int n, moved = 0;
+
+    while ((n = BIO_read(from->wbio, buf, sizeof(buf))) > 0) {
+        tamper_flight(buf, (size_t)n, from_server, tamper, group_id);
+        if (BIO_write(to->rbio, buf, n) != n)
+            return -1;
+        moved += n;
+    }
+    return moved;
+}
+
+static void step(PEER *p)
+{
+    int rc, err;
+
+    if (p->failed || SSL_is_init_finished(p->ssl))
+        return;
+    rc = SSL_do_handshake(p->ssl);
+    if (rc == 1)
+        return;
+    err = SSL_get_error(p->ssl, rc);
+    if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE)
+        p->failed = 1;
+}
+
+/* Returns 1 if both sides finished the handshake. */
+static int do_handshake(PEER *c, PEER *s, int tamper, unsigned group_id)
+{
+    int i;
+
+    tamper_done = 0;
+    for (i = 0; i < 16; i++) {
+        step(c);
+        if (transfer(c, s, 0, tamper, group_id) < 0)
+            return 0;
+        step(s);
+        if (transfer(s, c, 1, tamper, group_id) < 0)
+            return 0;
+        if (SSL_is_init_finished(c->ssl) && SSL_is_init_finished(s->ssl))
+            return 1;
+        if (c->failed && s->failed)
+            break;
+        if ((c->failed || s->failed) && i > 6)
+            break;
+    }
+    ERR_clear_error();
+    return 0;
+}
+
+static int exchange_data(PEER *from, PEER *to, int from_server, const char *text)
+{
+    char buf[128];
+    size_t len = strlen(text);
+    int n;
+
+    if (SSL_write(from->ssl, text, (int)len) != (int)len)
+        return 0;
+    if (transfer(from, to, from_server, TAMPER_NONE, 0) <= 0)
+        return 0;
+    n = SSL_read(to->ssl, buf, sizeof(buf));
+    /* post-handshake messages (session tickets) may come first */
+    if (n <= 0 && SSL_get_error(to->ssl, n) == SSL_ERROR_WANT_READ)
+        n = SSL_read(to->ssl, buf, sizeof(buf));
+    return n == (int)len && memcmp(buf, text, len) == 0;
+}
+
+static int group_is(SSL *ssl, const char *name)
+{
+    const char *got = SSL_group_to_name(ssl, (int)SSL_get_negotiated_group(ssl));
+
+    return got != NULL && OPENSSL_strcasecmp(got, name) == 0;
+}
+
+struct group {
+    const char *name;
+    unsigned id;
+};
+static const struct group groups[3] = {
+    { "X25519MLKEM768", 0x11EC },
+    { "SecP256r1MLKEM768", 0x11EB },
+    { "SecP384r1MLKEM1024", 0x11ED },
+};
+
+static EVP_PKEY *ec_key[2];
+static X509 *ec_cert[2];
+
+static const char *side_name(int side)
+{
+    return side == SIDE_NC ? "ncprovider" : "native";
+}
+
+/* One connection. cgroups/sgroups: the group lists of client and server. */
+static void run_kex(const struct group *g, int cside, int sside, const char *cgroups,
+                    int tamper, int expect_alert, const char *what)
+{
+    SSL_CTX *cctx = new_ssl_ctx(cside, 0, cgroups), *sctx = new_ssl_ctx(sside, 1, g->name);
+    PEER c, s;
+    int ok, kg0, en0, de0, done;
+
+    memset(&c, 0, sizeof(c));
+    memset(&s, 0, sizeof(s));
+    CHECK(cctx != NULL && sctx != NULL);
+    if (cctx == NULL || sctx == NULL)
+        goto end;
+    CHECK(SSL_CTX_use_certificate(sctx, ec_cert[sside]) == 1
+          && SSL_CTX_use_PrivateKey(sctx, ec_key[sside]) == 1);
+    SSL_CTX_set_verify(cctx, SSL_VERIFY_PEER, NULL);
+    CHECK(X509_STORE_add_cert(SSL_CTX_get_cert_store(cctx), ec_cert[cside]) == 1);
+    CHECK(peer_init(&c, cctx, 0) && peer_init(&s, sctx, 1));
+    if (c.ssl == NULL || s.ssl == NULL)
+        goto end;
+    kg0 = t_stat(ncprov, "nc-keygen-count");
+    en0 = t_stat(ncprov, "nc-encaps-count");
+    de0 = t_stat(ncprov, "nc-decaps-count");
+
+    done = do_handshake(&c, &s, tamper, g->id);
+    if (tamper == TAMPER_NONE) {
+        ok = done && group_is(c.ssl, g->name) && group_is(s.ssl, g->name)
+             && SSL_version(c.ssl) == TLS1_3_VERSION
+             && SSL_get_verify_result(c.ssl) == X509_V_OK
+             && exchange_data(&c, &s, 0, "hello from the client")
+             && exchange_data(&s, &c, 1, "hello from the server");
+        /* which implementation did the work */
+        if (cside == SIDE_NC)
+            ok = ok && t_stat(ncprov, "nc-keygen-count") > kg0
+                 && t_stat(ncprov, "nc-decaps-count") == de0 + 1;
+        if (sside == SIDE_NC)
+            ok = ok && t_stat(ncprov, "nc-encaps-count") == en0 + 1;
+        if (cside != SIDE_NC)
+            ok = ok && t_stat(ncprov, "nc-decaps-count") == de0;
+        if (sside != SIDE_NC)
+            ok = ok && t_stat(ncprov, "nc-encaps-count") == en0;
+        printf("%-4s %-18s client=%-10s server=%-10s %s: group %s, %s\n", ok ? "ok" : "FAIL",
+               g->name, side_name(cside), side_name(sside), what,
+               done ? SSL_group_to_name(c.ssl, (int)SSL_get_negotiated_group(c.ssl)) : "-",
+               done ? SSL_get_cipher_name(c.ssl) : "no handshake");
+        CHECK(ok);
+    } else {
+        /* who detects it and with which alert */
+        int from_server = tamper == TAMPER_SERVER_CT || tamper == TAMPER_SERVER_ECDH;
+        int sent = from_server ? c.alert_sent : s.alert_sent;
+        int recv = from_server ? s.alert_recv : c.alert_recv;
+
+        ok = !done && tamper_done && sent == expect_alert && recv == expect_alert;
+        printf("%-4s %-18s client=%-10s server=%-10s %s: handshake %s, alert %d (%s)\n",
+               ok ? "ok" : "FAIL", g->name, side_name(cside), side_name(sside), what,
+               done ? "COMPLETED" : "failed", sent,
+               sent >= 0 ? SSL_alert_desc_string_long(sent) : "none");
+        CHECK(ok);
+    }
+ end:
+    SSL_free(c.ssl);
+    SSL_free(s.ssl);
+    SSL_CTX_free(cctx);
+    SSL_CTX_free(sctx);
+}
+
+static void test_groups(void)
+{
+    int i, cs, ss;
+
+    for (i = 0; i < 3; i++) {
+        const struct group *g = &groups[i];
+        char hrr[64];
+
+        for (cs = 0; cs < 2; cs++) {
+            for (ss = 0; ss < 2; ss++) {
+                if (cs == SIDE_NATIVE && ss == SIDE_NATIVE)
+                    continue; /* nothing of ours in it */
+                if ((cs == SIDE_NATIVE || ss == SIDE_NATIVE) && !native_hybrid)
+                    continue;
+                run_kex(g, cs, ss, g->name, TAMPER_NONE, 0, "handshake");
+            }
+        }
+        /* HelloRetryRequest: the client's first key share is for another group */
+        snprintf(hrr, sizeof(hrr), "X25519:%s", g->name);
+        run_kex(g, SIDE_NC, SIDE_NC, hrr, TAMPER_NONE, 0, "HelloRetryRequest");
+        if (native_hybrid) {
+            run_kex(g, SIDE_NATIVE, SIDE_NC, hrr, TAMPER_NONE, 0, "HelloRetryRequest");
+            run_kex(g, SIDE_NC, SIDE_NATIVE, hrr, TAMPER_NONE, 0, "HelloRetryRequest");
+        }
+
+        /* Tampered shares. The peer of the tampering is this provider; the other side is the
+         * native implementation where there is one. */
+        {
+            int other = native_hybrid ? SIDE_NATIVE : SIDE_NC;
+
+            run_kex(g, other, SIDE_NC, g->name, TAMPER_CLIENT_MLKEM,
+                    SSL_AD_ILLEGAL_PARAMETER, "client share, ML-KEM key invalid");
+            if (g->id != 0x11EC)
+                run_kex(g, other, SIDE_NC, g->name, TAMPER_CLIENT_POINT,
+                        SSL_AD_ILLEGAL_PARAMETER, "client share, point not on curve");
+            /* ML-KEM rejects implicitly: the secrets differ and the client cannot decrypt
+             * the server's handshake messages */
+            run_kex(g, SIDE_NC, other, g->name, TAMPER_SERVER_CT, SSL_AD_BAD_RECORD_MAC,
+                    "server share, ML-KEM ciphertext modified");
+            /* The provider rejects the ECDH part; libssl maps every decapsulation failure
+             * to internal_error (RFC 10024 would have illegal_parameter). */
+            run_kex(g, SIDE_NC, other, g->name, TAMPER_SERVER_ECDH, SSL_AD_INTERNAL_ERROR,
+                    "server share, ECDH part invalid");
+        }
+    }
+    /* OpenSSL >= 3.5 also has the pure groups MLKEM512/768/1024 (its own TLS-GROUP entries,
+     * algorithm "ML-KEM-*"). With the preference for this provider, libssl runs them on this
+     * provider's ML-KEM; the counters in run_kex check that. */
+    if (native_hybrid) {
+        static const struct group pure[3] = {
+            { "MLKEM512", 0x0200 }, { "MLKEM768", 0x0201 }, { "MLKEM1024", 0x0202 }
+        };
+
+        for (i = 0; i < 3; i++) {
+            run_kex(&pure[i], SIDE_NC, SIDE_NATIVE, pure[i].name, TAMPER_NONE, 0,
+                    "OpenSSL's pure ML-KEM group");
+            run_kex(&pure[i], SIDE_NATIVE, SIDE_NC, pure[i].name, TAMPER_NONE, 0,
+                    "OpenSSL's pure ML-KEM group");
+        }
+    }
+    if (!native_hybrid)
+        SKIP("handshakes against OpenSSL's own X25519MLKEM768 / SecP256r1MLKEM768 / "
+             "SecP384r1MLKEM1024 need OpenSSL >= 3.5 (only ncprovider <-> ncprovider was run)");
+}
+
+/* ---- ML-DSA certificates ---- */
+
+static void run_sig(const char *alg, int cside, int sside)
+{
+    OSSL_LIB_CTX *sl = sside == SIDE_NC ? nc_ctx : nat_ctx;
+    const char *sprop = sside == SIDE_NC ? NC_PREF : NULL;
+    EVP_PKEY *key = t_keygen(sl, alg, sside == SIDE_NC ? NC_PROP : DEF_PROP);
+    X509 *cert = key != NULL ? make_cert(sl, sprop, key, NULL) : NULL;
+    X509 *ccert = cert != NULL ? copy_cert(cside == SIDE_NC ? nc_ctx : nat_ctx,
+                                           cside == SIDE_NC ? NC_PREF : NULL, cert) : NULL;
+    SSL_CTX *cctx = new_ssl_ctx(cside, 0, "X25519MLKEM768:X25519");
+    SSL_CTX *sctx = new_ssl_ctx(sside, 1, "X25519MLKEM768:X25519");
+    PEER c, s;
+    int ok, done, sg0, vf0, nid = 0;
+
+    memset(&c, 0, sizeof(c));
+    memset(&s, 0, sizeof(s));
+    CHECK(key != NULL && cert != NULL && ccert != NULL && cctx != NULL && sctx != NULL);
+    if (key == NULL || cert == NULL || ccert == NULL || cctx == NULL || sctx == NULL)
+        goto end;
+    CHECK(t_is_from(key, sside == SIDE_NC ? "ncprovider" : "default"));
+    CHECK(SSL_CTX_use_certificate(sctx, cert) == 1 && SSL_CTX_use_PrivateKey(sctx, key) == 1);
+    CHECK(SSL_CTX_check_private_key(sctx) == 1);
+    SSL_CTX_set_verify(cctx, SSL_VERIFY_PEER, NULL);
+    CHECK(X509_STORE_add_cert(SSL_CTX_get_cert_store(cctx), ccert) == 1);
+    CHECK(peer_init(&c, cctx, 0) && peer_init(&s, sctx, 1));
+    if (c.ssl == NULL || s.ssl == NULL)
+        goto end;
+    sg0 = t_stat(ncprov, "nc-sign-count");
+    vf0 = t_stat(ncprov, "nc-verify-count");
+    done = do_handshake(&c, &s, TAMPER_NONE, 0);
+    ok = done && SSL_get_verify_result(c.ssl) == X509_V_OK
+         && SSL_get_peer_signature_type_nid(c.ssl, &nid) == 1
+         && exchange_data(&c, &s, 0, "ping") && exchange_data(&s, &c, 1, "pong");
+    if (sside == SIDE_NC)
+        ok = ok && t_stat(ncprov, "nc-sign-count") == sg0 + 1;
+    else
+        ok = ok && t_stat(ncprov, "nc-sign-count") == sg0;
+    if (cside == SIDE_NC)
+        ok = ok && t_stat(ncprov, "nc-verify-count") > vf0;
+    else
+        ok = ok && t_stat(ncprov, "nc-verify-count") == vf0;
+    printf("%-4s %-10s certificate: client=%-10s server=%-10s peer signature type %s%s\n",
+           ok ? "ok" : "FAIL", alg, side_name(cside), side_name(sside),
+           done && nid != 0 ? OBJ_nid2sn(nid) : "-", done ? "" : " (no handshake)");
+    CHECK(ok);
+ end:
+    SSL_free(c.ssl);
+    SSL_free(s.ssl);
+    SSL_CTX_free(cctx);
+    SSL_CTX_free(sctx);
+    X509_free(cert);
+    X509_free(ccert);
+    EVP_PKEY_free(key);
+}
+
+static void test_sigalgs(void)
+{
+    static const char *const algs[] = { "ML-DSA-44", "ML-DSA-65", "ML-DSA-87" };
+    int i;
+
+    if (OpenSSL_version_num() < 0x30200000L) {
+        SKIP("ML-DSA certificates in TLS need provider signature algorithms (TLS-SIGALG), "
+             "OpenSSL >= 3.2");
+        return;
+    }
+    for (i = 0; i < 3; i++) {
+        run_sig(algs[i], SIDE_NC, SIDE_NC);
+        if (native_mldsa) {
+            run_sig(algs[i], SIDE_NATIVE, SIDE_NC);
+            run_sig(algs[i], SIDE_NC, SIDE_NATIVE);
+        }
+    }
+    if (!native_mldsa)
+        SKIP("ML-DSA handshakes against OpenSSL's own ML-DSA need OpenSSL >= 3.5 "
+             "(only ncprovider <-> ncprovider was run)");
+}
+
+int main(int argc, char **argv)
+{
+    int i;
+
+    if (argc < 2) {
+        fprintf(stderr, "usage: %s <provider directory>\n", argv[0]);
+        return 2;
+    }
+    nat_ctx = t_libctx_new(argv[1], 0, NULL);
+    nc_ctx = t_libctx_new(argv[1], 1, &ncprov);
+    if (nat_ctx == NULL || nc_ctx == NULL) {
+        fprintf(stderr, "cannot set up the library contexts / load ncprovider from %s\n", argv[1]);
+        return 1;
+    }
+    native_hybrid = t_native_has(nat_ctx, "X25519MLKEM768");
+    native_mldsa = t_native_has(nat_ctx, "ML-DSA-65");
+
+    /* Classical server certificate (ECDSA P-256, default provider). The same certificate
+     * and key exist as objects of both library contexts: a server uses the pair of its
+     * context, a client trusts the certificate object of its context. */
+    ec_key[SIDE_NATIVE] = EVP_PKEY_Q_keygen(nat_ctx, NULL, "EC", "P-256");
+    ec_cert[SIDE_NATIVE] = ec_key[SIDE_NATIVE] != NULL
+        ? make_cert(nat_ctx, NULL, ec_key[SIDE_NATIVE], EVP_sha256()) : NULL;
+    if (ec_cert[SIDE_NATIVE] != NULL) {
+        unsigned char *der = NULL;
+        const unsigned char *p;
+        int len = i2d_PrivateKey(ec_key[SIDE_NATIVE], &der);
+
+        p = der;
+        ec_key[SIDE_NC] = len > 0 ? d2i_AutoPrivateKey_ex(NULL, &p, len, nc_ctx, NULL) : NULL;
+        OPENSSL_clear_free(der, len > 0 ? (size_t)len : 0);
+        ec_cert[SIDE_NC] = copy_cert(nc_ctx, NULL, ec_cert[SIDE_NATIVE]);
+    }
+    CHECK(ec_key[0] != NULL && ec_key[1] != NULL && ec_cert[0] != NULL && ec_cert[1] != NULL);
+    if (ec_key[0] != NULL && ec_key[1] != NULL && ec_cert[0] != NULL && ec_cert[1] != NULL) {
+        test_groups();
+        test_sigalgs();
+    }
+    for (i = 0; i < 2; i++) {
+        X509_free(ec_cert[i]);
+        EVP_PKEY_free(ec_key[i]);
+    }
+    t_libctx_free(nc_ctx);
+    t_libctx_free(nat_ctx);
+    return t_summary("test_tls");
+}

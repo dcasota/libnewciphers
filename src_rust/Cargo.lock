@@ -35,6 +35,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nc_aead"
+version = "0.1.0"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
 name = "nc_ascon"
 version = "0.1.0"
 dependencies = [
@@ -49,6 +56,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nc_ecdh"
+version = "0.1.0"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
 name = "nc_faest"
 version = "0.1.0"
 dependencies = [
@@ -56,10 +70,64 @@ dependencies = [
 ]
 
 [[package]]
+name = "nc_hash"
+version = "0.1.0"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
+name = "nc_hpke"
+version = "0.1.0"
+dependencies = [
+ "nc_aead",
+ "nc_common",
+ "nc_ecdh",
+ "nc_hash",
+ "nc_hybrid",
+ "nc_kdf",
+ "nc_mlkem",
+ "nc_x25519",
+]
+
+[[package]]
 name = "nc_hqc"
 version = "0.1.0"
 dependencies = [
  "nc_common",
+]
+
+[[package]]
+name = "nc_hybrid"
+version = "0.1.0"
+dependencies = [
+ "nc_common",
+ "nc_ecdh",
+ "nc_hash",
+ "nc_mlkem",
+ "nc_x25519",
+]
+
+[[package]]
+name = "nc_kdf"
+version = "0.1.0"
+dependencies = [
+ "nc_common",
+ "nc_hash",
+]
+
+[[package]]
+name = "nc_keys"
+version = "0.1.0"
+dependencies = [
+ "nc_aead",
+ "nc_common",
+ "nc_hash",
+ "nc_hpke",
+ "nc_kdf",
+ "nc_mldsa",
+ "nc_mlkem",
+ "nc_slhdsa",
 ]
 
 [[package]]
@@ -146,6 +214,13 @@ version = "0.1.0"
 dependencies = [
  "nc_common",
  "nc_rijndael256",
+]
+
+[[package]]
+name = "nc_x25519"
+version = "0.1.0"
+dependencies = [
+ "nc_common",
 ]
 
 [[package]]
