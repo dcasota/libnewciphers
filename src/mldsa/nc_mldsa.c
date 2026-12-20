@@ -2,14 +2,16 @@
  *
  * Single compilation unit: mldsa_native.c (upstream "monolithic" build) is included once per
  * parameter set, following upstream examples/monolithic_build_multilevel. The configuration
- * (nc_mldsa_config.h) makes every upstream function static, so this file's nc_mldsa_* functions
- * are the only external symbols of libnc_mldsa.a. */
+ * (nc_mldsa_config.h) makes every upstream function static. This is the PORTABLE build; where
+ * the native build exists (nc_mldsa_native.c, x86-64 AVX2 / AArch64 Neon), every wrapper below
+ * chooses between the two once per operation, by CPU features only (nc_mldsa_internal.h). */
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include "nc_common.h"
 #include "nc_ct.h"
 #include "nc_mldsa.h"
+#include "nc_mldsa_internal.h"
 
 #define MLD_CONFIG_FILE "nc_mldsa_config.h"
 
@@ -45,6 +47,51 @@ NC_MLDSA_ASSERT_SIZE(65);
 NC_MLDSA_ASSERT_SIZE(87);
 _Static_assert(NC_MLDSA_SEEDBYTES == MLDSA_SEEDBYTES, "seed size");
 _Static_assert(NC_MLDSA_RNDBYTES == MLDSA_RNDBYTES, "rnd size");
+
+/* ---- portable or native build: decided once per operation ----
+ *
+ * NC_MLDSA_IMPL(PS, fn) is the upstream function fn of parameter set PS in the build that runs
+ * this operation: the native one (nc_mldsa_nat<PS>_<fn>) if it exists and the processor has the
+ * features it needs, otherwise the portable one (nc_mldsa_up<PS>_<fn>, compiled above). Each
+ * wrapper evaluates it exactly once and makes exactly one upstream call with the result, so an
+ * operation never mixes the two builds (docs/CONVENTIONS.md, "CPU features", rule 3). The
+ * condition is nc_cpu_has() alone - two atomic loads of the CPU feature word, the same for every
+ * caller - and never depends on keys, messages or other data. Both builds compute the same
+ * function (FIPS 204); tests/test_mldsa.c compares their outputs on every vector.
+ * nc_mldsa_compute_mu below always uses the portable SHAKE256: it hashes public data only. */
+#if NC_MLDSA_HAVE_NATIVE
+#define NC_MLDSA_IMPL(PS, fn) \
+  (nc_cpu_has(NC_MLDSA_NATIVE_NEED) ? nc_mldsa_nat##PS##_##fn : nc_mldsa_up##PS##_##fn)
+#else
+#define NC_MLDSA_IMPL(PS, fn) nc_mldsa_up##PS##_##fn
+#endif
+
+int nc_mldsa_internal_native_built(void)
+{
+  return NC_MLDSA_HAVE_NATIVE;
+}
+
+uint32_t nc_mldsa_internal_native_need(void)
+{
+  return NC_MLDSA_NATIVE_NEED;
+}
+
+int nc_mldsa_internal_native_selected(void)
+{
+  return NC_MLDSA_HAVE_NATIVE && nc_cpu_has(NC_MLDSA_NATIVE_NEED);
+}
+
+const char *nc_mldsa_internal_backend_name(void)
+{
+  if (!nc_mldsa_internal_native_selected()) return "portable C";
+#if defined(NC_MLDSA_NATIVE_X86_64)
+  return "x86-64 AVX2";
+#elif defined(__ARM_FEATURE_SHA3)
+  return "AArch64 Neon + SHA3";
+#else
+  return "AArch64 Neon";
+#endif
+}
 
 /* Failure path of every signing wrapper: no partial signature is ever returned. */
 static int nc_mldsa_sign_fail(uint8_t *sig, size_t sigbytes, size_t *siglen)
@@ -140,7 +187,7 @@ static int nc_mldsa_keypair_fail(uint8_t *pk, size_t pkbytes, uint8_t *sk, size_
   int nc_mldsa_##PS##_keypair(uint8_t *pk, uint8_t *sk)                                         \
   {                                                                                             \
     if (pk == NULL || sk == NULL) return NC_ERR;                                                \
-    if (nc_mldsa_up##PS##_keypair(pk, sk) == 0) return NC_OK;                                   \
+    if (NC_MLDSA_IMPL(PS, keypair)(pk, sk) == 0) return NC_OK;                                  \
     return nc_mldsa_keypair_fail(pk, NC_MLDSA_##PS##_PUBLICKEYBYTES, sk,                        \
                                  NC_MLDSA_##PS##_SECRETKEYBYTES);                               \
   }                                                                                             \
@@ -149,7 +196,7 @@ static int nc_mldsa_keypair_fail(uint8_t *pk, size_t pkbytes, uint8_t *sk, size_
                                        const uint8_t xi[NC_MLDSA_SEEDBYTES])                    \
   {                                                                                             \
     if (pk == NULL || sk == NULL || xi == NULL) return NC_ERR;                                  \
-    if (nc_mldsa_up##PS##_keypair_internal(pk, sk, xi) == 0) return NC_OK;                      \
+    if (NC_MLDSA_IMPL(PS, keypair_internal)(pk, sk, xi) == 0) return NC_OK;                     \
     return nc_mldsa_keypair_fail(pk, NC_MLDSA_##PS##_PUBLICKEYBYTES, sk,                        \
                                  NC_MLDSA_##PS##_SECRETKEYBYTES);                               \
   }                                                                                             \
@@ -163,7 +210,7 @@ static int nc_mldsa_keypair_fail(uint8_t *pk, size_t pkbytes, uint8_t *sk, size_
     if (!NC_MLDSA_SK_OK(PS)) /* s1 or s2 out of range: refused before anything else */         \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
     /* hedged ML-DSA.Sign (FIPS 204 Alg. 2): rnd comes from nc_randombytes() */                 \
-    if (nc_mldsa_up##PS##_signature(sig, m, mlen, ctx, ctxlen, sk) != 0)                        \
+    if (NC_MLDSA_IMPL(PS, signature)(sig, m, mlen, ctx, ctxlen, sk) != 0)                       \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
     *siglen = NC_MLDSA_##PS##_BYTES;                                                            \
     return NC_OK;                                                                               \
@@ -185,7 +232,8 @@ static int nc_mldsa_keypair_fail(uint8_t *pk, size_t pkbytes, uint8_t *sk, size_
     if (!NC_MLDSA_SK_OK(PS)) /* s1 or s2 out of range: refused before anything else */         \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
     /* ML-DSA.Sign_internal (FIPS 204 Alg. 7) on the caller-formatted M' */                     \
-    if (nc_mldsa_up##PS##_signature_internal(sig, mprime, mprimelen, NULL, 0, rnd, sk, 0) != 0) \
+    if (NC_MLDSA_IMPL(PS, signature_internal)(sig, mprime, mprimelen, NULL, 0, rnd, sk,         \
+                                              0) != 0)                                          \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
     *siglen = NC_MLDSA_##PS##_BYTES;                                                            \
     return NC_OK;                                                                               \
@@ -200,7 +248,7 @@ static int nc_mldsa_keypair_fail(uint8_t *pk, size_t pkbytes, uint8_t *sk, size_
         (m == NULL && mlen != 0) || (ctx == NULL && ctxlen != 0) ||                             \
         ctxlen > NC_MLDSA_CTX_MAXBYTES)                                                         \
       return NC_ERR;                                                                            \
-    return nc_mldsa_up##PS##_verify(sig, m, mlen, ctx, ctxlen, pk) == 0 ? NC_OK : NC_ERR;       \
+    return NC_MLDSA_IMPL(PS, verify)(sig, m, mlen, ctx, ctxlen, pk) == 0 ? NC_OK : NC_ERR;      \
   }                                                                                             \
                                                                                                 \
   int nc_mldsa_##PS##_verify(const uint8_t *sig, size_t siglen, const uint8_t *m, size_t mlen,  \
@@ -215,7 +263,7 @@ static int nc_mldsa_keypair_fail(uint8_t *pk, size_t pkbytes, uint8_t *sk, size_
     if (sig == NULL || pk == NULL || siglen != NC_MLDSA_##PS##_BYTES ||                         \
         (mprime == NULL && mprimelen != 0))                                                     \
       return NC_ERR;                                                                            \
-    return nc_mldsa_up##PS##_verify_internal(sig, mprime, mprimelen, NULL, 0, pk, 0) == 0       \
+    return NC_MLDSA_IMPL(PS, verify_internal)(sig, mprime, mprimelen, NULL, 0, pk, 0) == 0      \
                ? NC_OK                                                                          \
                : NC_ERR;                                                                        \
   }
@@ -330,7 +378,7 @@ static int nc_mldsa_compute_mu(uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *m, s
     pre[0] = 0;                                                                                 \
     pre[1] = (uint8_t)ctxlen;                                                                   \
     if (ctxlen != 0) memcpy(pre + 2, ctx, ctxlen);                                              \
-    if (nc_mldsa_up##PS##_signature_internal(sig, m, mlen, pre, 2 + ctxlen, zero_rnd, sk,       \
+    if (NC_MLDSA_IMPL(PS, signature_internal)(sig, m, mlen, pre, 2 + ctxlen, zero_rnd, sk,      \
                                              0) != 0)                                           \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
     *siglen = NC_MLDSA_##PS##_BYTES;                                                            \
@@ -352,7 +400,7 @@ static int nc_mldsa_compute_mu(uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *m, s
     if (nc_mldsa_get_rnd(rnd, hedged) != NC_OK)                                                 \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
     /* HashML-DSA.Sign (FIPS 204 Alg. 4): M' = 0x01 || ctxlen || ctx || OID || PH(M) */         \
-    r = nc_mldsa_up##PS##_signature_pre_hash_internal(sig, ph, phlen, ctx, ctxlen, rnd, sk,     \
+    r = NC_MLDSA_IMPL(PS, signature_pre_hash_internal)(sig, ph, phlen, ctx, ctxlen, rnd, sk,    \
                                                       hashalg);                                 \
     nc_memzero(rnd, sizeof rnd);                                                                \
     if (r != 0) return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                  \
@@ -383,7 +431,7 @@ static int nc_mldsa_compute_mu(uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *m, s
         (ctx == NULL && ctxlen != 0) || ctxlen > NC_MLDSA_CTX_MAXBYTES ||                       \
         nc_mldsa_ph_len(hashalg) == 0 || phlen != nc_mldsa_ph_len(hashalg))                     \
       return NC_ERR;                                                                            \
-    return nc_mldsa_up##PS##_verify_pre_hash_internal(sig, ph, phlen, ctx, ctxlen, pk,          \
+    return NC_MLDSA_IMPL(PS, verify_pre_hash_internal)(sig, ph, phlen, ctx, ctxlen, pk,         \
                                                       hashalg) == 0                             \
                ? NC_OK                                                                          \
                : NC_ERR;                                                                        \
@@ -407,7 +455,7 @@ static int nc_mldsa_compute_mu(uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *m, s
     if (nc_mldsa_get_rnd(rnd, hedged) != NC_OK)                                                 \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
     /* ML-DSA.Sign_internal with line 6 (mu) done by the caller */                              \
-    r = nc_mldsa_up##PS##_signature_internal(sig, mu, NC_MLDSA_MUBYTES, NULL, 0, rnd, sk, 1);   \
+    r = NC_MLDSA_IMPL(PS, signature_internal)(sig, mu, NC_MLDSA_MUBYTES, NULL, 0, rnd, sk, 1);  \
     nc_memzero(rnd, sizeof rnd);                                                                \
     if (r != 0) return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                  \
     *siglen = NC_MLDSA_##PS##_BYTES;                                                            \
@@ -432,13 +480,13 @@ static int nc_mldsa_compute_mu(uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *m, s
   {                                                                                             \
     if (sig == NULL || pk == NULL || mu == NULL || siglen != NC_MLDSA_##PS##_BYTES)             \
       return NC_ERR;                                                                            \
-    return nc_mldsa_up##PS##_verify_extmu(sig, mu, pk) == 0 ? NC_OK : NC_ERR;                   \
+    return NC_MLDSA_IMPL(PS, verify_extmu)(sig, mu, pk) == 0 ? NC_OK : NC_ERR;                  \
   }                                                                                             \
                                                                                                 \
   int nc_mldsa_##PS##_pk_from_sk(uint8_t *pk, const uint8_t *sk)                                \
   {                                                                                             \
     if (pk == NULL) return NC_ERR;                                                              \
-    if (sk == NULL || nc_mldsa_up##PS##_pk_from_sk(pk, sk) != 0) {                              \
+    if (sk == NULL || NC_MLDSA_IMPL(PS, pk_from_sk)(pk, sk) != 0) {                             \
       nc_memzero(pk, NC_MLDSA_##PS##_PUBLICKEYBYTES);                                           \
       return NC_ERR;                                                                            \
     }                                                                                           \

@@ -20,6 +20,9 @@
  *                         hash_sign_digest(_deterministic), sign_extmu(_deterministic), sign_ctx,
  *                         sign_internal, pk_from_sk. With mldsa<nn> (sign) these are all
  *                         signing functions, each of which starts with the range check of s1, s2
+ *                         (mldsa<nn> and mldsa<nn>_ext force the portable build of mldsa-native;
+ *                         mldsa<nn>_native and mldsa<nn>_ext_native run the native build, x86-64
+ *                         AVX2 / AArch64 Neon assembly, where it is selected; see mldsa_select)
  *   faest_128f_ext        FAEST sign_with_randomness (secret rho) and validate_keypair
  *   faest_<..>_portable,  a FAEST target with the implementation forced instead of selected by
  *   _sse2, _avx2            the library (which selects by the processor: on x86-64 with VAES
@@ -76,6 +79,7 @@
  *                         MLKEM1024-P384, X-Wing, ML-KEM-1024, P-384, X25519; Base and PSK),
  *                         rejected containers, key hierarchy; container public
  */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1318,6 +1322,39 @@ static int run_keys_env(void) {
     return r == NC_KEYS_ERR_LENGTH ? 0 : 2;
 }
 
+/* ML-DSA: libnc_mldsa contains the portable build of mldsa-native and, on x86-64 and AArch64, a
+ * native build with upstream's AVX2 / Neon assembly, chosen per operation by the CPU features
+ * (src/mldsa/nc_mldsa_internal.h). The targets mldsa44/65/87 and mldsa<nn>_ext FORCE THE PORTABLE
+ * BUILD: the native build's features are removed with the CPU test mask of nc_common. The same
+ * targets with the suffix _native run the native build; they fail with exit code 2 where it is
+ * not selected (not in the library, processor without the features, or NC_CPU_DISABLE). Every
+ * other target that contains ML-DSA (keys, keys_env) runs the automatic selection; run it with
+ * NC_CPU_DISABLE=avx2,asimd for the portable build. Declared here because the private headers
+ * are not on this program's include path. */
+uint32_t nc_cpu_internal_set_mask(uint32_t disable);
+int nc_mldsa_internal_native_selected(void);
+uint32_t nc_mldsa_internal_native_need(void);
+const char *nc_mldsa_internal_backend_name(void);
+static const char *mldsa_select(const char *t, char *buf, size_t buflen) {
+    static const char SUFFIX[] = "_native";
+    size_t n = strlen(t), sl = sizeof SUFFIX - 1;
+    if (strncmp(t, "mldsa", 5) != 0) return t;
+    if (n > sl && !strcmp(t + n - sl, SUFFIX)) {
+        if (n - sl >= buflen) return NULL;
+        if (!nc_mldsa_internal_native_selected()) {
+            fprintf(stderr, "no native ML-DSA build selected on this machine (%s)\n", nc_mldsa_internal_backend_name());
+            return NULL;
+        }
+        memcpy(buf, t, n - sl);
+        buf[n - sl] = '\0';
+        t = buf;
+    } else {
+        nc_cpu_internal_set_mask(nc_mldsa_internal_native_need());
+    }
+    fprintf(stderr, "[ct] ML-DSA build: %s\n", nc_mldsa_internal_backend_name());
+    return t;
+}
+
 int main(int argc, char **argv) {
     static const char *SYM[] = {"ascon_aead128", "ascon_aead128_ex", "ascon_hash256", "ascon_hash_inc",
                                 "rijndael256", "hctr2_aes256",
@@ -1326,6 +1363,8 @@ int main(int argc, char **argv) {
     if (argc < 2 || !strcmp(argv[1], "list")) {
         for (size_t i = 0; i < sizeof SIGS / sizeof *SIGS; i++) printf("%s\n", SIGS[i].name);
         for (size_t i = 0; i < sizeof MLDSAXS / sizeof *MLDSAXS; i++) printf("%s\n", MLDSAXS[i].name);
+        printf("mldsa44_native\nmldsa65_native\nmldsa87_native\n");
+        for (size_t i = 0; i < sizeof MLDSAXS / sizeof *MLDSAXS; i++) printf("%s_native\n", MLDSAXS[i].name);
         printf("faest_128f_ext\n");
         printf("faest_128f_portable\nfaest_128f_sse2\nfaest_128f_avx2\n");
         printf("faest_128f_ext_portable\nfaest_em_128f_portable\nfaest_256f_portable\nfaest_em_256f_portable\n");
@@ -1346,6 +1385,9 @@ int main(int argc, char **argv) {
         return 0;
     }
     int phase = argc > 2 ? atoi(argv[2]) : 0;   /* 0 = keygen+sign, 1 = keygen only, 2 = sign only */
+    char mldsa_name[32];
+    argv[1] = (char *)mldsa_select(argv[1], mldsa_name, sizeof mldsa_name);
+    if (argv[1] == NULL) return 2;
     nc_randombytes_set_hook(poisoned_rng);
     if (!strncmp(argv[1], "faest_", 6) && faest_select(argv[1])) return 2;
     for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++)

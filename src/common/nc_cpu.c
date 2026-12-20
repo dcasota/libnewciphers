@@ -341,6 +341,7 @@ static uint32_t cpu_detect_raw(void)
     if (c & (1u << 25)) f |= NC_CPU_X86_AES;
     if (c & (1u << 1))  f |= NC_CPU_X86_PCLMULQDQ;
     if (c & (1u << 30)) f |= NC_CPU_X86_RDRAND;
+    if (c & (1u << 23)) f |= NC_CPU_X86_POPCNT;  /* general-purpose registers: no OS state */
     /* AVX state: OSXSAVE (bit 27) says that XGETBV exists and the OS uses XSAVE; XCR0 bits 1
      * (XMM) and 2 (YMM) say that it saves both halves of the YMM registers. */
     if ((c & (1u << 27)) && (cpu_xcr0() & 0x6u) == 0x6u) ymm = 1;

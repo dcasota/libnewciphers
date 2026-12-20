@@ -209,6 +209,20 @@ SIG_TARGET("sdith", nc_sdith_cat1_fast, NC_SDITH_CAT1_FAST, 1)
 SIG_TARGET("sqisign", nc_sqisign_lvl1, NC_SQISIGN_LVL1, 1)
 SIG_TARGET("qruov_q7", nc_qruov_1q7l10_aes, NC_QRUOV_1Q7L10_AES, 1)
 
+/* Which build of mldsa-native runs (src/mldsa/nc_mldsa_internal.h; declared here because the
+ * private headers are not on this program's include path): the native build's CPU features are
+ * removed with the test mask of nc_common for the portable targets, and the mask is cleared for
+ * the _native ones. run_target() clears the mask before every target. */
+uint32_t nc_cpu_internal_set_mask(uint32_t disable);
+int nc_mldsa_internal_native_selected(void);
+uint32_t nc_mldsa_internal_native_need(void);
+static int mldsa_build(int native) {
+    nc_cpu_internal_set_mask(native ? 0 : nc_mldsa_internal_native_need());
+    return nc_mldsa_internal_native_selected() == native ? 0 : -1;
+}
+static int setup_mldsa_65_portable(void) { return mldsa_build(0) ? -1 : setup_nc_mldsa_65(); }
+static int setup_mldsa_65_native(void) { return mldsa_build(1) ? -1 : setup_nc_mldsa_65(); }
+
 /* ML-DSA-65 signing entry points added later (HashML-DSA with a caller-supplied digest, external
  * mu, deterministic with context). Same key pool as mldsa_65_sign. */
 static void op_mldsa_hsign(void) {
@@ -935,7 +949,7 @@ static const target_t TARGETS[] = {
     {"mlkem_768_decaps_valid", setup_mlkem_valid, prep_mlkem_valid, op_mlkem_valid, 2},
     {"mlkem_768_decaps_reject", setup_mlkem_reject, prep_mlkem_reject, op_mlkem_valid, 2},
     {"mlkem_768_decaps_secret", setup_mlkem_secret, prep_mlkem_secret, op_mlkem_valid, 2},
-    {"mldsa_65_sign", setup_nc_mldsa_65, prep_sign, op_sign, 10},
+    {"mldsa_65_sign", setup_mldsa_65_portable, prep_sign, op_sign, 10},
     {"slhdsa_sha2_128f_sign", setup_nc_slhdsa_sha2_128f, prep_sign, op_sign, 200},
     {"hqc_1_decaps", setup_hqc, prep_hqc, op_hqc, 10},
     {"mayo_1_sign", setup_nc_mayo_mayo_1, prep_sign, op_sign, 10},
@@ -952,9 +966,9 @@ static const target_t TARGETS[] = {
     {"ascon_aead128_ex_dec", dec_setup_ascon_ex, prep_dec, op_ascon_ex_dec, 1},
     {"hqc_1_keygen", setup_hqc_keygen, prep_hqc_keygen, op_hqc_keygen, 10},
     {"qruov_q7_sign", setup_nc_qruov_1q7l10_aes, prep_sign, op_sign, 50},
-    {"mldsa_65_hash_sign_digest", setup_nc_mldsa_65, prep_sign, op_mldsa_hsign, 10},
-    {"mldsa_65_sign_extmu", setup_nc_mldsa_65, prep_sign, op_mldsa_extmu, 10},
-    {"mldsa_65_sign_ctx_det", setup_nc_mldsa_65, prep_sign, op_mldsa_ctxdet, 10},
+    {"mldsa_65_hash_sign_digest", setup_mldsa_65_portable, prep_sign, op_mldsa_hsign, 10},
+    {"mldsa_65_sign_extmu", setup_mldsa_65_portable, prep_sign, op_mldsa_extmu, 10},
+    {"mldsa_65_sign_ctx_det", setup_mldsa_65_portable, prep_sign, op_mldsa_ctxdet, 10},
     {"x25519_shared_secret", setup_x25519, prep_sym, op_x25519_shared, 10},
     {"x25519_public_from_private", setup_x25519, prep_sym, op_x25519_public, 10},
     {"ecdh_p256_shared_secret", setup_ecdh_p256, prep_ecdh, op_ecdh_shared, 20},
@@ -981,6 +995,13 @@ static const target_t TARGETS[] = {
     {"mlkem_1024_decaps", setup_mlkem1024_mixed, prep_mlkem1024, op_mlkem1024, 2},
     {"mlkem_1024_decaps_secret", setup_mlkem1024_secret, prep_mlkem1024, op_mlkem1024, 2},
     {"mlkem_1024_decaps_public", setup_mlkem1024_public, prep_mlkem1024, op_mlkem1024, 2},
+    /* ML-DSA-65 on the native build of mldsa-native (x86-64 AVX2 assembly); the four targets
+     * above run the portable build (setup_mldsa_65_portable). Setup fails where the native
+     * build is not selected. */
+    {"mldsa_65_sign_native", setup_mldsa_65_native, prep_sign, op_sign, 10},
+    {"mldsa_65_hash_sign_digest_native", setup_mldsa_65_native, prep_sign, op_mldsa_hsign, 10},
+    {"mldsa_65_sign_extmu_native", setup_mldsa_65_native, prep_sign, op_mldsa_extmu, 10},
+    {"mldsa_65_sign_ctx_det_native", setup_mldsa_65_native, prep_sign, op_mldsa_ctxdet, 10},
 };
 
 /* Sample-count presets: the command line only selects one of these compile-time constants, so
@@ -992,6 +1013,7 @@ static const char *const LEVEL_NAMES[] = {"quick", "normal", "thorough", "extrem
 
 static double run_target(const target_t *t, size_t samples) {
     nc_randombytes_set_hook(det_rng);
+    nc_cpu_internal_set_mask(0);         /* a target that needs a build sets it in setup() */
     if (t->setup() != 0) { printf("%-18s setup failed\n", t->name); return -1; }
     size_t n = samples / (size_t)t->slow;
     if (n < 200) n = 200;

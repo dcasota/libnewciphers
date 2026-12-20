@@ -12,12 +12,22 @@
  *      hint encodings and context strings. 1111 tests are run; the 27 whose seed or key has a
  *      wrong length are counted as not applicable, because the C API has no length arguments
  *      for them (the Python tests run them, the Rust tests all but the seeds).
+ *   4. both builds of the library (nc_mldsa_internal.h): where the native build (x86-64 AVX2,
+ *      AArch64 Neon) is selected, everything above runs once on the automatic selection and once
+ *      with the native build's CPU features masked (portable C), and a differential test feeds
+ *      the same inputs to both builds and compares every output byte.
  * The vector files are opened by fixed basename from the working directory (CTest sets it to
- * tests/kat/mldsa); no path is taken from the command line. */
+ * tests/kat/mldsa); no path is taken from the command line.
+ * `test_mldsa cpu-env` puts NC_CPU_DISABLE=avx2,asimd into its own environment before the first
+ * call into the library: the automatic selection must then be the portable build. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 #include "nc_mldsa.h"
+#include "nc_mldsa_internal.h"   /* private: which build runs (and nc_cpu.h, the feature mask) */
 
 typedef struct {
     const char *name, *id;
@@ -1076,9 +1086,10 @@ static int wycheproof(void) {
     return fails;
 }
 
-int main(void) {
+/* Everything above, on whichever build the CPU feature mask currently selects. */
+static int suite(void) {
     int fails = 0, nvec = 0;
-    hex_tab_init();
+    ph_seen = 0;
     for (size_t i = 0; i < NSETS; i++) fails += roundtrip(&sets[i]);
     for (size_t i = 0; i < NSETS; i++) fails += roundtrip_ext(&sets[i]);
     fails += acvp_file("mldsa_keygen.txt", OP_KEYGEN, &nvec);
@@ -1093,6 +1104,149 @@ int main(void) {
     if (nvec != 84 + 66 + 78) { printf("unexpected number of ACVP vectors\n"); fails++; }
     printf("%d ACVP vectors\n", nvec);
     fails += wycheproof();
+    return fails;
+}
+
+/* ---------- the two builds: same inputs, same outputs ---------- */
+
+/* Deterministic test data (not a cryptographic generator; only the inputs of the comparison). */
+static uint64_t dt_state = 0x243f6a8885a308d3ULL;
+static void dt_fill(uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        dt_state ^= dt_state << 13; dt_state ^= dt_state >> 7; dt_state ^= dt_state << 17;
+        p[i] = (uint8_t)(dt_state >> 32);
+    }
+}
+
+/* Select a build: 1 = native (the automatic selection, test mask removed), 0 = portable (the
+ * native build's features masked). Returns 0 if the selection is not the one asked for. */
+static int use_build(int native) {
+    nc_cpu_internal_set_mask(native ? 0 : nc_mldsa_internal_native_need());
+    return nc_mldsa_internal_native_selected() == native;
+}
+
+/* Message lengths around the SHAKE256 rate (136 bytes) and its multiples, empty, and long. */
+static const size_t diff_mlen[] = {0, 1, 135, 136, 137, 271, 272, 273, 1000, 4096};
+#define DIFF_ROUNDS (sizeof diff_mlen / sizeof diff_mlen[0])
+
+/* For each parameter set and DIFF_ROUNDS random inputs: key generation from a seed, every signing
+ * function (deterministic, hedged with a fixed rnd, HashML-DSA, external mu, internal on M'),
+ * pk_from_sk, and verification of the signatures of each build by the other build, of a
+ * modified signature and with a modified public key. Every output of the native build must
+ * equal the one of the portable build byte for byte, and both must accept / reject alike. */
+static int differential(const ps_t *p) {
+    enum { B = 2 };
+    uint8_t *pk[B], *sk[B], *sig[B][5], *pk2[B];
+    uint8_t xi[NC_MLDSA_SEEDBYTES], ctx[NC_MLDSA_CTX_MAXBYTES], ph[64], mu[NC_MLDSA_MUBYTES];
+    uint8_t *msg = malloc(4096 + 2 + NC_MLDSA_CTX_MAXBYTES);
+    int fails = 0, oom = (msg == NULL);
+    for (int b = 0; b < B; b++) {
+        pk[b] = malloc(p->pklen); sk[b] = malloc(p->sklen); pk2[b] = malloc(p->pklen);
+        oom |= !pk[b] || !sk[b] || !pk2[b];
+        for (int s = 0; s < 5; s++) { sig[b][s] = malloc(p->siglen); oom |= !sig[b][s]; }
+    }
+    if (oom) { fails++; printf("%s differential: out of memory\n", p->name); goto out; }
+    for (size_t r = 0; r < DIFF_ROUNDS && !fails; r++) {
+        size_t mlen = diff_mlen[r], ctxlen = (r * 37) % (NC_MLDSA_CTX_MAXBYTES + 1), l = 0;
+        int hi = (int)(r % NPH), acc[B][6];
+        dt_fill(xi, sizeof xi); dt_fill(msg, mlen); dt_fill(ctx, ctxlen); dt_fill(ph, sizeof ph);
+        dt_fill(fixed_rnd, sizeof fixed_rnd);
+        for (int b = 0; b < B; b++) {
+            if (!use_build(b)) { fails++; printf("%s differential: build %d not selectable\n", p->name, b); break; }
+            int e = 0;
+            e |= p->keypair_internal(pk[b], sk[b], xi);
+            e |= p->sign_ctx_det(sig[b][0], &l, msg, mlen, ctx, ctxlen, sk[b]);
+            nc_randombytes_set_hook(fixed_rng);
+            e |= p->sign_ctx(sig[b][1], &l, msg, mlen, ctx, ctxlen, sk[b]);
+            e |= p->hash_sign(sig[b][2], &l, ph, ph_tab[hi].len, ctx, ctxlen, ph_tab[hi].id, sk[b]);
+            nc_randombytes_set_hook(NULL);
+            e |= p->compute_mu(mu, msg, mlen, ctx, ctxlen, pk[b]);
+            e |= p->sign_extmu_det(sig[b][3], &l, mu, sk[b]);
+            e |= p->sign_internal(sig[b][4], &l, msg, mlen, fixed_rnd, sk[b]);
+            e |= p->pk_from_sk(pk2[b], sk[b]);
+            if (e) { fails++; printf("%s differential round %zu: an operation failed on build %d\n", p->name, r, b); }
+        }
+        if (fails) break;
+        if (memcmp(pk[0], pk[1], p->pklen) || memcmp(sk[0], sk[1], p->sklen) || memcmp(pk2[0], pk2[1], p->pklen) ||
+            memcmp(pk[0], pk2[0], p->pklen))
+            { fails++; printf("%s differential round %zu: keys differ\n", p->name, r); }
+        for (int s = 0; s < 5; s++)
+            if (memcmp(sig[0][s], sig[1][s], p->siglen))
+                { fails++; printf("%s differential round %zu: signature %d differs\n", p->name, r, s); }
+        /* each build verifies the other build's signatures, a modified one and a modified key */
+        for (int b = 0; b < B; b++) {
+            const uint8_t *other = sig[1 - b][0];
+            use_build(b);
+            acc[b][0] = p->verify_ctx(other, p->siglen, msg, mlen, ctx, ctxlen, pk[1 - b]) == 0;
+            acc[b][1] = p->hash_verify(sig[1 - b][2], p->siglen, ph, ph_tab[hi].len, ctx, ctxlen, ph_tab[hi].id, pk[1 - b]) == 0;
+            acc[b][2] = p->verify_extmu(sig[1 - b][3], p->siglen, mu, pk[1 - b]) == 0;
+            acc[b][3] = p->verify_internal(sig[1 - b][4], p->siglen, msg, mlen, pk[1 - b]) == 0;
+            sig[1 - b][1][(r * 131) % p->siglen] ^= 0x01;
+            acc[b][4] = p->verify_ctx(sig[1 - b][1], p->siglen, msg, mlen, ctx, ctxlen, pk[1 - b]) == 0;
+            sig[1 - b][1][(r * 131) % p->siglen] ^= 0x01;
+            pk[1 - b][p->pklen - 1 - r] ^= 0x40;
+            acc[b][5] = p->verify_ctx(sig[1 - b][1], p->siglen, msg, mlen, ctx, ctxlen, pk[1 - b]) == 0;
+            pk[1 - b][p->pklen - 1 - r] ^= 0x40;
+            if (!acc[b][0] || !acc[b][1] || !acc[b][2] || !acc[b][3] || acc[b][4] || acc[b][5])
+                { fails++; printf("%s differential round %zu: verification on build %d wrong\n", p->name, r, b); }
+        }
+    }
+out:
+    nc_cpu_internal_set_mask(0);
+    for (int b = 0; b < B; b++) {
+        free(pk[b]); free(sk[b]); free(pk2[b]);
+        for (int s = 0; s < 5; s++) free(sig[b][s]);
+    }
+    free(msg);
+    printf("%s differential native vs portable (%u inputs, 5 signing functions, keys, cross-verify): %s\n",
+           p->name, (unsigned)DIFF_ROUNDS, fails ? "FAIL" : "ok");
+    return fails;
+}
+
+int main(int argc, char **argv) {
+    int fails = 0, cpu_env = argc > 1 && !strcmp(argv[1], "cpu-env");
+    char cpu[256];
+    if (cpu_env) {                  /* before the first call into the library */
+#if defined(_WIN32)
+        if (SetEnvironmentVariableA("NC_CPU_DISABLE", "avx2,asimd") == 0) { printf("cannot set NC_CPU_DISABLE\n"); return 1; }
+#else
+        if (setenv("NC_CPU_DISABLE", "avx2,asimd", 1) != 0) { printf("cannot set NC_CPU_DISABLE\n"); return 1; }
+#endif
+    }
+    hex_tab_init();
+    nc_cpu_features(cpu, sizeof cpu);
+    printf("cpu features in use: %s\n", cpu[0] ? cpu : "(none)");
+    printf("native build: %s; automatic selection: %s\n",
+           nc_mldsa_internal_native_built() ? "present" : "not present", nc_mldsa_internal_backend_name());
+#if defined(NC_MLDSA_TEST_EXPECT_NATIVE) && \
+    ((defined(__x86_64__) && !defined(__ILP32__)) || (defined(__aarch64__) && defined(__AARCH64EL__)))
+    /* NC_MLDSA_NATIVE is ON and the compiler is GCC or clang: on these two architectures the
+     * native build must be in the library (a build-system error would otherwise pass unseen). */
+    if (!nc_mldsa_internal_native_built()) { printf("FAIL: the native build is missing\n"); fails++; }
+#endif
+    if (cpu_env) {
+        if (nc_cpu_internal_env_mode() == 1 && nc_mldsa_internal_native_selected()) {
+            printf("FAIL: NC_CPU_DISABLE=avx2,asimd, but the native build is selected\n");
+            fails++;
+        }
+        fails += suite();
+    } else if (nc_mldsa_internal_native_selected()) {
+        uint32_t need = nc_mldsa_internal_native_need();
+        printf("==== run 1: automatic selection (%s)\n", nc_mldsa_internal_backend_name());
+        fails += suite();
+        if (nc_cpu_internal_set_mask(need) != 0) { printf("FAIL: a CPU test mask was already set\n"); fails++; }
+        printf("==== run 2: native features masked (%s)\n", nc_mldsa_internal_backend_name());
+        if (nc_mldsa_internal_native_selected()) { printf("FAIL: masking did not select the portable build\n"); fails++; }
+        else fails += suite();
+        nc_cpu_internal_set_mask(0);
+        printf("==== differential test\n");
+        for (size_t i = 0; i < NSETS; i++) fails += differential(&sets[i]);
+        if (!nc_mldsa_internal_native_selected()) { printf("FAIL: the native build is not selected after the mask was removed\n"); fails++; }
+    } else {
+        printf("==== one run: %s (the native build is %s)\n", nc_mldsa_internal_backend_name(),
+               nc_mldsa_internal_native_built() ? "not usable on this CPU or masked" : "not in this library");
+        fails += suite();
+    }
     printf(fails ? "FAILED\n" : "ALL OK\n");
     return fails ? 1 : 0;
 }
