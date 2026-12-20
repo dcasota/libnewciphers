@@ -13,7 +13,8 @@
 # they are not checked by this script.)
 # Changing the zig version means: new values here, NC_ZIG_VERSION_PINNED in build.sh, and a
 # complete re-run of the tests and of the constant-time checks (see README.md).
-# Needs: curl, tar with xz support (Linux, macOS) or unzip (Windows), sha256sum or shasum.
+# Needs: curl, tar with xz support (Linux, macOS); on Windows unzip, Python or the tar of
+# Windows; sha256sum or shasum.
 set -euo pipefail
 
 ZIG_VERSION="0.17.1"
@@ -67,7 +68,16 @@ if [ ! -x "$exe" ]; then
     rm -f "$dir/$name.$ext"
     exit 1
   fi
-  if [ "$ext" = zip ]; then (cd "$dir" && unzip -q "$name.zip"); else tar -xJf "$dir/$name.$ext" -C "$dir"; fi
+  if [ "$ext" = zip ]; then
+    # Git Bash on the GitHub Windows runners has no unzip: fall back to Python's zipfile
+    # module, then to the tar of Windows itself (bsdtar, which reads zip archives).
+    if command -v unzip >/dev/null 2>&1; then (cd "$dir" && unzip -q "$name.zip")
+    elif command -v python >/dev/null 2>&1; then (cd "$dir" && python -m zipfile -e "$name.zip" .)
+    elif command -v python3 >/dev/null 2>&1; then (cd "$dir" && python3 -m zipfile -e "$name.zip" .)
+    elif [ -x "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" ]; then
+      (cd "$dir" && "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" -xf "$name.zip")
+    else echo "fetch-zig.sh: no tool to unpack $name.zip (unzip, python or Windows tar)" >&2; exit 1; fi
+  else tar -xJf "$dir/$name.$ext" -C "$dir"; fi
   rm -f "$dir/$name.$ext"
 fi
 [ "$("$exe" version)" = "$ZIG_VERSION" ] || { echo "fetch-zig.sh: $exe does not report version $ZIG_VERSION" >&2; exit 1; }
