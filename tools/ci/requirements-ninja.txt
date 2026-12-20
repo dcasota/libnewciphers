@@ -1,0 +1,10 @@
+# Ninja for the CI jobs, installed with
+#   python -m pip install --require-hashes --only-binary=:all: -r tools/ci/requirements-ninja.txt
+# pip refuses a file whose SHA-256 is not listed here. The values are the digests PyPI
+# publishes for the wheels of ninja 1.13.2 (https://pypi.org/pypi/ninja/1.13.2/json), copied on
+# 2026-12-20: Linux x86_64, Linux arm64, Windows x86_64. The release workflow pins the same
+# version.
+ninja==1.13.2 \
+    --hash=sha256:65a24341b5ac09fcadcc37082660be40a94174e51a937fabf6e2cae26225fa2c \
+    --hash=sha256:d775a5e43e9088f507a6250d57fcf5678eb31268c545feb5064ffeee33735622 \
+    --hash=sha256:1293f4078278b70d0ee4b6cc8f3a9e030656c9b2f59909970343c4fe76070118

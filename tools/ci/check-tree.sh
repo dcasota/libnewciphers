@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Cheap, deterministic checks of the tracked files. No compiler, no network.
+#
+#   bash tools/ci/check-tree.sh          (from anywhere inside the checkout)
+#
+# 1. No template placeholder is left in a tracked text file: a name between two pairs of
+#    at-signs.
+# 2. The version is the same in the three places docs/RELEASING.md names: CMakeLists.txt,
+#    src_python/newciphers/__init__.py and every src_rust/nc_*/Cargo.toml.
+# 3. The hardening rules of the workflows hold: every action is pinned to a full commit id
+#    followed by a comment with its release, and no workflow uses the event that runs with
+#    write access and secrets on code from a fork.
+#
+# Every check runs; the exit status is 1 if one of them failed.
+set -uo pipefail
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+bad=0
+fail() { echo "::error::$*"; bad=1; }
+
+# ---- 1. placeholders ---------------------------------------------------------------------
+found="$(git grep -n -I -E '@@[A-Za-z0-9_.-]+@@' -- . || true)"
+if [ -n "$found" ]; then
+  echo "$found"
+  fail "template placeholder left in a tracked file (see the lines above)"
+else
+  echo "ok   no template placeholder in tracked files"
+fi
+
+# ---- 2. one version ----------------------------------------------------------------------
+ver="$(sed -n 's/^project(libnewciphers VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt)"
+if [ -z "$ver" ]; then
+  fail "no version in CMakeLists.txt"
+else
+  pyver="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src_python/newciphers/__init__.py)"
+  if [ "$pyver" != "$ver" ]; then
+    fail "src_python/newciphers/__init__.py has version '$pyver', CMakeLists.txt has '$ver'"
+  fi
+  crates=0
+  for f in src_rust/nc_*/Cargo.toml; do
+    crates=$((crates + 1))
+    rsver="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$f" | head -n 1)"
+    if [ "$rsver" != "$ver" ]; then
+      fail "$f has version '$rsver', CMakeLists.txt has '$ver'"
+    fi
+  done
+  if [ "$crates" -eq 0 ]; then fail "no src_rust/nc_*/Cargo.toml found"; fi
+  if [ "$bad" -eq 0 ]; then
+    echo "ok   version $ver in CMakeLists.txt, the Python package and $crates Rust crates"
+  fi
+fi
+
+# ---- 3. workflow hardening ---------------------------------------------------------------
+wf_bad=0
+uses=0
+for f in .github/workflows/*.yml .github/workflows/*.yaml; do
+  [ -f "$f" ] || continue
+  # Lines that are only a comment are not workflow code.
+  code="$(grep -n -v -E '^[[:space:]]*#' "$f" || true)"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    uses=$((uses + 1))
+    if ! printf '%s\n' "$line" |
+         grep -q -E 'uses:[[:space:]]+[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}[[:space:]]+#[[:space:]]+v[0-9][0-9A-Za-z.-]*[[:space:]]*$'; then
+      fail "$f:${line%%:*}: action not pinned as 'owner/name@<40 hex digits> # vX.Y.Z'"
+      wf_bad=1
+    fi
+  done <<< "$(printf '%s\n' "$code" | grep -E '^[0-9]+:[[:space:]]*(-[[:space:]]+)?uses:' || true)"
+  if printf '%s\n' "$code" | grep -q 'pull_request_target'; then
+    fail "$f uses the event pull_request_target"
+    wf_bad=1
+  fi
+done
+if [ "$uses" -eq 0 ]; then
+  fail "no 'uses:' line found in .github/workflows (did the check stop matching?)"
+elif [ "$wf_bad" -eq 0 ]; then
+  echo "ok   $uses action references pinned to a commit id, no pull_request_target"
+fi
+
+exit "$bad"
