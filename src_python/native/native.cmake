@@ -27,7 +27,11 @@ if(WIN32)
   # Only the three nc_native_* functions carry __declspec(dllexport), which switches off the
   # export-everything default of MinGW. The compiler run time is linked statically: the DLL then
   # depends on Windows system DLLs only and can be loaded by absolute path from any directory.
-  if(MINGW)
+  # Not with zig (the release toolchain, tools/release): "zig cc -shared -static" no longer
+  # builds a DLL ("-femit-implib is allowed only when building a Windows DLL"), and zig links
+  # its run time statically anyway. Whether CMake sets MINGW for zig depends on the host: it did
+  # on the windows-11-arm runner of GitHub and nowhere else.
+  if(MINGW AND NOT NC_ZIG)
     target_link_options(newciphers_native PRIVATE -static -static-libgcc)
   endif()
 elseif(APPLE)
