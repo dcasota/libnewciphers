@@ -1,7 +1,5 @@
 //! C: `src/hd/ref/lvlx/theta_isogenies.c` ((2^n, 2^n)-isogeny chains in the theta model).
 
-use super::super::ec::*;
-use super::super::gf::*;
 use super::*;
 
 /*

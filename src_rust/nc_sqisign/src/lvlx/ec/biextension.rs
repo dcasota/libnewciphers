@@ -1,6 +1,5 @@
 //! C: `src/ec/ref/lvlx/biextension.c` (Tate pairings via cubical arithmetic, 2^e discrete logarithms).
 
-use super::super::gf::*;
 use super::super::params::{p_cofactor_for_2f, NWORDS_ORDER, TORSION_EVEN_POWER};
 use super::scalar::*;
 use super::*;
