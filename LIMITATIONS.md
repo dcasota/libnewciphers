@@ -54,22 +54,25 @@ tree with 24 libraries (the sixteen schemes and the eight libraries named above)
 | Snyk Code on the whole repository; `cargo audit` on both lock files | 1 note left; clean (see [Static analysis](#static-analysis)) |
 
 On 2026-12-20 the Project Wycheproof vectors for ML-KEM and ML-DSA were added to the three
-test suites: vector files, a conversion script and test code. No library source changed. The
-whole-tree rows were repeated on that tree, on the same machine:
+test suites (vector files, a conversion script and test code), and the ML-DSA signing
+functions got a range check of s1 and s2 in the secret key ([C library](#c-library)). The
+whole-tree rows were repeated on that tree (rebased on `1c3af85`), on the same machine:
 
 | Run | Result |
 |---|---|
-| C, whole tree in one build with `-DNC_BUILD_SHARED=ON` (Ninja, 1681 build steps), `ctest` | 0 compiler warnings, 37 of 37 tests passed. After that run one condition of `tests/test_mldsa.c` was written with explicit parentheses and a comment was extended; `mlkem` and `mldsa` were built and run again and passed, the other 35 tests were not repeated |
-| C, `mlkem` and `mldsa` alone with `-DNC_MLKEM_KEYGEN_PCT=ON -DNC_MLDSA_KEYGEN_PCT=ON` | passed |
+| C, whole tree in one build with `-DNC_BUILD_SHARED=ON` (Ninja, 1681 build steps), `ctest` | 0 compiler warnings, 37 of 37 tests passed |
+| C, `mlkem` and `mldsa` alone with `-DNC_MLKEM_KEYGEN_PCT=ON -DNC_MLDSA_KEYGEN_PCT=ON` | passed (run before the range check was added, not repeated after it) |
 | Rust, whole workspace, `cargo test --workspace --release -j 1 -- --test-threads=1` | all 79 test binaries and doc-test groups ok: 724 tests passed, 0 failed, 12 ignored, 0 compiler warnings |
-| Python native library, built from this tree | 0 build warnings; `gen_bindings.py --check`: up to date, 757 functions, API hash `17597e900f6e8a3d` |
+| Python native library, built from this tree | 0 build warnings; `gen_bindings.py --check`: up to date, 757 functions, API hash `17597e900f6e8a3d` (unchanged: no prototype changed) |
 | Python, `tests.test_native_backend` in the strict mode `native` | 34 tests passed |
-| Python through the C library, whole suite, `NEWCIPHERS_BACKEND=native+reference` | 604 tests passed, 8 skipped |
-| Python, pure port, whole suite, `NEWCIPHERS_BACKEND=pure` | 604 tests passed, 8 skipped |
+| Python through the C library, whole suite, `NEWCIPHERS_BACKEND=native+reference` | 605 tests passed, 8 skipped |
+| Python, pure port, whole suite, `NEWCIPHERS_BACKEND=pure` | 605 tests passed, 8 skipped |
 | Project Wycheproof, ML-KEM (1725 tests) and ML-DSA (1138 tests): tests run / not applicable | C 2644 / 219, Rust 2794 / 69, Python 2863 / 0 in each backend; every test that was run passed. What is not applicable and why: [C library](#c-library) |
+| Valgrind on the six ML-DSA targets (`mldsa44`, `mldsa65`, `mldsa87` and their `_ext` targets, which together call all eight signing functions), WSL, GCC 12.5, Valgrind 3.20 | normal mode: 0 errors on each. Strict mode: in the wrapper only the branch on the verdict of the new range check, once per signing call (`docs/CT_EVIDENCE.md`, section 7). No `ct_audit`, no dudect, no second compiler, no independent review of the new marking |
+| Pull-request checks on GitHub (run 50645504726, commit `9a571e5`): C with GCC and clang on Linux x86_64, GCC on Linux arm64, MinGW on Windows, AddressSanitizer and UndefinedBehaviorSanitizer; Rust 1.83.0 and 1.100.1; Python 3.11 and 3.14 with both backends; rustls integration; OpenSSL provider | every job passed, `PR CI result` passed (`docs/CI.md`) |
 
-Not repeated on 2026-12-20: `integrations/rustls`, the Valgrind and dudect runs, Snyk and
-`cargo audit`. The change does not touch the code they cover.
+Not repeated on 2026-12-20 on the development machine: `integrations/rustls` (run by the
+pull-request checks), the other Valgrind targets, dudect, Snyk and `cargo audit`.
 
 Carried over from the audit of the sixteen schemes (commit `42ab79c`), not repeated on the
 tree with the new libraries:

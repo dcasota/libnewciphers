@@ -417,6 +417,14 @@ The durations vary from run to run with the machine a job gets: in the run befor
 (50627985153) the two pure-Python entries took 7:24 and 8:01, and the C library with clang
 5:35.
 
+Since the Project Wycheproof vectors of ML-KEM and ML-DSA are in the suites (run 50645504726
+of 2026-12-20, commit `9a571e5`, every job passed): the Python suites have 605 tests in 28
+files with the native backend and 538 in 26 files with the pure backend, 8 skipped in each.
+`test_mldsa.py` is now the longest file of the pure entries, 316 s on Python 3.14 and 273 s
+on 3.11, of 388 s and 317 s for the whole suite (job durations 6:40 and 5:25); with the
+native backend it takes 3.3 s and 2.1 s. These vectors are not cut and not put behind
+`NC_FULL_KAT` (`src_python/PORTING.md`). The Rust entries ran 724 tests.
+
 ### The Rust entries since the fix of `nc_sqisign`
 
 The three Rust rows above are the entries as they were in that run. Since the fix of

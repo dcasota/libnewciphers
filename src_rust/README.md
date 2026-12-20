@@ -123,6 +123,9 @@ Repeated on 2026-12-20 after the Project Wycheproof tests of `nc_mlkem` and `nc_
 added (two test binaries, seven test functions; `cargo test --workspace --release -j 1 --
 --test-threads=1`): all 79 test binaries and doc-test groups ok (724 tests passed, 12 ignored),
 0 failed, no compiler warnings.
+The same result after the range check of s1 and s2 was added to ML-DSA signing (same day,
+tree rebased on `1c3af85`), and on Linux x86_64 in the pull-request checks (run 50645504726,
+Rust 1.83.0 and 1.100.1): 79 groups, 724 tests passed, 12 ignored.
 
 Linux x86_64 on 2026-12-20 (Ubuntu 24.04 runner of GitHub, `cargo test --workspace --release
 --locked`, run 50639150601 of the pull-request checks, see [`../docs/CI.md`](../docs/CI.md)):
