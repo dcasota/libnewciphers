@@ -7,7 +7,13 @@
  *       decaps   Decaps(dk, c) -> K, incl. implicit rejection for modified ciphertexts
  *       dkcheck  FIPS 203 7.3 hash check (decaps must reject an invalid dk)
  *       ekcheck  FIPS 203 7.2 modulus check (encaps must reject an invalid ek)
- *  2. random round trips, tampered ciphertext / keys, RNG failure propagation.
+ *  2. Project Wycheproof (github.com/C2SP/wycheproof testvectors_v1/mlkem_*.json, converted to
+ *     tests/kat/mlkem/wycheproof_*.txt, 12 files with 1725 tests): key generation from the
+ *     seed, encapsulation with a given m, decapsulation, encapsulation keys that fail the
+ *     modulus check, decapsulation keys that fail the hash check. 1533 tests are run; the 192
+ *     whose key, seed or ciphertext has a wrong length are counted as not applicable, because
+ *     the C API has no length arguments (the Rust and Python tests run them).
+ *  3. random round trips, tampered ciphertext / keys, RNG failure propagation.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -242,6 +248,320 @@ static void acvp(void) {
     CHECK(total == 240, "expected 240 ACVP vectors, got %u", total);
 }
 
+/* ======================= Project Wycheproof =======================
+ * Record files written by tools/wycheproof/convert_mlkem_mldsa.py (format: that script and
+ * tests/kat/mlkem/README.md). Every test of a file is either run or counted as not
+ * applicable for one of the reasons in na_text; the two counts must add up to numberOfTests
+ * of the file, and both must equal the numbers in wy_files, so a changed file or a changed
+ * reader fails the test instead of skipping vectors. */
+#define WY_CAP 4096 /* largest value in the files: a 3169-byte decapsulation key */
+typedef struct {
+    uint8_t b[WY_CAP];
+    size_t len;
+    int have;
+} wy_bytes;
+
+static int wy_hex(wy_bytes *o, const char *s) {
+    size_t n = strlen(s), i;
+    if (o->have || n % 2 != 0 || n / 2 > sizeof o->b) return -1;
+    for (i = 0; i < n / 2; i++) {
+        int hi = hex_tab[(unsigned char)s[2 * i]], lo = hex_tab[(unsigned char)s[2 * i + 1]];
+        if (hi < 0 || lo < 0) return -1;
+        o->b[i] = (uint8_t)((hi << 4) | lo);
+    }
+    o->len = n / 2;
+    o->have = 1;
+    return 0;
+}
+
+/* value of a "key = value" line if the line has this key, else NULL */
+static const char *wy_value(const char *line, const char *key) {
+    size_t n = strlen(key);
+    return strncmp(line, key, n) == 0 && strncmp(line + n, " = ", 3) == 0 ? line + n + 3 : NULL;
+}
+
+/* decimal number of at most 6 digits, -1 if the text is anything else */
+static long wy_num(const char *s) {
+    tok_t t;
+    t.p = s;
+    t.len = strlen(s);
+    return tok_id(&t);
+}
+
+/* every flag of the twelve files; a test with a flag that is not listed here fails */
+static const char *const wy_flag_names[] = {"ModulusOverflow", "Strcmp", "MalleableCiphertext",
+                                            "IncorrectCiphertextLength",
+                                            "IncorrectDecapsulationKeyLength", "InvalidDecapsulationKey"};
+#define WY_NFLAGS (sizeof wy_flag_names / sizeof wy_flag_names[0])
+enum { WF_MODULUS = 1, WF_STRCMP = 2, WF_MALLEABLE = 4, WF_CT_LEN = 8, WF_DK_LEN = 16, WF_DK_INVALID = 32 };
+
+/* "A,B" -> bit mask, -1 for an unknown flag */
+static int wy_flags(const char *s) {
+    int mask = 0;
+    while (*s != '\0') {
+        size_t n = strcspn(s, ","), i;
+        for (i = 0; i < WY_NFLAGS; i++)
+            if (strlen(wy_flag_names[i]) == n && memcmp(wy_flag_names[i], s, n) == 0) break;
+        if (i == WY_NFLAGS) return -1;
+        mask |= 1 << i;
+        s += n;
+        if (*s == ',') {
+            s++;
+            if (*s == '\0') return -1;
+        }
+    }
+    return mask;
+}
+
+enum { WK_KEYGEN, WK_ENCAPS, WK_DECAPS, WK_SEMI };
+/* Why a test cannot be run through the C API. The functions take keys, seeds and ciphertexts
+ * as pointers to buffers of the fixed size of the parameter set; there is no length argument,
+ * so an input of another length cannot be expressed (include/nc_mlkem.h: the FIPS 203 type
+ * checks, that is the lengths, are the caller's responsibility). The Rust and Python ports
+ * take slices / bytes and run these tests. */
+enum { NA_EK_LEN, NA_SEED_LEN, NA_DK_LEN, NA_CT_LEN, NA_N };
+static const char *const na_text[NA_N] = {
+    "encapsulation key of a wrong length", "seed of a wrong length",
+    "decapsulation key of a wrong length", "ciphertext of a wrong length"};
+
+typedef struct {
+    const char *part; /* file name between the parameter set and "test.txt" */
+    const char *type; /* "type" of every group */
+    int kind;
+    unsigned total[3];  /* numberOfTests for ML-KEM-512 / 768 / 1024 */
+    unsigned na[NA_N];  /* tests that are not applicable, per reason (the same for all sets) */
+} wy_file_t;
+static const wy_file_t wy_files[] = {
+    {"keygen_seed_", "MLKEMKeyGen", WK_KEYGEN, {100, 100, 100}, {0, 0, 0, 0}},
+    {"encaps_", "MLKEMEncapsTest", WK_ENCAPS, {261, 265, 269}, {20, 0, 0, 0}},
+    {"", "MLKEMTest", WK_DECAPS, {200, 201, 202}, {0, 20, 0, 20}},
+    {"semi_expanded_decaps_", "MLKEMDecapsValidationTest", WK_SEMI, {9, 9, 9}, {0, 0, 2, 2}},
+};
+
+typedef struct {
+    long tcid;
+    int valid; /* 1 valid, 0 invalid, -1 not given */
+    int flags; /* bit mask, -1 not given */
+    wy_bytes seed, ek, dk, m, c, K;
+} wy_test;
+
+#define WCHECK(cond, what) CHECK(cond, "%s tcId %ld: %s", file, t->tcid, what)
+
+/* Runs one test. Returns -1 if it was run (failures are reported through CHECK), or the
+ * NA_* reason why it is not applicable. */
+static int wy_run(const ps_t *p, int kind, const wy_test *t, const char *file) {
+    static const uint8_t marker = 0xA5;
+    int rc;
+    switch (kind) {
+    case WK_KEYGEN: /* ML-KEM.KeyGen_internal(d, z) */
+        WCHECK(t->valid == 1 && t->seed.len == 64 && t->ek.len == p->pklen && t->dk.len == p->sklen &&
+               !t->m.have && !t->c.have && !t->K.have, "unexpected fields");
+        if (t->seed.len != 64 || t->ek.len != p->pklen || t->dk.len != p->sklen) return -1;
+        WCHECK(p->keypair_derand(o_pk, o_sk, t->seed.b) == 0, "keypair_derand failed");
+        WCHECK(memcmp(o_pk, t->ek.b, p->pklen) == 0, "ek mismatch");
+        WCHECK(memcmp(o_sk, t->dk.b, p->sklen) == 0, "dk mismatch");
+        WCHECK(p->check_pk(o_pk) == 0 && p->check_sk(o_sk) == 0, "generated key fails the input checks");
+        return -1;
+    case WK_ENCAPS: /* ML-KEM.Encaps_internal(ek, m) and the checks on ek */
+        WCHECK(t->ek.have && t->m.len == 32 && t->c.have && t->K.have && !t->seed.have && !t->dk.have,
+               "unexpected fields");
+        if (t->m.len != 32) return -1;
+        if (t->valid == 1) {
+            WCHECK(t->ek.len == p->pklen && t->c.len == p->ctlen && t->K.len == p->sslen, "unexpected lengths");
+            if (t->ek.len != p->pklen || t->c.len != p->ctlen || t->K.len != p->sslen) return -1;
+            WCHECK(p->check_pk(t->ek.b) == 0, "check_pk rejected a valid key");
+            WCHECK(p->encaps_derand(o_ct, o_ss, t->ek.b, t->m.b) == 0, "encaps_derand failed");
+            WCHECK(memcmp(o_ct, t->c.b, p->ctlen) == 0, "c mismatch");
+            WCHECK(memcmp(o_ss, t->K.b, p->sslen) == 0, "K mismatch");
+            return -1;
+        }
+        WCHECK(t->c.len == 0 && t->K.len == 0, "invalid test with an expected output");
+        if (t->ek.len != p->pklen) return NA_EK_LEN;
+        /* a coefficient is not reduced: the FIPS 203 7.2 modulus check must fail, in the
+         * check function and in both encapsulation functions, which then write nothing */
+        memset(o_ct, marker, p->ctlen);
+        memset(o_ss, marker, p->sslen);
+        WCHECK(p->check_pk(t->ek.b) == NC_MLKEM_ERR_INVALID_PK, "check_pk accepted an invalid key");
+        rc = p->encaps_derand(o_ct, o_ss, t->ek.b, t->m.b);
+        WCHECK(rc == NC_MLKEM_ERR_INVALID_PK, "encaps_derand accepted an invalid key");
+        rc = p->encaps(o_ct, o_ss, t->ek.b);
+        WCHECK(rc == NC_MLKEM_ERR_INVALID_PK, "encaps accepted an invalid key");
+        for (rc = 0; rc < (int)p->ctlen; rc++)
+            if (o_ct[rc] != marker) break;
+        WCHECK(rc == (int)p->ctlen && o_ss[0] == marker && o_ss[p->sslen - 1] == marker,
+               "a failed encapsulation wrote output");
+        return -1;
+    case WK_DECAPS: /* key pair from the seed, then ML-KEM.Decaps */
+        WCHECK(t->seed.have && t->c.have && t->K.have && !t->dk.have && !t->m.have, "unexpected fields");
+        if (t->valid != 1) {
+            WCHECK(t->K.len == 0, "invalid test with an expected output");
+            if (t->seed.len != 64) {
+                WCHECK(t->c.len == p->ctlen, "two wrong lengths in one test");
+                return NA_SEED_LEN;
+            }
+            WCHECK(t->c.len != p->ctlen, "invalid for an unknown reason");
+            return NA_CT_LEN;
+        }
+        WCHECK(t->seed.len == 64 && t->ek.len == p->pklen && t->c.len == p->ctlen && t->K.len == p->sslen,
+               "unexpected lengths");
+        if (t->seed.len != 64 || t->ek.len != p->pklen || t->c.len != p->ctlen || t->K.len != p->sslen) return -1;
+        WCHECK(p->keypair_derand(o_pk, o_sk, t->seed.b) == 0, "keypair_derand failed");
+        WCHECK(memcmp(o_pk, t->ek.b, p->pklen) == 0, "ek mismatch");
+        /* also for a modified ciphertext: the expected K is then the implicit-rejection key */
+        WCHECK(p->decaps(o_ss, t->c.b, o_sk) == 0, "decaps failed");
+        WCHECK(memcmp(o_ss, t->K.b, p->sslen) == 0, "K mismatch");
+        return -1;
+    default: /* WK_SEMI: ML-KEM.Decaps with a given decapsulation key and the checks on it */
+        WCHECK(t->dk.have && t->c.have && t->ek.len == p->pklen && !t->seed.have && !t->m.have,
+               "unexpected fields");
+        if (t->valid != 1) {
+            WCHECK(!t->K.have, "invalid test with an expected output");
+            if (t->dk.len != p->sklen) {
+                WCHECK(t->flags == WF_DK_LEN && t->c.len == p->ctlen, "unexpected flags");
+                return NA_DK_LEN;
+            }
+            if (t->c.len != p->ctlen) {
+                WCHECK(t->flags == WF_CT_LEN, "unexpected flags");
+                return NA_CT_LEN;
+            }
+            /* H(ek) does not match the embedded ek: the FIPS 203 7.3 hash check must fail */
+            WCHECK(t->flags == WF_DK_INVALID, "unexpected flags");
+            memset(o_ss, marker, p->sslen);
+            WCHECK(p->check_sk(t->dk.b) == NC_MLKEM_ERR_INVALID_SK, "check_sk accepted an invalid key");
+            WCHECK(p->decaps(o_ss, t->c.b, t->dk.b) == NC_MLKEM_ERR_INVALID_SK, "decaps accepted an invalid key");
+            return -1;
+        }
+        WCHECK(t->dk.len == p->sklen && t->c.len == p->ctlen && t->K.len == p->sslen, "unexpected lengths");
+        if (t->dk.len != p->sklen || t->c.len != p->ctlen || t->K.len != p->sslen || t->ek.len != p->pklen) return -1;
+        WCHECK(p->check_sk(t->dk.b) == 0, "check_sk rejected a valid key");
+        WCHECK(memcmp(t->dk.b + p->sklen - 64 - p->pklen, t->ek.b, p->pklen) == 0, "dk does not embed ek");
+        WCHECK(p->decaps(o_ss, t->c.b, t->dk.b) == 0, "decaps failed");
+        WCHECK(memcmp(o_ss, t->K.b, p->sslen) == 0, "K mismatch");
+        return -1;
+    }
+}
+
+static void wy_test_reset(wy_test *t) {
+    t->tcid = -1;
+    t->valid = -1;
+    t->flags = -1;
+    t->seed.have = t->ek.have = t->dk.have = t->m.have = t->c.have = t->K.have = 0;
+    t->seed.len = t->ek.len = t->dk.len = t->m.len = t->c.len = t->K.len = 0;
+}
+
+/* Runs one file. Adds the tests run and not applicable to *run_total / *na_total. */
+static void wycheproof_file(const ps_t *p, size_t pi, const wy_file_t *wf, unsigned *run_total,
+                            unsigned *na_total) {
+    static char line[LINE_MAX_LEN];
+    static wy_test t;
+    static uint8_t seen[1024]; /* test ids of one file */
+    char file[80];
+    unsigned lineno = 0, number_of_tests = 0, groups_declared = 0, groups = 0, tests_declared = 0;
+    unsigned records = 0, run = 0, valid = 0, na[NA_N] = {0}, na_sum = 0;
+    int in_test = 0, group_type_ok = 0, group_ps_ok = 0, have_algorithm = 0, before = g_fail, k;
+    const char *v;
+    FILE *f;
+
+    snprintf(file, sizeof file, "wycheproof_mlkem_%s_%stest.txt", p->tag, wf->part);
+    f = fopen(file, "r");
+    CHECK(f != NULL, "cannot open %s", file);
+    if (f == NULL) return;
+    memset(seen, 0, sizeof seen);
+    while (fgets(line, sizeof line, f) != NULL) {
+        size_t len = strlen(line);
+        lineno++;
+        if (len > 0 && line[len - 1] == '\n') line[--len] = '\0';
+        else if (!feof(f)) { CHECK(0, "%s line %u: too long", file, lineno); break; }
+        if (len == 0 || line[0] == '#') continue;
+        if (strcmp(line, "end") == 0) {
+            if (!in_test || !group_type_ok || !group_ps_ok || t.valid < 0 || t.flags < 0) {
+                CHECK(0, "%s line %u: incomplete test or group", file, lineno);
+                break;
+            }
+            k = wy_run(p, wf->kind, &t, file);
+            if (k < 0) { run++; valid += t.valid == 1; }
+            else { na[k]++; na_sum++; }
+            records++;
+            in_test = 0;
+        } else if ((v = wy_value(line, "tcId")) != NULL) {
+            long id = wy_num(v);
+            if (in_test || groups == 0 || id < 0 || id >= (long)sizeof seen || seen[id]) {
+                CHECK(0, "%s line %u: unexpected, repeated or too large tcId", file, lineno);
+                break;
+            }
+            wy_test_reset(&t);
+            t.tcid = id;
+            seen[id] = 1;
+            in_test = 1;
+        } else if (in_test) {
+            int bad;
+            if ((v = wy_value(line, "comment")) != NULL) bad = 0;
+            else if ((v = wy_value(line, "flags")) != NULL) bad = t.flags >= 0 || (t.flags = wy_flags(v)) < 0;
+            else if ((v = wy_value(line, "result")) != NULL)
+                bad = t.valid >= 0 || (t.valid = strcmp(v, "valid") == 0 ? 1 : strcmp(v, "invalid") == 0 ? 0 : -1) < 0;
+            else if ((v = wy_value(line, "seed")) != NULL) bad = wy_hex(&t.seed, v);
+            else if ((v = wy_value(line, "ek")) != NULL) bad = wy_hex(&t.ek, v);
+            else if ((v = wy_value(line, "dk")) != NULL) bad = wy_hex(&t.dk, v);
+            else if ((v = wy_value(line, "m")) != NULL) bad = wy_hex(&t.m, v);
+            else if ((v = wy_value(line, "c")) != NULL) bad = wy_hex(&t.c, v);
+            else if ((v = wy_value(line, "K")) != NULL) bad = wy_hex(&t.K, v);
+            else bad = 1;
+            if (bad) { CHECK(0, "%s line %u: malformed or unknown test field", file, lineno); break; }
+        } else if ((v = wy_value(line, "group")) != NULL) {
+            if (wy_num(v) != (long)groups + 1) { CHECK(0, "%s line %u: group number", file, lineno); break; }
+            groups++;
+            group_type_ok = group_ps_ok = 0;
+        } else if (groups > 0) {
+            if ((v = wy_value(line, "type")) != NULL) group_type_ok = strcmp(v, wf->type) == 0;
+            else if ((v = wy_value(line, "parameterSet")) != NULL) group_ps_ok = strcmp(v, p->name) == 0;
+            else if ((v = wy_value(line, "tests")) != NULL && wy_num(v) > 0) tests_declared += (unsigned)wy_num(v);
+            else if (wy_value(line, "source") == NULL) { CHECK(0, "%s line %u: unknown group field", file, lineno); break; }
+        } else if ((v = wy_value(line, "algorithm")) != NULL) {
+            have_algorithm = strcmp(v, "ML-KEM") == 0;
+        } else if ((v = wy_value(line, "numberOfTests")) != NULL && wy_num(v) > 0) {
+            number_of_tests = (unsigned)wy_num(v);
+        } else if ((v = wy_value(line, "groups")) != NULL && wy_num(v) > 0) {
+            groups_declared = (unsigned)wy_num(v);
+        } else if (wy_value(line, "schema") == NULL && wy_value(line, "note") == NULL) {
+            CHECK(0, "%s line %u: unknown line", file, lineno);
+            break;
+        }
+    }
+    CHECK(!ferror(f) && feof(f), "%s: not read to the end", file);
+    fclose(f);
+    CHECK(!in_test, "%s: the last test has no 'end'", file);
+    CHECK(have_algorithm && groups == groups_declared && records == tests_declared,
+          "%s: header, group count or test count per group", file);
+    /* the accounting: run + not applicable = tests in the file = the number expected here */
+    CHECK(records == number_of_tests && run + na_sum == number_of_tests && number_of_tests == wf->total[pi],
+          "%s: %u tests in the file, %u run + %u not applicable, numberOfTests %u, expected %u", file, records, run,
+          na_sum, number_of_tests, wf->total[pi]);
+    for (k = 0; k < NA_N; k++)
+        CHECK(na[k] == wf->na[k], "%s: %u tests not applicable (%s), expected %u", file, na[k], na_text[k], wf->na[k]);
+    printf("Wycheproof %s: %u tests, %u run (%u valid, %u invalid), %u not applicable", file, records, run, valid,
+           run - valid, na_sum);
+    {
+        int first = 1;
+        for (k = 0; k < NA_N; k++)
+            if (na[k] > 0) {
+                printf("%s%u %s", first ? " (" : ", ", na[k], na_text[k]);
+                first = 0;
+            }
+        printf("%s: %s\n", first ? "" : ")", g_fail == before ? "ok" : "FAIL");
+    }
+    *run_total += run;
+    *na_total += na_sum;
+}
+
+static void wycheproof(void) {
+    unsigned run = 0, na = 0;
+    size_t i, j;
+    for (i = 0; i < NSETS; i++)
+        for (j = 0; j < sizeof wy_files / sizeof wy_files[0]; j++) wycheproof_file(&sets[i], i, &wy_files[j], &run, &na);
+    printf("Wycheproof: %u tests run, %u not applicable to the C API, %u in the 12 files\n", run, na, run + na);
+    CHECK(run == 1533 && na == 192, "expected 1533 tests run and 192 not applicable, got %u and %u", run, na);
+}
+
 /* ======================= RNG hooks ======================= */
 static uint8_t fixed_bytes[64];
 static int fixed_rng(uint8_t *buf, size_t n) {
@@ -338,6 +658,7 @@ int main(void) {
     hex_tab_init();
     for (i = 0; i < NSETS; i++) roundtrip(&sets[i], 10);
     acvp();
+    wycheproof();
     if (g_fail) {
         printf("mlkem: %d FAILURES\n", g_fail);
         return 1;
