@@ -104,6 +104,41 @@ static uint32_t without(uint32_t set, uint32_t removed)
     return set;
 }
 
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+/* The kernel's own list, as a second opinion: the features of this architecture that the first
+ * "flags" (x86) or "Features" (arm64) line of /proc/cpuinfo names.  Returns 0 if there is no
+ * such line (no /proc, or an emulator that shows the cpuinfo of another architecture). */
+static int linux_cpuinfo(uint32_t *set)
+{
+#if defined(__x86_64__)
+    const char *key = "flags";
+    const uint32_t arch = X86_BITS;
+#else
+    const char *key = "Features";
+    const uint32_t arch = ARM_BITS;
+#endif
+    static char line[32768];
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    int found = 0;
+    if (f == NULL) return 0;
+    while (!found && fgets(line, sizeof line, f) != NULL) {
+        char *p = strchr(line, ':'), *tok;
+        if (strncmp(line, key, strlen(key)) || p == NULL) continue;
+        found = 1;
+        *set = 0;
+        for (tok = strtok(p + 1, " \t\r\n"); tok != NULL; tok = strtok(NULL, " \t\r\n")) {
+            uint32_t bit;
+            for (bit = 1; bit != 0 && bit <= NC_CPU_ALL; bit <<= 1) {
+                const char *name = (bit & arch) ? nc_cpu_internal_name(bit) : NULL;
+                if (name != NULL && !strcmp(name, tok)) *set |= bit;
+            }
+        }
+    }
+    fclose(f);
+    return found;
+}
+#endif
+
 static void print_set(const char *label, uint32_t set)
 {
     char buf[256];
@@ -372,6 +407,23 @@ int main(int argc, char **argv)
            env_mode == 1 ? "read" : env_mode == 2 ? "ignored (privileged process)" : "ignored (built with NC_CPU_ENV=OFF)");
     print_set("usable (after " ENV_NAME "):", features);
     print_set("removed by " ENV_NAME ":", detected & ~features);
+
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+    {
+        uint32_t kernel = 0;
+        if (linux_cpuinfo(&kernel)) {
+            print_set("/proc/cpuinfo names of these:", kernel);
+            printf("%-34s %s\n", "detected and /proc/cpuinfo:", kernel == detected ? "agree" : "DIFFER");
+#if defined(__aarch64__)
+            /* arm64: both come from the kernel's hwcaps, so they must agree.  (x86: printed
+             * only; the kernel may hide a flag that CPUID still shows, e.g. after clearcpuid.) */
+            CHECK(kernel == detected);
+#endif
+        } else {
+            printf("%-34s %s\n", "/proc/cpuinfo:", "no feature line for this architecture");
+        }
+    }
+#endif
 
     /* 2. consistency of what was detected */
     CHECK(env_mode == 0 || env_mode == 1 || env_mode == 2);

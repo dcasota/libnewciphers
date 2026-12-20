@@ -546,8 +546,12 @@ NC_CPU_DISABLE=all ./app            # portable code only
 - It is ignored in a process that runs with more privileges than its caller: set-user-ID,
   set-group-ID or file capabilities on Linux (`AT_SECURE`), `issetugid()` on macOS and the
   BSDs. An unprivileged user can therefore not choose the implementation a privileged program
-  runs. Windows has no such mode.
-- A library built with `-DNC_CPU_ENV=OFF` does not read the variable at all.
+  runs there. Windows has no such mode and no way to ask; the variable is always read on
+  Windows.
+- A library built with `-DNC_CPU_ENV=OFF` does not read the variable at all. Use it where
+  privileged processes get their environment from a less privileged party in a way the
+  operating system does not flag (an elevated process or a service on Windows, a wrapper that
+  passes the caller's environment on).
 - Whoever controls the environment of a process controls much more than this (the loader
   path, for one); the variable adds no capability that such a party does not have. What it
   can cost is speed, and, on a processor whose multiply instruction is not constant-time, the

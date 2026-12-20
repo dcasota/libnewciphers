@@ -69,7 +69,7 @@ What the native backend does and does not protect:
 from newciphers import backend
 
 backend.require_native()        # raises BackendUnavailableError unless the library is loaded and verified
-backend.info()                  # mode, library path, API hash, RNG source, what is wired to which C function
+backend.info()                  # mode, library path, API hash, CPU features in use, RNG source, what is wired to which C function
 backend.select("pure")          # process-wide; "native" | "native+reference" | "pure"
 with backend.use("pure"):       # current thread only
     ...
