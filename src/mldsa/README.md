@@ -267,6 +267,12 @@ longer than ML-DSA-87). The ratio is the column to read, not the absolute time.
 | macos-x86_64 (`macos-15-intel`) | Intel Core i7-8700B | 44 | 23.0 / 75.0 | 55.0 / 242.0 | 24.0 / 82.0 | 3.26 / 4.40 / 3.42 |
 | | | 65 | 40.0 / 139.0 | 91.0 / 376.5 | 40.0 / 130.0 | 3.48 / 4.14 / 3.25 |
 | | | 87 | 62.0 / 204.0 | 110.5 / 499.0 | 60.0 / 211.0 | 3.29 / 4.52 / 3.52 |
+| macos-arm64 (`macos-15`; Neon + SHA3 Keccak) | Apple M1 (Virtual) | 44 | 15.0 / 43.0 | 38.0 / 131.5 | 15.0 / 42.0 | 2.87 / 3.46 / 2.80 |
+| | | 65 | 26.0 / 82.5 | 60.5 / 215.0 | 26.0 / 72.0 | 3.17 / 3.55 / 2.77 |
+| | | 87 | 43.0 / 115.0 | 143.5 / 339.5 | 42.0 / 118.0 | 2.67 / 2.37 / 2.81 |
+
+On the two macOS runners every median is a whole or half microsecond, which indicates a clock
+resolution of 1 µs there; the short operations are therefore resolved more coarsely.
 
 Why the Windows arm64 ratios are smaller than those of Linux arm64 was not investigated (another
 processor, another operating system; the same zig version and the same source).
