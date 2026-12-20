@@ -60,24 +60,29 @@ Rules the workflow enforces:
    `CMakeLists.txt` (`project(... VERSION X.Y.Z ...)`),
    `src_python/newciphers/__init__.py` (`__version__`), and the `version` line of every
    `src_rust/nc_*/Cargo.toml`.
-3. **Review the notes.** `docs/RELEASE_NOTES_TEMPLATE.md` is the fixed head of every release
+3. **Close the changelog.** In `CHANGELOG.md` rename the section "Unreleased" to the version
+   and the date of the release (`## [X.Y.Z] - YYYY-MM-DD`) and open a new, empty "Unreleased"
+   section above it, in the same commit as the version, before tagging. The release notes
+   link to the `CHANGELOG.md` of the tag, so a tag whose changes still stand under
+   "Unreleased" publishes a changelog that does not name the release.
+4. **Review the notes.** `docs/RELEASE_NOTES_TEMPLATE.md` is the fixed head of every release
    page: the warning, the status table of the schemes, the downloads and the licences. Update
    the status table if a scheme was added, removed, standardised or broken. The list of
    changes is appended automatically from the commits since the previous tag.
-4. **Dry run.** On GitHub, open *Actions*, choose *release*, *Run workflow* on the branch.
+5. **Dry run.** On GitHub, open *Actions*, choose *release*, *Run workflow* on the branch.
    This builds, tests and packages on all six platforms and publishes nothing. The archives
    and the per-test logs are attached to the run as artifacts for inspection. Read the six
    `*.buildinfo.txt` files: each must say that the complete C suite and the Python suites
    passed natively; for `linux-arm64` and `macos-arm64` it is the suite without `faest`, and
    the result of the separate FAEST job has to be read as well.
-5. **Tag and push.**
+6. **Tag and push.**
 
    ```sh
    git tag -a vX.Y.Z -m "libnewciphers vX.Y.Z"
    git push origin vX.Y.Z
    ```
 
-6. **Check the release page:** the pre-release mark, the notes with the per-platform test
+7. **Check the release page:** the pre-release mark, the notes with the per-platform test
    table, six platforms, the checksums.
 
 To make the same archives on your own machine, without publishing (all six platforms from one
