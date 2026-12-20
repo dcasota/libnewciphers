@@ -16,7 +16,8 @@
  *        sample levels: 5000 / 20000 / 100000 / 1000000 (default: normal)
  *        ct_dudect timer            name, frequency and measured granularity of the time source
  *        ct_dudect timer probe      arm64 only: also tries the other time sources of the platform
- * arm64 only, third argument: batch=auto (default) | batch=1, see "batching" below.
+ * arm64 only, after the level: batch=auto (default) | batch=1, see "batching" below, and
+ *        prime=0 (default) | prime=1, see "priming" below.
  */
 #if defined(__linux__) && defined(__aarch64__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE /* syscall(), for the perf_event_open probe of "timer probe" */
@@ -247,6 +248,18 @@ static void timer_measure(timer_res_t *r, size_t n) {
 static uint64_t timer_gran = 1; /* set in main() from timer_measure() */
 static double timer_freq;       /* ticks per second, 0 if unknown */
 static int batch_auto = 1;
+/* ---- priming (arm64 only, argument "prime=1")
+ * prep() copies the secret of a sample from the pool into the working buffer: from entry 0
+ * for class 0, from one of 16 other entries for class 1. The copy is outside the timed
+ * region, but the two classes read from different addresses: entry 0 is used by half of all
+ * samples, each of the other entries by one sample in 32. If that leaves different cache
+ * contents behind, the timed call starts from a class-dependent state although its input
+ * bytes are in the same buffer (the null controls measure whether it does on a machine).
+ * With priming, every sample first copies the randomly drawn pool entry and then the entry
+ * of its class, so both classes pull an entry of the pool through the cache before the timed
+ * call. It is an option and not the default because the x86 evidence in
+ * docs/CT_EVIDENCE.md was measured without it, and the x86 build of this file is unchanged. */
+static int prime_pool;
 #endif
 
 /* A target prepares POOL+1 secrets (index 0 = the fixed one). Before every measurement, prep(i)
@@ -1065,6 +1078,38 @@ static void prep_mlkem1024_ct(int i) {
 }
 static void op_mlkem1024_ct(void) { nc_mlkem_1024_decaps(m10_ss, m10_wct, m10_wsk); }
 
+/* ---- Null controls: NOTHING differs between the classes.
+ * All 17 pool entries hold the same bytes (one genuine key, or one key pair for UOV), so the
+ * timed operation gets identical input in every sample of both classes. What still differs
+ * is what the harness itself does differently for the two classes: prep() copies from pool
+ * entry 0 for class 0 and from one of 16 other entries for class 1, i.e. from other
+ * addresses. A max|t| above the threshold on a null control is therefore produced by the
+ * measurement on that machine (cache contents left behind by prep(), and whatever else
+ * depends on the class), not by the library, and it is the yardstick for the other targets of
+ * the same family in the same run: a secret-only target is evidence of a leak only where it
+ * stands out against its null control.
+ *   mlkem_768_decaps_null, mlkem_1024_decaps_null   against the "_secret", "_secret_rej",
+ *                                                    "_reject" and "_ct" targets
+ *   uov_ip_sign_null                                 against uov_ip_sign (signing draws a
+ *                                                    fresh salt per call in both classes) */
+static int setup_mlkem_null(void) {
+    uint8_t pk[NC_MLKEM_768_PUBLICKEYBYTES];
+    if (nc_mlkem_768_keypair(pk, mls_sk[0]) != 0 || nc_mlkem_768_encaps(mls_ct, mlkem_ss, pk) != 0) return -1;
+    for (int i = 1; i <= POOL; i++) memcpy(mls_sk[i], mls_sk[0], sizeof mls_sk[i]);
+    return 0;
+}
+static int setup_mlkem1024_null(void) {
+    static uint8_t pk[NC_MLKEM_1024_PUBLICKEYBYTES];
+    if (nc_mlkem_1024_keypair(pk, m10_sk[0]) != 0 || nc_mlkem_1024_encaps(m10_ct, m10_ss, pk) != 0) return -1;
+    for (int i = 1; i <= POOL; i++) memcpy(m10_sk[i], m10_sk[0], sizeof m10_sk[i]);
+    return 0;
+}
+static int setup_uov_ip_null(void) {
+    if (setup_nc_uov_ip() != 0) return -1;
+    for (int i = 1; i <= POOL; i++) memcpy(sig_sk[i], sig_sk[0], sig_skb);
+    return 0;
+}
+
 /* ---- nc_kdf: secret = HMAC key / HKDF input keying material (class 0: one fixed secret,
  * class 1: random secrets) and the message (wpt, same classes); lengths, salt and info are
  * fixed and public. The verify target compares against one fixed public tag, which is wrong for
@@ -1220,6 +1265,10 @@ static const target_t TARGETS[] = {
     {"mlkem_768_decaps_ct", setup_mlkem_ct, prep_mlkem_reject, op_mlkem_valid, 2},
     {"mlkem_1024_decaps_secret_rej", setup_mlkem1024_secret_rej, prep_mlkem1024, op_mlkem1024, 2},
     {"mlkem_1024_decaps_ct", setup_mlkem1024_ct, prep_mlkem1024_ct, op_mlkem1024_ct, 2},
+    /* null controls: identical input in both classes; see the comment above setup_mlkem_null */
+    {"mlkem_768_decaps_null", setup_mlkem_null, prep_mlkem_secret, op_mlkem_valid, 2},
+    {"mlkem_1024_decaps_null", setup_mlkem1024_null, prep_mlkem1024, op_mlkem1024, 2},
+    {"uov_ip_sign_null", setup_uov_ip_null, prep_sign, op_sign, 20},
 };
 
 /* Sample-count presets: the command line only selects one of these compile-time constants, so
@@ -1271,6 +1320,9 @@ static double run_target(const target_t *t, size_t samples) {
         cls[k] = (uint8_t)(rnd64() & 1);
         int slot = 1 + (int)(rnd64() % POOL);
         int idx = slot & -(int)cls[k];
+#if defined(DUDECT_ARM64)
+        if (prime_pool) t->prep(slot);    /* see "priming"; the same call for both classes */
+#endif
         t->prep(idx);                     /* not timed: same buffer for both classes */
 #if defined(DUDECT_ARM64)
         /* The trip count is the same for both classes (calibrated above on slot 0). */
@@ -1522,11 +1574,14 @@ int main(int argc, char **argv) {
         return timer_report(argc == 3);
     }
 #if defined(DUDECT_ARM64)
-    if (argc > 3) {
-        if (!strcmp(argv[3], "batch=1")) batch_auto = 0;
-        else if (strcmp(argv[3], "batch=auto")) { fprintf(stderr, "third argument must be batch=auto|batch=1\n"); return 2; }
-        argc = 3;
+    for (int i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "batch=1")) batch_auto = 0;
+        else if (!strcmp(argv[i], "batch=auto")) batch_auto = 1;
+        else if (!strcmp(argv[i], "prime=1")) prime_pool = 1;
+        else if (!strcmp(argv[i], "prime=0")) prime_pool = 0;
+        else { fprintf(stderr, "options after the level: batch=auto|batch=1, prime=0|prime=1\n"); return 2; }
     }
+    if (argc > 3) argc = 3;
 #endif
     size_t samples = SAMPLE_LEVELS[1];
     if (argc > 2) {
@@ -1555,8 +1610,9 @@ int main(int argc, char **argv) {
         timer_freq = timer_hz();
         printf("# time source: %s, %.0f ticks per second, step %llu ticks (%.3f ns); ", DUDECT_TIMER,
                timer_freq, (unsigned long long)timer_gran, timer_freq > 0 ? (double)timer_gran * 1e9 / timer_freq : 0.0);
-        if (batch_auto) printf("batch: auto (a sample lasts at least %d steps)\n", DUDECT_MIN_STEPS);
-        else printf("batch: 1 (off)\n");
+        if (batch_auto) printf("batch: auto (a sample lasts at least %d steps)", DUDECT_MIN_STEPS);
+        else printf("batch: 1 (off)");
+        printf("; priming: %s\n", prime_pool ? "on" : "off");
         fflush(stdout);
     }
 #endif
