@@ -524,20 +524,19 @@ in WSL 2; GCC 12.5 and clang 22, see below which compiler ran what; no compiler 
 
 | OpenSSL | Where from | `evp` | `tls` | `cli` | `python` |
 |---|---|---|---|---|---|
-| **4.1.1** | built from the release tarball | pass, 2130 checks, nothing skipped | pass, 1234 checks, nothing skipped | pass, 56 checks, nothing skipped | stock part only |
-| **4.0.4** | built from the release tarball | pass, 2130 checks, nothing skipped | pass, 524 checks; skipped: DTLS 1.3, SLH-DSA against native | pass, 38 checks; skipped: the same two | stock part only |
-| **3.6.5** | built from the release tarball | pass, 2130 checks, nothing skipped | pass, 524 checks; skipped: the same two | pass, 38 checks; skipped: the same two | stock part only |
-| **3.5.9** | system package (Photon OS 5) | pass, 1962 checks; skipped: security category (needs 3.6) | pass, 524 checks; skipped: the same two | pass, 38 checks; skipped: the same two | pass, all parts (Python 3.14.10 uses this OpenSSL) |
-| **3.4.8** | built from the release tarball | pass, 1726 checks | pass, 284 checks | pass, 29 checks | stock part only |
-| **3.2.6** | built from the release tarball | pass, 1726 checks | pass, 284 checks | pass, 28 checks | stock part only |
-| **3.0.22** | built from the release tarball | pass, 1704 checks | pass, 110 checks | pass, 25 checks | stock part only |
+| **4.1.1** | built from the release tarball | pass, 2130 checks, nothing skipped | pass, 1239 checks, nothing skipped | pass, 56 checks, nothing skipped | stock part only |
+| **4.0.4** | built from the release tarball | pass, 2130 checks, nothing skipped | pass, 529 checks; skipped: DTLS 1.3, SLH-DSA against native | pass, 38 checks; skipped: the same two | stock part only |
+| **3.6.5** | built from the release tarball | pass, 2130 checks, nothing skipped | pass, 529 checks; skipped: the same two | pass, 38 checks; skipped: the same two | stock part only |
+| **3.5.9** | system package (Photon OS 5) | pass, 1962 checks; skipped: security category (needs 3.6) | pass, 529 checks; skipped: the same two | pass, 38 checks; skipped: the same two | pass, all parts (Python 3.14.10 uses this OpenSSL) |
+| **3.4.8** | built from the release tarball | pass, 1726 checks | pass, 289 checks | pass, 29 checks | stock part only |
+| **3.2.6** | built from the release tarball | pass, 1726 checks | pass, 289 checks | pass, 28 checks | stock part only |
+| **3.0.22** | built from the release tarball | pass, 1704 checks | pass, 115 checks | pass, 25 checks | stock part only |
 
-The numbers are those of the run of 2026-12-20 with GCC 12.5, all seven versions. With
-clang 22 the complete suite was run on that day against 3.5.9 and 4.1.1 (same numbers, all
-pass); **3.6.5 and 4.0.4 were built and run with GCC only**, and for 3.0.22, 3.2.6 and 3.4.8
-the clang runs are those of 2026-12-19, before the changes of 2026-12-20. With
+The numbers are those of the last run of 2026-12-20, on the state with all changes of
+that day. The complete suite was run **with GCC 12.5 and with clang 22 against each of the
+seven versions**: the numbers of the table for both compilers, no failed check. With
 `-DNCPROV_EXTRA_WARNINGS=ON` the module and the tests were built with both compilers
-against 3.0.22, 3.5.9 and 4.1.1: no warnings.
+against 3.0.22, 3.5.9, 3.6.5 and 4.1.1: no warnings.
 
 OpenSSL 3.6.5, 4.0.4 and 4.1.1 were added on 2026-12-20. The provider needed no source change
 for them, and one test program did: `test_tls.c` now builds the certificate name separately,
@@ -560,9 +559,9 @@ state of that day:
 
 | | OpenSSL 3.5.9 | OpenSSL 4.1.1 |
 |---|---|---|
-| AddressSanitizer + UndefinedBehaviorSanitizer, `evp` in its quick form | clean, 1722 checks pass | clean, 1722 checks pass |
-| AddressSanitizer + UndefinedBehaviorSanitizer, `tls` | clean, 524 checks pass | clean, 1234 checks pass (with the DTLS 1.3 and SLH-DSA parts) |
-| ThreadSanitizer, `evp` in its quick form | clean, 1722 checks pass | not run |
+| AddressSanitizer + UndefinedBehaviorSanitizer, `evp` in its quick form | clean, 1722 checks pass | clean, 1848 checks pass |
+| AddressSanitizer + UndefinedBehaviorSanitizer, `tls` | clean, 529 checks pass | clean, 1239 checks pass (with the DTLS 1.3 and SLH-DSA parts) |
+| ThreadSanitizer, `evp` in its quick form | clean, 1722 checks pass | clean, 1848 checks pass |
 
 The same `evp` test program with the provider sources as they were before keys became
 immutable reported, in the thread test: AddressSanitizer one heap-use-after-free (an
@@ -599,6 +598,7 @@ configured to use it.
 |---|---|
 | client share: ML-KEM encapsulation key with a coefficient >= q | server sends `illegal_parameter` (47) |
 | client share: EC point not on the curve (SecP groups) | server sends `illegal_parameter` (47) |
+| client share: X25519 value with an all-zero result (X25519MLKEM768; passes the validation of the share, the server's encapsulation fails) | server sends `illegal_parameter` (47) |
 | server share: one bit of the ML-KEM ciphertext | client sends `bad_record_mac` (20): implicit rejection gives another secret |
 | server share: invalid EC point / X25519 value with an all-zero result | client sends `internal_error` (80), see "Limits" |
 
@@ -618,7 +618,7 @@ with DTLS 1.3 as the protocol version and every datagram within the MTU):
 ML-DSA-44 / -65 / -87 certificates in DTLS 1.3: ok in the same three role assignments, in both
 load orders, and ML-DSA-87 with an MTU of 576 bytes. The last column is the one that fails
 with a provider that declares its groups as not usable in DTLS: run against the provider
-sources of the day before, 12 of the then 820 checks failed, exactly these ("no handshake").
+sources before that change, 12 of the then 820 checks failed, exactly these ("no handshake").
 The `cli` test did the same over UDP on the loopback interface (12 connections, among them
 three with ncprovider loaded first, which also failed with the old declaration).
 
@@ -641,8 +641,7 @@ point).
 
 ### What was not tested
 
-- OpenSSL 3.1 and 3.3; OpenSSL 3.6 and 4.0 with clang (GCC only); LibreSSL, BoringSSL,
-  AWS-LC (they have no provider interface).
+- OpenSSL 3.1 and 3.3; LibreSSL, BoringSSL, AWS-LC (they have no provider interface).
 - macOS; MSVC. Windows only as described under "Results".
 - `-DNCPROV_USE_INSTALLED_NEWCIPHERS=ON` (building against an installed libnewciphers).
 - Interoperability with other TLS implementations (only OpenSSL on the other side) and with
@@ -702,7 +701,12 @@ point).
   the client rejects the server's share. libssl turns every failure of the decapsulation call
   into `internal_error` (80), for its own implementation as well; a provider cannot choose the
   alert. The handshake is aborted in any case. On the server side (client share) the alert is
-  `illegal_parameter` as specified.
+  `illegal_parameter` as specified, both when the share fails its validation and when only the
+  encapsulation fails. Both alerts were checked with all seven OpenSSL versions of the table
+  above (3.0.22 to 4.1.1): none of them differs. An expected change of the encapsulation
+  alert in OpenSSL 3.6 was not found: `ssl_encapsulate()` in `ssl/s3_lib.c` sends
+  `illegal_parameter` in the sources of 3.0.22, 3.5.4, 3.6.5 and 4.1.1 alike, and
+  `ssl_decapsulate()` sends `internal_error` in all of them.
 - No legacy ("type-specific") key formats; the keys are provider-only keys without the legacy
   `EVP_PKEY` method tables.
 - OpenSSL 3.0 and 3.1 have no provider signature algorithms in TLS: ML-DSA and SLH-DSA
