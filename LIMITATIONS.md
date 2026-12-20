@@ -671,10 +671,16 @@ and the certificate validation. Details and the exact versions tested:
   defined by OpenSSL.** Always give `?provider=ncprovider`.
 - **Wrong alert for an invalid server key share.** RFC 10024 wants `illegal_parameter`;
   libssl sends `internal_error` for every failed decapsulation, and a provider cannot choose
-  the alert. The handshake is aborted in any case. Checked on 2026-12-20 with OpenSSL
-  3.0.22, 3.2.6, 3.4.8, 3.5.9, 3.6.5, 4.0.4 and 4.1.1: all seven send `internal_error` for a
-  failed decapsulation (client side) and `illegal_parameter` for a client share that fails
-  validation or the server's encapsulation; no release up to 4.1.1 changed either alert.
+  the alert. The handshake is aborted in any case; this is so in every release up to 4.1.1.
+  On the server side a client share that fails its validation gets `illegal_parameter` in
+  every release. A share that passes validation and makes the server's **encapsulation**
+  fail (an X25519 value of order 1) gets `internal_error` from older releases and
+  `illegal_parameter` from **3.0.17, 3.2.5, 3.3.4, 3.4.2, 3.5.1 and every release from 3.6.0
+  on** (OpenSSL commit e66097fc66 of 2025-05-16 and its backports; 3.1 never got it). Read
+  from the release tags; run with 3.0.13 (`internal_error`) and with 3.0.22, 3.2.6, 3.4.8,
+  3.5.9, 3.6.5, 4.0.4 and 4.1.1 (`illegal_parameter`). An earlier text of this entry said
+  that no release had changed either alert; that was wrong, it rested on late patch releases
+  only.
 - **Randomness does not come from OpenSSL's DRBG** but from `nc_randombytes()`. A `RAND`
   method or provider configured in OpenSSL has no effect on this provider.
 - **The provider does not encrypt key files,** and refuses a request to do so. An SLH-DSA

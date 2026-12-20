@@ -605,7 +605,7 @@ configured to use it.
 |---|---|
 | client share: ML-KEM encapsulation key with a coefficient >= q | server sends `illegal_parameter` (47) |
 | client share: EC point not on the curve (SecP groups) | server sends `illegal_parameter` (47) |
-| client share: X25519 value with an all-zero result (X25519MLKEM768; passes the validation of the share, the server's encapsulation fails) | server sends `illegal_parameter` (47) |
+| client share: X25519 value with an all-zero result (X25519MLKEM768; passes the validation of the share, the server's encapsulation fails) | server sends `illegal_parameter` (47) with 3.5.9 and with every release that has OpenSSL commit e66097fc66; `internal_error` (80) before, see "Limits" |
 | server share: one bit of the ML-KEM ciphertext | client sends `bad_record_mac` (20): implicit rejection gives another secret |
 | server share: invalid EC point / X25519 value with an all-zero result | client sends `internal_error` (80), see "Limits" |
 
@@ -708,12 +708,30 @@ point).
   the client rejects the server's share. libssl turns every failure of the decapsulation call
   into `internal_error` (80), for its own implementation as well; a provider cannot choose the
   alert. The handshake is aborted in any case. On the server side (client share) the alert is
-  `illegal_parameter` as specified, both when the share fails its validation and when only the
-  encapsulation fails. Both alerts were checked with all seven OpenSSL versions of the table
-  above (3.0.22 to 4.1.1): none of them differs. An expected change of the encapsulation
-  alert in OpenSSL 3.6 was not found: `ssl_encapsulate()` in `ssl/s3_lib.c` sends
-  `illegal_parameter` in the sources of 3.0.22, 3.5.4, 3.6.5 and 4.1.1 alike, and
-  `ssl_decapsulate()` sends `internal_error` in all of them.
+  `illegal_parameter` as specified when the share fails its validation, in every release.
+  When the share passes validation and only the server's encapsulation fails (an X25519
+  value of order 1 in an X25519MLKEM768 share), the alert depends on the OpenSSL release:
+  `internal_error` before, `illegal_parameter` since OpenSSL commit e66097fc66 (2025-05-16,
+  "s3_lib.c: Use illegal_parameter for failing encapsulation in ml_kem"; backports
+  f001f4e061 for 3.0, 8e63e4b42b for 3.2, 645f338684 for 3.3, b8c8b88a8e for 3.4, 51e1bd46ca
+  for 3.5). The first releases with it, read from `ssl_encapsulate()` at the release tags:
+
+  | Branch | `internal_error` (80) | `illegal_parameter` (47) |
+  |---|---|---|
+  | 3.0 | up to 3.0.16 | from 3.0.17 |
+  | 3.1 | all releases (3.1.8 is the last) | never |
+  | 3.2 | up to 3.2.4 | from 3.2.5 |
+  | 3.3 | up to 3.3.3 | from 3.3.4 |
+  | 3.4 | up to 3.4.1 | from 3.4.2 |
+  | 3.5 | 3.5.0 | from 3.5.1 |
+  | 3.6 and later | none | all releases |
+
+  Run: 3.0.13 sends `internal_error`; 3.0.22, 3.2.6, 3.4.8, 3.5.9, 3.6.5, 4.0.4 and 4.1.1
+  send `illegal_parameter`. The `tls` test expects the alert of the table for the version it
+  runs with; for a version number of the left column it also accepts `illegal_parameter`
+  and says so, because a distribution can backport the fix without changing the number.
+  `ssl_decapsulate()` sends `internal_error` in all of them. (A text of 2026-12-20 said here
+  that no release differs. It was wrong: only late patch releases had been run.)
 - No legacy ("type-specific") key formats; the keys are provider-only keys without the legacy
   `EVP_PKEY` method tables.
 - OpenSSL 3.0 and 3.1 have no provider signature algorithms in TLS: ML-DSA and SLH-DSA

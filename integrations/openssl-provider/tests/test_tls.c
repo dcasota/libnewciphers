@@ -297,6 +297,40 @@ static void watch_client_hello(unsigned char *buf, size_t len)
 }
 
 static int tamper_done;
+/* a second alert that run_kex() accepts for a tampered share; -1: none */
+static int also_alert = -1;
+
+/* The alert libssl sends when the server's encapsulation fails (ssl_encapsulate() in
+ * ssl/s3_lib.c) changed from internal_error (80) to illegal_parameter (47), which is what
+ * RFC 10024 Sec. 4.3 asks for: OpenSSL commit e66097fc66 of 2025-05-16 ("s3_lib.c: Use
+ * illegal_parameter for failing encapsulation in ml_kem"), backported to the stable branches
+ * as f001f4e061 (3.0), 8e63e4b42b (3.2), 645f338684 (3.3), b8c8b88a8e (3.4) and 51e1bd46ca
+ * (3.5). First releases with it, read from the release tags: 3.0.17, 3.2.5, 3.3.4, 3.4.2,
+ * 3.5.1, and every release from 3.6.0 on. 3.1 never got it (3.1.8, its last release, sends
+ * internal_error). */
+static int encaps_failure_is_illegal_parameter(void)
+{
+    unsigned int minor = OPENSSL_version_minor(), patch = OPENSSL_version_patch();
+
+    if (OPENSSL_version_major() != 3)
+        return OPENSSL_version_major() > 3;
+    switch (minor) {
+    case 0:
+        return patch >= 17;
+    case 1:
+        return 0;
+    case 2:
+        return patch >= 5;
+    case 3:
+        return patch >= 4;
+    case 4:
+        return patch >= 2;
+    case 5:
+        return patch >= 1;
+    default:
+        return 1;
+    }
+}
 
 static void tamper_flight(unsigned char *buf, size_t len, int from_server, int tamper,
                           unsigned group_id)
@@ -535,11 +569,15 @@ static void run_kex(const struct group *g, int cside, int sside, const char *cgr
         int sent = from_server ? c.alert_sent : s.alert_sent;
         int recv = from_server ? s.alert_recv : c.alert_recv;
 
-        ok = !done && tamper_done && sent == expect_alert && recv == expect_alert;
-        printf("%-4s %-18s client=%-10s server=%-10s %s: handshake %s, alert %d (%s)\n",
+        ok = !done && tamper_done
+             && ((sent == expect_alert && recv == expect_alert)
+                 || (also_alert >= 0 && sent == also_alert && recv == also_alert));
+        printf("%-4s %-18s client=%-10s server=%-10s %s: handshake %s, alert %d (%s)%s\n",
                ok ? "ok" : "FAIL", g->name, side_name(cside), side_name(sside), what,
                done ? "COMPLETED" : "failed", sent,
-               sent >= 0 ? SSL_alert_desc_string_long(sent) : "none");
+               sent >= 0 ? SSL_alert_desc_string_long(sent) : "none",
+               ok && sent != expect_alert ? " [not the alert of the upstream release with "
+                                            "this version number: a backported fix]" : "");
         CHECK(ok);
     }
  end:
@@ -590,13 +628,23 @@ static void test_groups(void)
             if (g->id != 0x11EC)
                 run_kex(g, other, SIDE_NC, g->name, TAMPER_CLIENT_POINT,
                         SSL_AD_ILLEGAL_PARAMETER, "client share, point not on curve");
-            /* The share passes the validation and the server's encapsulation fails. libssl
-             * answers a failed encapsulation with illegal_parameter (ssl_encapsulate() in
-             * ssl/s3_lib.c, in every version from 3.0.22 to 4.1.1), which is what RFC 10024
-             * Sec. 4.3 asks for. Only the decapsulation side gets internal_error, below. */
-            if (g->id == 0x11EC)
-                run_kex(g, other, SIDE_NC, g->name, TAMPER_CLIENT_X25519,
-                        SSL_AD_ILLEGAL_PARAMETER, "client share, X25519 value invalid");
+            /* The share passes the validation and the server's encapsulation fails. Which
+             * alert libssl sends for that depends on the release, see
+             * encaps_failure_is_illegal_parameter(). A release that has the fix must send
+             * illegal_parameter. An older version number is expected to send internal_error;
+             * illegal_parameter is accepted there as well, because a distribution may have
+             * backported the fix without changing the version number. */
+            if (g->id == 0x11EC) {
+                if (encaps_failure_is_illegal_parameter()) {
+                    run_kex(g, other, SIDE_NC, g->name, TAMPER_CLIENT_X25519,
+                            SSL_AD_ILLEGAL_PARAMETER, "client share, X25519 value invalid");
+                } else {
+                    also_alert = SSL_AD_ILLEGAL_PARAMETER;
+                    run_kex(g, other, SIDE_NC, g->name, TAMPER_CLIENT_X25519,
+                            SSL_AD_INTERNAL_ERROR, "client share, X25519 value invalid");
+                    also_alert = -1;
+                }
+            }
             /* ML-KEM rejects implicitly: the secrets differ and the client cannot decrypt
              * the server's handshake messages */
             run_kex(g, SIDE_NC, other, g->name, TAMPER_SERVER_CT, SSL_AD_BAD_RECORD_MAC,
