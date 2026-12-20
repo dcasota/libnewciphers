@@ -1199,13 +1199,14 @@ public block count, so the loop was restructured.
 After P-521 and an Ed25519 library that the tree held for a short time were removed, the
 targets whose code that removal touched (`keys`, `keys_env`, `ecdh_p256`, `ecdh_p384`,
 `hpke_p256`, `hpke_mlkem1024_p384`, `x25519`) were run again with GCC in normal mode:
-Valgrind reports nothing for any of them. `ct_check` has 77 targets and `ct_dudect` 62.
+Valgrind reports nothing for any of them. `ct_check` has 77 targets and `ct_dudect` 66.
 
 Limits of these measurements: the strict mode and the marking audit were not run on the
 new targets, and with GCC and clang the 55 older targets were not run again on the tree that
 contains the new libraries. The compiler of the release binaries, zig 0.17.1, was measured
 on the tree of commit `cc7e61f`: Valgrind in normal mode on all 77 targets (nothing on 76,
-SQIsign as above) and dudect at the level `normal` on all 62 targets, on the Windows and
+SQIsign as above) and dudect at the level `normal` on all 62 targets the harness had at
+that commit (four controls were added afterwards, which makes 66), on the Windows and
 the Linux x86-64 binary, with busy background services on the Windows machine. 54 targets
 show nothing on Windows and 55 on Linux. Seven are flagged on both, all of them targets
 whose public key data varies (see above); an eighth, `hpke_mlkem1024_p384_open`, is flagged

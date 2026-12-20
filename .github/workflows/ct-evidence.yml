@@ -41,6 +41,14 @@ on:
           - normal
           - thorough
         default: normal
+      focus_level:
+        description: "level of the two extra passes over the ML-KEM analysis targets (off = no extra passes)"
+        type: choice
+        options:
+          - "off"
+          - thorough
+          - extreme
+        default: extreme
   pull_request:
     paths:
       - "tests/ct/**"
@@ -66,23 +74,31 @@ concurrency:
 
 jobs:
   valgrind:
-    name: ct_check under Valgrind (${{ matrix.platform }}, ${{ matrix.compiler }})
+    name: ct_check under Valgrind (${{ matrix.platform }}, ${{ matrix.compiler }}, ${{ matrix.opt }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: zig }
-          - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: gcc }
-          - { platform: linux-x86_64, os: ubuntu-24.04,     compiler: zig }
-          - { platform: linux-x86_64, os: ubuntu-24.04,     compiler: gcc }
+        # opt: O2 is the instrumented build the scripts make by default (-O2 -g), the one all
+        # earlier evidence used. O3 is the same build with the optimisation level of the
+        # release archives (-O3 -DNDEBUG, plus -g for the line numbers): compilers make
+        # different machine code at the two levels, and dudect measures the -O3 code.
+        include:
+          - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: zig, opt: O2 }
+          - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: zig, opt: O3 }
+          - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: gcc, opt: O2 }
+          - { platform: linux-x86_64, os: ubuntu-24.04,     compiler: zig, opt: O2 }
+          - { platform: linux-x86_64, os: ubuntu-24.04,     compiler: zig, opt: O3 }
+          - { platform: linux-x86_64, os: ubuntu-24.04,     compiler: gcc, opt: O2 }
     defaults:
       run:
         shell: bash
     env:
       PLATFORM: ${{ matrix.platform }}
       COMPILER: ${{ matrix.compiler }}
+      OPT: ${{ matrix.opt }}
       CT_JOBS: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,9 +145,31 @@ jobs:
           ZIG=$(bash tools/release/fetch-zig.sh "$RUNNER_TEMP/zig" | tail -n 1)
           echo "NC_ZIG=$ZIG" >> "$GITHUB_ENV"
 
-      # Instrumented build of the whole library (-O2 -g, NC_CT_TESTING, normal mode).
+      # Which arm64 instruction groups this machine executes, natively, under the pinned
+      # Valgrind and under the Valgrind of the distribution (installed for this step only;
+      # ct_run.sh uses the one under VG_ROOT). Information for docs/CT_EVIDENCE.md, section 1a.
+      - name: Instruction probe (arm64)
+        if: matrix.platform == 'linux-arm64' && matrix.compiler == 'gcc'
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/ct-probe"
+          gcc -O1 -o "$RUNNER_TEMP/ct-probe/vg_arm64_probe" tests/ct/vg_arm64_probe.c
+          sudo apt-get install -y -q --no-install-recommends valgrind
+          {
+            echo "--- natively"
+            "$RUNNER_TEMP/ct-probe/vg_arm64_probe"
+            echo "--- under the pinned $(VALGRIND_LIB="$VG_ROOT/usr/libexec/valgrind" "$VG_ROOT/usr/bin/valgrind" --version)"
+            VALGRIND_LIB="$VG_ROOT/usr/libexec/valgrind" "$VG_ROOT/usr/bin/valgrind" -q "$RUNNER_TEMP/ct-probe/vg_arm64_probe" || true
+            echo "--- under the distribution's $(/usr/bin/valgrind --version)"
+            /usr/bin/valgrind -q "$RUNNER_TEMP/ct-probe/vg_arm64_probe" || true
+          } 2>&1 | tee "$RUNNER_TEMP/ct-probe/probe.txt"
+
+      # Instrumented build of the whole library (NC_CT_TESTING, normal mode).
       - name: Build ct_check
         run: |
+          if [ "$OPT" = O3 ]; then
+            export CT_CMAKE_ARGS="-DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-g"
+          fi
           if [ "$COMPILER" = zig ]; then
             wrapper=$(NC_WORK="$RUNNER_TEMP/nc-ct" bash tools/release/build.sh cc-wrapper "$PLATFORM" "$RUNNER_TEMP/nc-ct/bin" | tail -n 1)
             CC="$wrapper" bash tools/ct/ct_build.sh "$RUNNER_TEMP/ct"
@@ -150,17 +188,30 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/ct"
           {
-            echo "### ct_check under Valgrind, $PLATFORM, $COMPILER"
+            echo "### ct_check under Valgrind, $PLATFORM, $COMPILER, $OPT"
+            echo
+            echo '```'
+            grep -E '^CMAKE_(BUILD_TYPE|C_FLAGS|C_FLAGS_RELEASE|C_FLAGS_RELWITHDEBINFO):' b/CMakeCache.txt || true
+            echo '```'
             echo
             python3 tools/ct/ct_results.py
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # After a finding: the machine code of the reported places, kept with the logs
+      # (ctlogs/disasm). A finding is analysed there, not in the source.
+      - name: Machine code at the findings
+        if: failure()
+        run: |
+          bash tools/ct/ct_disasm.sh "$RUNNER_TEMP/ct"
 
       - name: Keep the memcheck logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ctlogs-${{ matrix.platform }}-${{ matrix.compiler }}
-          path: ${{ runner.temp }}/ct/ctlogs
+          name: ctlogs-${{ matrix.platform }}-${{ matrix.compiler }}-${{ matrix.opt }}
+          path: |
+            ${{ runner.temp }}/ct/ctlogs
+            ${{ runner.temp }}/ct-probe/probe.txt
           if-no-files-found: ignore
 
   dudect:
@@ -190,6 +241,20 @@ jobs:
       SECOND: ${{ matrix.second }}
       PIN: ${{ matrix.pin }}
       LEVEL: ${{ inputs.level || 'normal' }}
+      FOCUS_LEVEL: ${{ inputs.focus_level || 'extreme' }}
+      # The targets that take part in the analysis of a flag on an ML-KEM target (mixed,
+      # secret-only, public-only, both-reject, both-accept; docs/CT_EVIDENCE.md, section 5),
+      # and uov_ip_sign. Their sample divisors are small, so a high level costs seconds each.
+      FOCUS: >-
+        mlkem_768_decaps mlkem_768_decaps_valid mlkem_768_decaps_reject mlkem_768_decaps_secret
+        mlkem_768_decaps_secret_rej mlkem_768_decaps_ct mlkem_768_decaps_public
+        mlkem_1024_decaps mlkem_1024_decaps_secret mlkem_1024_decaps_secret_rej
+        mlkem_1024_decaps_ct mlkem_1024_decaps_public
+        hpke_mlkem_768_open_secret hpke_mlkem_768_open_secret_z
+        hybrid_xwing_decaps_secret hybrid_xwing_decaps_valid_secret
+        hybrid_x25519mlkem768_decaps_valid_secret
+        hpke_mlkem1024_p384_open_secret hpke_mlkem1024_p384_open_public
+        uov_ip_sign
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -236,6 +301,7 @@ jobs:
       - name: Build ct_dudect
         run: |
           case "$LEVEL" in quick|normal|thorough) ;; *) echo "::error::unknown level"; exit 1 ;; esac
+          case "$FOCUS_LEVEL" in off|thorough|extreme) ;; *) echo "::error::unknown focus level"; exit 1 ;; esac
           DUDECT=$(bash tools/ct/dudect_build.sh "$PLATFORM" "$RUNNER_TEMP/dudect" | tail -n 1)
           echo "DUDECT=$DUDECT" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/dudect-logs"
@@ -279,6 +345,21 @@ jobs:
           echo "ct_dudect exit code: $rc" | tee -a "$log"
           case "$rc" in 0|1) ;; *) echo "::error::ct_dudect did not complete (exit code $rc)"; exit 1 ;; esac
 
+      # Two passes over the FOCUS targets at a higher level, one process per target.
+      - name: Analysis targets at a higher level
+        if: env.FOCUS_LEVEL != 'off'
+        run: |
+          for pass in 1 2; do
+            log="$RUNNER_TEMP/dudect-logs/focus$pass.txt"
+            : > "$log"
+            for t in $FOCUS; do
+              rc=0
+              # shellcheck disable=SC2086  # PIN is a command prefix of several words, or empty
+              $PIN "$DUDECT" "$t" "$FOCUS_LEVEL" 2>&1 | tee -a "$log" || rc="${PIPESTATUS[0]}"
+              case "$rc" in 0|1) ;; *) echo "::error::ct_dudect $t did not complete (exit code $rc)"; exit 1 ;; esac
+            done
+          done
+
       # Fails only if a log is incomplete; a flagged target does not fail it (see the top).
       - name: Results
         if: always()
@@ -292,6 +373,12 @@ jobs:
             echo '```'
             echo
             python "$GITHUB_WORKSPACE/tools/ct/dudect_table.py" run1=run1.txt run2=run2.txt
+            if [ -f focus2.txt ]; then
+              echo
+              echo "#### Analysis targets, level $FOCUS_LEVEL"
+              echo
+              python "$GITHUB_WORKSPACE/tools/ct/dudect_table.py" pass1=focus1.txt pass2=focus2.txt
+            fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the logs

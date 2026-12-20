@@ -298,7 +298,13 @@ first run on the release compiler (tree of 2026-12-19, 15:38 CET): the eight lib
 after the audit brought targets for HMAC, HKDF, AES-GCM, key wrap, ChaCha20-Poly1305, X25519,
 ECDH, the hybrids and HPKE. After that run the secret-only targets and the public-only
 control named in 5a were added and the two P-521 targets were removed with the curve; the
-harness of commit `cc7e61f`, the one measured in 5a, has 62 targets. A target prepares 17 secrets, one fixed (class 0) and a pool of 16 random ones
+harness of commit `cc7e61f`, the one measured at the level `normal` in 5a, has 62 targets.
+Commit `71982d7` added four more, the controls for the default suite of `nc_keys` measured
+at the level `extreme` in 5a (`hpke_mlkem1024_p384_open_public`, `mlkem_1024_decaps`,
+`mlkem_1024_decaps_secret`, `mlkem_1024_decaps_public`). **The harness has 66 targets since
+then** (the entries of the table `TARGETS` in `tests/ct/dudect.c`; `ct_dudect list` prints
+them), and 66 is the number that the runs of section 5e measured. Where this file says 62,
+it describes a run of the harness of commit `cc7e61f`. A target prepares 17 secrets, one fixed (class 0) and a pool of 16 random ones
 (class 1). Before every measurement the selected secret is copied into one fixed working
 buffer outside the timed region, so both classes touch the same addresses.
 
@@ -310,11 +316,13 @@ class-dependent (5b). The loop now draws a slot for every sample and selects it 
 `slot & -(int)cls[k]`. Every dudect number in this file that is older than this change (the
 MinGW tables in 5c and 5d) was measured with the old loop.
 
-### 5a. The release compiler, all 62 targets (commit `cc7e61f`, 2026-12-20)
+### 5a. The release compiler, the 62 targets of commit `cc7e61f` (2026-12-20)
 
 Binaries built with zig 0.17.1 (clang 22.1.8), the compiler of the release archives, from the
 source tree of commit `cc7e61f` (the sixteen schemes and the eight libraries of section 6,
-without P-521), with the fixed loop. Level `normal`, all 62 targets, Core i9-13905H, no other
+without P-521), with the fixed loop. Level `normal`, all 62 targets that the harness had at
+that commit (the four added later were measured on their own, further down in this section;
+all 66 together were first run in section 5e), Core i9-13905H, no other
 build or test running. **The Windows machine was not quiet:** in the ten seconds before the
 run its background services used several processor cores (a firewall service, an update
 service, the WSL virtual machine). The Windows run was pinned to one performance core at
