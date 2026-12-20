@@ -25,7 +25,7 @@ JOBS = (
     ("changes", None, "path selection"),
     ("hygiene", None, "workflow lint, generated binding, placeholders, versions"),
     ("c", "c", "C library: build and complete test suite"),
-    ("c-sanitizers", "c", "C library under AddressSanitizer and UndefinedBehaviorSanitizer"),
+    ("c-sanitizers", "c", "C library under AddressSanitizer and under UndefinedBehaviorSanitizer"),
     ("rust", "rust", "Rust port: workspace tests"),
     ("rustls", "rustls", "rustls integration: tests"),
     ("python", "python", "Python port: native and pure backend"),

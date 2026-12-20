@@ -1,0 +1,21 @@
+# Undefined behaviour that UndefinedBehaviorSanitizer reports in the C test suite of main and
+# that is known. tools/ci/ubsan-report.py reads this file: a report that matches a line here
+# is shown in every run and does not fail the job; any other report fails it.
+#
+# Format: <path relative to the checkout><TAB><part of the message>. One finding per line.
+# Every line needs its entry in docs/CI.md, "Known defects found by this workflow". Delete a
+# line when the defect is fixed: the job says when a line matched nothing.
+#
+# All five are in third-party scheme code and were found by the first run of the workflow
+# (run 50625174266, clang 18.1.3, 2026-12-20).
+#
+# XKCP Keccak, 64-bit optimised: input and output bytes are read as uint64_t through a cast,
+# also when they are not aligned to 8 bytes.
+src/sdith/upstream/lib/sha3/opt64/KeccakP-1600-opt64.c	load of misaligned address
+src/faest/upstream/sha3/KeccakP-1600-opt64.c	load of misaligned address
+# SDitH, GGM tree: a byte buffer is read as an array of uint64_t.
+src/sdith/upstream/src/ggm.c	load of misaligned address
+# UOV: "out += 0" on a null output pointer of a zero-length squeeze.
+src/uov/pqov/utils/utils_hash.c	applying zero offset to null pointer
+# SNOVA: memcpy(block, in, 0) with a null input pointer.
+src/snova/upstream/symmetric.c	null pointer passed as argument 2
