@@ -57,11 +57,14 @@ static int secp384r1mlkem1024_check_pk(const uint8_t *pk)
  *     strength".
  *   SLH-DSA: 1 for the 128s / 128f sets, 3 for 192s / 192f, 5 for 256s / 256f. FIPS 205,
  *     Section 11, Table 2, column "security category".
- *   HQC-1 / -3 / -5: 1 / 3 / 5. The parameter sets of the HQC specification v5.1 are named
- *     after the category they target (src/hqc/README.md, include/nc_hqc.h). Not a final
- *     standard: FIPS 207 is not published.
+ *   HQC-1 / -3 / -5: 1 / 3 / 5. HQC specification, version 5.1 (2026/11/09,
+ *     hqc_specifications_v5.1.pdf on pqc-hqc.org), Section 4.1, Table 8 "Parameter sets for
+ *     HQC", column "Security": NIST-1 / NIST-3 / NIST-5. Not a final standard: FIPS 207 is not
+ *     published.
  *   X-Wing: 1. draft-connolly-cfrg-xwing-kem-11, Section 1.2: "We aim for "128 bits" security
- *     (NIST PQC level 1)", although its post-quantum part is ML-KEM-768.
+ *     (NIST PQC level 1)". Where the governing document claims a category, that claim is
+ *     reported and not a higher value derived from a component. This is why X-Wing reports 1
+ *     while X25519MLKEM768, built from the same two primitives, reports 3 (next entry).
  *   X25519MLKEM768, SecP256r1MLKEM768: 3; SecP384r1MLKEM1024: 5. RFC 10024 defines no
  *     category for the hybrid groups. OpenSSL reports the category of the ML-KEM part for its
  *     own implementation of these groups (providers/implementations/keymgmt/mlx_kmgmt.c);
