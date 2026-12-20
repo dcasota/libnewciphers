@@ -89,6 +89,7 @@ typedef struct ncprov_alg {
     int kind;               /* NCPROV_KIND_* */
     nc_keys_alg keys_alg;   /* NC_KEYS_ALG_NONE: no standard key encoding (no encoders) */
     int secbits;
+    int category;           /* NIST post-quantum security category, 1 .. 5 (see ncprov_algs.c) */
     size_t pk_len;
     size_t sk_len;
     size_t seed_len;        /* 0: the private key has no seed form */

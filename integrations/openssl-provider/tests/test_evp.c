@@ -937,6 +937,103 @@ static void test_threads(void)
     CRYPTO_THREAD_lock_free(thread_lock);
 }
 
+/* ---- 4b. the NIST post-quantum security category of a key (OpenSSL >= 3.6) ----
+ * Expected values: FIPS 203 Sec. 8 (ML-KEM 1 / 3 / 5), FIPS 204 Sec. 4 Table 1 (ML-DSA
+ * 2 / 3 / 5), FIPS 205 Sec. 11 Table 2 (SLH-DSA 1 / 3 / 5 for 128 / 192 / 256), the HQC
+ * specification (HQC-1 / -3 / -5: 1 / 3 / 5), draft-connolly-cfrg-xwing-kem-11 Sec. 1.2
+ * (X-Wing: 1), and for the three TLS groups the category of their ML-KEM part, which is what
+ * OpenSSL reports for its own. Where OpenSSL has the algorithm itself, its value is compared
+ * as well. */
+#ifdef OSSL_PKEY_PARAM_SECURITY_CATEGORY
+struct cat_info {
+    const char *name;
+    int category;
+};
+static const struct cat_info cats[] = {
+    { "ML-KEM-512", 1 }, { "ML-KEM-768", 3 }, { "ML-KEM-1024", 5 },
+    { "HQC-1", 1 }, { "HQC-3", 3 }, { "HQC-5", 5 }, { "X-Wing", 1 },
+    { "X25519MLKEM768", 3 }, { "SecP256r1MLKEM768", 3 }, { "SecP384r1MLKEM1024", 5 },
+    { "ML-DSA-44", 2 }, { "ML-DSA-65", 3 }, { "ML-DSA-87", 5 },
+    { "SLH-DSA-SHA2-128f", 1 }, { "SLH-DSA-SHA2-192f", 3 }, { "SLH-DSA-SHA2-256f", 5 },
+    { "SLH-DSA-SHAKE-128f", 1 }, { "SLH-DSA-SHAKE-192f", 3 }, { "SLH-DSA-SHAKE-256f", 5 },
+    { "SLH-DSA-SHA2-128s", 1 }, { "SLH-DSA-SHA2-192s", 3 }, { "SLH-DSA-SHA2-256s", 5 },
+    { "SLH-DSA-SHAKE-128s", 1 }, { "SLH-DSA-SHAKE-192s", 3 }, { "SLH-DSA-SHAKE-256s", 5 },
+};
+#define N_CATS (sizeof(cats) / sizeof(cats[0]))
+#endif
+
+static void test_security_category(void)
+{
+#ifdef OSSL_PKEY_PARAM_SECURITY_CATEGORY
+    size_t i;
+    int compared = 0;
+
+    for (i = 0; i < N_CATS; i++) {
+        const struct cat_info *c = &cats[i];
+        int slow = strncmp(c->name, "SLH-DSA", 7) == 0 && c->name[strlen(c->name) - 1] == 's';
+        EVP_PKEY *pkey, *pubonly = NULL, *native = NULL;
+        unsigned char *pub = NULL;
+        size_t publen = 0;
+        const OSSL_PARAM *gettable, *g;
+        int v = -2, listed = 0;
+
+        if (slow && quick)
+            continue;
+        pkey = t_keygen(libctx, c->name, NC_PROP);
+        CHECK(pkey != NULL && t_is_from(pkey, "ncprovider"));
+        if (pkey == NULL)
+            continue;
+        /* the EVP function, the parameter itself, and the list of parameters */
+        CHECK(EVP_PKEY_get_security_category(pkey) == c->category);
+        CHECK(EVP_PKEY_get_int_param(pkey, OSSL_PKEY_PARAM_SECURITY_CATEGORY, &v) == 1
+              && v == c->category);
+        gettable = EVP_PKEY_gettable_params(pkey);
+        for (g = gettable; g != NULL && g->key != NULL; g++)
+            listed = listed || strcmp(g->key, OSSL_PKEY_PARAM_SECURITY_CATEGORY) == 0;
+        CHECK(listed);
+        /* a public key reports the same */
+        pub = get_raw(pkey, OSSL_PKEY_PARAM_PUB_KEY, &publen);
+        pubonly = pub != NULL ? from_raw(c->name, NC_PROP, pub, publen, NULL, 0, NULL, 0) : NULL;
+        CHECK(pubonly != NULL && EVP_PKEY_get_security_category(pubonly) == c->category);
+        /* OpenSSL's own key of the same algorithm: the same public key where it can be
+         * imported raw, otherwise (the TLS groups) a key generated there */
+        if (t_native_has(libctx, c->name)) {
+            ERR_set_mark();
+            native = from_raw(c->name, DEF_PROP, pub, publen, NULL, 0, NULL, 0);
+            if (native == NULL)
+                native = t_keygen(libctx, c->name, DEF_PROP);
+            ERR_pop_to_mark();
+            CHECK(native != NULL && t_is_from(native, "default"));
+            if (native != NULL) {
+                int theirs = EVP_PKEY_get_security_category(native);
+
+                if (theirs != c->category)
+                    printf("FAIL security category of %s: ncprovider %d, OpenSSL %d\n", c->name,
+                           c->category, theirs);
+                CHECK(theirs == c->category);
+                compared++;
+            }
+        }
+        OPENSSL_free(pub);
+        EVP_PKEY_free(pkey);
+        EVP_PKEY_free(pubonly);
+        EVP_PKEY_free(native);
+    }
+    printf("info: security category: %d algorithms compared with OpenSSL's own value\n",
+           compared);
+    {
+        /* OpenSSL's convention for a key that is not post-quantum: 0 */
+        EVP_PKEY *ec = EVP_PKEY_Q_keygen(libctx, DEF_PROP, "EC", "P-256");
+
+        CHECK(ec != NULL && EVP_PKEY_get_security_category(ec) == 0);
+        EVP_PKEY_free(ec);
+    }
+#else
+    SKIP("the key parameter security-category needs OpenSSL >= 3.6 (the provider does not "
+         "offer it when built for an older version)");
+#endif
+}
+
 /* ---- 5. keys are immutable once they hold key material ----
  * A second "set public key" / import on a key that is already filled must not replace
  * anything (operation contexts and other threads read the same object): another value is
@@ -1445,6 +1542,7 @@ int main(int argc, char **argv)
     for (i = 0; i < N_SIGS; i++)
         test_sig_one(&sigs[i]);
     test_threads();
+    test_security_category();
     test_immutable_shares();
     test_immutable_keymgmt();
     test_immutable_threads();
