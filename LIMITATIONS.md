@@ -513,6 +513,20 @@ What this does not solve:
   crates declare no minimum. `integrations/rustls` does not build with 1.83, because one of
   its dependencies needs edition 2024; it builds with 1.85, and its `Cargo.toml` declares
   `rust-version = "1.85"`. Versions between 1.83 and 1.85 were not tried.
+- **Platforms the Rust port was run on.** It was developed and tested on Windows 11
+  (x86_64-pc-windows-gnu) only, and was not compiled on any other system before v0.1.0 was
+  published. The pull-request checks now run `cargo test --workspace --release` on Linux
+  x86_64 with Rust 1.83.0 and 1.100.1 ([`docs/CI.md`](docs/CI.md)); 717 tests pass there, the
+  same number as on Windows. Not run: macOS, any arm64 system, any 32-bit target.
+- **The crate `nc_sqisign` of v0.1.0 does not compile on Linux,** and by the same rule not on
+  macOS (macOS was not run). Its `lib.rs` loaded the files of each level through
+  `#[path = "../..."]` inside an inline module, which the compiler resolves through a
+  directory that does not exist (`src/lvl1/`); only Windows opens such a path. `cargo test
+  --workspace` and every build that depends on `nc_sqisign` fail there with "couldn't read
+  ...: No such file or directory"; the other 24 crates of the workspace are not affected. It
+  is fixed after v0.1.0 (each level is a file of its own, no `..` in the paths, same public
+  interface). No other assumption of this kind was found in the Rust workspace or in
+  `integrations/rustls`.
 - **Clippy style lints remain** in some crates. The compiler itself reports no warnings.
 - **Rust SNOVA is not a line-by-line port:** it computes the same algebra without lookup
   tables. It is checked against all 100 official vectors of each of the nine sets.
