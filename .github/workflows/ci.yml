@@ -1,0 +1,606 @@
+# Checks a pull request before it can be merged: the C library, the Rust port, the Python
+# port, the two TLS integrations and the repository itself.
+#
+# Every job names the component it covers. The job "changes" maps the changed files to
+# components (tools/ci/changes.sh), a job runs only if its component is affected, and the last
+# job, "PR CI result", is the single check a branch protection rule has to require.
+# What each job covers and does not cover, and the recommended repository settings, are in
+# docs/CI.md.
+#
+# It also runs on every push to main (everything, so that main itself is checked and the
+# OpenSSL builds are cached where every pull request can read them) and by hand.
+name: ci
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Hardening rules of this file (the same as in release.yml, checked by tools/ci/check-tree.sh):
+# - the event is pull_request: for a pull request from a fork the token is read-only and no
+#   secret is passed. This workflow uses no secret at all and never the event that runs with
+#   write access on code from a fork;
+# - the token can only read the repository; no job asks for more;
+# - every action is pinned to a full commit id (the comment after it names the release). All
+#   pinned releases run on Node.js 24. To update: take the commit of the new release tag
+#   (gh api repos/actions/<name>/commits/<tag> --jq .sha) and change id and comment together;
+# - checkout does not leave the token in the work tree (persist-credentials: false);
+# - every tool that is downloaded is pinned by version and SHA-256: Ninja through pip's hash
+#   check (tools/ci/requirements-ninja.txt), everything else through tools/ci/fetch.sh. The
+#   compilers (gcc, clang) and CMake are the ones of the runner image;
+# - no workflow expression is expanded inside a shell command (values go through env).
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run of the previous push. Runs on main are never
+# cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  # Which components does this change affect? For a pull request the checkout is the merge
+  # commit GitHub made of the pull request and its target branch: its first parent is the
+  # target branch, so the difference to it is exactly what the pull request changes. Plain git,
+  # no API call and no third-party action. Every other event runs everything.
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      c: ${{ steps.detect.outputs.c }}
+      rust: ${{ steps.detect.outputs.rust }}
+      rustls: ${{ steps.detect.outputs.rustls }}
+      python: ${{ steps.detect.outputs.python }}
+      provider: ${{ steps.detect.outputs.provider }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Map the changed files to components
+        id: detect
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse -q --verify 'HEAD^2' >/dev/null; then
+            git -c core.quotePath=false diff --name-only --no-renames -z 'HEAD^1' HEAD > "$RUNNER_TEMP/changed"
+            bash tools/ci/changes.sh < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
+          else
+            bash tools/ci/changes.sh --all "the event is $GITHUB_EVENT_NAME, not a pull request with a merge commit" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  # ---------------------------------------------------------------------------------------
+  # Component: the C library (src/, include/, tests/, CMakeLists.txt).
+  # The whole tree with -DNC_BUILD_SHARED=ON and the complete test suite, with the two
+  # compilers of the README. On arm64 the test "faest" is left out: FAEST has no hardware AES
+  # there and its test takes more than an hour (docs/RELEASING.md).
+  c:
+    name: C library / ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.c == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "gcc, linux-x86_64",   os: ubuntu-24.04,     cc: gcc,   exclude: "",        experimental: false }
+          - { name: "clang, linux-x86_64", os: ubuntu-24.04,     cc: clang, exclude: "",        experimental: false }
+          - { name: "gcc, linux-arm64",    os: ubuntu-24.04-arm, cc: gcc,   exclude: "^faest$", experimental: false }
+          - { name: "MinGW gcc, windows-x86_64 (measurement, does not block)", os: windows-2022, cc: gcc, exclude: "", experimental: true }
+    env:
+      NC_CC: ${{ matrix.cc }}
+      NC_EXCLUDE: ${{ matrix.exclude }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Ninja
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tools/ci/requirements-ninja.txt
+
+      - name: Configure
+        run: |
+          "$NC_CC" --version | head -n 1
+          cmake --version | head -n 1
+          cmake -S . -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER="$NC_CC" -DNC_BUILD_SHARED=ON
+
+      - name: Build
+        run: |
+          cmake --build "$RUNNER_TEMP/build" 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Test
+        run: |
+          args=(--test-dir "$RUNNER_TEMP/build" --output-on-failure --no-tests=error -j "$(nproc)")
+          if [ -n "$NC_EXCLUDE" ]; then args+=(-E "$NC_EXCLUDE"); fi
+          ctest "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/ctest.log"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### C library, \`$NC_CC\` on \`$RUNNER_OS\` \`$RUNNER_ARCH\`"
+            echo
+            echo "- compiler: $("$NC_CC" --version | head -n 1)"
+            if [ -f "$RUNNER_TEMP/build.log" ]; then
+              echo "- compiler warnings in the build log: $(grep -c 'warning:' "$RUNNER_TEMP/build.log" || true)"
+            fi
+            if [ -n "$NC_EXCLUDE" ]; then echo "- tests left out (ctest -E): \`$NC_EXCLUDE\`"; fi
+            if [ -f "$RUNNER_TEMP/ctest.log" ]; then
+              echo "- $(grep -E 'tests passed|tests failed' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
+              echo "- $(grep -E '^Total Test time' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the test log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: c-test-log-${{ matrix.cc }}-${{ matrix.os }}
+          path: ${{ runner.temp }}/build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------------------
+  # Component: the C library, memory errors and undefined behaviour.
+  # The complete test suite, built with clang and AddressSanitizer (with leak detection) and
+  # UndefinedBehaviorSanitizer. A memory error ends the test; reports of undefined behaviour
+  # are collected from all tests and fail the job at the end, so that one run shows all of
+  # them.
+  c-sanitizers:
+    name: C library / ASan and UBSan, clang, linux-x86_64
+    needs: changes
+    if: needs.changes.outputs.c == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ASAN_OPTIONS: detect_leaks=1
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Ninja
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tools/ci/requirements-ninja.txt
+
+      - name: Configure
+        run: |
+          clang --version | head -n 1
+          cmake -S . -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+                "-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer"
+
+      - name: Build
+        run: |
+          cmake --build "$RUNNER_TEMP/build" 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Test
+        run: |
+          ctest --test-dir "$RUNNER_TEMP/build" --output-on-failure --no-tests=error -j "$(nproc)" 2>&1 | tee "$RUNNER_TEMP/ctest.log"
+
+      - name: Reports of undefined behaviour
+        if: always()
+        run: |
+          log="$RUNNER_TEMP/build/Testing/Temporary/LastTest.log"
+          if [ ! -f "$log" ]; then echo "::error::no test log: the tests did not run"; exit 1; fi
+          grep -a 'runtime error:' "$log" | sort | uniq -c | sort -rn > "$RUNNER_TEMP/ubsan.txt" || true
+          n="$(wc -l < "$RUNNER_TEMP/ubsan.txt" | tr -d ' ')"
+          {
+            echo "### C library under ASan and UBSan"
+            echo
+            echo "- compiler: $(clang --version | head -n 1)"
+            echo "- $(grep -E 'tests passed|tests failed' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
+            echo "- $(grep -E '^Total Test time' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
+            echo "- different reports of undefined behaviour: $n"
+            if [ "$n" -gt 0 ]; then
+              echo
+              echo '```'
+              head -n 200 "$RUNNER_TEMP/ubsan.txt"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$n" -gt 0 ]; then
+            cat "$RUNNER_TEMP/ubsan.txt"
+            echo "::error::UndefinedBehaviorSanitizer reported $n different findings"
+            exit 1
+          fi
+
+      - name: Keep the test log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: c-sanitizers-test-log
+          path: ${{ runner.temp }}/build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------------------
+  # Component: the Rust port (src_rust/). The tests of the whole workspace with the lock file
+  # as committed, on the current stable release and on the minimum version the crates declare.
+  # No "cargo fmt --check" and no clippy: the tree does not pass either today (docs/CI.md).
+  rust:
+    name: Rust port / workspace, Rust ${{ matrix.rust }} (${{ matrix.role }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # sha256: of https://static.rust-lang.org/dist/rust-<version>-x86_64-unknown-linux-gnu.tar.xz,
+        # as published in <archive>.sha256, copied on 2026-12-20.
+        include:
+          - { rust: "1.100.1", role: stable,          sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea }
+          - { rust: "1.83.0",  role: minimum version, sha256: b6467a0e8a6c5dca35269785c994e4d80d89754d6c600162cc9146f90c87ee08 }
+    env:
+      NC_RUST: ${{ matrix.rust }}
+      NC_RUST_SHA256: ${{ matrix.sha256 }}
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust
+        run: |
+          bin="$(bash tools/ci/install-rust.sh "$NC_RUST" "$NC_RUST_SHA256" "$RUNNER_TEMP/rust" | tail -n 1)"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Test the workspace
+        working-directory: src_rust
+        run: |
+          cargo --version
+          cargo test --workspace --release --locked 2>&1 | tee "$RUNNER_TEMP/cargo.log"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Rust port, workspace, Rust $NC_RUST"
+            echo
+            if [ -f "$RUNNER_TEMP/cargo.log" ]; then
+              awk '/^test result:/ { g++; p += $4; f += $6; i += $8 }
+                   /^warning:/ { w++ }
+                   END { printf "- %d groups of tests: %d passed, %d failed, %d ignored\n- compiler warnings: %d\n", g, p, f, i, w }' "$RUNNER_TEMP/cargo.log"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------------------
+  # Component: the rustls integration (integrations/rustls/), a project of its own with its
+  # own lock file. It depends on the crates of src_rust by path, so it also runs when they
+  # change. The tests against an installed OpenSSL are opt-in and do not run here.
+  rustls:
+    name: rustls integration / Rust ${{ matrix.rust }} (${{ matrix.role }})
+    needs: changes
+    if: needs.changes.outputs.rustls == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rust: "1.100.1", role: stable,          sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea }
+          - { rust: "1.85.0",  role: minimum version, sha256: 6f8b323ed2a34ccf0031631b85d79e1133da662094566bc910432da9bd3a5b42 }
+    env:
+      NC_RUST: ${{ matrix.rust }}
+      NC_RUST_SHA256: ${{ matrix.sha256 }}
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust
+        run: |
+          bin="$(bash tools/ci/install-rust.sh "$NC_RUST" "$NC_RUST_SHA256" "$RUNNER_TEMP/rust" | tail -n 1)"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Test
+        working-directory: integrations/rustls
+        run: |
+          cargo --version
+          cargo test --release --locked 2>&1 | tee "$RUNNER_TEMP/cargo.log"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### rustls integration, Rust $NC_RUST"
+            echo
+            if [ -f "$RUNNER_TEMP/cargo.log" ]; then
+              awk '/^test result:/ { g++; p += $4; f += $6; i += $8 }
+                   /^warning:/ { w++ }
+                   END { printf "- %d groups of tests: %d passed, %d failed, %d ignored\n- compiler warnings: %d\n", g, p, f, i, w }' "$RUNNER_TEMP/cargo.log"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------------------
+  # Component: the Python port (src_python/, tools/keys/).
+  # "native": the shared library of the native backend is built from the C sources (this also
+  # checks the generated binding against the headers), then the strict default mode and the
+  # complete suite through the C library. "pure": the complete suite of the pure-Python port.
+  # Both on the newest and on the oldest Python that src_python/pyproject.toml names.
+  python:
+    name: Python port / ${{ matrix.backend }} backend, Python ${{ matrix.python }}
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14", "3.11"]
+        backend: [native, pure]
+    env:
+      NC_BACKEND: ${{ matrix.backend }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      # --no-spec: the committed binding is compared with the headers, not rewritten.
+      - name: Build the native library
+        if: matrix.backend == 'native'
+        working-directory: src_python
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r ../tools/ci/requirements-ninja.txt
+          gcc --version | head -n 1
+          python native/build.py --build-dir "$RUNNER_TEMP/native" --no-spec --cc gcc --jobs "$(nproc)"
+          echo "NEWCIPHERS_NATIVE_LIB=$RUNNER_TEMP/native/newciphers_native.so" >> "$GITHUB_ENV"
+
+      # Fails if the library cannot be loaded; the suites would skip themselves instead.
+      - name: The native backend loads
+        if: matrix.backend == 'native'
+        working-directory: src_python
+        run: |
+          python -c "from newciphers import backend; backend.require_native(); print(backend.info())"
+
+      - name: Native backend, strict default mode
+        if: matrix.backend == 'native'
+        working-directory: src_python
+        run: |
+          python -m unittest tests.test_native_backend 2>&1 | tee "$RUNNER_TEMP/strict.log"
+          if grep -Eq 'skipped|^Ran 0 tests' "$RUNNER_TEMP/strict.log"; then
+            echo "::error::tests.test_native_backend skipped tests: the library was not tested"; exit 1
+          fi
+
+      - name: Complete suite through the C library
+        if: matrix.backend == 'native'
+        env:
+          NEWCIPHERS_BACKEND: native+reference
+          NC_PY_NO_SKIP: test_native_backend.py test_native_cross.py
+        run: |
+          bash tools/ci/py-suite.sh "$RUNNER_TEMP/py-logs"
+
+      - name: Complete suite of the pure port
+        if: matrix.backend == 'pure'
+        env:
+          NEWCIPHERS_BACKEND: pure
+        run: |
+          bash tools/ci/py-suite.sh "$RUNNER_TEMP/py-logs"
+
+      - name: Keep the test logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-logs-${{ matrix.backend }}-${{ matrix.python }}
+          path: ${{ runner.temp }}/py-logs
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------------------
+  # Component: the OpenSSL provider (integrations/openssl-provider/), which links the C
+  # library. Its four tests against one OpenSSL per matrix entry:
+  #   system   the OpenSSL package of the runner image (Ubuntu 24.04: the 3.0 series), the only
+  #            entry where Python's ssl module uses the OpenSSL the module was built for
+  #   3.5.10   the long-term-support series, built from the release archive: blocks
+  #   others   newer series, built the same way: reported, do not block a pull request
+  # sha256: of openssl-<version>.tar.gz as published in the release on GitHub
+  # (openssl-<version>.tar.gz.sha256), copied on 2026-12-20. To add a version, add a line.
+  openssl-provider:
+    name: OpenSSL provider / OpenSSL ${{ matrix.openssl }}${{ matrix.experimental && ' (does not block)' || '' }}
+    needs: changes
+    if: needs.changes.outputs.provider == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { openssl: system,   sha256: "", experimental: false }
+          - { openssl: "3.5.10", sha256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03, experimental: false }
+          - { openssl: "3.6.5",  sha256: a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98, experimental: true }
+          - { openssl: "4.0.4",  sha256: 88224ea8adb1e1802465e2c9095decc7ab8b44b55b9bcf734745bfc2acfa4cd2, experimental: true }
+          - { openssl: "4.1.1",  sha256: cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62, experimental: true }
+    env:
+      NC_OPENSSL: ${{ matrix.openssl }}
+      NC_OPENSSL_SHA256: ${{ matrix.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Ninja
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tools/ci/requirements-ninja.txt
+
+      # The prefix is part of the build, so it is a fixed path. A cache written by a pull
+      # request can only be read by later runs of the same pull request; runs on main write
+      # the cache every pull request reads.
+      - name: Cache of the OpenSSL build
+        if: matrix.openssl != 'system'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/nc-openssl/${{ matrix.openssl }}
+          key: nc-openssl-${{ matrix.openssl }}-${{ matrix.sha256 }}-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('tools/ci/build-openssl.sh', 'tools/ci/fetch.sh') }}
+
+      - name: Build OpenSSL from the release archive
+        if: matrix.openssl != 'system'
+        run: |
+          bash tools/ci/build-openssl.sh "$NC_OPENSSL" "$NC_OPENSSL_SHA256" "$HOME/nc-openssl/$NC_OPENSSL"
+          echo "NC_OPENSSL_ROOT=$HOME/nc-openssl/$NC_OPENSSL" >> "$GITHUB_ENV"
+
+      # The Python test must use the Python of the system: that one uses the OpenSSL of the
+      # system. With the entry "system" the provider part of that test then really runs.
+      - name: Configure
+        run: |
+          gcc --version | head -n 1
+          args=(-S integrations/openssl-provider -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER=gcc
+                -DPython3_EXECUTABLE=/usr/bin/python3)
+          if [ -n "${NC_OPENSSL_ROOT:-}" ]; then args+=("-DOPENSSL_ROOT_DIR=$NC_OPENSSL_ROOT"); fi
+          cmake "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/configure.log"
+          found="$(sed -n 's/^-- ncprovider: OpenSSL \([^ ]*\) .*/\1/p' "$RUNNER_TEMP/configure.log" | tail -n 1)"
+          echo "the provider is built for OpenSSL $found"
+          echo "NC_OPENSSL_FOUND=$found" >> "$GITHUB_ENV"
+          if [ -z "$found" ]; then echo "::error::CMake did not report an OpenSSL version"; exit 1; fi
+          if [ "$NC_OPENSSL" != system ] && [ "$found" != "$NC_OPENSSL" ]; then
+            echo "::error::CMake found OpenSSL $found, this entry is for $NC_OPENSSL"; exit 1
+          fi
+
+      - name: Build
+        run: |
+          cmake --build "$RUNNER_TEMP/build" 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Test
+        run: |
+          ctest --test-dir "$RUNNER_TEMP/build" --output-on-failure --no-tests=error 2>&1 | tee "$RUNNER_TEMP/ctest.log"
+
+      - name: Summary
+        if: always()
+        run: |
+          log="$RUNNER_TEMP/build/Testing/Temporary/LastTest.log"
+          {
+            echo "### OpenSSL provider against OpenSSL ${NC_OPENSSL_FOUND:-?} (entry \`$NC_OPENSSL\`)"
+            echo
+            if [ -f "$RUNNER_TEMP/build.log" ]; then
+              echo "- compiler warnings in the build log: $(grep -c 'warning:' "$RUNNER_TEMP/build.log" || true)"
+            fi
+            if [ -f "$RUNNER_TEMP/ctest.log" ]; then
+              echo "- $(grep -E 'tests passed|tests failed' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
+            fi
+            if [ -f "$log" ]; then
+              echo
+              echo "What the tests report (results and the parts they skipped):"
+              echo
+              echo '```'
+              grep -a -E '^SKIP:|^test_[a-z_]+:|[0-9]+ checks' "$log" | cut -c 1-300 | head -n 60
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Mark a failure of an entry that does not block
+        if: failure() && matrix.experimental
+        run: |
+          echo "::warning title=OpenSSL $NC_OPENSSL (does not block)::the provider did not build or its tests failed against OpenSSL $NC_OPENSSL; this entry does not block the pull request"
+
+      - name: Keep the test log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openssl-provider-test-log-${{ matrix.openssl }}
+          path: ${{ runner.temp }}/build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------------------
+  # Component: the repository itself. Always runs; needs no build.
+  #   - the workflows pass actionlint, their shell steps and the scripts in tools/ pass
+  #     shellcheck (both tools pinned by SHA-256);
+  #   - the binding of the Python native backend is the one its generator derives from the
+  #     C headers (same API hash);
+  #   - no template placeholder is left, the version is the same in its three places, and
+  #     the hardening rules of the workflows hold (tools/ci/check-tree.sh).
+  hygiene:
+    name: Static hygiene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # Published in actionlint_1.7.12_checksums.txt of the release, copied on 2026-12-20.
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      # The digest GitHub shows for the release asset, copied on 2026-12-20.
+      SHELLCHECK_VERSION: 0.11.0
+      SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned actionlint and shellcheck
+        run: |
+          bin="$RUNNER_TEMP/bin"; dl="$RUNNER_TEMP/dl"
+          mkdir -p "$bin" "$dl"
+          bash tools/ci/fetch.sh "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+               "$ACTIONLINT_SHA256" "$dl/actionlint.tar.gz"
+          tar -xzf "$dl/actionlint.tar.gz" -C "$bin" actionlint
+          bash tools/ci/fetch.sh "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" \
+               "$SHELLCHECK_SHA256" "$dl/shellcheck.tar.xz"
+          tar -xJf "$dl/shellcheck.tar.xz" -C "$dl"
+          mv "$dl/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" "$bin/shellcheck"
+          "$bin/actionlint" -version | head -n 1
+          "$bin/shellcheck" --version | sed -n 2p
+
+      - name: Workflow lint
+        run: |
+          "$RUNNER_TEMP/bin/actionlint" -shellcheck="$RUNNER_TEMP/bin/shellcheck" -pyflakes= -color
+
+      - name: Shell scripts in tools/
+        run: |
+          "$RUNNER_TEMP/bin/shellcheck" tools/ci/*.sh tools/release/*.sh tools/ct/*.sh
+
+      - name: Placeholders, versions, workflow hardening
+        run: |
+          bash tools/ci/check-tree.sh
+
+      - name: The generated binding is up to date
+        run: |
+          python3 --version
+          python3 src_python/native/gen_bindings.py --cc gcc --check
+
+  # ---------------------------------------------------------------------------------------
+  # The one required check. A job skipped by its "if" counts as passed for GitHub, and so does
+  # a job that was skipped because a job it needs FAILED. This job therefore always runs and
+  # compares every result with what "changes" said was needed (tools/ci/result.py).
+  result:
+    name: PR CI result
+    if: always()
+    needs: [changes, hygiene, c, c-sanitizers, rust, rustls, python, openssl-provider]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Every needed job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 tools/ci/result.py
