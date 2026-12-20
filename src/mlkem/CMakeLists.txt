@@ -46,6 +46,11 @@ if(NC_BUILD_TESTS)
     # the test compares the kernels' machine code with the proved bytes, so it names them
     target_compile_definitions(test_mlkem PRIVATE NC_MLKEM_NATIVE_ALLOWED)
   endif()
+  if(WIN32 AND NC_ASM_ENABLED)
+    # windows-x86_64: calls every public function under the Microsoft x64 convention and checks
+    # the callee-saved registers (the file is empty for any other target)
+    target_sources(test_mlkem PRIVATE ${NC_ROOT_DIR}/tests/test_mlkem_winabi.S)
+  endif()
   # ACVP vector files are opened by relative name from this working directory
   add_test(NAME mlkem COMMAND test_mlkem WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/mlkem)
   # The same program with NC_CPU_DISABLE=avx2,asimd in the environment of the process (the

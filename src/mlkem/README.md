@@ -192,6 +192,43 @@ listed under "Equivalence" below.
   native build (`nc_mlkem_native_<ps>_*`) and four test queries (`nc_mlkem_internal_*`) are
   hidden in the same way.
 
+### Windows x64: calling convention of the x86_64 kernels
+The x86_64 kernels are written for the System V convention: arguments in rdi, rsi, rdx, rcx;
+xmm6-xmm15, rsi and rdi are scratch registers they may change. 17 of the 21 kernels use some of
+ymm6-ymm15, and all take their first two arguments in rdi and rsi. Under the Microsoft x64
+convention of windows-x86_64 the arguments arrive in rcx, rdx, r8, r9, and xmm6-xmm15, rsi and
+rdi belong to the caller (callee-saved).
+
+How the two meet, at the tag: upstream declares every x86_64 kernel with `MLK_SYSV_ABI`
+(`src/native/x86_64/src/arith_native_x86_64.h`: 20 of 20 declarations;
+`src/fips202/native/x86_64/src/fips202_native_x86_64.h`: 3 of 3), and `src/sys.h` defines it as
+`__attribute__((sysv_abi))` when `_WIN32` is defined and the compiler is GCC or clang (otherwise,
+for example MSVC, `MLK_SYSV_ABI_SUPPORTED` stays undefined and the x86_64 backend is not
+compiled at all). With that attribute the C compiler calls each kernel with the System V
+convention and treats xmm6-xmm15, rsi and rdi as clobbered by the call: the calling C function
+saves and restores them itself. The assembly has no Windows-specific prologue, and needs none.
+This library adds no kernel declaration of its own that is ever called (`test_mlkem` names the
+kernels only to read their bytes). Upstream's own statement: the comment at `MLK_SYSV_ABI` in
+`src/sys.h` ("The x86_64 assembly backend uses the SysV calling convention. On Windows ... it can
+still be used with compilers that allow choosing the calling convention per function"), and its
+CI job `quickcheck-windows-mingw-w64` (`.github/workflows/base.yml`: MinGW-w64 5.4.0, 13.2.0,
+14.2.0, 15.2.0, among others with `CFLAGS="-mavx2 -mbmi2"`, which enables the AVX2 backend).
+`BUILDING.md` says the assembly backends are not supported on Windows: that sentence is about
+the MSVC/nmake build.
+
+Seen in the object code (MinGW-w64 GCC 13.2, `nc_mlkem_native.c`): the 199 call sites of
+kernels pass their first argument in rdi, and the functions that contain them, for example
+`nc_mlkem_native1024_indcpa_keypair_derand`, push rsi and rdi and store xmm6-xmm15 in their
+prologue.
+
+Checked at run time (`test_mlkem`, part 7, windows-x86_64 only; `tests/test_mlkem_winabi.S`):
+every public function of every parameter set (keypair, keypair_derand, encaps, encaps_derand,
+decaps of a valid and of a modified ciphertext, check_pk, check_sk: 24 calls per build) is called
+under the Microsoft convention with known values in rbx, rbp, rsi, rdi, r12-r15 and xmm6-xmm15,
+on the native build and on the portable build, and every one of those registers must come back
+unchanged. A deliberately non-conforming function (it zeroes xmm6, xmm15, rsi, rdi and r12) must
+be reported, so the check is shown to see a violation. Results are under "Equivalence".
+
 ### Equivalence (both builds, every vector)
 `test_mlkem` runs the round trips, the tamper tests and all 240 ACVP vectors first on the native
 build (where the CPU selects it) and then on the portable build (native features removed with

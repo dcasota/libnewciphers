@@ -37,6 +37,13 @@
  *     hol_light_kernels.txt, written by src/mlkem/hol_light_kernels.py). The proofs cover those
  *     bytes; this shows that the assembler of this build produced them (upstream SOUNDNESS.md,
  *     "Reassembly risk").
+ *  7. windows-x86_64 only: the Microsoft x64 calling convention. The x86_64 kernels follow the
+ *     System V convention (they may change xmm6-xmm15, rsi, rdi); upstream declares them with
+ *     __attribute__((sysv_abi)) so that the compiler saves those registers around each call.
+ *     Every public function is called through tests/test_mlkem_winabi.S with known values in
+ *     rbx, rbp, rsi, rdi, r12-r15 and xmm6-xmm15, on each build, and every one of them must
+ *     come back unchanged; a deliberately non-conforming function shows that the check sees a
+ *     violation.
  */
 #if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)
 #define _DEFAULT_SOURCE 1 /* setenv(), clock_gettime() */
@@ -904,6 +911,88 @@ static void differential(uint32_t need) {
            "outputs %s\n", iters, valid_pk, g_fail == before ? "identical" : "DIFFERENT");
 }
 
+/* ======================= 7. Microsoft x64 calling convention ======================= */
+#if defined(_WIN32) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#define NC_TEST_WINABI 1
+struct nc_winabi_call {
+    void *fn;
+    uint64_t a[4];
+    int ret;
+};
+uint64_t nc_test_winabi_call(struct nc_winabi_call *c); /* tests/test_mlkem_winabi.S */
+int nc_test_winabi_clobber(void);
+
+/* fn(a0, a1, a2, a3) through the helper; returns the mask of registers that were not preserved */
+static uint64_t winabi(void *fn, const void *a0, const void *a1, const void *a2, const void *a3, int *ret) {
+    struct nc_winabi_call c;
+    uint64_t m;
+    c.fn = fn;
+    c.a[0] = (uint64_t)(uintptr_t)a0;
+    c.a[1] = (uint64_t)(uintptr_t)a1;
+    c.a[2] = (uint64_t)(uintptr_t)a2;
+    c.a[3] = (uint64_t)(uintptr_t)a3;
+    c.ret = -1000;
+    m = nc_test_winabi_call(&c);
+    *ret = c.ret;
+    return m;
+}
+#define WFN(f) ((void *)(uintptr_t)(f))
+
+/* Every public function of every parameter set on the build the dispatcher selects now. */
+static void winabi_build(const char *build) {
+    static uint8_t wpk[MAXPK], wsk[MAXSK], wct[MAXCT], wss[SSB], wss2[SSB], seed[64];
+    size_t i;
+    unsigned calls = 0;
+    uint64_t bad = 0;
+    int r;
+    for (i = 0; i < NSETS; i++) {
+        const ps_t *p = &sets[i];
+        prng(seed, sizeof seed);
+        bad |= winabi(WFN(p->keypair_derand), wpk, wsk, seed, NULL, &r);
+        CHECK(r == 0, "winabi %s keypair_derand", p->name);
+        bad |= winabi(WFN(p->encaps_derand), wct, wss, wpk, seed + 32, &r);
+        CHECK(r == 0, "winabi %s encaps_derand", p->name);
+        bad |= winabi(WFN(p->decaps), wss2, wct, wsk, NULL, &r);
+        CHECK(r == 0 && memcmp(wss, wss2, SSB) == 0, "winabi %s decaps", p->name);
+        wct[3] ^= 1;
+        bad |= winabi(WFN(p->decaps), wss2, wct, wsk, NULL, &r);
+        CHECK(r == 0 && memcmp(wss, wss2, SSB) != 0, "winabi %s decaps (modified)", p->name);
+        bad |= winabi(WFN(p->check_pk), wpk, NULL, NULL, NULL, &r);
+        CHECK(r == 0, "winabi %s check_pk", p->name);
+        bad |= winabi(WFN(p->check_sk), wsk, NULL, NULL, NULL, &r);
+        CHECK(r == 0, "winabi %s check_sk", p->name);
+        bad |= winabi(WFN(p->keypair), wpk, wsk, NULL, NULL, &r);
+        CHECK(r == 0, "winabi %s keypair", p->name);
+        bad |= winabi(WFN(p->encaps), wct, wss, wpk, NULL, &r);
+        CHECK(r == 0, "winabi %s encaps", p->name);
+        calls += 8;
+    }
+    CHECK(bad == 0, "Microsoft x64 convention violated on the %s build: register mask 0x%llx", build,
+          (unsigned long long)bad);
+    printf("windows-x86_64 calling convention, %s build: %u calls, rbx rbp rsi rdi r12-r15 xmm6-xmm15 %s\n",
+           build, calls, bad == 0 ? "preserved" : "NOT preserved");
+}
+
+static void winabi_test(uint32_t need, int selected) {
+    int r;
+    uint64_t m = winabi(WFN(nc_test_winabi_clobber), NULL, NULL, NULL, NULL, &r);
+    const uint64_t expect = (1u << 2) | (1u << 3) | (1u << 4) | (1u << 8) | (1u << 17);
+    CHECK(m == expect && r == 0, "winabi negative control: mask 0x%llx, expected 0x%llx", (unsigned long long)m,
+          (unsigned long long)expect);
+    printf("windows-x86_64 calling convention, negative control: violation %s (mask 0x%llx)\n",
+           m == expect ? "detected" : "NOT detected", (unsigned long long)m);
+    if (selected) {
+        uint32_t prev;
+        winabi_build(nc_mlkem_internal_native_name());
+        prev = nc_cpu_internal_set_mask(need);
+        winabi_build("portable");
+        nc_cpu_internal_set_mask(prev);
+    } else {
+        winabi_build("portable");
+    }
+}
+#endif /* windows-x86_64 */
+
 /* ======================= running times ======================= */
 
 static double now_s(void) {
@@ -1071,6 +1160,10 @@ int main(int argc, char **argv) {
 #if defined(NC_MLKEM_NATIVE)
     /* 6. needs no particular CPU: only the bytes are read */
     proved_code();
+#endif
+
+#if defined(NC_TEST_WINABI)
+    winabi_test(need, selected);
 #endif
 
     /* 1. to 3. on every build this machine can run, 5. between them */
