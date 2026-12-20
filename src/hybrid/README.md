@@ -53,7 +53,12 @@ decaps(ss, ct, sk)
 For the TLS groups `keypair` is the client's key generation, `encaps` the server's step (client
 share in, server share and secret out), `decaps` the client's step. Also:
 `nc_hybrid_xwing_derive_keypair(pk, sk, ikm, ikmlen)`, the HPKE `DeriveKeyPair` of the draft
-(Sec. 5.6): `sk = SHAKE256(ikm, 32 bytes)`.
+(Sec. 5.6): `sk = SHAKE256(ikm, 32 bytes)`. `ikm` must have at least 32 bytes, the length of
+the private key; a shorter one is `NC_HYBRID_ERR_FAIL` (Rust `NcError::InvalidLength`, Python
+`NcError`). This minimum is a hardening of this library beyond
+draft-connolly-cfrg-xwing-kem-11, which states no length for `ikm`: an empty or short `ikm`
+would give a key pair that anyone can compute. The draft has no test vector for
+`DeriveKeyPair`.
 
 Return values: `NC_HYBRID_ERR_FAIL` (-1: NULL argument, invalid private key / state / coins),
 `NC_HYBRID_ERR_PEER` (-2: the peer's value was rejected; in TLS an `illegal_parameter` alert),

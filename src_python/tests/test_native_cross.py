@@ -983,6 +983,8 @@ class Classical(unittest.TestCase):
         xw = hybrid.xwing
         ikm = rnd.randbytes(47)
         pk, sk = self.both(lambda: xw.derive_keypair(ikm))
+        for n in (0, 1, 31, 32, 33):  # at least 32 bytes of ikm, in both backends
+            self.assertEqual(self.same_outcome(lambda: xw.derive_keypair(ikm[:n]))[0], "NcError" if n < 32 else "value", n)
         self.assertEqual(self.both(lambda: xw.keypair_derand(sk)), (pk, sk))
         self.assertEqual(sk, hashlib.shake_256(ikm).digest(32))
         self.assertEqual((xw.HPKE_KEM_ID, hybrid.x25519mlkem768.GROUP), (const("NC_HYBRID_XWING_HPKE_KEM_ID"),
@@ -1209,9 +1211,9 @@ class Hpke(unittest.TestCase):
     def test_ikm_length(self):
         """DeriveKeyPair and the deterministic encapsulation for every KEM and ikm lengths around
         Nsk and Nrandom: the C library and the pure port accept and refuse the same inputs, with
-        the same error code and the same keys. DHKEM: at least Nsk bytes (RFC 9180 section 7.1.3,
-        enforced); ML-KEM and hybrid KEMs: every length for DeriveKeyPair, exactly Nrandom
-        bytes of ikmE."""
+        the same error code and the same keys. DeriveKeyPair: at least Nsk bytes for every KEM
+        (RFC 9180 section 7.1.3, enforced). ikmE: at least Nsk bytes for the DHKEMs, exactly
+        Nrandom bytes for the ML-KEM and hybrid KEMs."""
         from newciphers import hpke
         ikm = bytes((i * 11 + 5) & 0xFF for i in range(256))
 
@@ -1228,7 +1230,7 @@ class Hpke(unittest.TestCase):
             for n in (0, 1, nsk - 1, nsk, nsk + 1, 2 * nsk + 1):
                 with self.subTest(kem=kem, ikm=n):
                     r = self.both(lambda: outcome(lambda: hpke.hpke_derive_key_pair(kem, ikm[:n])))
-                    self.assertEqual(r[0] == "value", n >= nsk or not dh)
+                    self.assertEqual(r[0] == "value", n >= nsk)
                     if r[0] != "value":
                         self.assertEqual(r[1], hpke.ERR_FAIL)
             for n in (0, nrand - 1, nrand, nrand + 1):

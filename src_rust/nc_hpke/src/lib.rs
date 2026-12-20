@@ -780,7 +780,16 @@ fn dhkem_decap(k: &KemDesc, enc: &[u8], sk_r: &[u8], pk_s: Option<&[u8]>) -> Res
 // ---- ML-KEM and hybrid KEMs (PROVISIONAL) -----------------------------------------------------
 
 /// SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", L) with suite_id = "KEM" || kem_id
+///
+/// `ikm` shorter than Nsk (64 bytes for ML-KEM, 32 for the hybrid KEMs) is `HpkeError::Fail`,
+/// as for the DHKEMs (see `dhkem_derive`): the SHOULD of RFC 9180 section 7.1.3 holds for
+/// every KEM, and draft-ietf-hpke-pq-05 section 4 says of the hybrid KEMs: "The input to this
+/// function SHOULD be at least 32 bytes long." Its section 3 (ML-KEM) states no length; the
+/// library applies Nsk there too. A hardening choice of this library, not a MUST of a draft.
 fn pq_derive_seed(k: &KemDesc, ikm: &[u8]) -> Res<Vec<u8>> {
+    if ikm.len() < k.nsk {
+        return Err(HpkeError::Fail);
+    }
     let mut seed = vec![0u8; k.nsk];
     labeled_derive(Xof::Shake256, &mut seed, &[ikm], &kem_suite_id(k.id), b"DeriveKeyPair", &[])?;
     Ok(seed)
@@ -937,10 +946,10 @@ pub fn deserialize_private_key(kem: u16, input: &[u8]) -> Res<Vec<u8>> {
 }
 
 /// DeriveKeyPair(ikm) -> `(pk, sk)` (RFC 9180 section 7.1.3; draft-ietf-hpke-pq-05 sections 3, 4).
-/// `ikm` is secret and should have at least Nsk bytes of entropy. For the DHKEMs (Nsk = 32 for
-/// P-256 and X25519, 48 for P-384) the length is enforced: `ikm.len() < Nsk` is
-/// `HpkeError::Fail` (RFC 9180 section 7.1.3: "the ikm parameter given to DeriveKeyPair()
-/// SHOULD have length at least Nsk"). The ML-KEM and hybrid KEMs accept every length.
+/// `ikm` is secret and should have at least Nsk bytes of entropy. The length is enforced for
+/// every KEM, as a hardening: `ikm.len() < kem_nsk(kem)` is `HpkeError::Fail` (Nsk = 32 for
+/// P-256, X25519 and the hybrid KEMs, 48 for P-384, 64 for ML-KEM; RFC 9180 section 7.1.3:
+/// "the ikm parameter given to DeriveKeyPair() SHOULD have length at least Nsk").
 pub fn derive_key_pair(kem: u16, ikm: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
     let k = kem_find(kem).ok_or(HpkeError::Unsupported)?;
     if k.hash == HashId::Sha256 && ikm.len() as u64 > SHA256_MAX_IKM {

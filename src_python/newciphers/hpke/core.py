@@ -466,7 +466,15 @@ def _ml_decaps(ml, ct, dk):
 
 
 def _pq_derive_seed(k, ikm):
-    """SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", Nsk) with suite_id = "KEM" || kem_id."""
+    """SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", Nsk) with suite_id = "KEM" || kem_id.
+
+    ``ikm`` shorter than Nsk (64 bytes for ML-KEM, 32 for the hybrid KEMs) is ``ERR_FAIL``, as
+    for the DHKEMs (see ``_dhkem_derive``): the SHOULD of RFC 9180 section 7.1.3 holds for
+    every KEM, and draft-ietf-hpke-pq-05 section 4 says of the hybrid KEMs: "The input to this
+    function SHOULD be at least 32 bytes long." Its section 3 (ML-KEM) states no length; the
+    library applies Nsk there too. A hardening choice of this library, not a MUST of a draft."""
+    if len(ikm) < k.nsk:
+        raise HpkeError(ERR_FAIL, "ikm must be at least Nsk = %d bytes for this KEM" % k.nsk)
     return _labeled_derive("shake256", ikm, k.suite_id, b"DeriveKeyPair", b"", k.nsk)
 
 
@@ -562,11 +570,11 @@ def hpke_deserialize_private_key(kem, data):
 def hpke_derive_key_pair(kem, ikm):
     """DeriveKeyPair(ikm) -> ``(pk, sk)`` (RFC 9180 section 7.1.3; draft-ietf-hpke-pq-05).
 
-    ``ikm`` is secret and should have at least Nsk bytes of entropy. For the DHKEMs (Nsk = 32
-    for P-256 and X25519, 48 for P-384) the length is enforced: ``len(ikm) < Nsk`` raises
-    ``HpkeError`` with ``ERR_FAIL`` (RFC 9180 section 7.1.3: "the ikm parameter given to
-    DeriveKeyPair() SHOULD have length at least Nsk"). The ML-KEM and hybrid KEMs accept every
-    length."""
+    ``ikm`` is secret and should have at least Nsk bytes of entropy. The length is enforced
+    for every KEM, as a hardening: ``len(ikm) < hpke_kem_nsk(kem)`` raises ``HpkeError`` with
+    ``ERR_FAIL`` (Nsk = 32 for P-256, X25519 and the hybrid KEMs, 48 for P-384, 64 for ML-KEM;
+    RFC 9180 section 7.1.3: "the ikm parameter given to DeriveKeyPair() SHOULD have length at
+    least Nsk")."""
     k = _kem(kem)
     ikm = _b(ikm, "ikm")
     if k.kind == "dh":

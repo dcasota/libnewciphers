@@ -134,7 +134,15 @@ pub mod xwing {
     }
 
     /// HPKE `DeriveKeyPair` (draft Sec. 5.6): `sk = SHAKE256(ikm, 32 bytes)`.
+    ///
+    /// `ikm` has at least 32 bytes (the length of the private key) and should have 32 bytes of
+    /// entropy; shorter is `NcError::InvalidLength`. The minimum is a hardening of this library
+    /// beyond draft-connolly-cfrg-xwing-kem-11, which states no length for `ikm`: an empty or
+    /// short `ikm` would give a key pair that anyone can compute.
     pub fn derive_keypair(ikm: &[u8]) -> Result<(Vec<u8>, Vec<u8>), NcError> {
+        if ikm.len() < SECRETKEYBYTES {
+            return Err(NcError::InvalidLength);
+        }
         let mut seed = [0u8; KEYPAIR_SEEDBYTES];
         nc_hash::hash_shake256(&mut seed, ikm);
         let r = keypair_derand(&seed);

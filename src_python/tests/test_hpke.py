@@ -322,13 +322,20 @@ IKM_PARITY = (
     (0x0011, 49, "2486babe299cb08ecebdf1e2c0cf09601c89a2f22ea6265563fe042643755c7ada51fd5ff55c560d85e79679fc9f3dbd"),
     (0x0020, 32, "ab9bfbcfe9d0f218e4c5f8c62d565a4c0e774b02d04f8a60d97e56ab398e65ca"),
     (0x0020, 33, "5fea43537c411cd8452d22ddff948938284abc328e63528d54d9da41c36384a4"),
+    (0x0040, 64, "713a313fe021a6694344a07833eeee11826abeb5098a89f609296277c22eb64417f06cdcfb08e3621605ac054a1b21f7d38a79fc81c07915e74de4d1d614e506"),
+    (0x0041, 64, "fb0e48e4d790a750487a3ceff7d6945f20aa771d1e9999a46670f48989f4d690d124531e2b743eab9a3ae59901682c7b2308f3d693ecf080db70cdb56ab08e4a"),
+    (0x0042, 64, "3afe7e4285aa61bab008ec8ec26a4091a71c317b5802d7ddc752e182395f44e6040a0e4144357b94b056a6edec6dd5e14c587297b8a5bfaf2510e511bd06521a"),
+    (0x0050, 32, "88e0e7706780c757fb2e384134ac396c53bb70c277ecaff2837728fbf4a47ca2"),
+    (0x0051, 32, "5dbc83fc585450e31f1f0aa76c8c0380af03924b62719e923255c0d3d8255389"),
+    (0x647a, 32, "500a2fcddc9bb84831d976401247c836dc6625f676cc6d72c6c971c178ffed10"),
 )
 
 
 class TestIkmLength(unittest.TestCase):
     """RFC 9180 section 7.1.3: "the ikm parameter given to DeriveKeyPair() SHOULD have length at
-    least Nsk". The library enforces it for the DHKEMs, in DeriveKeyPair and in the
-    deterministic encapsulation (ikmE is the ikm of the ephemeral key pair)."""
+    least Nsk". The library enforces it for every KEM in DeriveKeyPair, and for the DHKEMs also
+    in the deterministic encapsulation (ikmE is the ikm of the ephemeral key pair; the other
+    KEMs take exactly Nrandom bytes there)."""
 
     def test_dhkem(self):
         for kem in (0x0010, 0x0011, 0x0020):
@@ -354,12 +361,17 @@ class TestIkmLength(unittest.TestCase):
                     last = sk
 
     def test_other_kems(self):
-        """ML-KEM and hybrid KEMs. DeriveKeyPair: no minimum is enforced (this pins what the
-        library does today). Encapsulation: ikmE has exactly Nrandom bytes."""
+        """ML-KEM (Nsk = 64) and hybrid KEMs (Nsk = 32). DeriveKeyPair: the same minimum.
+        Encapsulation: ikmE has exactly Nrandom bytes."""
         for kem in KEMS[3:]:
             k, nsk, nrand, su = Keys.of(kem), hpke.hpke_kem_nsk(kem), hpke.hpke_kem_nrandom(kem), HpkeSuite(kem, 1, 1)
+            self.assertEqual(nsk, 64 if 0x40 <= kem <= 0x42 else 32)
+            for n in (0, 1, nsk - 1):
+                for ikm in (IKM[:n], bytearray(IKM[:n])):
+                    with self.subTest(kem=kem, n=n, type=type(ikm).__name__):
+                        self.assertEqual(code(hpke.hpke_derive_key_pair, kem, ikm), hpke.ERR_FAIL)
             last = None
-            for n in (0, 1, nsk - 1, nsk, nsk + 1):
+            for n in (nsk, nsk + 1, 2 * nsk + 1):
                 with self.subTest(kem=kem, n=n):
                     pk, sk = hpke.hpke_derive_key_pair(kem, IKM[:n])
                     self.assertEqual(hpke.hpke_public_from_private(kem, sk), pk)
@@ -376,7 +388,7 @@ class TestIkmLength(unittest.TestCase):
         for kem, n, sk in IKM_PARITY:
             with self.subTest(kem=kem, n=n):
                 self.assertEqual(hpke.hpke_derive_key_pair(kem, IKM[:n])[1].hex(), sk)
-        for kem in (0x0010, 0x0011, 0x0020):
+        for kem in KEMS:
             for n in (0, hpke.hpke_kem_nsk(kem) - 1):
                 self.assertEqual(code(hpke.hpke_derive_key_pair, kem, IKM[:n]), -1)
 

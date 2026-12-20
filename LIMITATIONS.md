@@ -449,13 +449,15 @@ has the details and the sources.
 - `nc_hpke_derive_key_pair` and `nc_hybrid_xwing_derive_keypair` give different keys for the
   same input for KEM 0x647a, because the HPKE draft and the X-Wing draft define the
   derivation differently.
-- **Length of `ikm` in HPKE DeriveKeyPair.** For the DHKEMs (P-256, P-384, X25519) an `ikm`
-  shorter than Nsk is refused, also as `ikmE` of the deterministic encapsulation. RFC 9180
-  section 7.1.3 only recommends the length ("SHOULD have length at least Nsk"); enforcing it
-  is a choice of this library, so an input another implementation accepts can be refused
-  here. For the ML-KEM and hybrid KEMs no minimum is enforced: `DeriveKeyPair` with a short
-  or empty `ikm` succeeds and gives a key anyone can compute. In no case can the library
-  check that `ikm` has entropy. See `src/hpke/README.md`, "Rules the library enforces".
+- **Length of `ikm` in DeriveKeyPair.** `nc_hpke_derive_key_pair` refuses an `ikm` shorter
+  than Nsk for every KEM (32 bytes; 48 for P-384; 64 for ML-KEM), and for the DHKEMs also a
+  shorter `ikmE` of the deterministic encapsulation. `nc_hybrid_xwing_derive_keypair` refuses
+  less than 32 bytes. The specifications only recommend this or say nothing: RFC 9180
+  section 7.1.3 ("SHOULD have length at least Nsk"), draft-ietf-hpke-pq-05 section 4 ("SHOULD
+  be at least 32 bytes long", hybrid KEMs; no statement for ML-KEM), and
+  draft-connolly-cfrg-xwing-kem-11 states no length. Enforcing it is a choice of this
+  library, so an input another implementation accepts can be refused here. The library
+  cannot check that `ikm` has entropy. See `src/hpke/README.md`, "Rules the library enforces".
 - **CNSA 2.0.** No claim of conformance to CNSA 2.0 or any other profile is made for any
   HPKE suite. The NSA document on CNSA 2.0 (cited in the README, section "Which cipher for
   which job") does not mention HPKE. Of the algorithms the suites are built from, ML-KEM-1024,

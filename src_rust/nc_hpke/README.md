@@ -38,10 +38,10 @@ the C library for the same inputs and randomness.
 All functions return `Result<_, HpkeError>`. An empty slice stands for an absent `info`, `psk`,
 `psk_id` or `aad`.
 
-For the DHKEMs `ikm` of `derive_key_pair` and `ikm_e` of the `_derand` functions have at least
-Nsk bytes (32; 48 for P-384); shorter is `HpkeError::Fail`. RFC 9180 section 7.1.3 says
-"SHOULD have length at least Nsk"; the library enforces it (see `src/hpke/README.md`, "Rules
-the library enforces"). The ML-KEM and hybrid KEMs accept every length of `ikm`.
+`ikm` of `derive_key_pair` has at least Nsk bytes for every KEM (32; 48 for P-384; 64 for
+ML-KEM), and so has `ikm_e` of the `_derand` functions for the DHKEMs; shorter is
+`HpkeError::Fail`. RFC 9180 section 7.1.3 says "SHOULD have length at least Nsk"; the library
+enforces it as a hardening (see `src/hpke/README.md`, "Rules the library enforces").
 
 ## Constant time and wiping
 

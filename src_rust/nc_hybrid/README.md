@@ -28,7 +28,8 @@ pub fn decaps(ct: &[u8], sk: &[u8]) -> Result<Vec<u8>, NcError>;
 pub const PUBLICKEYBYTES, SECRETKEYBYTES, CIPHERTEXTBYTES, BYTES, KEYPAIR_SEEDBYTES, ENCAPS_SEEDBYTES
 ```
 
-plus `xwing::derive_keypair(ikm)` (HPKE DeriveKeyPair), `xwing::{HPKE_KEM_ID, TLS_GROUP, LABEL}`,
+plus `xwing::derive_keypair(ikm)` (HPKE DeriveKeyPair; `ikm` of at least 32 bytes, a hardening
+of this library, shorter is `NcError::InvalidLength`), `xwing::{HPKE_KEM_ID, TLS_GROUP, LABEL}`,
 and in the TLS modules `GROUP` (0x11EC, 0x11EB, 0x11ED), `CLIENTSHAREBYTES`, `SERVERSHAREBYTES`.
 For the TLS groups: `pk` = client key share, `sk` = client private state, `ct` = server key
 share; `keypair` is the client's key generation, `encaps` the server's step, `decaps` the

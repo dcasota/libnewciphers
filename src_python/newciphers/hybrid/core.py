@@ -77,9 +77,16 @@ class XWing:
         return self.keypair_derand(_random(self.KEYPAIR_SEEDBYTES))
 
     def derive_keypair(self, ikm):
-        """HPKE DeriveKeyPair (Sec. 5.6): sk = SHAKE256(ikm, 32 bytes)."""
+        """HPKE DeriveKeyPair (Sec. 5.6): sk = SHAKE256(ikm, 32 bytes).
+
+        ``ikm`` has at least 32 bytes (the length of the private key) and should have 32 bytes
+        of entropy; shorter raises ``NcError``. The minimum is a hardening of this library
+        beyond draft-connolly-cfrg-xwing-kem-11, which states no length for ``ikm``: an empty or
+        short ``ikm`` would give a key pair that anyone can compute."""
         if not isinstance(ikm, (bytes, bytearray, memoryview)):
             raise NcError("hybrid: ikm must be bytes")
+        if len(ikm) < self.SECRETKEYBYTES:
+            raise NcError("hybrid: ikm must be at least %d bytes" % self.SECRETKEYBYTES)
         return self.keypair_derand(hashlib.shake_256(bytes(ikm)).digest(32))
 
     def encaps_derand(self, pk, eseed):
