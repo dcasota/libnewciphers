@@ -128,7 +128,7 @@ and the eight libraries added since (`nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`
 | `linux-x86_64` | yes | Complete C suite (37 tests) natively: passed. Python native-backend suites (34 and 33 tests, none skipped): passed. Twelve test programs also against glibc 2.28. A consumer project with `find_package(newciphers)` against the unpacked archive, compiled with GCC and with clang, static and shared: built and ran |
 | `linux-arm64` | yes | Under qemu-user with glibc 2.28: 36 of the 37 tests passed; the 37th, FAEST, was left out (see below). Python suites: not run (no arm64 Python here). Emulation shows nothing about timing |
 | `windows-x86_64` | yes (on Linux) | The cross-built test programs, copied to Windows: complete C suite (37 tests) passed. Python native-backend suites with the cross-built DLL (34 and 33 tests, none skipped): passed |
-| `windows-arm64` | yes (on Linux) | **Never executed.** Static checks only |
+| `windows-arm64` | yes (on Linux) | Not executed there. Static checks only |
 | `macos-x86_64` | yes (on Linux) | Not executed there. Static checks only |
 | `macos-arm64` | yes (on Linux) | Not executed there. Static checks only |
 
@@ -170,21 +170,32 @@ published. In both runs:
   the build: Git Bash on the `windows-11-arm` runner is an emulated x86_64 program, the
   scripts read the processor architecture from its environment, took the machine for x86_64
   and fetched the x86_64 zig. The scripts now read the architecture of the machine from the
-  registry. @@WINCI2@@
+  registry.
+- A fourth dry run on commit `71982d7` (run 50601380049, 2026-12-20): on `windows-arm64` the
+  right zig was fetched, the tree was built and the complete C suite of 37 tests passed,
+  which is the first execution of anything on that platform. The job then failed linking
+  the Python native library: on this runner, and on no other, CMake sets `MINGW` for the zig
+  toolchain, `src_python/native/native.cmake` then added `-static`, and `zig cc -shared
+  -static` does not build a DLL. The flag is no longer added when the compiler is zig
+  (commit `5069204`). The other five platforms and the `faest` job on `linux-arm64` passed.
+- A fifth dry run on commit `5069204` (run 50612059382, 2026-12-20): **all six `build` jobs
+  passed**, and both `faest` jobs. `windows-arm64`: complete C suite (37 tests, sum of run
+  times 864 s) and the Python native suites (34 and 33 tests) natively on `windows-11-arm`,
+  archives checked.
 - In the second run the actions were the pinned Node.js 24 releases.
 
-So `windows-arm64` has still never been executed anywhere, and `windows-x86_64` only on the
-development machine, with binaries cross-built on Linux.
+So every platform has been built and tested natively on its GitHub runner at least once;
+`windows-arm64` in the fifth run only.
 
 Still open after these runs:
 
-- the two Windows platforms on their runners, see above. `build.sh` runs there in Git Bash
-  and depends on `cygpath` and on CMake starting `zig.exe` with an argument (`zig cc`);
 - the release job itself, which assembles notes and checksums from the six artifacts and
-  publishes: it has only run with publishing off, and never with all six artifacts present
-  (its shell steps were tried locally with made-up build records).
+  publishes: it is skipped in a dry run and has never run on GitHub. Its shell steps
+  (checksums, release notes) were run locally on 2026-12-20 with the six artifacts of the
+  fifth dry run; `gh release create` was not.
 
-Do a complete dry run with six passing platforms before the first tag.
+The complete dry run with six passing platforms that has to precede the first tag is the
+fifth one.
 
 FAEST on `linux-arm64` and `macos-arm64`: FAEST has no hardware AES on these two platforms.
 The upstream code has AES-NI code for x86 and nothing for ARM, and runs a bit-level generic

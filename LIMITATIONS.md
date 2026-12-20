@@ -321,7 +321,9 @@ has the details and the sources.
   only under emulation (qemu-aarch64). On real ARM hardware its test ran only inside the dry
   runs of the release workflow, on GitHub's arm64 Linux and macOS runners: the jobs passed,
   but their logs were not read to confirm that the test selected the hardware backend there.
-  Its Windows detection path was compiled but never executed. The automatic fall-back on a processor without the
+  Its Windows detection path ran for the first time in the dry run of 2026-12-20 on
+  GitHub's `windows-11-arm` runner (job passed, log likewise not read for the backend
+  chosen). The automatic fall-back on a processor without the
   instructions was not tested (no such machine was available); the forced portable path is
   tested on both architectures. No hardware backend exists for 32-bit targets, for compilers
   other than GCC and clang, or for ChaCha20-Poly1305.
@@ -468,8 +470,8 @@ What this does not solve:
   platforms, all on the tree of commit `cc7e61f` (see
   [Release binaries](#release-binaries)). On the development machine the linux-arm64 library
   was not run from Python. The linux-arm64 and the two macOS libraries were run from Python
-  only in the dry runs of the release workflow on GitHub runners (the jobs passed); the
-  windows-arm64 library was never executed.
+  only in the dry runs of the release workflow on GitHub runners (the jobs passed), and so
+  was the windows-arm64 library, in one run (50612059382, 2026-12-20).
 - **No Valgrind run through the binding.** The timing evidence was gathered on the static C
   library. Through Python, timing was measured for two operations only (ML-KEM-768
   decapsulation and ML-DSA-44 signing); nothing was detected.
@@ -645,8 +647,11 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
   on the development machine under emulation, 36 of 37 tests (FAEST left out); natively on a
   GitHub runner. macos-x86_64 and macos-arm64: only on GitHub runners. On the runners the
   build jobs passed (C suite, on the two arm64 platforms without `faest`, and the Python
-  native suites), and the separate FAEST job passed on both arm64 platforms. **windows-arm64
-  has never been executed**; it passed the static checks only; windows-x86_64 has also passed on a GitHub runner (run 50591644513). @@WINCI2@@ The build record
+  native suites), and the separate FAEST job passed on both arm64 platforms. windows-x86_64 has
+  also passed on a GitHub runner (run 50591644513). windows-arm64: only on a GitHub runner
+  (`windows-11-arm`, run 50612059382 of 2026-12-20, commit `5069204`): complete C suite of 37
+  tests and both Python native suites passed; that one run is all the execution this
+  platform has had. The build record
   next to each download says which tests ran on it.
 - **FAEST without hardware AES.** The FAEST code has AES-NI code for x86 and no accelerated
   AES for ARM. On arm64 Linux and arm64 macOS it runs a bit-level generic AES: by a

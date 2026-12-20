@@ -1155,8 +1155,9 @@ code into a secret-dependent jump, which was found this way and fixed.
   than the optimised upstream versions. Two exceptions use CPU extensions when the processor
   has them, chosen at run time: FAEST, whose upstream code uses AES-NI and AVX2 by itself,
   and `nc_aead`, which uses AES-NI with PCLMULQDQ or the ARMv8 Cryptography Extensions for
-  AES-GCM and AES key wrap unless built with `-DNC_AEAD_HWACCEL=OFF`. The ARM backend was
-  tested only under emulation, never on real ARM hardware.
+  AES-GCM and AES key wrap unless built with `-DNC_AEAD_HWACCEL=OFF`. On the
+  development machine the ARM backend was tested only under emulation; on real ARM hardware
+  its test ran only on GitHub's arm64 runners, see `LIMITATIONS.md`.
 - **Why hardware AES is on by default.** The rule of the library (`docs/CONVENTIONS.md`) is
   that an accelerated path may be on by default only if it is selected by run-time CPU
   detection with a portable constant-time fallback, gives bit-identical output, is itself

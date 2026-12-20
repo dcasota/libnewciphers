@@ -212,7 +212,7 @@ all of them take their test and target lists from the tree, so new schemes are i
 | Valgrind constant-time check, all targets | Linux x86_64 | `CT_JOBS=2 bash tools/release/build.sh ct linux-x86_64 <workdir>` |
 | dudect on the Windows binary | quiet Windows x86_64 | `win64\bin\ct_dudect.exe all normal` |
 | dudect on the Linux binary | quiet Linux x86_64 | `$NC_WORK/linux-x86_64/c/ct_dudect all normal` |
-| All six natively (the only run of windows-arm64 and macOS) | GitHub | *Actions*, *release*, *Run workflow* (dry run) |
+| All six natively (the only way to run windows-arm64 and macOS) | GitHub | *Actions*, *release*, *Run workflow* (dry run) |
 
 Notes:
 
