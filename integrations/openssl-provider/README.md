@@ -166,7 +166,11 @@ openssl s_server $P -propquery '?provider=ncprovider' -tls1_3 -groups SecP384r1M
 openssl s_client $P -propquery '?provider=ncprovider' -tls1_3 -groups SecP384r1MLKEM1024:X25519MLKEM768 -sigalgs slhdsa_sha2_128f -CAfile slh.crt -connect localhost:4433
 ```
 
-- **A context that uses the provider offers the twelve schemes without being asked.** libssl
+- **A context that uses the provider offers the twelve schemes without being asked.** This
+  changes the ClientHello of every such client: its `signature_algorithms` extension carries
+  twelve more values (24 bytes), and a peer can see from them that the client has SLH-DSA.
+  It is the behaviour of stock OpenSSL 4.1 for its own SLH-DSA schemes and is kept on
+  purpose (decision of 2026-12-20); there is no switch for it in the provider. libssl
   appends the signature algorithms of providers to its default list: observed in the
   ClientHello of a default client context with `?provider=ncprovider` (32 schemes with OpenSSL
   3.2.6 and 3.5.9, 33 with 4.1.1, the SLH-DSA ones among them). A server with only an SLH-DSA
@@ -365,6 +369,7 @@ Parameters:
 | key (get, import, export, keygen) | `seed` | ML-KEM (64 bytes, d\|\|z) and ML-DSA (32 bytes, xi) only; a key generated here always has it |
 | key (get, set) | `encoded-pub-key` | KEMs: the public key / TLS key share; setting it validates the peer's share. It can be set on an empty key only (see "Keys are immutable") |
 | key (get) | `bits`, `security-bits`, `max-size`, `mandatory-digest` (`""` for signature keys) | |
+| key (get) | `security-category` (int) | the NIST post-quantum security category, 1 to 5; only in a module built for OpenSSL >= 3.6 (see "Security category") |
 | signature context | `context-string` (0..255 bytes), `deterministic` (int) | FIPS 204 / FIPS 205 context string; deterministic variant instead of the hedged default |
 | signature context (get) | `algorithm-id` | DER AlgorithmIdentifier for X.509 |
 
@@ -387,6 +392,37 @@ provider decodes (tested with 3.0.22, 3.2.6, 3.4.8 and 3.5.9).
 
 `openssl pkey -text` of a key of this provider prints the public key only, never private key
 bytes.
+
+### Security category
+
+OpenSSL 3.6 introduced the key parameter `security-category`
+(`OSSL_PKEY_PARAM_SECURITY_CATEGORY`, read with `EVP_PKEY_get_security_category()`): the NIST
+post-quantum security category of the algorithm, 0 to 5. Since 2026-12-20 every key of this
+provider reports it, in a module built with headers that define the parameter (OpenSSL 3.6
+and later). Built for 3.0 to 3.5 the parameter does not exist and is not offered.
+
+| Algorithm | Category | Source |
+|---|---|---|
+| `ML-KEM-512` / `-768` / `-1024` | 1 / 3 / 5 | FIPS 203, Section 8 |
+| `ML-DSA-44` / `-65` / `-87` | 2 / 3 / 5 | FIPS 204, Section 4, Table 1 ("Claimed security strength") |
+| `SLH-DSA-*-128s`, `-128f` / `-192s`, `-192f` / `-256s`, `-256f` | 1 / 3 / 5 | FIPS 205, Section 11, Table 2 |
+| `HQC-1` / `HQC-3` / `HQC-5` | 1 / 3 / 5 | HQC specification v5.1: the parameter sets are named after the category they target (taken from `src/hqc/README.md` and `include/nc_hqc.h`; the specification PDF was not re-read for this). Not a final standard |
+| `X-Wing` | 1 | draft-connolly-cfrg-xwing-kem-11, Section 1.2: "We aim for "128 bits" security (NIST PQC level 1)". Its post-quantum part is ML-KEM-768; the draft claims level 1 for the construction, and that is what is reported |
+| `X25519MLKEM768`, `SecP256r1MLKEM768` | 3 | no category in RFC 10024; OpenSSL's convention, see below |
+| `SecP384r1MLKEM1024` | 5 | the same |
+
+Conventions taken from OpenSSL (read in the sources of 4.1.1,
+`providers/implementations/keymgmt/`): its own hybrid groups report the category of their
+ML-KEM part (`mlx_kmgmt.c`), which is followed for the three TLS groups; its key types that
+are not post-quantum (RSA, EC, X25519, DH, DSA) report 0, and this provider has no such key
+type; a key whose provider does not offer the parameter gives -1 from
+`EVP_PKEY_get_security_category()` (ncprovider keys did so with OpenSSL 3.6 and later before
+this change, by reading; this was not run). The `evp` test compares the values with OpenSSL's own keys for ML-KEM, ML-DSA, SLH-DSA
+and the three TLS groups (21 algorithms) on 3.6.5, 4.0.4 and 4.1.1; for HQC and X-Wing
+OpenSSL has nothing to compare with.
+
+The category is a property of the algorithm, not a measurement, and it is not the same scale
+as `security-bits` (which stays as it was: 128 / 192 / 256).
 
 ### Keys are immutable
 
@@ -475,7 +511,7 @@ line starting with `SKIP:` that says what was skipped and why.
 
 | Test | Content |
 |---|---|
-| `evp` (`tests/test_evp.c`) | provider parameters and the `overlap` switch; for all 10 KEMs: generate, encapsulate, decapsulate, raw import / export, seed import, wrong lengths, small buffers, modified ciphertext; key shares through `encoded-pub-key` incl. invalid ML-KEM keys and points; ML-KEM against OpenSSL's ML-KEM in both directions (raw keys, seeds, PKCS#8, SPKI); the three TLS groups against OpenSSL's at the EVP level in both role assignments; for 15 signature parameter sets: sign, verify, tampering, context string, deterministic and hedged, update/final, PEM round trips, and against OpenSSL's ML-DSA / SLH-DSA in both directions; 8 threads on shared keys; immutability of filled keys: a second key share on all 10 KEMs through EVP, the key management's import and generate functions called directly for all 25 algorithms (another value refused, the identical value accepted, nothing added), and 6 threads using a key while a seventh keeps trying to set it. About 2 minutes (the SLH-DSA "s" sets); `test_evp <dir> quick` shortens it. |
+| `evp` (`tests/test_evp.c`) | provider parameters and the `overlap` switch; for all 10 KEMs: generate, encapsulate, decapsulate, raw import / export, seed import, wrong lengths, small buffers, modified ciphertext; key shares through `encoded-pub-key` incl. invalid ML-KEM keys and points; ML-KEM against OpenSSL's ML-KEM in both directions (raw keys, seeds, PKCS#8, SPKI); the three TLS groups against OpenSSL's at the EVP level in both role assignments; for 15 signature parameter sets: sign, verify, tampering, context string, deterministic and hedged, update/final, PEM round trips, and against OpenSSL's ML-DSA / SLH-DSA in both directions; 8 threads on shared keys; immutability of filled keys: a second key share on all 10 KEMs through EVP, the key management's import and generate functions called directly for all 25 algorithms (another value refused, the identical value accepted, nothing added), and 6 threads using a key while a seventh keeps trying to set it; the security category of every algorithm against the value of its standard and, for the 21 algorithms OpenSSL has itself, against OpenSSL's own key (OpenSSL >= 3.6). About 2 minutes (the SLH-DSA "s" sets); `test_evp <dir> quick` shortens it. |
 | `tls` (`tests/test_tls.c`) | TLS 1.3 handshakes in one process over memory BIOs between a library context with only OpenSSL's default provider and one that prefers ncprovider: the three RFC 10024 groups with an ECDSA P-256 certificate, in both role assignments and ncprovider on both sides, with HelloRetryRequest; application data in both directions; the negotiated group; the provider's counters; tampered key shares with the resulting alerts; OpenSSL's pure MLKEM groups on this provider's ML-KEM; ML-DSA-44/65/87 certificates in both role assignments. A third library context loads ncprovider before the default provider (the order decides whose TLS-GROUP entry libssl uses). With OpenSSL >= 4.1: the same groups and ML-DSA certificates in DTLS 1.3 over in-memory datagram pairs, in both role assignments, both load orders, with HelloRetryRequest and with MTUs of 1472, 1280, 576 and 256 bytes; the datagrams of every connection are counted and checked against the MTU. SLH-DSA certificates (OpenSSL >= 3.2): all twelve sets with both sides restricted to the one scheme, where the test reads the ClientHello and checks that it offers exactly the code point of the table above; one handshake with the default lists; against OpenSSL's own SLH-DSA schemes in both role assignments (OpenSSL >= 4.1); in DTLS 1.3 the smallest and the largest signature. |
 | `cli` (`tests/test_cli.sh`) | the `openssl` command: loading with `-provider` and through a configuration file, the `overlap` switch through the environment, `genpkey`, `pkey`, `req -x509`, `verify`, `pkeyutl`, and `s_server` / `s_client` connections where one side uses ncprovider and the other the stock configuration, for the three groups and with ML-DSA certificates; with OpenSSL >= 4.1 the same over DTLS 1.3 (UDP on the loopback interface), once with `-mtu 576` and three times with ncprovider loaded before the default provider. SLH-DSA certificates (OpenSSL >= 3.2): with the default lists and with `-sigalgs`, against stock OpenSSL in both role assignments where it has the schemes (>= 4.1), there also over DTLS 1.3. |
 | `python` (`tests/test_python_tls.py`) | see "Python". |
@@ -488,10 +524,10 @@ in WSL 2; GCC 12.5 and clang 22, see below which compiler ran what; no compiler 
 
 | OpenSSL | Where from | `evp` | `tls` | `cli` | `python` |
 |---|---|---|---|---|---|
-| **4.1.1** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 1234 checks, nothing skipped | pass, 56 checks, nothing skipped | stock part only |
-| **4.0.4** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 524 checks; skipped: DTLS 1.3, SLH-DSA against native | pass, 38 checks; skipped: the same two | stock part only |
-| **3.6.5** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 524 checks; skipped: the same two | pass, 38 checks; skipped: the same two | stock part only |
-| **3.5.9** | system package (Photon OS 5) | pass, 1962 checks, nothing skipped | pass, 524 checks; skipped: the same two | pass, 38 checks; skipped: the same two | pass, all parts (Python 3.14.10 uses this OpenSSL) |
+| **4.1.1** | built from the release tarball | pass, 2130 checks, nothing skipped | pass, 1234 checks, nothing skipped | pass, 56 checks, nothing skipped | stock part only |
+| **4.0.4** | built from the release tarball | pass, 2130 checks, nothing skipped | pass, 524 checks; skipped: DTLS 1.3, SLH-DSA against native | pass, 38 checks; skipped: the same two | stock part only |
+| **3.6.5** | built from the release tarball | pass, 2130 checks, nothing skipped | pass, 524 checks; skipped: the same two | pass, 38 checks; skipped: the same two | stock part only |
+| **3.5.9** | system package (Photon OS 5) | pass, 1962 checks; skipped: security category (needs 3.6) | pass, 524 checks; skipped: the same two | pass, 38 checks; skipped: the same two | pass, all parts (Python 3.14.10 uses this OpenSSL) |
 | **3.4.8** | built from the release tarball | pass, 1726 checks | pass, 284 checks | pass, 29 checks | stock part only |
 | **3.2.6** | built from the release tarball | pass, 1726 checks | pass, 284 checks | pass, 28 checks | stock part only |
 | **3.0.22** | built from the release tarball | pass, 1704 checks | pass, 110 checks | pass, 25 checks | stock part only |

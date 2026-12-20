@@ -59,6 +59,9 @@ static int km_validate(const void *keydata, int selection, int checktype)
 static const OSSL_PARAM km_gettable[] = {
     OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL),
     OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+#ifdef OSSL_PKEY_PARAM_SECURITY_CATEGORY /* OpenSSL >= 3.6 */
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_CATEGORY, NULL),
+#endif
     OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL),
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0),
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, NULL, 0),
@@ -89,6 +92,14 @@ static int km_get_params(void *keydata, OSSL_PARAM params[])
     if ((p = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_SECURITY_BITS)) != NULL
         && !OSSL_PARAM_set_int(p, alg->secbits))
         return 0;
+#ifdef OSSL_PKEY_PARAM_SECURITY_CATEGORY
+    /* NIST post-quantum security category (EVP_PKEY_get_security_category()); the values and
+     * their sources are at the algorithm table in ncprov_algs.c. With the headers of an
+     * OpenSSL older than 3.6 the parameter does not exist and is not offered. */
+    if ((p = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_SECURITY_CATEGORY)) != NULL
+        && !OSSL_PARAM_set_int(p, alg->category))
+        return 0;
+#endif
     if ((p = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_MAX_SIZE)) != NULL
         && !OSSL_PARAM_set_int(p, (int)alg->out_len))
         return 0;
