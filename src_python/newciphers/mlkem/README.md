@@ -59,12 +59,23 @@ self-test that FIPS 203 does not require) does not exist here.
 
 ## Tests
 
-`python -m unittest tests.test_mlkem` (from `src_python`), 6 tests, about 7 s in total.
+`python -m unittest tests.test_mlkem` (from `src_python`), 10 tests. Measured on 2026-12-20 on
+the loaded development machine: 27 s with the pure backend, 0.5 s with the native backend.
 
 - NIST ACVP vectors from `../tests/kat/mlkem/acvp_mlkem.txt`, **all 240, all pass**. Per
   parameter set (80 each): 25 keyGen (d, z -> ek, dk), 25 encapsulation (ek, m -> c, K),
   10 decapsulation (5 valid, 5 modified ciphertext -> implicit-rejection key),
   10 decapsulation-key checks, 10 encapsulation-key checks.
+- Project Wycheproof, the twelve files `../tests/kat/mlkem/wycheproof_*.txt` (source, commit,
+  SHA-256 and format in `../tests/kat/mlkem/README.md`), **all 1725 tests, all pass, in both
+  backends**; no test is excluded. Key generation from the seed (300), encapsulation with a
+  given m (399 valid; 336 encapsulation keys that fail the modulus check and 60 of a wrong
+  length raise `NcError`, and `check_pk` returns `False` for the former), key generation
+  plus decapsulation (483 valid, 90 of them with the implicit-rejection key; 60 ciphertexts
+  and 60 seeds of a wrong length raise `NcError`), decapsulation with a given dk (9 valid; 6
+  keys that fail the hash check, 6 keys and 6 ciphertexts of a wrong length raise `NcError`).
+  The test fails unless the number of tests run equals `numberOfTests` of each file and the
+  split is the expected one.
 - The full set runs by default; nothing is cut, so `NC_FULL_KAT` has no effect here.
 - Per set 5 random round trips with a tampered ciphertext (implicit rejection), tampered
   dk_PKE, tampered ek copy and H(ek) in dk (rejected), tampered z, an ek coefficient >= q

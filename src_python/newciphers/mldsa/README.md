@@ -81,7 +81,11 @@ Not ported: the optional key-generation pairwise consistency test of the C build
 
 ## Tests
 
-`python -m unittest tests.test_mldsa` (from `src_python`), 11 tests, about 80 s in total.
+`python -m unittest tests.test_mldsa` (from `src_python`), 14 tests. The 11 tests without
+Project Wycheproof take about 80 s with the pure backend. The three Wycheproof tests,
+measured on 2026-12-20 on the loaded development machine with the pure backend: 223 s
+(sign_seed), 238 s (sign_noseed) and 26 s (verify). With the native backend the whole file
+ran in 3.6 s.
 
 - NIST ACVP vectors from `../tests/kat/mldsa/`, **all 228, all pass**:
   - `mldsa_siggen_ext.txt`: 66 vectors of the ACVP preHash (HashML-DSA, all 12 hash functions
@@ -101,6 +105,31 @@ Not ported: the optional key-generation pairwise consistency test of the C build
     signature is compared byte for byte and then verified.
   - `mldsa_sigver.txt`: 30 vectors (10 per set), 6 valid and 24 invalid (modified message,
     commitment, z, hint).
+- Project Wycheproof, the nine files `../tests/kat/mldsa/wycheproof_*.txt` (source, commit,
+  SHA-256, format and the meaning of every check in `../tests/kat/mldsa/README.md`), **all
+  1138 tests, all pass, in both backends**; no test is excluded. Applied as `doc/mldsa.md` of
+  Wycheproof describes:
+  - sign_seed (287 tests): `keypair_internal(xi)` must give the public key of the group; a
+    seed of a wrong length raises `NcError` (9 tests). sign_noseed (220 tests):
+    `pk_from_sk(sk)` must give the public key; a secret key of a wrong length raises
+    `NcError` in signing and in `pk_from_sk` (6 tests).
+  - A test without `rnd` is signed with `sign_ctx_deterministic` with a failing RNG
+    installed; the one test per file with `rnd` with the hedged `sign_ctx` and that value
+    from the `randombytes` hook, and with `sign_internal` on M'. The signature must equal
+    the vector and verify; `compute_mu` must equal `mu`; `sign_extmu_deterministic` (with
+    `rnd`: `sign_extmu`) on `mu` must give the same signature. Tests with the flag
+    `Internal` have only `mu`.
+  - A context of 256 bytes raises `NcError` in signing, `compute_mu` and `verify_ctx`.
+  - verify (631 tests): 227 valid signatures verify; of the 404 invalid ones, 368 signatures
+    (modified, invalid hint encoding, infinity-norm violation, zero public key) and 9 of a
+    wrong length give `False`, 15 contexts of 256 bytes and 12 public keys of a wrong length
+    raise `NcError`.
+  - A difference from what the vectors expect: the six `InvalidPrivateKey` tests (s1 or s2
+    out of range) expect signing to fail. `pk_from_sk` raises `NcError` for all six, and
+    the test requires that; the signing functions do not validate the secret key and return
+    a signature, in both backends.
+  The test fails unless the number of tests run equals `numberOfTests` of each file and the
+  split is the expected one.
 - The full set runs by default; nothing is cut, so `NC_FULL_KAT` has no effect here.
 - Per set: round trips with contexts of 0, 85 and 255 bytes; rejection of a tampered message,
   signature (challenge, z, hint area), signature length, public key and context; hedged

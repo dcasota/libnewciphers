@@ -101,13 +101,40 @@ Not exposed: upstream's `signature_pre_hash_shake256` convenience (covered by `h
      `pk_from_sk(sk) == pk`.
    The parser validates every hex length against fixed buffer caps before decoding, and all
    lengths against the parameter set before use. **Status: all 228 vectors pass.**
-3. Deterministic / HashML-DSA / external-mu / `pk_from_sk` behaviour per set: all 12 pre-hash ids
+3. **Project Wycheproof** — https://github.com/C2SP/wycheproof `testvectors_v1/`, commit
+   `cb2308fa39a7451e03405ef4796d62dc9924d82d`: all nine ML-DSA files
+   (`mldsa_{44,65,87}_{sign_seed,sign_noseed,verify}_test.json`, 1138 tests), converted by
+   `tools/wycheproof/convert_mlkem_mldsa.py` to `tests/kat/mldsa/wycheproof_*.txt` (9.6 MB; licence
+   Apache-2.0, `LICENSE.wycheproof` there; source files, SHA-256, format and the meaning of every
+   check in `tests/kat/mldsa/README.md`). Applied as `doc/mldsa.md` of Wycheproof describes:
+   - sign_seed: `keypair_internal(xi)` must give the public key of the group; sign_noseed:
+     `pk_from_sk(sk)` must give it.
+   - Every signing test without `rnd` runs `sign_ctx_deterministic` with a failing RNG installed,
+     the one test per file with `rnd` runs the hedged `sign_ctx` with rnd delivered by the RNG
+     hook; both also run `sign_internal` on M'. The signature must equal the vector and verify
+     (`verify_ctx`, `verify_internal`, `verify` for an empty context); `compute_mu` must equal `mu`;
+     `sign_extmu_deterministic` / `sign_extmu` on `mu` must give the same signature and
+     `verify_extmu` must accept it. Tests with the flag `Internal` have only `mu`.
+   - A context of 256 bytes must be refused by `sign_ctx_deterministic`, `sign_ctx`, `compute_mu`
+     and `verify_ctx` (zeroized signature, `siglen` 0).
+   - verify: 77 / 79 / 71 valid signatures must verify; 99 / 127 / 166 invalid ones must not
+     (modified signatures, invalid hint encodings, infinity-norm violations, zero public key,
+     signatures of a wrong length, contexts of 256 bytes).
+   1111 tests are run and pass. The other 27 have a seed, secret key or public key of a wrong
+   length (per set 3 + 2 + 4); the C functions have no length arguments for keys, so these are
+   counted as not applicable (the Python tests run all of them, the Rust tests all but the
+   seeds). The test fails unless run + not applicable equals `numberOfTests` of each file.
+   **A difference from what the vectors expect:** the two `InvalidPrivateKey` tests per
+   sign_noseed file (s1 or s2 out of range) expect signing to fail. `pk_from_sk` rejects all six
+   keys, and the test requires that; the signing functions do not validate the secret key (see
+   the API notes above) and return a signature for them.
+4. Deterministic / HashML-DSA / external-mu / `pk_from_sk` behaviour per set: all 12 pre-hash ids
    round trip; wrong OID, wrong digest length, unknown id (0, 13, -1), pure-vs-pre-hash and
    internal domain separation, 256-byte context rejected; external-mu signatures verify as pure and
    vice versa; `pk_from_sk` rejects a modified rho / tr / t0 and an out-of-range s1; RNG failure is
    propagated by `hash_sign_digest` and `sign_extmu` with wiped outputs, and the deterministic
    functions work with a failing RNG.
-4. The whole test also passes with `-DNC_MLDSA_KEYGEN_PCT=ON`.
+5. The whole test also passes with `-DNC_MLDSA_KEYGEN_PCT=ON`.
 
 ## Constant time (`tests/ct/ct_check mldsa44|mldsa65|mldsa87`, keygen + sign)
 

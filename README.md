@@ -1062,7 +1062,8 @@ answers and then runs round-trip and tamper tests.
 
 | Scheme | Checked against |
 |---|---|
-| ML-KEM, ML-DSA, SLH-DSA | NIST ACVP vectors |
+| ML-KEM, ML-DSA | NIST ACVP vectors; Project Wycheproof (1725 tests for ML-KEM, 1138 for ML-DSA: key generation from the seed, encapsulation and decapsulation, signing and verification, invalid keys, ciphertexts and signatures, context strings; see `tests/kat/mlkem/README.md` and `tests/kat/mldsa/README.md` for what each language runs) |
+| SLH-DSA | NIST ACVP vectors |
 | HQC, FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH, SQIsign | Official known-answer tests of the submissions, reproduced with the NIST CTR_DRBG |
 | Ascon | Official ascon-c vectors |
 | Accordion, HCTR2 over AES | Google's HCTR2 vectors |
@@ -1296,6 +1297,8 @@ tests/ct/           timing-check programs: ct_check, ct_audit, dudect
 tools/ct/           scripts that build and run the Valgrind check
 tools/keys/         nc_keytool.py: inspect, wrap, unwrap, re-wrap and derive keys
 tools/release/      scripts that build, test, package and check the release binaries
+tools/wycheproof/   script that fetches the pinned Project Wycheproof files for ML-KEM and
+                    ML-DSA and converts them to the record files in tests/kat/
 src_python/         Python package newciphers: native backend, pure port, tests, porting rules
 src_rust/           Rust port: Cargo workspace with one crate per scheme
 integrations/       TLS integrations, projects of their own: openssl-provider/ (OpenSSL 3
@@ -1332,6 +1335,18 @@ and authors file of each scheme that was built to `share/licenses/newciphers/thi
 write the index `THIRD_PARTY_LICENSES.txt`, and refuse to be generated if a scheme with
 third-party code has no licence file. The rustls integration has dependencies of its own;
 their versions and licences are listed in `integrations/rustls/README.md`.
+
+Third-party test data. The files under `tests/kat/` come from the sources named in the
+`README.md` of each directory (or in the file headers) and are used by the test programs
+only: they are not compiled into any library and are not part of an installation, so
+`THIRD_PARTY_LICENSES.txt` does not list them. The test vectors of Project Wycheproof
+(<https://github.com/C2SP/wycheproof>, commit `cb2308fa39a7451e03405ef4796d62dc9924d82d`) are
+under the Apache License 2.0:
+
+| Where | Data | Licence text |
+|---|---|---|
+| `tests/kat/mlkem/wycheproof_*.txt` (12 files), `tests/kat/mldsa/wycheproof_*.txt` (9 files) | ML-KEM and ML-DSA vectors, converted to a line format by `tools/wycheproof/convert_mlkem_mldsa.py` (a changed form of the originals: every test and every value kept; source files and SHA-256 in the two `README.md`) | `tests/kat/mlkem/LICENSE.wycheproof`, `tests/kat/mldsa/LICENSE.wycheproof` (the upstream `LICENSE`, unchanged; upstream has no `NOTICE` file) |
+| `tests/kat/aead/wycheproof_*`, `tests/kat/kdf/hkdf_*_test.json` and `hmac_*_test.json`, `tests/kat/x25519/wycheproof_x25519_test.json`, `tests/kat/ecdh/wycheproof_ecdh_ecpoint.txt` | AEAD, key wrap, HKDF, HMAC, X25519 and ECDH vectors | the same licence; source and commit are in the `README.md` of each directory |
 
 ## Acknowledgements
 

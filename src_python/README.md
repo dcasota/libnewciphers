@@ -167,6 +167,7 @@ functions keep no shared state except the process-wide RNG override.
 | `tests.test_native_backend` in the strict default mode `native` | 34 tests, OK |
 | Whole suite, `NEWCIPHERS_BACKEND=native+reference` (all known-answer tests through the C library) | 597 tests, OK, 8 skipped (the `NC_FULL_KAT=1` ones) |
 | Whole suite, `NEWCIPHERS_BACKEND=pure` | 597 tests, OK, 8 skipped (the `NC_FULL_KAT=1` ones) |
+| The four rows above again on 2026-12-20, after the Project Wycheproof tests of ML-KEM and ML-DSA were added (7 test functions, 2863 vectors; no library source changed) | native library: 0 build warnings, `gen_bindings.py --check` up to date, 757 functions, API hash `17597e900f6e8a3d`; `tests.test_native_backend`: 34 tests, OK; whole suite with `native+reference`: 604 tests, OK, 8 skipped, 951 s; whole suite with `pure` (library present, so that the two native test modules run): 604 tests, OK, 8 skipped, 2634 s |
 | Native against pure, same random bytes, keys / signatures / ciphertexts compared bit for bit | default run: 13 signature and 4 KEM parameter sets identical. With `NC_FULL_KAT=1` (all 115 signature sets and all 6 KEM sets): identical in the run made before the eight packages below were added; not repeated since |
 | Hash, HMAC / HKDF, AES-GCM, ChaCha20-Poly1305, AES key wrap, X25519, ECDH (2 curves), hybrid groups (4 sets): native against pure on random and derandomised inputs and with the same DRBG bytes, stateful classes included | identical |
 | HPKE: every function, all modes, native against pure from the same randomness; error codes | identical for 4 suites in the default run and for 63 suites (9 KEMs x 7 KDF / AEAD pairs) with `NC_FULL_KAT=1` |
@@ -229,7 +230,9 @@ One scheme only, for example the shared code: `python -m unittest tests.test_com
 
 The known-answer files are read from `../tests/kat/`, so keep the repository layout intact.
 Pure Python is slow, so long known-answer sets are cut to their first vectors by default.
-Set the environment variable `NC_FULL_KAT=1` to run them in full.
+Set the environment variable `NC_FULL_KAT=1` to run them in full. One set is not cut although
+it is long: the Project Wycheproof tests of ML-KEM and ML-DSA always run completely, in both
+backends (with the pure backend about 8 minutes for ML-DSA, see `newciphers/mldsa/README.md`).
 
 Tests of the backend itself: `tests/test_native_backend.py` (selection, missing or wrong
 library, RNG hook, argument checks, structures and contexts, threads) and
@@ -307,8 +310,8 @@ one is not reachable through the Python API).
 
 | Scheme | Status of the pure port (default test run; more with `NC_FULL_KAT=1`) |
 |---|---|
-| mlkem | complete: 512/768/1024, 240 ACVP vectors |
-| mldsa | complete: 44/65/87 with HashML-DSA, external mu and secret-key validation, 228 ACVP vectors |
+| mlkem | complete: 512/768/1024, 240 ACVP vectors, all 1725 Project Wycheproof tests |
+| mldsa | complete: 44/65/87 with HashML-DSA, external mu and secret-key validation, 228 ACVP vectors, all 1138 Project Wycheproof tests (about 8 minutes with the pure backend) |
 | slhdsa | complete: all 12 sets and all 12 pre-hash functions; bit-exact key generation, signing and verification vectors for every set (about 5 minutes) |
 | ascon | complete: all official vectors, incremental hashing, truncated tags and nonce masking |
 | hqc | complete: HQC-1/3/5, 100 vectors per set (5 field by field, the rest by checksum) |
