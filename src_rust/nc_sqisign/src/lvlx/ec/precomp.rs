@@ -1,7 +1,6 @@
 //! Typed access to the precomputed curve constants of `params` (C: `e0_basis.c`, `ec_params.c` and the
 //! curve/basis part of `endomorphism_action.c`).
 
-use super::super::gf::*;
 use super::super::params;
 use super::super::params::NWORDS_FIELD;
 use super::*;
