@@ -1,0 +1,12 @@
+# Ninja for the timing-evidence workflow (.github/workflows/ct-evidence.yml), installed with
+#   python -m pip install --require-hashes --only-binary=:all: -r tools/ct/requirements-ninja.txt
+# pip refuses a file whose SHA-256 is not listed here. The values are the digests PyPI
+# publishes for the wheels of ninja 1.13.2 (https://pypi.org/pypi/ninja/1.13.2/json), copied on
+# 2026-12-20, in this order: macOS (universal2: x86_64 and arm64), Linux arm64, Linux x86_64,
+# Windows x86_64, Windows arm64. The release workflow pins the same version.
+ninja==1.13.2 \
+    --hash=sha256:fd82e26c0706ad4ab88e5fdd26f3fab0a987a90f810160f6c322e752c6af298b \
+    --hash=sha256:d775a5e43e9088f507a6250d57fcf5678eb31268c545feb5064ffeee33735622 \
+    --hash=sha256:65a24341b5ac09fcadcc37082660be40a94174e51a937fabf6e2cae26225fa2c \
+    --hash=sha256:1293f4078278b70d0ee4b6cc8f3a9e030656c9b2f59909970343c4fe76070118 \
+    --hash=sha256:1db9852e528efa7702f5123969f86678663e46d57ff28ab13f5fd84d64a85fb1

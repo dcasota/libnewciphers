@@ -1,0 +1,303 @@
+# Timing evidence on machines of every release platform, arm64 included:
+#
+# - ct_check under Valgrind (memcheck with secrets marked as undefined) on linux-arm64 and,
+#   for comparison on the same commit, linux-x86_64; each with the release compiler (zig) and
+#   with the GCC of the runner image;
+# - ct_dudect (statistical timing test) on all six platforms, built with the release compiler
+#   and the release options.
+#
+# What the results mean, and what a result from these machines cannot show, is in
+# docs/CT_EVIDENCE.md (sections 1a and 5e). The short version:
+#
+# - The Valgrind jobs are a deterministic check. They FAIL when a target reports a finding
+#   that is not a documented residual, when a target does not finish, or when Valgrind meets
+#   an instruction it cannot execute.
+# - The dudect jobs are a measurement on shared virtual machines. They fail only when the
+#   program cannot be built or does not run to the end. A flagged target (max|t| > 4.5) does
+#   NOT fail the job and must not be made to: on a shared runner other tenants disturb the
+#   timing, which can raise a flag that is not there and bury one that is. A flag is read by
+#   a person, with the method of docs/CT_EVIDENCE.md, section 5. For the same reason this
+#   workflow must not be made a required status check.
+#
+# Triggers:
+# - workflow_dispatch: the normal way to produce evidence for a commit ("Run workflow", any
+#   branch or tag). GitHub offers that button only for workflows that exist on the default
+#   branch.
+# - pull_request, restricted to the harness, its scripts and this file: a change to the
+#   measuring tools is the one change that must be shown to still build and run on all six
+#   platforms before it is merged, and arm64 cannot be run on a developer machine. No other
+#   pull request starts these jobs. The event runs with a read-only token and without
+#   secrets also for a pull request from a fork; this workflow uses neither.
+name: ct-evidence
+
+on:
+  workflow_dispatch:
+    inputs:
+      level:
+        description: "dudect sample level (measurements per target before the per-target divisor)"
+        type: choice
+        options:
+          - quick
+          - normal
+          - thorough
+        default: normal
+  pull_request:
+    paths:
+      - "tests/ct/**"
+      - "tools/ct/**"
+      - ".github/workflows/ct-evidence.yml"
+
+# Hardening rules, the same as in release.yml:
+# - every action is pinned to a full commit id (the comment after it names the release);
+# - the token is read-only and checkout does not leave it in the work tree;
+# - tools are pinned: zig by SHA-256 (tools/release/fetch-zig.sh), Valgrind by SHA-256
+#   (tools/ct/fetch-valgrind.sh), Ninja by version and SHA-256 (tools/ct/requirements-ninja.txt);
+# - no workflow expression is expanded inside a shell command (values go through env).
+# Not pinned: what the runner image provides (CMake, GCC, the C library and its debug symbols
+# from the distribution's package archive). The jobs print the versions they used.
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run of the previous push. Manual runs are never
+# cancelled by another run.
+concurrency:
+  group: ct-evidence-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  valgrind:
+    name: ct_check under Valgrind (${{ matrix.platform }}, ${{ matrix.compiler }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: zig }
+          - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: gcc }
+          - { platform: linux-x86_64, os: ubuntu-24.04,     compiler: zig }
+          - { platform: linux-x86_64, os: ubuntu-24.04,     compiler: gcc }
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      COMPILER: ${{ matrix.compiler }}
+      CT_JOBS: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Machine
+        run: |
+          echo "runner image: ${ImageOS:-?} ${ImageVersion:-?}"
+          uname -a
+          sed -n 's/^PRETTY_NAME=//p' /etc/os-release
+          lscpu
+          gcc --version | head -n 1
+          echo "Valgrind in the distribution (not used):"
+          apt-cache policy valgrind | sed -n '1,3p'
+
+      # memcheck has to intercept functions of the dynamic loader and needs its symbols.
+      - name: Install the debug symbols of the C library
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libc6-dbg
+          dpkg-query -W libc6 libc6-dbg
+
+      # The built Valgrind, kept between runs. The key holds the hash of the script, and with
+      # it the pinned version and SHA-256. A cache can only be written by a run of this
+      # repository and is read back only by runs of the same branch or of branches based on
+      # it; fetch-valgrind.sh checks what it finds (reported version, a test run of memcheck)
+      # and builds from the verified source if that fails.
+      - name: Cache of the pinned Valgrind
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/vg
+          key: valgrind-${{ matrix.os }}-${{ hashFiles('tools/ct/fetch-valgrind.sh') }}
+
+      - name: Install the pinned Valgrind
+        run: |
+          VG=$(bash tools/ct/fetch-valgrind.sh "$RUNNER_TEMP/vg" | tail -n 1)
+          echo "VG_ROOT=$RUNNER_TEMP/vg" >> "$GITHUB_ENV"
+          VALGRIND_LIB="$RUNNER_TEMP/vg/usr/libexec/valgrind" "$VG" --version
+
+      - name: Install the pinned zig
+        if: matrix.compiler == 'zig'
+        run: |
+          ZIG=$(bash tools/release/fetch-zig.sh "$RUNNER_TEMP/zig" | tail -n 1)
+          echo "NC_ZIG=$ZIG" >> "$GITHUB_ENV"
+
+      # Instrumented build of the whole library (-O2 -g, NC_CT_TESTING, normal mode).
+      - name: Build ct_check
+        run: |
+          if [ "$COMPILER" = zig ]; then
+            wrapper=$(NC_WORK="$RUNNER_TEMP/nc-ct" bash tools/release/build.sh cc-wrapper "$PLATFORM" "$RUNNER_TEMP/nc-ct/bin" | tail -n 1)
+            CC="$wrapper" bash tools/ct/ct_build.sh "$RUNNER_TEMP/ct"
+          else
+            CC=gcc bash tools/ct/ct_build.sh "$RUNNER_TEMP/ct"
+          fi
+
+      # All targets, CT_JOBS memcheck processes at a time. Fails if a target did not finish.
+      - name: Run ct_check under Valgrind
+        run: |
+          bash tools/ct/ct_run.sh "$RUNNER_TEMP/ct"
+
+      # The verdict: fails on a finding that is not a documented residual.
+      - name: Results
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/ct"
+          {
+            echo "### ct_check under Valgrind, $PLATFORM, $COMPILER"
+            echo
+            python3 tools/ct/ct_results.py
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the memcheck logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ctlogs-${{ matrix.platform }}-${{ matrix.compiler }}
+          path: ${{ runner.temp }}/ct/ctlogs
+          if-no-files-found: ignore
+
+  dudect:
+    name: ct_dudect (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        # second: the argument of the second run. On arm64 the first run batches short
+        # operations (the default) and the second measures every call on its own; on x86_64
+        # there is no batching and the second run repeats the first.
+        # pin: prefix that binds the program to one CPU (Linux only; the other systems have
+        # no equally simple way and run unpinned).
+        include:
+          - { platform: linux-arm64,    os: ubuntu-24.04-arm, second: 'batch=1', pin: 'taskset -c 2' }
+          - { platform: macos-arm64,    os: macos-15,         second: 'batch=1', pin: '' }
+          - { platform: windows-arm64,  os: windows-11-arm,   second: 'batch=1', pin: '' }
+          - { platform: linux-x86_64,   os: ubuntu-24.04,     second: '',        pin: 'taskset -c 2' }
+          - { platform: macos-x86_64,   os: macos-15-intel,   second: '',        pin: '' }
+          - { platform: windows-x86_64, os: windows-2022,     second: '',        pin: '' }
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      SECOND: ${{ matrix.second }}
+      PIN: ${{ matrix.pin }}
+      LEVEL: ${{ inputs.level || 'normal' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Ninja
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tools/ct/requirements-ninja.txt
+
+      - name: Machine
+        run: |
+          echo "runner image: ${ImageOS:-?} ${ImageVersion:-?}"
+          uname -a
+          case "$RUNNER_OS" in
+            Linux)
+              sed -n 's/^PRETTY_NAME=//p' /etc/os-release
+              lscpu
+              echo "clocksource: $(cat /sys/devices/system/clocksource/clocksource0/current_clocksource)"
+              echo "available clocksources: $(cat /sys/devices/system/clocksource/clocksource0/available_clocksource)"
+              echo "perf_event_paranoid: $(cat /proc/sys/kernel/perf_event_paranoid)"
+              echo "perf_user_access: $(cat /proc/sys/kernel/perf_user_access 2>/dev/null || echo 'no such sysctl')"
+              sudo dmesg | grep -i -E 'cntvct|arch_timer|clocksource|pmu' | head -n 30 || true
+              ;;
+            macOS)
+              sw_vers
+              sysctl -n machdep.cpu.brand_string
+              sysctl hw.model hw.ncpu hw.memsize kern.hv_vmm_present
+              ;;
+            Windows)
+              powershell.exe -NoProfile -Command "Get-CimInstance Win32_Processor | Format-List Name,Manufacturer,NumberOfCores,NumberOfLogicalProcessors; Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,OSArchitecture; Get-CimInstance Win32_ComputerSystem | Format-List Manufacturer,Model,HypervisorPresent"
+              ;;
+          esac
+          cmake --version | head -n 1
+
+      - name: Install the pinned zig
+        run: |
+          ZIG=$(bash tools/release/fetch-zig.sh "$RUNNER_TEMP/zig" | tail -n 1)
+          echo "NC_ZIG=$ZIG" >> "$GITHUB_ENV"
+
+      - name: Build ct_dudect
+        run: |
+          case "$LEVEL" in quick|normal|thorough) ;; *) echo "::error::unknown level"; exit 1 ;; esac
+          DUDECT=$(bash tools/ct/dudect_build.sh "$PLATFORM" "$RUNNER_TEMP/dudect" | tail -n 1)
+          echo "DUDECT=$DUDECT" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/dudect-logs"
+          echo "targets: $("$DUDECT" list | wc -l)"
+
+      # Name, frequency and measured granularity of the time source; on arm64 also which of
+      # the other time sources this machine offers. Information only.
+      - name: Time source
+        continue-on-error: true
+        run: |
+          log="$RUNNER_TEMP/dudect-logs/timer.txt"
+          case "$PLATFORM" in
+            *-arm64)
+              "$DUDECT" timer probe | tee "$log"
+              if [ "$RUNNER_OS" = Linux ]; then
+                echo "--- the same as root (perf_event_paranoid does not apply)" | tee -a "$log"
+                sudo "$DUDECT" timer probe | tee -a "$log"
+              fi
+              ;;
+            *) "$DUDECT" timer | tee "$log" ;;
+          esac
+
+      # Exit code of ct_dudect: 0 = no target above 10, 1 = at least one target above 10
+      # (expected: the targets that vary public key material), anything else = the program
+      # did not complete. Only the last case fails the step.
+      - name: Run 1
+        run: |
+          log="$RUNNER_TEMP/dudect-logs/run1.txt"
+          rc=0
+          # shellcheck disable=SC2086  # PIN is a command prefix of several words, or empty
+          $PIN "$DUDECT" all "$LEVEL" 2>&1 | tee "$log" || rc="${PIPESTATUS[0]}"
+          echo "ct_dudect exit code: $rc" | tee -a "$log"
+          case "$rc" in 0|1) ;; *) echo "::error::ct_dudect did not complete (exit code $rc)"; exit 1 ;; esac
+
+      - name: Run 2
+        run: |
+          log="$RUNNER_TEMP/dudect-logs/run2.txt"
+          rc=0
+          # shellcheck disable=SC2086  # PIN and SECOND are word lists on purpose, or empty
+          $PIN "$DUDECT" all "$LEVEL" $SECOND 2>&1 | tee "$log" || rc="${PIPESTATUS[0]}"
+          echo "ct_dudect exit code: $rc" | tee -a "$log"
+          case "$rc" in 0|1) ;; *) echo "::error::ct_dudect did not complete (exit code $rc)"; exit 1 ;; esac
+
+      # Fails only if a log is incomplete; a flagged target does not fail it (see the top).
+      - name: Results
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/dudect-logs"
+          {
+            echo "### ct_dudect, $PLATFORM, level $LEVEL (run 2: ${SECOND:-same as run 1})"
+            echo
+            echo '```'
+            cat timer.txt 2>/dev/null || echo "no time-source report"
+            echo '```'
+            echo
+            python "$GITHUB_WORKSPACE/tools/ct/dudect_table.py" run1=run1.txt run2=run2.txt
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dudect-${{ matrix.platform }}
+          path: ${{ runner.temp }}/dudect-logs
+          if-no-files-found: ignore
