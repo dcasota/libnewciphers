@@ -1196,6 +1196,26 @@ static void op_aead_gcm_dec(void) { nc_aead_aes_gcm_decrypt(wdkey, 32, ANONCE, M
 static void op_aead_chapoly_dec(void) { nc_aead_chacha20_poly1305_decrypt(wdkey, ANONCE, MSG, 16, wdct, 100, dout, wdtag); }
 static void op_aead_kw_unwrap(void) { nc_aead_aes_kw_unwrap(wdkey, 32, wakwct, 48, dout); }
 
+/* ---- Null controls for the symmetric targets of nc_aead and nc_kdf: all 17 pool entries hold
+ * the same key and plaintext (for decryption the same key, ciphertext and tag), so the timed
+ * call gets identical input in both classes; see the comment above setup_mlkem_null for what
+ * a null control is for. Added because on one kind of Windows x86_64 runner the targets
+ * aead_aes_gcm_*, aead_chacha20_poly1305_*, aead_aes_kw_* and kdf_hkdf_sha256 were flagged in
+ * some runs and not in others (docs/CT_EVIDENCE.md, section 5e). */
+static int sym_setup_null(void) {
+    rnd_fill(skey[0], 32); rnd_fill(spt[0], 128);
+    for (int i = 1; i <= POOL; i++) { memcpy(skey[i], skey[0], 32); memcpy(spt[i], spt[0], 128); }
+    return 0;
+}
+static int aead_sym_setup_null(void) { return aead_backend(0) ? -1 : sym_setup_null(); }
+static int dec_setup_aead_gcm_null(void) {
+    if (aead_backend(0) || dec_setup_aead(0)) return -1;
+    for (int i = 1; i <= POOL; i++) {
+        memcpy(dkey[i], dkey[0], sizeof dkey[0]); memcpy(dct[i], dct[0], sizeof dct[0]); memcpy(dtag[i], dtag[0], sizeof dtag[0]);
+    }
+    return 0;
+}
+
 static const target_t TARGETS[] = {
     {"aead_aes_gcm_encrypt", aead_sym_setup, prep_sym, op_aead_gcm, 1},
     {"aead_aes_gcm_decrypt", dec_setup_aead_gcm, prep_dec, op_aead_gcm_dec, 1},
@@ -1283,6 +1303,12 @@ static const target_t TARGETS[] = {
     {"mlkem_768_decaps_null", setup_mlkem_null, prep_mlkem_secret, op_mlkem_valid, 2},
     {"mlkem_1024_decaps_null", setup_mlkem1024_null, prep_mlkem1024, op_mlkem1024, 2},
     {"uov_ip_sign_null", setup_uov_ip_null, prep_sign, op_sign, 20},
+    /* null controls of the symmetric targets; see the comment above sym_setup_null */
+    {"aead_aes_gcm_encrypt_null", aead_sym_setup_null, prep_sym, op_aead_gcm, 1},
+    {"aead_aes_gcm_decrypt_null", dec_setup_aead_gcm_null, prep_dec, op_aead_gcm_dec, 1},
+    {"aead_chacha20_poly1305_encrypt_null", sym_setup_null, prep_sym, op_aead_chapoly, 1},
+    {"aead_aes_kw_wrap_null", aead_sym_setup_null, prep_sym, op_aead_kw_wrap, 1},
+    {"kdf_hkdf_sha256_null", sym_setup_null, prep_sym, op_kdf_hkdf_sha256, 1},
 };
 
 /* Sample-count presets: the command line only selects one of these compile-time constants, so

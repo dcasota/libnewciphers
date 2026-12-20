@@ -42,7 +42,7 @@ on:
           - thorough
         default: normal
       focus_level:
-        description: "level of the two extra passes over the ML-KEM analysis targets (off = no extra passes)"
+        description: "level of the four extra passes over the analysis targets (off = no extra passes)"
         type: choice
         options:
           - "off"
@@ -89,6 +89,9 @@ jobs:
         # had identical section sizes and results), so the O2 build already has the
         # optimisation level of the release archives. O3 is kept for a compiler that honours
         # the level: add an entry with "compiler: gcc, opt: O3" to try one.
+        #
+        # The entry (linux-arm64, gcc) fails as long as the six findings of
+        # docs/CT_EVIDENCE.md, section 1a, are in the library: it is meant to.
         include:
           - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: zig, opt: O2 }
           - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: gcc, opt: O2 }
@@ -249,10 +252,12 @@ jobs:
       PIN: ${{ matrix.pin }}
       LEVEL: ${{ inputs.level || 'normal' }}
       FOCUS_LEVEL: ${{ inputs.focus_level || 'extreme' }}
-      # The targets that take part in the analysis of a flag on an ML-KEM target (null
-      # control, mixed, secret-only, public-only, both-reject, both-accept;
-      # docs/CT_EVIDENCE.md, section 5), and uov_ip_sign with its null control. Their sample
-      # divisors are small, so a high level costs seconds to a few minutes each.
+      # The targets that take part in the analysis of a flag (docs/CT_EVIDENCE.md, section 5):
+      # for ML-KEM decapsulation the null controls and the mixed, secret-only, public-only,
+      # both-reject and both-accept targets; uov_ip_sign with its null control; and the
+      # symmetric targets of nc_aead and nc_kdf that were flagged on one kind of runner, with
+      # their null controls. Their sample divisors are small, so a high level costs seconds
+      # to a few minutes each.
       FOCUS: >-
         mlkem_768_decaps_null mlkem_1024_decaps_null uov_ip_sign_null
         mlkem_768_decaps mlkem_768_decaps_valid mlkem_768_decaps_reject mlkem_768_decaps_secret
@@ -264,6 +269,10 @@ jobs:
         hybrid_x25519mlkem768_decaps_valid_secret
         hpke_mlkem1024_p384_open_secret hpke_mlkem1024_p384_open_public
         uov_ip_sign
+        aead_aes_gcm_encrypt_null aead_aes_gcm_decrypt_null aead_chacha20_poly1305_encrypt_null
+        aead_aes_kw_wrap_null kdf_hkdf_sha256_null
+        aead_aes_gcm_encrypt aead_aes_gcm_decrypt aead_aes_gcm_reject
+        aead_chacha20_poly1305_encrypt aead_aes_kw_wrap kdf_hkdf_sha256
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
