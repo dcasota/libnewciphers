@@ -307,9 +307,31 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
     Apple processors, is left out because upstream selects it by compiler macro, which the rule
     for default paths does not allow.
   - No AVX-512 code is used (no feature bit, and Valgrind cannot run it).
-  - Windows: the assembly functions carry no Windows unwind information (`.pdata`/`.xdata`); a
-    debugger, profiler or crash dump that walks the stack while a kernel runs may lose the
-    trace. It does not affect results: the kernels raise no exceptions and call nothing.
+  - Windows calling convention: the x86_64 kernels use the System V convention and are called
+    through upstream's `__attribute__((sysv_abi))` declarations, so the compiler saves
+    xmm6-xmm15, rsi and rdi around each call. `test_mlkem` checks on windows-x86_64 that every
+    public function preserves all registers the Microsoft convention makes callee-saved
+    (`src/mlkem/README.md`, "Windows x64"). An MSVC build gets no native build at all.
+  - Windows unwind information: the kernels have no `.pdata`/`.xdata` entries (neither on
+    windows-x86_64 nor on windows-arm64). Windows then treats each of them as a leaf function
+    whose stack pointer still points at the return address. That is true at the first
+    instruction of every kernel, and for the whole kernel in 19 of the 21 x86_64 kernels; it is
+    not true inside two: `rej_uniform_avx2_asm` lowers rsp by 0x210 bytes, and
+    `keccak_f1600_x4_avx2_asm` aligns rsp to 32 bytes and lowers it by 0x300 (it keeps the old
+    value in r11). On AArch64 the kernels that save d8-d15 or other registers on the stack lower
+    sp in the same way. What is affected, only while one of these kernels is running: a
+    debugger, a sampling profiler, a crash dump or `RtlVirtualUnwind`/`CaptureStackBackTrace`
+    that walks the stack from inside it gets a wrong or truncated call stack; and if an
+    exception were raised there, structured exception handling could not unwind through the
+    kernel to the handlers of its callers, and the process would be terminated. Why no exception
+    is raised inside a kernel in correct use: the kernels contain no call, no division, no
+    system call or trap instruction, and no instruction outside the features the dispatcher
+    checks (so no illegal-instruction fault); they access only the buffers the library passes
+    to them, whose sizes upstream's proofs and the library's own fixed-size buffers fix (memory
+    safety is proved by upstream at the object-code level). An access violation could only come
+    from a caller that passes pointers to buffers smaller than the API demands, which the C
+    portable build would turn into a crash as well; the difference is only how the crash dump
+    looks. Results are not affected.
   - AArch64: the assembly has no BTI landing pads and no GNU property note. A program built
     with `-mbranch-protection=standard` that links `nc_mlkem` statically loses BTI enforcement,
     because the linker marks the program BTI-compatible only if every object is. The release
