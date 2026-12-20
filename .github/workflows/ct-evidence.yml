@@ -191,6 +191,8 @@ jobs:
             echo
             echo '```'
             grep -E '^CMAKE_(BUILD_TYPE|C_FLAGS|C_FLAGS_RELEASE|C_FLAGS_RELWITHDEBINFO):' b/CMakeCache.txt || true
+            echo "flags of src/mlkem as compiled: $(sed -n 's/^C_FLAGS = //p' b/src/mlkem/CMakeFiles/nc_mlkem.dir/flags.make | head -n 1)"
+            size b/ct_check | tail -n 1
             echo '```'
             echo
             python3 tools/ct/ct_results.py
@@ -201,7 +203,8 @@ jobs:
       - name: Machine code at the findings
         if: failure()
         run: |
-          bash tools/ct/ct_disasm.sh "$RUNNER_TEMP/ct"
+          cd "$RUNNER_TEMP/ct"
+          python3 tools/ct/ct_disasm.py
 
       - name: Keep the memcheck logs
         if: always()
@@ -223,28 +226,33 @@ jobs:
         # second: the argument of the second run. On arm64 the first run batches short
         # operations (the default) and the second measures every call on its own; on x86_64
         # there is no batching and the second run repeats the first.
+        # prime: arm64 only, the argument of a third run of all targets and of a third pass
+        # over the analysis targets, with the pool priming of tests/ct/dudect.c switched on.
         # pin: prefix that binds the program to one CPU (Linux only; the other systems have
         # no equally simple way and run unpinned).
         include:
-          - { platform: linux-arm64,    os: ubuntu-24.04-arm, second: 'batch=1', pin: 'taskset -c 2' }
-          - { platform: macos-arm64,    os: macos-15,         second: 'batch=1', pin: '' }
-          - { platform: windows-arm64,  os: windows-11-arm,   second: 'batch=1', pin: '' }
-          - { platform: linux-x86_64,   os: ubuntu-24.04,     second: '',        pin: 'taskset -c 2' }
-          - { platform: macos-x86_64,   os: macos-15-intel,   second: '',        pin: '' }
-          - { platform: windows-x86_64, os: windows-2022,     second: '',        pin: '' }
+          - { platform: linux-arm64,    os: ubuntu-24.04-arm, second: 'batch=1', prime: 'prime=1', pin: 'taskset -c 2' }
+          - { platform: macos-arm64,    os: macos-15,         second: 'batch=1', prime: 'prime=1', pin: '' }
+          - { platform: windows-arm64,  os: windows-11-arm,   second: 'batch=1', prime: 'prime=1', pin: '' }
+          - { platform: linux-x86_64,   os: ubuntu-24.04,     second: '',        prime: '',        pin: 'taskset -c 2' }
+          - { platform: macos-x86_64,   os: macos-15-intel,   second: '',        prime: '',        pin: '' }
+          - { platform: windows-x86_64, os: windows-2022,     second: '',        prime: '',        pin: '' }
     defaults:
       run:
         shell: bash
     env:
       PLATFORM: ${{ matrix.platform }}
       SECOND: ${{ matrix.second }}
+      PRIME: ${{ matrix.prime }}
       PIN: ${{ matrix.pin }}
       LEVEL: ${{ inputs.level || 'normal' }}
       FOCUS_LEVEL: ${{ inputs.focus_level || 'extreme' }}
-      # The targets that take part in the analysis of a flag on an ML-KEM target (mixed,
-      # secret-only, public-only, both-reject, both-accept; docs/CT_EVIDENCE.md, section 5),
-      # and uov_ip_sign. Their sample divisors are small, so a high level costs seconds each.
+      # The targets that take part in the analysis of a flag on an ML-KEM target (null
+      # control, mixed, secret-only, public-only, both-reject, both-accept;
+      # docs/CT_EVIDENCE.md, section 5), and uov_ip_sign with its null control. Their sample
+      # divisors are small, so a high level costs seconds to a few minutes each.
       FOCUS: >-
+        mlkem_768_decaps_null mlkem_1024_decaps_null uov_ip_sign_null
         mlkem_768_decaps mlkem_768_decaps_valid mlkem_768_decaps_reject mlkem_768_decaps_secret
         mlkem_768_decaps_secret_rej mlkem_768_decaps_ct mlkem_768_decaps_public
         mlkem_1024_decaps mlkem_1024_decaps_secret mlkem_1024_decaps_secret_rej
@@ -344,17 +352,33 @@ jobs:
           echo "ct_dudect exit code: $rc" | tee -a "$log"
           case "$rc" in 0|1) ;; *) echo "::error::ct_dudect did not complete (exit code $rc)"; exit 1 ;; esac
 
-      # Two passes over the FOCUS targets at a higher level, one process per target.
+      - name: Run 3 (arm64, with priming)
+        if: matrix.prime != ''
+        run: |
+          log="$RUNNER_TEMP/dudect-logs/run3.txt"
+          rc=0
+          # shellcheck disable=SC2086  # PIN and PRIME are word lists on purpose
+          $PIN "$DUDECT" all "$LEVEL" $PRIME 2>&1 | tee "$log" || rc="${PIPESTATUS[0]}"
+          echo "ct_dudect exit code: $rc" | tee -a "$log"
+          case "$rc" in 0|1) ;; *) echo "::error::ct_dudect did not complete (exit code $rc)"; exit 1 ;; esac
+
+      # Two passes over the FOCUS targets at a higher level, one process per target; on
+      # arm64 a third pass with priming.
       - name: Analysis targets at a higher level
         if: env.FOCUS_LEVEL != 'off'
         run: |
-          for pass in 1 2; do
+          for pass in 1 2 3; do
+            extra=""
+            if [ "$pass" = 3 ]; then
+              if [ -z "$PRIME" ]; then break; fi
+              extra="$PRIME"
+            fi
             log="$RUNNER_TEMP/dudect-logs/focus$pass.txt"
             : > "$log"
             for t in $FOCUS; do
               rc=0
-              # shellcheck disable=SC2086  # PIN is a command prefix of several words, or empty
-              $PIN "$DUDECT" "$t" "$FOCUS_LEVEL" 2>&1 | tee -a "$log" || rc="${PIPESTATUS[0]}"
+              # shellcheck disable=SC2086  # PIN and extra are word lists on purpose, or empty
+              $PIN "$DUDECT" "$t" "$FOCUS_LEVEL" $extra 2>&1 | tee -a "$log" || rc="${PIPESTATUS[0]}"
               case "$rc" in 0|1) ;; *) echo "::error::ct_dudect $t did not complete (exit code $rc)"; exit 1 ;; esac
             done
           done
@@ -365,18 +389,24 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/dudect-logs"
           {
-            echo "### ct_dudect, $PLATFORM, level $LEVEL (run 2: ${SECOND:-same as run 1})"
+            echo "### ct_dudect, $PLATFORM, level $LEVEL (run 2: ${SECOND:-same as run 1}; run 3: ${PRIME:-none})"
             echo
             echo '```'
             cat timer.txt 2>/dev/null || echo "no time-source report"
             echo '```'
             echo
-            python "$GITHUB_WORKSPACE/tools/ct/dudect_table.py" run1=run1.txt run2=run2.txt
+            runs="run1=run1.txt run2=run2.txt"
+            if [ -f run3.txt ]; then runs="$runs run3=run3.txt"; fi
+            # shellcheck disable=SC2086  # a list of arguments
+            python "$GITHUB_WORKSPACE/tools/ct/dudect_table.py" $runs
             if [ -f focus2.txt ]; then
               echo
-              echo "#### Analysis targets, level $FOCUS_LEVEL"
+              echo "#### Analysis targets, level $FOCUS_LEVEL (pass 3: with priming)"
               echo
-              python "$GITHUB_WORKSPACE/tools/ct/dudect_table.py" pass1=focus1.txt pass2=focus2.txt
+              passes="pass1=focus1.txt pass2=focus2.txt"
+              if [ -f focus3.txt ]; then passes="$passes pass3=focus3.txt"; fi
+              # shellcheck disable=SC2086  # a list of arguments
+              python "$GITHUB_WORKSPACE/tools/ct/dudect_table.py" $passes
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
 

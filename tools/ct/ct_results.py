@@ -68,7 +68,7 @@ print("%d targets; %d with 0 contexts and exit code 0; %d known residual; %d not
     (": " + ", ".join(bad)) if bad else ""))
 if not rows:
     sys.exit("no logs in ./ctlogs")
-# For ct_disasm.sh: the targets whose findings are not a documented residual, one per line.
+# For ct_disasm.py: the targets whose findings are not a documented residual, one per line.
 with open(os.path.join(d, "FINDINGS"), "w", encoding="ascii", newline="\n") as out:
     for r in rows:
         if "FINDING" in r[3]:
