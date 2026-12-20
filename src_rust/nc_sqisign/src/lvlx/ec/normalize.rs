@@ -1,6 +1,5 @@
 //! C: `src/ec/ref/lvlx/normalize.c` (theta null point to Montgomery curve, normalised A coefficient).
 
-use super::super::gf::*;
 use super::*;
 
 pub fn ec_apply_isomorphism(P: &mut EcPoint, M: &EcChangeCoordMatrix) {

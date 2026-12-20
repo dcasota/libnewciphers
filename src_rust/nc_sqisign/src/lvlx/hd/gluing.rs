@@ -1,7 +1,5 @@
 //! C: `src/hd/ref/lvlx/gluing.{h,c}` (the first, "gluing" step from an elliptic product).
 
-use super::super::ec::*;
-use super::super::gf::*;
 use super::*;
 
 // Returns 1 if the basis is as expected and 0 otherwise

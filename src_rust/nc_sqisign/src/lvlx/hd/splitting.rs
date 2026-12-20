@@ -1,7 +1,5 @@
 //! C: `src/hd/ref/lvlx/splitting.{h,c}` (from a product theta structure back to elliptic curves).
 
-use super::super::ec::*;
-use super::super::gf::*;
 use super::*;
 
 fn splitting_change_coord_to_product_theta_struct(P: &mut ThetaPoint) {
