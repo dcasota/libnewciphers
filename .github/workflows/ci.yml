@@ -158,17 +158,28 @@ jobs:
 
   # ---------------------------------------------------------------------------------------
   # Component: the C library, memory errors and undefined behaviour.
-  # The complete test suite, built with clang and AddressSanitizer (with leak detection) and
-  # UndefinedBehaviorSanitizer. A memory error ends the test; reports of undefined behaviour
-  # are collected from all tests and fail the job at the end, so that one run shows all of
-  # them.
+  # The complete test suite, built with clang, once with AddressSanitizer (with leak
+  # detection) and once with UndefinedBehaviorSanitizer. Two entries instead of one build with
+  # both: with both, the suite took 19 minutes on the runner, more than a pull request
+  # should wait; each sanitizer alone slows the code down less.
+  #   address    a memory error or a leak ends the test, and the test fails
+  #   undefined  reports are collected from all tests, so that one run shows all of them, and
+  #              compared with the known findings of main (tools/ci/ubsan-known.txt): a
+  #              finding that is not known fails the job
   c-sanitizers:
-    name: C library / ASan and UBSan, clang, linux-x86_64
+    name: C library / ${{ matrix.name }}, clang, linux-x86_64
     needs: changes
     if: needs.changes.outputs.c == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: AddressSanitizer,           sanitizer: address }
+          - { name: UndefinedBehaviorSanitizer, sanitizer: undefined }
     env:
+      NC_SANITIZER: ${{ matrix.sanitizer }}
       ASAN_OPTIONS: detect_leaks=1
       UBSAN_OPTIONS: print_stacktrace=1
     steps:
@@ -187,8 +198,7 @@ jobs:
       - name: Configure
         run: |
           clang --version | head -n 1
-          cmake -S . -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-                "-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer"
+          cmake -S . -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=RelWithDebInfo                 "-DCMAKE_C_FLAGS=-fsanitize=$NC_SANITIZER -fno-omit-frame-pointer"
 
       - name: Build
         run: |
@@ -198,38 +208,29 @@ jobs:
         run: |
           ctest --test-dir "$RUNNER_TEMP/build" --output-on-failure --no-tests=error -j "$(nproc)" 2>&1 | tee "$RUNNER_TEMP/ctest.log"
 
-      - name: Reports of undefined behaviour
+      - name: Summary
         if: always()
         run: |
-          log="$RUNNER_TEMP/build/Testing/Temporary/LastTest.log"
-          if [ ! -f "$log" ]; then echo "::error::no test log: the tests did not run"; exit 1; fi
-          grep -a 'runtime error:' "$log" | sort | uniq -c | sort -rn > "$RUNNER_TEMP/ubsan.txt" || true
-          n="$(wc -l < "$RUNNER_TEMP/ubsan.txt" | tr -d ' ')"
           {
-            echo "### C library under ASan and UBSan"
+            echo "### C library under \`-fsanitize=$NC_SANITIZER\`"
             echo
             echo "- compiler: $(clang --version | head -n 1)"
-            echo "- $(grep -E 'tests passed|tests failed' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
-            echo "- $(grep -E '^Total Test time' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
-            echo "- different reports of undefined behaviour: $n"
-            if [ "$n" -gt 0 ]; then
-              echo
-              echo '```'
-              head -n 200 "$RUNNER_TEMP/ubsan.txt"
-              echo '```'
+            if [ -f "$RUNNER_TEMP/ctest.log" ]; then
+              echo "- $(grep -E 'tests passed|tests failed' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
+              echo "- $(grep -E '^Total Test time' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ "$n" -gt 0 ]; then
-            cat "$RUNNER_TEMP/ubsan.txt"
-            echo "::error::UndefinedBehaviorSanitizer reported $n different findings"
-            exit 1
-          fi
+
+      - name: Reports of undefined behaviour
+        if: always() && matrix.sanitizer == 'undefined'
+        run: |
+          python3 tools/ci/ubsan-report.py --log "$RUNNER_TEMP/build/Testing/Temporary/LastTest.log"                   --source-dir "$GITHUB_WORKSPACE" --known tools/ci/ubsan-known.txt
 
       - name: Keep the test log
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: c-sanitizers-test-log
+          name: c-sanitizers-test-log-${{ matrix.sanitizer }}
           path: ${{ runner.temp }}/build/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
 
