@@ -1053,6 +1053,14 @@ int main(int argc, char **argv) {
     }
     size_t nt = sizeof TARGETS / sizeof *TARGETS;
     if (!strcmp(which, "list")) { for (size_t i = 0; i < nt; i++) puts(TARGETS[i].name); return 0; }
+    /* What the library may use decides which code is measured: nc_mlkem (and everything built on
+     * it) runs its native AVX2 build when "avx2" is in this list, its portable build otherwise
+     * (NC_CPU_DISABLE=avx2 selects it); nc_aead's AES-GCM / key wrap run AES-NI with "aes". */
+    {
+        char cpu[256];
+        nc_cpu_features(cpu, sizeof cpu);
+        printf("cpu features in use: %s\n", cpu[0] ? cpu : "(none)");
+    }
     int worst = 0, found = 0;
     for (size_t i = 0; i < nt; i++) {
         if (strcmp(which, "all") && strcmp(which, TARGETS[i].name)) continue;

@@ -43,7 +43,7 @@ static int failures = 0;
     } while (0)
 
 #define ENV_NAME "NC_CPU_DISABLE"
-#define X86_BITS 0x00007FFFu
+#define X86_BITS 0x0000FFFFu
 #define ARM_BITS 0x007F0000u
 
 /* ---- environment of this process ---- */
@@ -220,6 +220,7 @@ static void test_parser(void)
         { "pclmulqdq , pmull", NC_CPU_X86_PCLMULQDQ | NC_CPU_ARM_PMULL },
         { "rdrand,rdseed,adx,bmi1,bmi2", NC_CPU_X86_RDRAND | NC_CPU_X86_RDSEED | NC_CPU_X86_ADX |
                                          NC_CPU_X86_BMI1 | NC_CPU_X86_BMI2 },
+        { "POPCNT", NC_CPU_X86_POPCNT },
         { "sha2,sha512,sha3", NC_CPU_ARM_SHA2 | NC_CPU_ARM_SHA512 | NC_CPU_ARM_SHA3 },
         { "all", NC_CPU_ENV_MASKABLE },
         { "ALL", NC_CPU_ENV_MASKABLE },
@@ -474,6 +475,9 @@ int main(int argc, char **argv)
 #endif
 #if defined(__BMI2__)
         assumed |= NC_CPU_X86_BMI2;
+#endif
+#if defined(__POPCNT__)
+        assumed |= NC_CPU_X86_POPCNT;
 #endif
 #if defined(__ADX__)
         assumed |= NC_CPU_X86_ADX;

@@ -105,6 +105,7 @@ static const struct { uint32_t bit; const char *name; } cpu_names[] = {
     { NC_CPU_X86_VPCLMULQDQ, "vpclmulqdq" },
     { NC_CPU_X86_RDRAND,     "rdrand" },
     { NC_CPU_X86_RDSEED,     "rdseed" },
+    { NC_CPU_X86_POPCNT,     "popcnt" },
     { NC_CPU_ARM_NEON,       "asimd" },
     { NC_CPU_ARM_AES,        "aes" },
     { NC_CPU_ARM_PMULL,      "pmull" },
@@ -336,6 +337,7 @@ static uint32_t cpu_detect_raw(void)
     if (d & (1u << 26)) f |= NC_CPU_X86_SSE2;
     if (c & (1u << 9))  f |= NC_CPU_X86_SSSE3;
     if (c & (1u << 19)) f |= NC_CPU_X86_SSE41;
+    if (c & (1u << 23)) f |= NC_CPU_X86_POPCNT;    /* general-purpose registers, no OS support needed */
     if (c & (1u << 25)) f |= NC_CPU_X86_AES;
     if (c & (1u << 1))  f |= NC_CPU_X86_PCLMULQDQ;
     if (c & (1u << 30)) f |= NC_CPU_X86_RDRAND;

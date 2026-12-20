@@ -42,7 +42,7 @@
 extern "C" {
 #endif
 
-/* ---- x86-64 (bits 0 .. 14) ---------------------------------------------------------------- */
+/* ---- x86-64 (bits 0 .. 15) ---------------------------------------------------------------- */
 #define NC_CPU_X86_SSE2        (1u << 0)
 #define NC_CPU_X86_SSSE3       (1u << 1)
 #define NC_CPU_X86_SSE41       (1u << 2)
@@ -58,6 +58,7 @@ extern "C" {
 #define NC_CPU_X86_VPCLMULQDQ  (1u << 12)   /* VEX-encoded PCLMULQDQ on YMM; implies AVX2 and PCLMULQDQ */
 #define NC_CPU_X86_RDRAND      (1u << 13)   /* CPUID bit only; says nothing about its quality */
 #define NC_CPU_X86_RDSEED      (1u << 14)   /* CPUID bit only; says nothing about its quality */
+#define NC_CPU_X86_POPCNT      (1u << 15)   /* POPCNT (general-purpose registers) */
 /* No AVX-512 bit exists on purpose: it would need the opmask / ZMM state check as well, and the
  * library has no AVX-512 code.  The EVEX forms of VAES and VPCLMULQDQ are not reported either. */
 
@@ -71,7 +72,7 @@ extern "C" {
 #define NC_CPU_ARM_DIT         (1u << 22)   /* PSTATE.DIT exists and may be written at EL0 (FEAT_DIT) */
 
 /* Every feature bit that is defined. */
-#define NC_CPU_ALL             0x007F7FFFu
+#define NC_CPU_ALL             0x007FFFFFu
 /* What the environment variable may remove: everything except DIT.  DIT is not an acceleration
  * but a protection (data-independent timing); the environment must not be able to switch a
  * protection off.  The test hook can mask it. */
