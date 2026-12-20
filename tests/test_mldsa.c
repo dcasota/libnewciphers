@@ -5,7 +5,13 @@
  *   2. NIST ACVP vectors (trimmed subset of ACVP-Server ML-DSA-keyGen/sigGen/sigVer-FIPS204,
  *      see tests/kat/mldsa/): keyGen from xi (+ pk_from_sk), sigGen deterministic + hedged for
  *      the internal (M'), external/pure (context), external/preHash (HashML-DSA, all 12 hash
- *      functions) and externalMu interfaces, sigVer including negative cases for all of them.
+ *      functions) and externalMu interfaces, sigVer including negative cases for all of them;
+ *   3. Project Wycheproof (github.com/C2SP/wycheproof testvectors_v1/mldsa_*.json, converted to
+ *      tests/kat/mldsa/wycheproof_*.txt, 9 files with 1138 tests): key pair from the seed,
+ *      deterministic and hedged signing, external mu, verification with invalid signatures,
+ *      hint encodings and context strings. 1111 tests are run; the 27 whose seed or key has a
+ *      wrong length are counted as not applicable, because the C API has no length arguments
+ *      for them (the Python tests run them, the Rust tests all but the seeds).
  * The vector files are opened by fixed basename from the working directory (CTest sets it to
  * tests/kat/mldsa); no path is taken from the command line. */
 #include <stdio.h>
@@ -556,6 +562,439 @@ out:
     return fails;
 }
 
+/* ======================= Project Wycheproof =======================
+ * Record files written by tools/wycheproof/convert_mlkem_mldsa.py (format: that script and
+ * tests/kat/mldsa/README.md). Every test of a file is either run or counted as not applicable
+ * for one of the reasons in wy_na_text; the two counts must add up to numberOfTests of the
+ * file, and both must equal the numbers in wy_files, so a changed file or a changed reader
+ * fails the test instead of skipping vectors.
+ *
+ * Signing follows doc/mldsa.md of Wycheproof: a test without "rnd" is signed with the
+ * deterministic variant (under an RNG hook that fails, so no random byte can be used), a test
+ * with "rnd" with the hedged functions and that value delivered through nc_randombytes(); the
+ * signature must equal "sig" and is verified. "mu" is checked with compute_mu and signed again
+ * through the external-mu functions; a test that has only "mu" (flag Internal) uses these alone.
+ *
+ * One difference from what the files expect, by design of the library: the two tests per
+ * sign_noseed file with the flag InvalidPrivateKey (s1 or s2 out of range) expect signing to
+ * fail. This library validates an imported secret key with pk_from_sk and does not repeat the
+ * check in every signing call (include/nc_mldsa.h; FIPS 204 lets skDecode assume a trusted
+ * key). The test therefore requires pk_from_sk to reject these keys, and of the signing call
+ * only that it ends in a full signature or in an error with a zeroized output. */
+#define WY_CTX_CAP 512 /* the files contain contexts of 256 bytes, which must be refused */
+#define WY_SLACK 16    /* room for keys and signatures that are a byte too long */
+typedef struct {
+    size_t len;
+    int have;
+} wy_len;
+
+typedef struct {
+    /* group */
+    wy_len seed_l, sk_l, pk_l;
+    uint8_t seed[64], sk[MAX_SK + WY_SLACK], pk[MAX_PK + WY_SLACK];
+    int key_state; /* 0 not derived yet, 1 usable (gpk / gsk hold the pair), -1 not usable */
+    uint8_t gpk[MAX_PK], gsk[MAX_SK];
+    /* test */
+    long tcid;
+    int valid; /* 1 valid, 0 invalid, -1 not given */
+    long flags; /* bit mask, -1 not given */
+    wy_len msg_l, ctx_l, mu_l, rnd_l, sig_l;
+    uint8_t msg[MAX_MSG], ctx[WY_CTX_CAP], mu[NC_MLDSA_MUBYTES], rnd[NC_MLDSA_RNDBYTES], sig[MAX_SIG + WY_SLACK];
+    /* work space */
+    uint8_t out[MAX_SIG], mprime[MAX_MPRIME], zero_sig[MAX_SIG];
+} wy_state;
+
+static int wy_hex(uint8_t *out, size_t cap, wy_len *l, const char *s) {
+    size_t n;
+    if (l->have) return -1;
+    n = unhex(out, cap, s);
+    if (n == (size_t)-1) return -1;
+    l->len = n;
+    l->have = 1;
+    return 0;
+}
+
+/* value of a "key = value" line if the line has this key, else NULL */
+static const char *wy_value(const char *line, const char *key) {
+    size_t n = strlen(key);
+    return strncmp(line, key, n) == 0 && strncmp(line + n, " = ", 3) == 0 ? line + n + 3 : NULL;
+}
+
+/* decimal number of at most 6 digits, -1 if the text is anything else */
+static long wy_num(const char *s) {
+    long v = 0;
+    size_t n = strlen(s);
+    if (n == 0 || n > 6) return -1;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] < '0' || s[i] > '9') return -1;
+        v = v * 10 + (s[i] - '0');
+    }
+    return v;
+}
+
+/* every flag of the nine files; a test with a flag that is not listed here fails */
+static const char *const wy_flag_names[] = {
+    "ValidSignature", "ManySteps", "BoundaryCondition", "Internal", "Randomized", "InvalidContext",
+    "IncorrectPrivateKeyLength", "InvalidPrivateKey", "IncorrectPublicKeyLength",
+    "IncorrectSignatureLength", "ModifiedSignature", "InvalidHintsEncoding", "InfinityNormViolation",
+    "InvalidSignature", "ZeroPublicKey", "MissingReduction"};
+#define WY_NFLAGS (sizeof wy_flag_names / sizeof wy_flag_names[0])
+enum {
+    WF_INTERNAL = 1 << 3, WF_RANDOMIZED = 1 << 4, WF_CONTEXT = 1 << 5, WF_SK_LEN = 1 << 6,
+    WF_SK_INVALID = 1 << 7, WF_PK_LEN = 1 << 8, WF_SIG_LEN = 1 << 9
+};
+
+/* "A,B" -> bit mask, -1 for an unknown flag */
+static long wy_flags(const char *s) {
+    long mask = 0;
+    while (*s != '\0') {
+        size_t n = strcspn(s, ","), i;
+        for (i = 0; i < WY_NFLAGS; i++)
+            if (strlen(wy_flag_names[i]) == n && memcmp(wy_flag_names[i], s, n) == 0) break;
+        if (i == WY_NFLAGS) return -1;
+        mask |= 1L << i;
+        s += n;
+        if (*s == ',') {
+            s++;
+            if (*s == '\0') return -1;
+        }
+    }
+    return mask;
+}
+
+enum { WK_SIGN_SEED, WK_SIGN_NOSEED, WK_VERIFY };
+/* Why a test cannot be run through the C API. The functions take keys and the seed as
+ * pointers to buffers of the fixed size of the parameter set; there is no length argument,
+ * so a key or seed of another length cannot be expressed. (Signatures and context strings do
+ * have a length argument: those tests are run.) The Python port takes bytes and runs all of
+ * these tests, the Rust port all but the seeds, which are fixed-size arrays there too. */
+enum { WN_SEED_LEN, WN_SK_LEN, WN_PK_LEN, WN_N };
+static const char *const wy_na_text[WN_N] = {"seed of a wrong length", "secret key of a wrong length",
+                                            "public key of a wrong length"};
+/* How the tests that were run divide up; printed, and compared with wy_files. */
+enum { WC_SIGN_MSG, WC_SIGN_MU, WC_SIGN_RND, WC_BAD_CTX, WC_BAD_SK, WC_VALID, WC_BAD_SIG, WC_BAD_SIGLEN, WC_N };
+static const char *const wy_cat_text[WC_N] = {
+    "signed msg", "signed mu only", "signed msg with rnd", "context too long", "secret key rejected",
+    "valid", "invalid signature", "signature of a wrong length"};
+
+typedef struct {
+    const char *part, *type;
+    int kind;
+    struct {
+        unsigned total, cat[WC_N], na[WN_N];
+    } expect[3]; /* ML-DSA-44 / 65 / 87 */
+} wy_file_t;
+static const wy_file_t wy_files[] = {
+    {"sign_seed", "MlDsaSign", WK_SIGN_SEED,
+     {{86, {73, 8, 1, 1, 0, 0, 0, 0}, {3, 0, 0}},
+      {105, {83, 17, 1, 1, 0, 0, 0, 0}, {3, 0, 0}},
+      {96, {74, 17, 1, 1, 0, 0, 0, 0}, {3, 0, 0}}}},
+    {"sign_noseed", "MlDsaSign", WK_SIGN_NOSEED,
+     {{73, {60, 7, 1, 1, 2, 0, 0, 0}, {0, 2, 0}},
+      {78, {62, 10, 1, 1, 2, 0, 0, 0}, {0, 2, 0}},
+      {69, {53, 10, 1, 1, 2, 0, 0, 0}, {0, 2, 0}}}},
+    {"verify", "MlDsaVerify", WK_VERIFY,
+     {{180, {0, 0, 0, 5, 0, 77, 91, 3}, {0, 0, 4}},
+      {210, {0, 0, 0, 5, 0, 79, 119, 3}, {0, 0, 4}},
+      {241, {0, 0, 0, 5, 0, 71, 158, 3}, {0, 0, 4}}}},
+};
+
+static int wy_fails; /* failures of the file being read */
+#define WFAIL(what) (wy_fails++, printf("  %s tcId %ld: %s\n", file, s->tcid, what))
+#define WREQ(cond, what) do { if (!(cond)) WFAIL(what); } while (0)
+
+/* The key pair of the current group for the tests that sign: from the seed, or the given
+ * secret key with the public key that pk_from_sk derives from it. 1 if usable. */
+static int wy_group_key(const ps_t *p, int kind, wy_state *s, const char *file) {
+    if (s->key_state != 0) return s->key_state == 1;
+    s->key_state = -1;
+    if (kind == WK_SIGN_SEED) {
+        if (p->keypair_internal(s->gpk, s->gsk, s->seed) != 0) { WFAIL("keypair_internal failed"); return 0; }
+        if (p->pk_from_sk(s->out, s->gsk) != 0 || memcmp(s->out, s->gpk, p->pklen) != 0) {
+            WFAIL("pk_from_sk does not return the public key of the seed");
+            return 0;
+        }
+    } else {
+        memcpy(s->gsk, s->sk, p->sklen);
+        if (p->pk_from_sk(s->gpk, s->gsk) != 0) { WFAIL("pk_from_sk rejected the secret key"); return 0; }
+    }
+    if (s->pk_l.len != p->pklen || memcmp(s->gpk, s->pk, p->pklen) != 0) {
+        WFAIL("public key mismatch");
+        return 0;
+    }
+    s->key_state = 1;
+    return 1;
+}
+
+/* One test of a sign file whose group has a key of the right length. Returns the WC_* path. */
+static int wy_sign(const ps_t *p, int kind, wy_state *s, const char *file) {
+    size_t siglen = 1, mplen = 0;
+    int r;
+    if (kind == WK_SIGN_NOSEED && (s->flags & WF_SK_INVALID)) {
+        /* s1 or s2 out of range: see the text above */
+        WREQ(s->valid == 0 && s->sig_l.len == 0 && s->msg_l.have, "unexpected fields");
+        memset(s->out, 0xAA, p->pklen);
+        WREQ(p->pk_from_sk(s->out, s->sk) != 0, "pk_from_sk accepted an invalid secret key");
+        WREQ(all_zero(s->out, p->pklen), "pk_from_sk left output after a failure");
+        nc_randombytes_set_hook(failing_rng);
+        r = p->sign_ctx_det(s->out, &siglen, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->sk);
+        nc_randombytes_set_hook(NULL);
+        WREQ(r == 0 ? siglen == p->siglen : (siglen == 0 && all_zero(s->out, p->siglen)),
+             "signing with an invalid secret key ended in neither a signature nor a clean error");
+        return WC_BAD_SK;
+    }
+    if (!wy_group_key(p, kind, s, file)) return s->msg_l.have ? WC_SIGN_MSG : WC_SIGN_MU;
+    if (s->valid == 0) {
+        /* the only invalid test of a group with a usable key: a context of 256 bytes */
+        uint8_t mu[NC_MLDSA_MUBYTES];
+        WREQ(s->flags == WF_CONTEXT && s->ctx_l.len > NC_MLDSA_CTX_MAXBYTES && s->msg_l.have &&
+             s->sig_l.have && s->sig_l.len == 0 && !s->mu_l.have && !s->rnd_l.have, "unexpected fields");
+        if (s->ctx_l.len <= NC_MLDSA_CTX_MAXBYTES) return WC_BAD_CTX;
+        memset(s->out, 0xAA, p->siglen);
+        nc_randombytes_set_hook(failing_rng);
+        r = p->sign_ctx_det(s->out, &siglen, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->gsk);
+        nc_randombytes_set_hook(NULL);
+        WREQ(r != 0 && siglen == 0 && all_zero(s->out, p->siglen), "sign_ctx_deterministic accepted a long context");
+        siglen = 1;
+        memset(s->out, 0xAA, p->siglen);
+        r = p->sign_ctx(s->out, &siglen, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->gsk);
+        WREQ(r != 0 && siglen == 0 && all_zero(s->out, p->siglen), "sign_ctx accepted a long context");
+        WREQ(p->compute_mu(mu, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->gpk) != 0,
+             "compute_mu accepted a long context");
+        WREQ(p->verify_ctx(s->zero_sig, p->siglen, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->gpk) != 0,
+             "verify_ctx accepted a long context");
+        return WC_BAD_CTX;
+    }
+    WREQ(s->mu_l.len == NC_MLDSA_MUBYTES && s->sig_l.len == p->siglen && (!s->rnd_l.have || s->rnd_l.len == NC_MLDSA_RNDBYTES) &&
+         s->ctx_l.len <= NC_MLDSA_CTX_MAXBYTES && (s->msg_l.have || !s->ctx_l.have), "unexpected fields");
+    WREQ(((s->flags & WF_INTERNAL) != 0) == (s->msg_l.have == 0) &&
+         ((s->flags & WF_RANDOMIZED) != 0) == (s->rnd_l.have != 0), "flags do not match the fields");
+    if (s->mu_l.len != NC_MLDSA_MUBYTES || s->sig_l.len != p->siglen || s->ctx_l.len > NC_MLDSA_CTX_MAXBYTES ||
+        (s->rnd_l.have && s->rnd_l.len != NC_MLDSA_RNDBYTES))
+        return s->msg_l.have ? WC_SIGN_MSG : WC_SIGN_MU;
+    if (s->rnd_l.have) memcpy(fixed_rnd, s->rnd, sizeof fixed_rnd);
+    else memset(fixed_rnd, 0, sizeof fixed_rnd);
+    if (s->msg_l.have) {
+        uint8_t mu[NC_MLDSA_MUBYTES];
+        /* M' = 0x00 || ctxlen || ctx || M */
+        s->mprime[0] = 0;
+        s->mprime[1] = (uint8_t)s->ctx_l.len;
+        memcpy(s->mprime + 2, s->ctx, s->ctx_l.len);
+        memcpy(s->mprime + 2 + s->ctx_l.len, s->msg, s->msg_l.len);
+        mplen = 2 + s->ctx_l.len + s->msg_l.len;
+        if (s->rnd_l.have) {
+            nc_randombytes_set_hook(fixed_rng);
+            r = p->sign_ctx(s->out, &siglen, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->gsk);
+        } else {
+            nc_randombytes_set_hook(failing_rng);
+            r = p->sign_ctx_det(s->out, &siglen, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->gsk);
+        }
+        nc_randombytes_set_hook(NULL);
+        WREQ(r == 0 && siglen == p->siglen && memcmp(s->out, s->sig, p->siglen) == 0, "signature mismatch");
+        r = p->sign_internal(s->out, &siglen, s->mprime, mplen, fixed_rnd, s->gsk);
+        WREQ(r == 0 && siglen == p->siglen && memcmp(s->out, s->sig, p->siglen) == 0,
+             "signature mismatch (sign_internal)");
+        WREQ(p->verify_ctx(s->sig, s->sig_l.len, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->gpk) == 0,
+             "verify_ctx rejected the signature");
+        WREQ(p->verify_internal(s->sig, s->sig_l.len, s->mprime, mplen, s->gpk) == 0,
+             "verify_internal rejected the signature");
+        if (s->ctx_l.len == 0)
+            WREQ(p->verify(s->sig, s->sig_l.len, s->msg, s->msg_l.len, s->gpk) == 0, "verify rejected the signature");
+        WREQ(p->compute_mu(mu, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->gpk) == 0 &&
+             memcmp(mu, s->mu, sizeof mu) == 0, "mu mismatch");
+    }
+    /* external mu */
+    if (s->rnd_l.have) {
+        nc_randombytes_set_hook(fixed_rng);
+        r = p->sign_extmu(s->out, &siglen, s->mu, s->gsk);
+    } else {
+        nc_randombytes_set_hook(failing_rng);
+        r = p->sign_extmu_det(s->out, &siglen, s->mu, s->gsk);
+    }
+    nc_randombytes_set_hook(NULL);
+    WREQ(r == 0 && siglen == p->siglen && memcmp(s->out, s->sig, p->siglen) == 0, "signature mismatch (external mu)");
+    WREQ(p->verify_extmu(s->sig, s->sig_l.len, s->mu, s->gpk) == 0, "verify_extmu rejected the signature");
+    return !s->msg_l.have ? WC_SIGN_MU : s->rnd_l.have ? WC_SIGN_RND : WC_SIGN_MSG;
+}
+
+/* One test of a verify file whose public key has the right length. Returns the WC_* path. */
+static int wy_verify(const ps_t *p, wy_state *s, const char *file) {
+    int r, r0;
+    WREQ(s->msg_l.have && s->sig_l.have && !s->mu_l.have && !s->rnd_l.have, "unexpected fields");
+    r = p->verify_ctx(s->sig, s->sig_l.len, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->pk);
+    r0 = p->verify(s->sig, s->sig_l.len, s->msg, s->msg_l.len, s->pk);
+    if (s->valid == 1) {
+        WREQ(r == 0, "a valid signature was rejected");
+        WREQ((r0 == 0) == (s->ctx_l.len == 0), "verify (empty context) disagrees with verify_ctx");
+        return WC_VALID;
+    }
+    WREQ(r != 0, "an invalid signature was accepted");
+    if (s->ctx_l.len == 0) WREQ(r0 != 0, "an invalid signature was accepted by verify");
+    if (s->ctx_l.len > NC_MLDSA_CTX_MAXBYTES) {
+        WREQ(s->flags == WF_CONTEXT, "unexpected flags");
+        return WC_BAD_CTX;
+    }
+    if (s->sig_l.len != p->siglen) {
+        WREQ(s->flags == WF_SIG_LEN, "unexpected flags");
+        return WC_BAD_SIGLEN;
+    }
+    return WC_BAD_SIG;
+}
+
+/* Runs one file; returns the number of failures. */
+static int wycheproof_file(const ps_t *p, size_t pi, const wy_file_t *wf, wy_state *s, char *line,
+                           unsigned *run_total, unsigned *na_total) {
+    static uint8_t seen[1024]; /* test ids of one file */
+    char file[80];
+    unsigned number_of_tests = 0, groups_declared = 0, groups = 0, tests_declared = 0, records = 0;
+    unsigned run = 0, cat[WC_N] = {0}, na[WN_N] = {0}, na_sum = 0, lineno = 0;
+    int in_test = 0, group_type_ok = 0, have_algorithm = 0, k, first = 1;
+    const char *v;
+    FILE *f;
+
+    wy_fails = 0;
+    snprintf(file, sizeof file, "wycheproof_mldsa_%s_%s_test.txt", p->id, wf->part);
+    f = fopen(file, "r");
+    if (f == NULL) { printf("Wycheproof %s: cannot open\n", file); return 1; }
+    memset(seen, 0, sizeof seen);
+    memset(s, 0, sizeof *s);
+    s->tcid = -1;
+#define WSTOP(what) { wy_fails++; printf("  %s line %u: %s\n", file, lineno, what); break; }
+    while (fgets(line, (int)LINECAP, f) != NULL) {
+        size_t len = strlen(line);
+        lineno++;
+        if (len > 0 && line[len - 1] == '\n') line[--len] = '\0';
+        else if (!feof(f)) WSTOP("line too long")
+        if (len == 0 || line[0] == '#') continue;
+        if (strcmp(line, "end") == 0) {
+            int wrong_len = -1;
+            if (!in_test || !group_type_ok || s->valid < 0 || s->flags < 0) WSTOP("incomplete test or group")
+            if (wf->kind == WK_SIGN_SEED && s->seed_l.len != NC_MLDSA_SEEDBYTES) wrong_len = WN_SEED_LEN;
+            if (wf->kind == WK_SIGN_NOSEED && s->sk_l.len != p->sklen) wrong_len = WN_SK_LEN;
+            if (wf->kind == WK_VERIFY && s->pk_l.len != p->pklen) wrong_len = WN_PK_LEN;
+            if (wrong_len >= 0) {
+                /* not applicable; it must be one of the tests that the file marks as such */
+                WREQ(s->valid == 0 && s->flags == (wrong_len == WN_PK_LEN ? WF_PK_LEN : WF_SK_LEN),
+                     "a key of a wrong length in a test that is not marked so");
+                na[wrong_len]++;
+                na_sum++;
+            } else {
+                cat[wf->kind == WK_VERIFY ? wy_verify(p, s, file) : wy_sign(p, wf->kind, s, file)]++;
+                run++;
+            }
+            records++;
+            in_test = 0;
+        } else if ((v = wy_value(line, "tcId")) != NULL) {
+            long id = wy_num(v);
+            if (in_test || groups == 0 || id < 0 || id >= (long)sizeof seen || seen[id])
+                WSTOP("unexpected, repeated or too large tcId")
+            s->tcid = id;
+            s->valid = -1;
+            s->flags = -1;
+            memset(&s->msg_l, 0, sizeof s->msg_l); memset(&s->ctx_l, 0, sizeof s->ctx_l);
+            memset(&s->mu_l, 0, sizeof s->mu_l); memset(&s->rnd_l, 0, sizeof s->rnd_l);
+            memset(&s->sig_l, 0, sizeof s->sig_l);
+            seen[id] = 1;
+            in_test = 1;
+        } else if (in_test) {
+            int bad;
+            if (wy_value(line, "comment") != NULL) bad = 0;
+            else if ((v = wy_value(line, "flags")) != NULL) bad = s->flags >= 0 || (s->flags = wy_flags(v)) < 0;
+            else if ((v = wy_value(line, "result")) != NULL)
+                bad = s->valid >= 0 || (s->valid = strcmp(v, "valid") == 0 ? 1 : strcmp(v, "invalid") == 0 ? 0 : -1) < 0;
+            else if ((v = wy_value(line, "msg")) != NULL) bad = wy_hex(s->msg, sizeof s->msg, &s->msg_l, v);
+            else if ((v = wy_value(line, "ctx")) != NULL) bad = wy_hex(s->ctx, sizeof s->ctx, &s->ctx_l, v);
+            else if ((v = wy_value(line, "mu")) != NULL) bad = wy_hex(s->mu, sizeof s->mu, &s->mu_l, v);
+            else if ((v = wy_value(line, "rnd")) != NULL) bad = wy_hex(s->rnd, sizeof s->rnd, &s->rnd_l, v);
+            else if ((v = wy_value(line, "sig")) != NULL) bad = wy_hex(s->sig, sizeof s->sig, &s->sig_l, v);
+            else bad = 1;
+            if (bad) WSTOP("malformed or unknown test field")
+        } else if ((v = wy_value(line, "group")) != NULL) {
+            if (wy_num(v) != (long)groups + 1) WSTOP("group number")
+            groups++;
+            group_type_ok = 0;
+            s->key_state = 0;
+            memset(&s->seed_l, 0, sizeof s->seed_l); memset(&s->sk_l, 0, sizeof s->sk_l);
+            memset(&s->pk_l, 0, sizeof s->pk_l);
+        } else if (groups > 0) {
+            int bad = 0;
+            if ((v = wy_value(line, "type")) != NULL) group_type_ok = strcmp(v, wf->type) == 0;
+            else if ((v = wy_value(line, "tests")) != NULL && wy_num(v) > 0) tests_declared += (unsigned)wy_num(v);
+            else if ((v = wy_value(line, "privateSeed")) != NULL)
+                bad = wf->kind != WK_SIGN_SEED || wy_hex(s->seed, sizeof s->seed, &s->seed_l, v);
+            else if ((v = wy_value(line, "privateKey")) != NULL)
+                bad = wf->kind != WK_SIGN_NOSEED || wy_hex(s->sk, sizeof s->sk, &s->sk_l, v);
+            else if ((v = wy_value(line, "publicKey")) != NULL) bad = wy_hex(s->pk, sizeof s->pk, &s->pk_l, v);
+            else bad = wy_value(line, "source") == NULL;
+            if (bad) WSTOP("malformed or unknown group field")
+        } else if ((v = wy_value(line, "algorithm")) != NULL) {
+            have_algorithm = strcmp(v, p->name) == 0;
+        } else if ((v = wy_value(line, "numberOfTests")) != NULL && wy_num(v) > 0) {
+            number_of_tests = (unsigned)wy_num(v);
+        } else if ((v = wy_value(line, "groups")) != NULL && wy_num(v) > 0) {
+            groups_declared = (unsigned)wy_num(v);
+        } else if (wy_value(line, "schema") == NULL && wy_value(line, "note") == NULL) {
+            WSTOP("unknown line")
+        }
+    }
+#undef WSTOP
+    if (ferror(f) || !feof(f) || in_test) { wy_fails++; printf("  %s: not read to the end\n", file); }
+    fclose(f);
+    if (!have_algorithm || groups != groups_declared || records != tests_declared) {
+        wy_fails++;
+        printf("  %s: header, group count or test count per group\n", file);
+    }
+    /* the accounting: run + not applicable = tests in the file = the number expected here */
+    if (records != number_of_tests || run + na_sum != number_of_tests || number_of_tests != wf->expect[pi].total) {
+        wy_fails++;
+        printf("  %s: %u tests in the file, %u run + %u not applicable, numberOfTests %u, expected %u\n", file,
+               records, run, na_sum, number_of_tests, wf->expect[pi].total);
+    }
+    for (k = 0; k < WC_N; k++)
+        if (cat[k] != wf->expect[pi].cat[k]) {
+            wy_fails++;
+            printf("  %s: %u tests '%s', expected %u\n", file, cat[k], wy_cat_text[k], wf->expect[pi].cat[k]);
+        }
+    for (k = 0; k < WN_N; k++)
+        if (na[k] != wf->expect[pi].na[k]) {
+            wy_fails++;
+            printf("  %s: %u tests not applicable (%s), expected %u\n", file, na[k], wy_na_text[k],
+                   wf->expect[pi].na[k]);
+        }
+    printf("Wycheproof %s: %u tests, %u run (", file, records, run);
+    for (k = 0; k < WC_N; k++)
+        if (cat[k] > 0) {
+            printf("%s%u %s", first ? "" : ", ", cat[k], wy_cat_text[k]);
+            first = 0;
+        }
+    printf("), %u not applicable", na_sum);
+    for (k = 0; k < WN_N; k++)
+        if (na[k] > 0) printf(" (%s)", wy_na_text[k]);
+    printf(": %s\n", wy_fails ? "FAIL" : "ok");
+    *run_total += run;
+    *na_total += na_sum;
+    return wy_fails;
+}
+
+static int wycheproof(void) {
+    wy_state *s = malloc(sizeof *s);
+    char *line = malloc(LINECAP);
+    unsigned run = 0, na = 0;
+    int fails = 0;
+    if (s == NULL || line == NULL) {
+        free(s); free(line);
+        printf("Wycheproof: out of memory\n");
+        return 1;
+    }
+    for (size_t i = 0; i < NSETS; i++)
+        for (size_t j = 0; j < sizeof wy_files / sizeof wy_files[0]; j++)
+            fails += wycheproof_file(&sets[i], i, &wy_files[j], s, line, &run, &na);
+    free(s); free(line);
+    printf("Wycheproof: %u tests run, %u not applicable to the C API, %u in the 9 files\n", run, na, run + na);
+    if (run != 1111 || na != 27) { printf("expected 1111 Wycheproof tests run and 27 not applicable\n"); fails++; }
+    return fails;
+}
+
 int main(void) {
     int fails = 0, nvec = 0;
     hex_tab_init();
@@ -572,6 +1011,7 @@ int main(void) {
     }
     if (nvec != 84 + 66 + 78) { printf("unexpected number of ACVP vectors\n"); fails++; }
     printf("%d ACVP vectors\n", nvec);
+    fails += wycheproof();
     printf(fails ? "FAILED\n" : "ALL OK\n");
     return fails ? 1 : 0;
 }

@@ -8,7 +8,13 @@ Run from src_python:   python -m unittest tests.test_mlkem
      decaps   Decaps(dk, c) -> K, including implicit rejection for modified ciphertexts
      dkcheck  FIPS 203 7.3 hash check (decaps must reject an invalid dk)
      ekcheck  FIPS 203 7.2 modulus check (encaps must reject an invalid ek)
-2. Random round trips, tampered ciphertext / keys, wrong lengths, RNG hook behaviour.
+2. Project Wycheproof, read at run time from ../tests/kat/mlkem/wycheproof_*.txt (12 files,
+   1725 tests, see ../tests/kat/mlkem/README.md): key generation from the seed, encapsulation
+   with a given m, decapsulation, and the invalid cases (encapsulation keys that fail the
+   modulus check, decapsulation keys that fail the hash check, keys, seeds and ciphertexts of
+   a wrong length, modified ciphertexts). Every test of every file is run: the number of
+   tests run must equal numberOfTests of the file.
+3. Random round trips, tampered ciphertext / keys, wrong lengths, RNG hook behaviour.
 
 The whole file runs in a few seconds, so no vector is left out (NC_FULL_KAT changes nothing).
 """
@@ -19,9 +25,9 @@ import unittest
 from newciphers.common import NcError, set_randombytes_hook
 from newciphers.mlkem import mlkem_512, mlkem_768, mlkem_1024
 
-KAT_FILE = os.path.normpath(os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests", "kat", "mlkem",
-    "acvp_mlkem.txt"))
+KAT_DIR = os.path.normpath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests", "kat", "mlkem"))
+KAT_FILE = os.path.join(KAT_DIR, "acvp_mlkem.txt")
 
 SETS = {"512": mlkem_512, "768": mlkem_768, "1024": mlkem_1024}
 SIZES = {"512": (800, 1632, 768), "768": (1184, 2400, 1088), "1024": (1568, 3168, 1568)}
@@ -115,6 +121,239 @@ class TestAcvp(unittest.TestCase):
             for cat in CATEGORIES:
                 self.assertGreater(counts[tag][cat], 0, "%s: no %s vectors" % (tag, cat))
         self.assertEqual(total, 240, "expected 240 ACVP vectors")
+
+
+# ---------------------------------------------------------------------------------------------
+# Project Wycheproof (tests/kat/mlkem/wycheproof_*.txt)
+# ---------------------------------------------------------------------------------------------
+
+WYCHEPROOF_SETS = {"ML-KEM-512": mlkem_512, "ML-KEM-768": mlkem_768, "ML-KEM-1024": mlkem_1024}
+# file name part -> number of tests in the file, for ML-KEM-512 / 768 / 1024
+WYCHEPROOF_FILES = {
+    "keygen_seed": (100, 100, 100),
+    "encaps": (261, 265, 269),
+    "": (200, 201, 202),
+    "semi_expanded_decaps": (9, 9, 9),
+}
+# every flag that occurs in the twelve files; a flag that is not listed here stops the test
+WYCHEPROOF_FLAGS = ("ModulusOverflow", "Strcmp", "MalleableCiphertext", "IncorrectCiphertextLength",
+                    "IncorrectDecapsulationKeyLength", "InvalidDecapsulationKey")
+WYCHEPROOF_TEST_HEX = ("seed", "ek", "dk", "m", "c", "K")
+WYCHEPROOF_COMMON = {"tcId", "comment", "flags", "result"}
+
+
+def read_wycheproof(path, group_hex, test_hex):
+    """Record file written by tools/wycheproof/convert_mlkem_mldsa.py ->
+    (file header, [(group, [test, ...]), ...]). Hex fields are decoded; a key that has no
+    line is absent from the dict (an empty value is b""). Anything unexpected is an error."""
+    head, groups = {}, []
+    group = test = None
+    with open(path, "r", encoding="utf-8", newline="\n") as f:
+        for lineno, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            where = "%s line %d" % (os.path.basename(path), lineno)
+            if line == "" or line.startswith("#"):
+                continue
+            if line == "end":
+                if test is None:
+                    raise ValueError(where + ": 'end' outside a test")
+                group[1].append(test)
+                test = None
+                continue
+            key, sep, value = line.partition(" = ")
+            if not sep:
+                raise ValueError(where + ": not a 'key = value' line")
+            if key == "group":
+                if test is not None or int(value) != len(groups) + 1:
+                    raise ValueError(where + ": unexpected group line")
+                group = ({}, [])
+                groups.append(group)
+            elif key == "tcId":
+                if group is None or test is not None:
+                    raise ValueError(where + ": unexpected tcId line")
+                test = {"tcId": int(value)}
+            elif test is not None:
+                if key in test:
+                    raise ValueError(where + ": repeated key")
+                if key == "flags":
+                    test[key] = tuple(value.split(",")) if value else ()
+                elif key in ("comment", "result"):
+                    test[key] = value
+                elif key in test_hex:
+                    test[key] = bytes.fromhex(value)
+                else:
+                    raise ValueError(where + ": unknown test key %r" % key)
+            elif group is not None:
+                if key in group[0]:
+                    raise ValueError(where + ": repeated key")
+                if key in group_hex:
+                    group[0][key] = bytes.fromhex(value)
+                elif key == "tests":
+                    group[0][key] = int(value)
+                elif key in ("type", "source", "parameterSet"):
+                    group[0][key] = value
+                else:
+                    raise ValueError(where + ": unknown group key %r" % key)
+            elif key == "note":
+                head.setdefault("notes", []).append(value)
+            elif key in ("numberOfTests", "groups"):
+                head[key] = int(value)
+            elif key in ("algorithm", "schema"):
+                head[key] = value
+            else:
+                raise ValueError(where + ": unknown file key %r" % key)
+    if test is not None:
+        raise ValueError("%s: the last test has no 'end'" % path)
+    if head.get("groups") != len(groups):
+        raise ValueError("%s: 'groups' does not match the number of groups" % path)
+    for g, tests in groups:
+        if g.get("tests") != len(tests) or not tests:
+            raise ValueError("%s: 'tests' of a group does not match its tests" % path)
+    return head, groups
+
+
+class TestWycheproof(unittest.TestCase):
+    """Every test of the twelve Wycheproof files. Nothing is excluded in Python: keys, seeds
+    and ciphertexts of a wrong length are passed to the functions, which must raise NcError."""
+
+    def _file(self, part, tag, kind, run):
+        index = ("512", "768", "1024").index(tag)
+        name = "wycheproof_mlkem_%s_%stest.txt" % (tag, part + "_" if part else "")
+        head, groups = read_wycheproof(os.path.join(KAT_DIR, name), (), WYCHEPROOF_TEST_HEX)
+        self.assertEqual(head["algorithm"], "ML-KEM", name)
+        self.assertEqual(head["numberOfTests"], WYCHEPROOF_FILES[part][index], name)
+        executed = 0
+        seen = set()
+        counts = {}
+        for g, tests in groups:
+            self.assertEqual(g["type"], kind, name)
+            self.assertEqual(g["parameterSet"], "ML-KEM-" + tag, name)
+            ps = WYCHEPROOF_SETS[g["parameterSet"]]
+            for t in tests:
+                where = "%s tcId %d" % (name, t["tcId"])
+                self.assertNotIn(t["tcId"], seen, where)
+                seen.add(t["tcId"])
+                self.assertIn(t["result"], ("valid", "invalid"), where)
+                for flag in t["flags"]:
+                    self.assertIn(flag, WYCHEPROOF_FLAGS, where + ": unknown flag")
+                what = run(ps, t, where)
+                counts[what] = counts.get(what, 0) + 1
+                executed += 1
+        # every test of the file was run: none is skipped or excluded
+        self.assertEqual(executed, head["numberOfTests"], name)
+        return counts
+
+    # --- mlkem_*_keygen_seed_test: ML-KEM.KeyGen_internal(d, z) ---
+    def _keygen(self, ps, t, where):
+        self.assertEqual(t["result"], "valid", where)
+        self.assertEqual(set(t) - WYCHEPROOF_COMMON, {"seed", "ek", "dk"}, where)
+        pk, sk = ps.keypair_derand(t["seed"])
+        self.assertEqual(pk, t["ek"], where + ": ek mismatch")
+        self.assertEqual(sk, t["dk"], where + ": dk mismatch")
+        self.assertTrue(ps.check_pk(pk) and ps.check_sk(sk), where)
+        return "valid"
+
+    # --- mlkem_*_encaps_test: ML-KEM.Encaps_internal(ek, m) and the checks on ek ---
+    def _encaps(self, ps, t, where):
+        self.assertEqual(set(t) - WYCHEPROOF_COMMON, {"ek", "m", "c", "K"}, where)
+        self.assertEqual(len(t["m"]), 32, where)
+        if t["result"] == "valid":
+            self.assertTrue(ps.check_pk(t["ek"]), where)
+            ct, ss = ps.encaps_derand(t["ek"], t["m"])
+            self.assertEqual(ct, t["c"], where + ": c mismatch")
+            self.assertEqual(ss, t["K"], where + ": K mismatch")
+            return "valid"
+        self.assertEqual((t["c"], t["K"]), (b"", b""), where)
+        if len(t["ek"]) != ps.PUBLICKEYBYTES:
+            # encapsulation key of a wrong length: the FIPS 203 7.2 type check
+            with self.assertRaises(NcError, msg=where):
+                ps.check_pk(t["ek"])
+            with self.assertRaises(NcError, msg=where):
+                ps.encaps_derand(t["ek"], t["m"])
+            with self.assertRaises(NcError, msg=where):
+                ps.encaps(t["ek"])
+            return "invalid: ek length"
+        # a coefficient is not reduced: the FIPS 203 7.2 modulus check
+        self.assertFalse(ps.check_pk(t["ek"]), where)
+        with self.assertRaises(NcError, msg=where):
+            ps.encaps_derand(t["ek"], t["m"])
+        with self.assertRaises(NcError, msg=where):
+            ps.encaps(t["ek"])
+        return "invalid: ek modulus check"
+
+    # --- mlkem_*_test: key generation from the seed, then ML-KEM.Decaps ---
+    def _decaps(self, ps, t, where):
+        self.assertLessEqual({"seed", "c", "K"}, set(t), where)
+        if t["result"] == "valid":
+            pk, sk = ps.keypair_derand(t["seed"])
+            self.assertEqual(pk, t["ek"], where + ": ek mismatch")
+            # also for a modified ciphertext: the expected K is then the implicit-rejection key
+            self.assertEqual(ps.decaps(t["c"], sk), t["K"], where + ": K mismatch")
+            return "valid"
+        self.assertEqual(t["K"], b"", where)
+        if len(t["seed"]) != 64:
+            self.assertEqual(len(t["c"]), ps.CIPHERTEXTBYTES, where)
+            with self.assertRaises(NcError, msg=where):
+                ps.keypair_derand(t["seed"])
+            return "invalid: seed length"
+        self.assertNotEqual(len(t["c"]), ps.CIPHERTEXTBYTES, where + ": invalid for an unknown reason")
+        pk, sk = ps.keypair_derand(t["seed"])
+        self.assertEqual(pk, t["ek"], where + ": ek mismatch")
+        with self.assertRaises(NcError, msg=where):
+            ps.decaps(t["c"], sk)
+        return "invalid: c length"
+
+    # --- mlkem_*_semi_expanded_decaps_test: ML-KEM.Decaps with a given dk and its checks ---
+    def _semi_expanded(self, ps, t, where):
+        self.assertLessEqual({"dk", "c", "ek"}, set(t), where)
+        self.assertEqual(len(t["ek"]), ps.PUBLICKEYBYTES, where)
+        if t["result"] == "valid":
+            dk = t["dk"]
+            self.assertTrue(ps.check_sk(dk), where)
+            self.assertEqual(dk[len(dk) - 64 - len(t["ek"]):len(dk) - 64], t["ek"], where)
+            self.assertEqual(ps.decaps(t["c"], dk), t["K"], where + ": K mismatch")
+            return "valid"
+        self.assertNotIn("K", t, where)
+        if len(t["dk"]) != ps.SECRETKEYBYTES:
+            self.assertIn("IncorrectDecapsulationKeyLength", t["flags"], where)
+            with self.assertRaises(NcError, msg=where):
+                ps.check_sk(t["dk"])
+            with self.assertRaises(NcError, msg=where):
+                ps.decaps(t["c"], t["dk"])
+            return "invalid: dk length"
+        if len(t["c"]) != ps.CIPHERTEXTBYTES:
+            self.assertIn("IncorrectCiphertextLength", t["flags"], where)
+            self.assertTrue(ps.check_sk(t["dk"]), where)
+            with self.assertRaises(NcError, msg=where):
+                ps.decaps(t["c"], t["dk"])
+            return "invalid: c length"
+        # the hash of the encapsulation key does not match: the FIPS 203 7.3 hash check
+        self.assertIn("InvalidDecapsulationKey", t["flags"], where)
+        self.assertFalse(ps.check_sk(t["dk"]), where)
+        with self.assertRaises(NcError, msg=where):
+            ps.decaps(t["c"], t["dk"])
+        return "invalid: dk hash check"
+
+    def test_keygen_seed(self):
+        for tag in SETS:
+            self.assertEqual(self._file("keygen_seed", tag, "MLKEMKeyGen", self._keygen),
+                             {"valid": 100})
+
+    def test_encaps(self):
+        for tag, bad in (("512", 108), ("768", 112), ("1024", 116)):
+            self.assertEqual(self._file("encaps", tag, "MLKEMEncapsTest", self._encaps),
+                             {"valid": 133, "invalid: ek modulus check": bad, "invalid: ek length": 20})
+
+    def test_decaps(self):
+        for tag, good in (("512", 160), ("768", 161), ("1024", 162)):
+            self.assertEqual(self._file("", tag, "MLKEMTest", self._decaps),
+                             {"valid": good, "invalid: seed length": 20, "invalid: c length": 20})
+
+    def test_semi_expanded_decaps(self):
+        for tag in SETS:
+            self.assertEqual(
+                self._file("semi_expanded_decaps", tag, "MLKEMDecapsValidationTest", self._semi_expanded),
+                {"valid": 3, "invalid: dk length": 2, "invalid: c length": 2, "invalid: dk hash check": 2})
 
 
 class TestRoundTrip(unittest.TestCase):

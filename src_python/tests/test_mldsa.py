@@ -10,11 +10,17 @@ Run from src_python:   python -m unittest tests.test_mldsa
      mldsa_siggen_ext.txt  66 vectors: HashML-DSA (preHash, all 12 hash functions) and
                            externalMu, deterministic and hedged
      mldsa_sigver_ext.txt  78 vectors: HashML-DSA and externalMu, 16 valid, 62 invalid
-2. Round trips, tamper rejection, context handling, wrong lengths, RNG hook behaviour, for the
+2. Project Wycheproof, read at run time from ../tests/kat/mldsa/wycheproof_*.txt (9 files,
+   1138 tests, see ../tests/kat/mldsa/README.md): key pair from the seed, deterministic and
+   hedged signing, external mu, verification with invalid signatures, hint encodings, context
+   strings, keys, seeds and signatures of a wrong length. Every test of every file is run: the
+   number of tests run must equal numberOfTests of the file.
+3. Round trips, tamper rejection, context handling, wrong lengths, RNG hook behaviour, for the
    pure, deterministic, HashML-DSA and external-mu interfaces; pk_from_sk key validation.
 
-The whole file runs well inside the time limit, so no vector is left out (NC_FULL_KAT
-changes nothing).
+No vector is left out and NC_FULL_KAT changes nothing. With the pure backend the Wycheproof
+signing tests take several minutes (each is signed twice, and many of them are chosen so
+that signing needs many attempts); with the native backend the file runs in seconds.
 """
 
 import hashlib
@@ -271,6 +277,332 @@ class TestAcvp(unittest.TestCase):
             seen.add((v["ps"], v["iface"]))
         self.assertEqual((valid, invalid), (16, 62))
         self.assertEqual(len(seen), 6)
+
+
+# ---------------------------------------------------------------------------------------------
+# Project Wycheproof (tests/kat/mldsa/wycheproof_*.txt)
+# ---------------------------------------------------------------------------------------------
+
+# every flag that occurs in the nine files; a flag that is not listed here stops the test
+WYCHEPROOF_FLAGS = (
+    "ValidSignature", "ManySteps", "BoundaryCondition", "Internal", "Randomized", "InvalidContext",
+    "IncorrectPrivateKeyLength", "InvalidPrivateKey", "IncorrectPublicKeyLength",
+    "IncorrectSignatureLength", "ModifiedSignature", "InvalidHintsEncoding", "InfinityNormViolation",
+    "InvalidSignature", "ZeroPublicKey", "MissingReduction")
+WYCHEPROOF_GROUP_HEX = ("privateSeed", "privateKey", "publicKey")
+WYCHEPROOF_TEST_HEX = ("msg", "ctx", "mu", "rnd", "sig")
+WYCHEPROOF_COMMON = {"tcId", "comment", "flags", "result"}
+
+# What each file must contain: number of tests, then how many of them took which path through
+# the test below. The numbers were printed by this test and compared with the JSON files; they
+# make a changed file or a changed reader visible.
+WYCHEPROOF_SIGN_SEED = {
+    "44": (86, {"signed msg": 73, "signed mu only": 8, "signed msg (rnd)": 1,
+                "invalid: context too long": 1, "invalid: seed length": 3}),
+    "65": (105, {"signed msg": 83, "signed mu only": 17, "signed msg (rnd)": 1,
+                 "invalid: context too long": 1, "invalid: seed length": 3}),
+    "87": (96, {"signed msg": 74, "signed mu only": 17, "signed msg (rnd)": 1,
+                "invalid: context too long": 1, "invalid: seed length": 3}),
+}
+WYCHEPROOF_SIGN_NOSEED = {
+    "44": (73, {"signed msg": 60, "signed mu only": 7, "signed msg (rnd)": 1,
+                "invalid: context too long": 1, "invalid: sk length": 2, "invalid: sk rejected": 2}),
+    "65": (78, {"signed msg": 62, "signed mu only": 10, "signed msg (rnd)": 1,
+                "invalid: context too long": 1, "invalid: sk length": 2, "invalid: sk rejected": 2}),
+    "87": (69, {"signed msg": 53, "signed mu only": 10, "signed msg (rnd)": 1,
+                "invalid: context too long": 1, "invalid: sk length": 2, "invalid: sk rejected": 2}),
+}
+WYCHEPROOF_VERIFY = {
+    "44": (180, {"valid": 77, "invalid: signature": 91, "invalid: signature length": 3,
+                 "invalid: context too long": 5, "invalid: pk length": 4}),
+    "65": (210, {"valid": 79, "invalid: signature": 119, "invalid: signature length": 3,
+                 "invalid: context too long": 5, "invalid: pk length": 4}),
+    "87": (241, {"valid": 71, "invalid: signature": 158, "invalid: signature length": 3,
+                 "invalid: context too long": 5, "invalid: pk length": 4}),
+}
+
+
+def read_wycheproof(path, group_hex, test_hex):
+    """Record file written by tools/wycheproof/convert_mlkem_mldsa.py ->
+    (file header, [(group, [test, ...]), ...]). Hex fields are decoded; a key that has no
+    line is absent from the dict (an empty value is b""). Anything unexpected is an error."""
+    head, groups = {}, []
+    group = test = None
+    with open(path, "r", encoding="utf-8", newline="\n") as f:
+        for lineno, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            where = "%s line %d" % (os.path.basename(path), lineno)
+            if line == "" or line.startswith("#"):
+                continue
+            if line == "end":
+                if test is None:
+                    raise ValueError(where + ": 'end' outside a test")
+                group[1].append(test)
+                test = None
+                continue
+            key, sep, value = line.partition(" = ")
+            if not sep:
+                raise ValueError(where + ": not a 'key = value' line")
+            if key == "group":
+                if test is not None or int(value) != len(groups) + 1:
+                    raise ValueError(where + ": unexpected group line")
+                group = ({}, [])
+                groups.append(group)
+            elif key == "tcId":
+                if group is None or test is not None:
+                    raise ValueError(where + ": unexpected tcId line")
+                test = {"tcId": int(value)}
+            elif test is not None:
+                if key in test:
+                    raise ValueError(where + ": repeated key")
+                if key == "flags":
+                    test[key] = tuple(value.split(",")) if value else ()
+                elif key in ("comment", "result"):
+                    test[key] = value
+                elif key in test_hex:
+                    test[key] = bytes.fromhex(value)
+                else:
+                    raise ValueError(where + ": unknown test key %r" % key)
+            elif group is not None:
+                if key in group[0]:
+                    raise ValueError(where + ": repeated key")
+                if key in group_hex:
+                    group[0][key] = bytes.fromhex(value)
+                elif key == "tests":
+                    group[0][key] = int(value)
+                elif key in ("type", "source", "parameterSet"):
+                    group[0][key] = value
+                else:
+                    raise ValueError(where + ": unknown group key %r" % key)
+            elif key == "note":
+                head.setdefault("notes", []).append(value)
+            elif key in ("numberOfTests", "groups"):
+                head[key] = int(value)
+            elif key in ("algorithm", "schema"):
+                head[key] = value
+            else:
+                raise ValueError(where + ": unknown file key %r" % key)
+    if test is not None:
+        raise ValueError("%s: the last test has no 'end'" % path)
+    if head.get("groups") != len(groups):
+        raise ValueError("%s: 'groups' does not match the number of groups" % path)
+    for g, tests in groups:
+        if g.get("tests") != len(tests) or not tests:
+            raise ValueError("%s: 'tests' of a group does not match its tests" % path)
+    return head, groups
+
+
+class TestWycheproof(unittest.TestCase):
+    """Every test of the nine Wycheproof files (1138 tests). Nothing is excluded in Python:
+    seeds and keys of a wrong length are passed to the functions, which must raise NcError.
+
+    Signing follows doc/mldsa.md of Wycheproof: a test without "rnd" is signed with the
+    deterministic variant, a test with "rnd" with the hedged functions and that value as
+    the random bytes; the signature must equal "sig" and is verified. "mu" is checked with
+    compute_mu and signed again through the external-mu functions; a test that has only
+    "mu" (flag Internal) uses these alone.
+
+    One difference from what the files expect, by design of the library: the two tests per
+    sign_noseed file with the flag InvalidPrivateKey (s1 or s2 out of range) expect signing
+    to fail. This library validates an imported secret key with pk_from_sk and does not
+    repeat the check in every signing call (FIPS 204 lets skDecode assume a trusted key).
+    The test therefore requires pk_from_sk to reject these keys, and of the signing call only
+    that it ends in a signature or in NcError.
+    """
+
+    def tearDown(self):
+        set_randombytes_hook(None)
+
+    def _file(self, tag, part, kind, group_run, expect):
+        name = "wycheproof_mldsa_%s_%s_test.txt" % (tag, part)
+        head, groups = read_wycheproof(os.path.join(KAT_DIR, name), WYCHEPROOF_GROUP_HEX,
+                                       WYCHEPROOF_TEST_HEX)
+        ps = SETS[tag]
+        self.assertEqual(head["algorithm"], ps.name, name)
+        self.assertEqual(head["numberOfTests"], expect[0], name)
+        seen = set()
+        counts = {}
+        executed = 0
+        for g, tests in groups:
+            self.assertEqual(g["type"], kind, name)
+            for t in tests:
+                where = "%s tcId %d" % (name, t["tcId"])
+                self.assertNotIn(t["tcId"], seen, where)
+                seen.add(t["tcId"])
+                self.assertIn(t["result"], ("valid", "invalid"), where)
+                for flag in t["flags"]:
+                    self.assertIn(flag, WYCHEPROOF_FLAGS, where + ": unknown flag")
+            for what in group_run(ps, g, tests, name):
+                counts[what] = counts.get(what, 0) + 1
+                executed += 1
+        # every test of the file was run: none is skipped or excluded
+        self.assertEqual(executed, head["numberOfTests"], name)
+        self.assertEqual(counts, expect[1], name)
+
+    def _sign_tests(self, ps, pk, sk, tests, name):
+        """The tests of one sign group whose key pair (pk, sk) is usable."""
+        for t in tests:
+            where = "%s tcId %d" % (name, t["tcId"])
+            self.assertLessEqual(set(t) - WYCHEPROOF_COMMON, {"msg", "ctx", "mu", "rnd", "sig"}, where)
+            ctx = t.get("ctx", b"")
+            if t["result"] == "invalid":
+                # the only invalid test of a group with a usable key: context of 256 bytes
+                self.assertEqual(t["flags"], ("InvalidContext",), where)
+                self.assertGreater(len(ctx), 255, where)
+                self.assertEqual((t["sig"], "mu" in t, "rnd" in t), (b"", False, False), where)
+                for fn in (ps.sign_ctx_deterministic, ps.sign_ctx):
+                    with self.assertRaises(NcError, msg=where):
+                        fn(t["msg"], ctx, sk)
+                with self.assertRaises(NcError, msg=where):
+                    ps.compute_mu(t["msg"], ctx, pk)
+                with self.assertRaises(NcError, msg=where):
+                    ps.verify_ctx(bytes(ps.BYTES), t["msg"], ctx, pk)
+                yield "invalid: context too long"
+                continue
+            self.assertIn("mu", t, where)
+            self.assertEqual(len(t["sig"]), ps.BYTES, where)
+            self.assertEqual("Internal" in t["flags"], "msg" not in t, where)
+            self.assertEqual("Randomized" in t["flags"], "rnd" in t, where)
+            rnd = t.get("rnd")
+            if "msg" in t:
+                msg = t["msg"]
+                mprime = bytes([0, len(ctx)]) + ctx + msg
+                if rnd is None:
+                    set_randombytes_hook(failing_rng)      # the deterministic variant uses no RNG
+                    sig = ps.sign_ctx_deterministic(msg, ctx, sk)
+                    set_randombytes_hook(None)
+                else:
+                    rng = FixedRng(rnd)
+                    set_randombytes_hook(rng)
+                    sig = ps.sign_ctx(msg, ctx, sk)
+                    set_randombytes_hook(None)
+                    self.assertEqual(rng.calls, 1, where)
+                    self.assertEqual(ps.sign_internal(mprime, rnd, sk), t["sig"], where)
+                self.assertEqual(sig, t["sig"], where + ": signature mismatch")
+                self.assertTrue(ps.verify_ctx(t["sig"], msg, ctx, pk), where)
+                self.assertTrue(ps.verify_internal(t["sig"], mprime, pk), where)
+                if not ctx:
+                    self.assertTrue(ps.verify(t["sig"], msg, pk), where)
+                self.assertEqual(ps.compute_mu(msg, ctx, pk), t["mu"], where + ": mu mismatch")
+            else:
+                self.assertNotIn("ctx", t, where)
+            # external mu
+            if rnd is None:
+                set_randombytes_hook(failing_rng)
+                sig = ps.sign_extmu_deterministic(t["mu"], sk)
+                set_randombytes_hook(None)
+            else:
+                rng = FixedRng(rnd)
+                set_randombytes_hook(rng)
+                sig = ps.sign_extmu(t["mu"], sk)
+                set_randombytes_hook(None)
+                self.assertEqual(rng.calls, 1, where)
+            self.assertEqual(sig, t["sig"], where + ": signature mismatch (external mu)")
+            self.assertTrue(ps.verify_extmu(t["sig"], t["mu"], pk), where)
+            if "msg" not in t:
+                yield "signed mu only"
+            else:
+                yield "signed msg (rnd)" if rnd is not None else "signed msg"
+
+    # --- mldsa_*_sign_seed_test: key pair from the seed xi, then signing ---
+    def _sign_seed_group(self, ps, g, tests, name):
+        self.assertLessEqual({"privateSeed"}, set(g), name)
+        self.assertNotIn("privateKey", g, name)
+        seed = g["privateSeed"]
+        if len(seed) != 32:
+            self.assertNotIn("publicKey", g, name)
+            for t in tests:
+                where = "%s tcId %d" % (name, t["tcId"])
+                self.assertEqual((t["result"], t["flags"]), ("invalid", ("IncorrectPrivateKeyLength",)), where)
+                with self.assertRaises(NcError, msg=where):
+                    ps.keypair_internal(seed)
+                yield "invalid: seed length"
+            return
+        pk, sk = ps.keypair_internal(seed)
+        self.assertEqual(pk, g["publicKey"], "%s: public key of the seed (tcId %d)" % (name, tests[0]["tcId"]))
+        self.assertEqual(ps.pk_from_sk(sk), pk, name)
+        yield from self._sign_tests(ps, pk, sk, tests, name)
+
+    # --- mldsa_*_sign_noseed_test: signing with a given (expanded) secret key ---
+    def _sign_noseed_group(self, ps, g, tests, name):
+        self.assertLessEqual({"privateKey"}, set(g), name)
+        self.assertNotIn("privateSeed", g, name)
+        sk = g["privateKey"]
+        if len(sk) != ps.SECRETKEYBYTES:
+            self.assertNotIn("publicKey", g, name)
+            for t in tests:
+                where = "%s tcId %d" % (name, t["tcId"])
+                self.assertEqual((t["result"], t["flags"]), ("invalid", ("IncorrectPrivateKeyLength",)), where)
+                for fn in (ps.sign_ctx_deterministic, ps.sign_ctx):
+                    with self.assertRaises(NcError, msg=where):
+                        fn(t["msg"], t.get("ctx", b""), sk)
+                with self.assertRaises(NcError, msg=where):
+                    ps.pk_from_sk(sk)
+                yield "invalid: sk length"
+            return
+        if all("InvalidPrivateKey" in t["flags"] for t in tests):
+            # s1 or s2 out of range: see the class text
+            for t in tests:
+                where = "%s tcId %d" % (name, t["tcId"])
+                self.assertEqual((t["result"], t["sig"]), ("invalid", b""), where)
+                with self.assertRaises(NcError, msg=where):
+                    ps.pk_from_sk(sk)
+                try:
+                    sig = ps.sign_ctx_deterministic(t["msg"], t.get("ctx", b""), sk)
+                except NcError:
+                    pass
+                else:
+                    self.assertEqual(len(sig), ps.BYTES, where)
+                yield "invalid: sk rejected"
+            return
+        self.assertEqual(ps.pk_from_sk(sk), g["publicKey"], "%s: pk_from_sk (tcId %d)" % (name, tests[0]["tcId"]))
+        yield from self._sign_tests(ps, g["publicKey"], sk, tests, name)
+
+    # --- mldsa_*_verify_test ---
+    def _verify_group(self, ps, g, tests, name):
+        pk = g["publicKey"]
+        for t in tests:
+            where = "%s tcId %d" % (name, t["tcId"])
+            self.assertLessEqual(set(t) - WYCHEPROOF_COMMON, {"msg", "ctx", "sig"}, where)
+            msg, sig, ctx = t["msg"], t["sig"], t.get("ctx", b"")
+            if len(pk) != ps.PUBLICKEYBYTES:
+                self.assertEqual((t["result"], t["flags"]), ("invalid", ("IncorrectPublicKeyLength",)), where)
+                with self.assertRaises(NcError, msg=where):
+                    ps.verify_ctx(sig, msg, ctx, pk)
+                with self.assertRaises(NcError, msg=where):
+                    ps.verify(sig, msg, pk)
+                yield "invalid: pk length"
+            elif t["result"] == "valid":
+                self.assertTrue(ps.verify_ctx(sig, msg, ctx, pk), where)
+                self.assertEqual(ps.verify(sig, msg, pk), not ctx, where)
+                yield "valid"
+            elif len(ctx) > 255:
+                # a bad argument of a verify function is NcError, not False (PORTING.md)
+                self.assertIn("InvalidContext", t["flags"], where)
+                with self.assertRaises(NcError, msg=where):
+                    ps.verify_ctx(sig, msg, ctx, pk)
+                yield "invalid: context too long"
+            else:
+                self.assertIs(ps.verify_ctx(sig, msg, ctx, pk), False, where)
+                if not ctx:
+                    self.assertIs(ps.verify(sig, msg, pk), False, where)
+                if len(sig) != ps.BYTES:
+                    self.assertIn("IncorrectSignatureLength", t["flags"], where)
+                    yield "invalid: signature length"
+                else:
+                    yield "invalid: signature"
+
+    def test_sign_seed(self):
+        for tag in SETS:
+            self._file(tag, "sign_seed", "MlDsaSign", self._sign_seed_group, WYCHEPROOF_SIGN_SEED[tag])
+
+    def test_sign_noseed(self):
+        for tag in SETS:
+            self._file(tag, "sign_noseed", "MlDsaSign", self._sign_noseed_group, WYCHEPROOF_SIGN_NOSEED[tag])
+
+    def test_verify(self):
+        for tag in SETS:
+            self._file(tag, "verify", "MlDsaVerify", self._verify_group, WYCHEPROOF_VERIFY[tag])
 
 
 class TestRoundTrip(unittest.TestCase):
