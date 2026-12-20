@@ -6,7 +6,8 @@ change before publication). A general-purpose KEM: X25519 + ML-KEM-768 with a SH
 
 - ``keypair() -> (pk, sk)``                  sk is the 32-byte seed, pk is 1216 bytes
 - ``keypair_derand(seed) -> (pk, sk)``       GenerateKeyPairDerand; ``sk == seed``
-- ``derive_keypair(ikm) -> (pk, sk)``        HPKE DeriveKeyPair: seed = SHAKE256(ikm, 32)
+- ``derive_keypair(ikm) -> (pk, sk)``        HPKE DeriveKeyPair: seed = SHAKE256(ikm, 32);
+                                             ikm of at least 32 bytes
 - ``encaps(pk) -> (ct, ss)``                 ct is 1120 bytes, ss 32 bytes
 - ``encaps_derand(pk, eseed) -> (ct, ss)``   EncapsulateDerand; eseed = m (32) || X25519 key (32)
 - ``decaps(ct, sk) -> ss``

@@ -25,7 +25,8 @@ Every object (also `PARAMETER_SETS["xwing"]` ...):
 - `PUBLICKEYBYTES`, `SECRETKEYBYTES`, `CIPHERTEXTBYTES`, `BYTES`, `KEYPAIR_SEEDBYTES`,
   `ENCAPS_SEEDBYTES`
 
-`xwing` also has `derive_keypair(ikm)` (HPKE DeriveKeyPair), `HPKE_KEM_ID`, `TLS_GROUP`; the
+`xwing` also has `derive_keypair(ikm)` (HPKE DeriveKeyPair; `ikm` of at least 32 bytes, a
+hardening of this library, shorter raises `NcError`), `HPKE_KEM_ID`, `TLS_GROUP`; the
 TLS groups have `GROUP` (0x11EC, 0x11EB, 0x11ED), `CLIENTSHAREBYTES`, `SERVERSHAREBYTES`. For the
 TLS groups `pk` is the client key share, `sk` the client's private state, `ct` the server key
 share.

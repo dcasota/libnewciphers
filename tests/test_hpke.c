@@ -974,8 +974,9 @@ static void test_xwing_cross(void)
 
 /* ------------------------------------------------------------------ length of ikm
  * RFC 9180 section 7.1.3: "the ikm parameter given to DeriveKeyPair() SHOULD have length at
- * least Nsk". The library enforces it for the DHKEMs, in DeriveKeyPair and in the
- * deterministic encapsulation (ikmE is the ikm of the ephemeral key pair). */
+ * least Nsk". The library enforces it for every KEM in DeriveKeyPair, and for the DHKEMs
+ * also in the deterministic encapsulation (ikmE is the ikm of the ephemeral key pair; the
+ * other KEMs take exactly Nrandom bytes there). */
 static void test_ikm_length(void)
 {
     static uint8_t ikm[256], pk[NC_HPKE_MAX_NPK], pk2[NC_HPKE_MAX_NPK], enc[NC_HPKE_MAX_NENC];
@@ -1029,13 +1030,21 @@ static void test_ikm_length(void)
                       "SetupBaseS %04x, ikmE of %u bytes", kem, (unsigned)n);
             }
         } else {
-            /* ML-KEM and hybrid KEMs. DeriveKeyPair: no minimum is enforced (the drafts have
-             * none that binds; the hybrid one says SHOULD); this pins what the library does
-             * today. Encapsulation: ikmE has exactly Nrandom bytes. */
-            static const int LENS[] = { 0, 1, -1, -2, -3 };   /* -1: Nsk - 1, -2: Nsk, -3: Nsk + 1 */
+            /* ML-KEM (Nsk = 64) and hybrid KEMs (Nsk = 32). DeriveKeyPair: the same minimum.
+             * Encapsulation: ikmE has exactly Nrandom bytes. */
+            static const int SHORT[] = { 0, 1, -1 };   /* -1: Nsk - 1 */
+            CHECK(nsk == (kem >= 0x0040 && kem <= 0x0042 ? 64u : 32u), "Nsk of KEM %04x", kem);
+            for (i = 0; i < 3; i++) {
+                n = SHORT[i] < 0 ? nsk - 1 : (size_t)SHORT[i];
+                memset(pk, 0x33, sizeof pk); memset(sk, 0x33, sizeof sk);
+                CHECK(nc_hpke_derive_key_pair(kem, pk, sk, ikm, n) == NC_HPKE_ERR_FAIL
+                      && all_zero(pk, k->npk) && all_zero(sk, nsk), "DeriveKeyPair %04x, ikm of %u bytes", kem, (unsigned)n);
+            }
+            memset(pk, 0x33, sizeof pk); memset(sk, 0x33, sizeof sk);
+            CHECK(nc_hpke_derive_key_pair(kem, pk, sk, NULL, 0) == NC_HPKE_ERR_FAIL
+                  && all_zero(pk, k->npk) && all_zero(sk, nsk), "DeriveKeyPair %04x, no ikm", kem);
             memset(sk2, 0, sizeof sk2);
-            for (i = 0; i < 5; i++) {
-                n = LENS[i] == -1 ? nsk - 1 : LENS[i] == -2 ? nsk : LENS[i] == -3 ? nsk + 1 : (size_t)LENS[i];
+            for (n = nsk; n <= 2 * nsk + 1; n += (n == nsk ? 1 : nsk)) {
                 CHECK(nc_hpke_derive_key_pair(kem, pk, sk, ikm, n) == 0
                       && nc_hpke_public_from_private(kem, pk2, sk, nsk) == 0 && memcmp(pk, pk2, k->npk) == 0
                       && memcmp(sk, sk2, nsk) != 0, "DeriveKeyPair %04x, ikm of %u bytes", kem, (unsigned)n);
@@ -1058,7 +1067,7 @@ static void test_ikm_length(void)
     CHECK(ndh == 3, "three DHKEMs");
     /* Parity: the same table is in src_rust/nc_hpke/tests/kat.rs (ikm_length_parity) and in
      * src_python/tests/test_hpke.py (IKM_PARITY). ikm[i] = 11 * i + 5 mod 256; DeriveKeyPair
-     * with the first Nsk and Nsk + 1 bytes gives these private keys in every language. */
+     * with the first n bytes gives these private keys in every language. */
     {
         static const struct { uint16_t kem; uint8_t n; const char *sk; } P[] = {
             { 0x0010, 32, "5651747b7a092a1e7d643afee8a2937a613a2513bf68840875d013b46baf8d3e" },
@@ -1069,6 +1078,15 @@ static void test_ikm_length(void)
                           "da51fd5ff55c560d85e79679fc9f3dbd" },
             { 0x0020, 32, "ab9bfbcfe9d0f218e4c5f8c62d565a4c0e774b02d04f8a60d97e56ab398e65ca" },
             { 0x0020, 33, "5fea43537c411cd8452d22ddff948938284abc328e63528d54d9da41c36384a4" },
+            { 0x0040, 64, "713a313fe021a6694344a07833eeee11826abeb5098a89f609296277c22eb644"
+                          "17f06cdcfb08e3621605ac054a1b21f7d38a79fc81c07915e74de4d1d614e506" },
+            { 0x0041, 64, "fb0e48e4d790a750487a3ceff7d6945f20aa771d1e9999a46670f48989f4d690"
+                          "d124531e2b743eab9a3ae59901682c7b2308f3d693ecf080db70cdb56ab08e4a" },
+            { 0x0042, 64, "3afe7e4285aa61bab008ec8ec26a4091a71c317b5802d7ddc752e182395f44e6"
+                          "040a0e4144357b94b056a6edec6dd5e14c587297b8a5bfaf2510e511bd06521a" },
+            { 0x0050, 32, "88e0e7706780c757fb2e384134ac396c53bb70c277ecaff2837728fbf4a47ca2" },
+            { 0x0051, 32, "5dbc83fc585450e31f1f0aa76c8c0380af03924b62719e923255c0d3d8255389" },
+            { 0x647a, 32, "500a2fcddc9bb84831d976401247c836dc6625f676cc6d72c6c971c178ffed10" },
         };
         static field want;
         for (i = 0; i < sizeof P / sizeof P[0]; i++) {
@@ -1077,7 +1095,7 @@ static void test_ikm_length(void)
                   && eq(&want, sk, want.n), "DeriveKeyPair parity value, kem %04x, %u bytes", P[i].kem, P[i].n);
         }
     }
-    printf("ikm length: DHKEM DeriveKeyPair and ikmE below Nsk refused; other KEMs: ikmE of exactly Nrandom bytes\n");
+    printf("ikm length: DeriveKeyPair below Nsk refused for every KEM; ikmE below Nsk (DHKEM) or not Nrandom bytes (other KEMs) refused\n");
 }
 
 /* ------------------------------------------------------------------ empty plaintext

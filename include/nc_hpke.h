@@ -155,9 +155,10 @@ int nc_hpke_generate_key_pair(uint16_t kem, uint8_t *pk, uint8_t *sk);
 /* DeriveKeyPair(ikm) (RFC 9180 section 7.1.3; draft-ietf-hpke-pq-05 sections 3 and 4).
  * ikm is secret and should have at least Nsk bytes of entropy. RFC 9180 section 7.1.3: "the
  * ikm parameter given to DeriveKeyPair() SHOULD have length at least Nsk, and SHOULD have at
- * least Nsk bytes of entropy." For the DHKEMs (Nsk = 32 for P-256 and X25519, 48 for P-384)
- * this library enforces the length: ikmlen < Nsk is NC_HPKE_ERR_FAIL. The ML-KEM and hybrid
- * KEMs accept every length (see src/hpke/README.md). For P-256/384 this is
+ * least Nsk bytes of entropy." This library enforces the length for every KEM, as a
+ * hardening: ikmlen < Nsk is NC_HPKE_ERR_FAIL (Nsk = nc_hpke_kem_nsk(kem): 32 for P-256,
+ * X25519 and the hybrid KEMs, 48 for P-384, 64 for ML-KEM; see src/hpke/README.md). For
+ * P-256/384 this is
  * rejection sampling: NC_HPKE_ERR_KEY after 256 rejected candidates (never happens in
  * practice); that a candidate was rejected is the only thing the timing reveals. */
 int nc_hpke_derive_key_pair(uint16_t kem, uint8_t *pk, uint8_t *sk,

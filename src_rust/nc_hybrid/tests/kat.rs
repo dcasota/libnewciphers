@@ -328,8 +328,14 @@ fn xwing_from_components() {
     let mut seed = [0u8; 32];
     nc_hash::hash_shake256(&mut seed, ikm);
     assert_eq!(xwing::derive_keypair(ikm).unwrap(), xwing::keypair_derand(&seed).unwrap());
-    nc_hash::hash_shake256(&mut seed, b"");
-    assert_eq!(xwing::derive_keypair(b"").unwrap().1, seed);
+    // ikm has at least 32 bytes: a hardening of this library, the draft states no length
+    for n in [0, 1, 31] {
+        assert_eq!(xwing::derive_keypair(&ikm[..n]).err(), Some(NcError::InvalidLength), "{n} bytes");
+    }
+    for n in [32, 33] {
+        nc_hash::hash_shake256(&mut seed, &ikm[..n]);
+        assert_eq!(xwing::derive_keypair(&ikm[..n]).unwrap().1, seed, "{n} bytes");
+    }
 }
 
 #[test]

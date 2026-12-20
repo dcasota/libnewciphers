@@ -340,9 +340,26 @@ static void test_xwing_construction(void)
         CHECK(nc_hybrid_xwing_derive_keypair(pk, sk2, ikm, sizeof ikm) == NC_OK, "derive_keypair");
         CHECK(nc_hybrid_xwing_keypair_derand(pk2, sk3, seed) == NC_OK, "keypair_derand");
         CHECK(memcmp(sk2, seed, 32) == 0 && memcmp(pk, pk2, 1216) == 0, "derive_keypair = keypair_derand(SHAKE256(ikm))");
-        nc_hash_shake256(seed, 32, NULL, 0);
-        CHECK(nc_hybrid_xwing_derive_keypair(pk, sk2, NULL, 0) == NC_OK && memcmp(sk2, seed, 32) == 0,
-              "derive_keypair with empty ikm");
+        /* ikm has at least 32 bytes: a hardening of this library, the draft states no length */
+        {
+            static const size_t SHORT[] = { 0, 1, 31 };
+            size_t i, j;
+            int z;
+            for (i = 0; i < 3; i++) {
+                memset(pk, 0x33, 1216); memset(sk2, 0x33, 32);
+                z = nc_hybrid_xwing_derive_keypair(pk, sk2, ikm, SHORT[i]) == NC_HYBRID_ERR_FAIL;
+                for (j = 0; j < 1216; j++) z = z && pk[j] == 0;
+                for (j = 0; j < 32; j++) z = z && sk2[j] == 0;
+                CHECK(z, "derive_keypair with %u bytes of ikm is refused, outputs zeroed", (unsigned)SHORT[i]);
+            }
+            CHECK(nc_hybrid_xwing_derive_keypair(pk, sk2, NULL, 0) == NC_HYBRID_ERR_FAIL, "derive_keypair without ikm");
+            nc_hash_shake256(seed, 32, ikm, 32);
+            CHECK(nc_hybrid_xwing_derive_keypair(pk, sk2, ikm, 32) == NC_OK && memcmp(sk2, seed, 32) == 0,
+                  "derive_keypair with 32 bytes of ikm");
+            nc_hash_shake256(seed, 32, ikm, 33);
+            CHECK(nc_hybrid_xwing_derive_keypair(pk, sk2, ikm, 33) == NC_OK && memcmp(sk2, seed, 32) == 0,
+                  "derive_keypair with 33 bytes of ikm");
+        }
         CHECK(nc_hybrid_xwing_derive_keypair(pk, sk2, NULL, 5) == NC_HYBRID_ERR_FAIL, "derive_keypair NULL ikm");
     }
 }

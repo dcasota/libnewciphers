@@ -185,7 +185,13 @@ class TestConstruction(unittest.TestCase):
     def test_xwing_derive_keypair(self):
         ikm = b"input keying material of any length\x00"
         self.assertEqual(xwing.derive_keypair(ikm), xwing.keypair_derand(hashlib.shake_256(ikm).digest(32)))
-        self.assertEqual(xwing.derive_keypair(b"")[1], hashlib.shake_256(b"").digest(32))
+        # ikm has at least 32 bytes: a hardening of this library, the draft states no length
+        for n in (0, 1, 31):
+            for short in (ikm[:n], bytearray(ikm[:n])):
+                with self.assertRaises(NcError, msg=n):
+                    xwing.derive_keypair(short)
+        for n in (32, 33):
+            self.assertEqual(xwing.derive_keypair(ikm[:n])[1], hashlib.shake_256(ikm[:n]).digest(32))
         with self.assertRaises(NcError):
             xwing.derive_keypair("text")
 

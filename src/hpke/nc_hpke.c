@@ -628,12 +628,22 @@ static int mlkem_hpke_expand(const kem_desc *k, uint8_t *ek, uint8_t *dk, const 
     return mlkem_keypair_derand(k->mlkem, ek, dk, seed) == 0 ? 0 : NC_HPKE_ERR_KEY;
 }
 
-/* SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", L) with suite_id = "KEM" || kem_id */
+/* SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", L) with suite_id = "KEM" || kem_id
+ *
+ * ikm shorter than Nsk (64 bytes for ML-KEM, 32 for the hybrid KEMs) is NC_HPKE_ERR_FAIL, as
+ * for the DHKEMs (see dhkem_derive): the SHOULD of RFC 9180 section 7.1.3 holds for every
+ * KEM, and draft-ietf-hpke-pq-05 section 4 says of the hybrid KEMs: "The input to this
+ * function SHOULD be at least 32 bytes long." Its section 3 (ML-KEM) states no length; the
+ * library applies Nsk there too. A hardening choice of this library, not a MUST of a draft. */
 static int pq_derive_seed(const kem_desc *k, uint8_t *seed, size_t L, const uint8_t *ikm, size_t ikmlen)
 {
     uint8_t sid[5];
     piece in;
     size_t sidlen = kem_suite_id(sid, k->id);
+    if (ikmlen < k->nsk) {
+        nc_memzero(seed, L);
+        return NC_HPKE_ERR_FAIL;
+    }
     in.p = ikm;
     in.n = ikmlen;
     return labeled_derive(X_SHAKE256, seed, L, &in, 1, sid, sidlen, "DeriveKeyPair", NULL, 0);

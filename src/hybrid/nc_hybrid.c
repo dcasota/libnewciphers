@@ -147,6 +147,13 @@ int nc_hybrid_xwing_derive_keypair(uint8_t pk[NC_HYBRID_XWING_PUBLICKEYBYTES],
     if (pk == NULL || sk == NULL || (ikm == NULL && ikmlen != 0)) {
         return NC_HYBRID_ERR_FAIL;
     }
+    /* A hardening of this library: the draft states no length for ikm. Less than the 32 bytes
+     * of the private key cannot carry its entropy, and an empty ikm gives a fixed key pair. */
+    if (ikmlen < NC_HYBRID_XWING_SECRETKEYBYTES) {
+        memset(pk, 0, NC_HYBRID_XWING_PUBLICKEYBYTES);
+        memset(sk, 0, NC_HYBRID_XWING_SECRETKEYBYTES);
+        return NC_HYBRID_ERR_FAIL;
+    }
     if (nc_hash_shake256(seed, sizeof seed, ikm, ikmlen) != NC_OK) { /* bad argument only */
         nc_memzero(seed, sizeof seed);
         memset(pk, 0, NC_HYBRID_XWING_PUBLICKEYBYTES);

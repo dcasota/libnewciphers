@@ -87,7 +87,11 @@ int nc_hybrid_xwing_keypair_derand(uint8_t pk[NC_HYBRID_XWING_PUBLICKEYBYTES],
                                    const uint8_t seed[NC_HYBRID_XWING_KEYPAIR_SEEDBYTES]);
 
 /* HPKE DeriveKeyPair (draft Sec. 5.6): sk = SHAKE256(ikm, 32 bytes), then as keypair_derand.
- * ikm is secret input keying material of any length (may be NULL if ikmlen is 0). */
+ * ikm is secret input keying material of at least 32 bytes (the length of the private key),
+ * which should have 32 bytes of entropy; a shorter ikm is NC_HYBRID_ERR_FAIL, and pk and sk
+ * are zeroed. The minimum is a hardening of this library beyond
+ * draft-connolly-cfrg-xwing-kem-11, which states no length for ikm: an empty or short ikm
+ * would give a key pair that anyone can compute. */
 int nc_hybrid_xwing_derive_keypair(uint8_t pk[NC_HYBRID_XWING_PUBLICKEYBYTES],
                                    uint8_t sk[NC_HYBRID_XWING_SECRETKEYBYTES],
                                    const uint8_t *ikm, size_t ikmlen);
