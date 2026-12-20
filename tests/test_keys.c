@@ -931,9 +931,63 @@ static void t_import(void)
 #endif
 }
 
+/* ---------------------------------------------------------------- version and publicKey
+ * RFC 5958 section 2: the version is v2 (1) if publicKey is present, otherwise v1 (0). The
+ * decoder enforces both directions. This is deliberately stricter than OpenSSL, which reads
+ * a version-1 structure without publicKey (LIMITATIONS.md, src/keys/README.md). Do not relax
+ * one of these checks without that decision being changed. */
+static void t_version_strict(void)
+{
+    static uint8_t seed[64], key[8192], pub[4096], der[16384];
+    static unsigned char text[MAXFILE];
+    size_t i, n, v, tlen;
+    unsigned done = 0;
+    nc_keys_private k, d;
+    nc_keys_pkcs8_raw raw;
+
+    for (i = 0; i < NC_KEYS_ALG_COUNT; i++) {
+        const nc_keys_alg_info *a = nc_keys_alg_at(i);
+        int with_pub;
+        if (a->oid == NULL) continue;
+        fill(pub, a->pk_len, 1);
+        fill(key, a->sk_len, 2);
+        fill(seed, a->seed_len, 3);
+        for (with_pub = 0; with_pub < 2; with_pub++) {
+            memset(&k, 0, sizeof k);
+            k.alg = a->id;
+            if (a->sk_format == NC_KEYS_SKFMT_SEED_CHOICE) { k.form = NC_KEYS_FORM_SEED; k.seed = seed; k.seed_len = a->seed_len; }
+            else { k.form = NC_KEYS_FORM_RAW; k.key = key; k.key_len = a->sk_len; }
+            if (with_pub) { k.pub = pub; k.pub_len = a->pk_len; }
+            CHECKF(nc_keys_pkcs8_encode(&k, der, sizeof der, &n) == 0, a->name);
+            v = (der[1] < 0x80 ? 2u : 2u + (der[1] & 0x7fu)) + 2;   /* SEQUENCE header, then 02 01 vv */
+            CHECKF(v < n && der[v - 2] == 0x02 && der[v - 1] == 0x01 && der[v] == (with_pub ? 1 : 0), a->name);
+            CHECKF(nc_keys_pkcs8_parse(der, n, &raw) == 0 && raw.version == (uint32_t)with_pub
+                   && (raw.public_key != NULL) == with_pub && nc_keys_pkcs8_decode(der, n, &d) == 0, a->name);
+            der[v] ^= 1;   /* version 1 without publicKey; version 0 with publicKey */
+            memset(&d, 0xaa, sizeof d);
+            CHECKF(nc_keys_pkcs8_parse(der, n, &raw) == NC_KEYS_ERR_FORMAT && raw.private_key == NULL, a->name);
+            CHECKF(nc_keys_pkcs8_decode(der, n, &d) == NC_KEYS_ERR_FORMAT && d.key == NULL && d.seed == NULL, a->name);
+            done++;
+        }
+    }
+    CHECK(done >= 2 * 10);
+
+    /* the vector file, and the conversion the documentation describes: version 0, nothing else changed */
+    tlen = read_file("negative/p8_v2_without_public.pem", text, sizeof text);
+    CHECK(tlen != (size_t)-1);
+    if (tlen == (size_t)-1) return;
+    CHECK(nc_keys_pem_decode(NC_KEYS_PEM_PRIVATE, (const char *)text, tlen, der, sizeof der, &n) == 0 && n > 5);
+    CHECK(der[2] == 0x02 && der[3] == 0x01 && der[4] == 0x01);
+    CHECK(nc_keys_pkcs8_parse(der, n, &raw) == NC_KEYS_ERR_FORMAT && nc_keys_pkcs8_decode(der, n, &d) == NC_KEYS_ERR_FORMAT);
+    der[4] = 0;
+    CHECK(nc_keys_pkcs8_decode(der, n, &d) == 0 && d.alg == NC_KEYS_ALG_MLKEM_512 && d.form == NC_KEYS_FORM_SEED
+          && d.seed_len == 64 && d.pub == NULL);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    t_version_strict();
     t_alg();
     t_der();
     t_pem();

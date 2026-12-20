@@ -425,6 +425,50 @@ fn round_trips() {
     assert_eq!(nc_keys::spki_decode(&[]).err(), Some(FORMAT));
 }
 
+/// RFC 5958 section 2: the version is v2 (1) if publicKey is present, otherwise v1 (0). The
+/// decoder enforces both directions. This is deliberately stricter than OpenSSL, which reads a
+/// version-1 structure without publicKey (LIMITATIONS.md, src/keys/README.md). Do not relax
+/// one of these checks without that decision being changed.
+#[test]
+fn pkcs8_version_strict() {
+    let mut done = 0;
+    for a in ALGS.iter().filter(|a| a.oid.is_some()) {
+        let (pubk, key, seed) = (fill(a.pk_len, 1), fill(a.sk_len, 2), fill(a.seed_len, 3));
+        let choice = a.sk_format == SkFormat::SeedChoice;
+        for with_pub in [false, true] {
+            let k = PrivateKey {
+                alg: a.alg,
+                form: if choice { Form::Seed } else { Form::Raw },
+                seed: choice.then_some(&seed[..]),
+                key: (!choice).then_some(&key[..]),
+                public: with_pub.then_some(&pubk[..]),
+                has_attributes: false,
+            };
+            let mut der = nc_keys::pkcs8_encode(&k).unwrap().as_bytes().to_vec();
+            let v = if der[1] < 0x80 { 2 } else { 2 + (der[1] & 0x7f) as usize } + 2; // SEQUENCE header, then 02 01 vv
+            assert_eq!(der[v - 2..=v], [0x02, 0x01, with_pub as u8], "{}", a.name);
+            let raw = nc_keys::pkcs8_parse(&der).unwrap();
+            assert_eq!((raw.version, raw.public_key.is_some()), (with_pub as u32, with_pub), "{}", a.name);
+            assert!(nc_keys::pkcs8_decode(&der).is_ok(), "{}", a.name);
+            der[v] ^= 1; // version 1 without publicKey; version 0 with publicKey
+            assert_eq!(nc_keys::pkcs8_parse(&der).err(), Some(FORMAT), "{}", a.name);
+            assert_eq!(nc_keys::pkcs8_decode(&der).err(), Some(FORMAT), "{}", a.name);
+            done += 1;
+        }
+    }
+    assert!(done >= 2 * 10);
+
+    // the vector file, and the conversion the documentation describes: version 0, nothing else changed
+    let mut der = pem::decode(pem::PRIVATE, &kat("negative/p8_v2_without_public.pem")).unwrap();
+    assert_eq!(der[2..5], [0x02, 0x01, 0x01]);
+    assert_eq!(nc_keys::pkcs8_parse(&der).err(), Some(FORMAT));
+    assert_eq!(nc_keys::pkcs8_decode(&der).err(), Some(FORMAT));
+    der[4] = 0;
+    let d = nc_keys::pkcs8_decode(&der).unwrap();
+    let mlkem_512 = ALGS.iter().find(|a| a.name == "mlkem_512").unwrap().alg;
+    assert!(d.alg == mlkem_512 && d.form == Form::Seed && d.seed.map(|s| s.len()) == Some(64) && d.public.is_none());
+}
+
 #[test]
 fn raw_container() {
     for (i, a) in ALGS.iter().enumerate() {

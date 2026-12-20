@@ -24,6 +24,10 @@ round-3 candidates have no standard object identifier: `spki_encode` / `pkcs8_en
 the library: an Ed25519 key of RFC 8410 passes `spki_parse` / `pkcs8_parse` and is refused by
 `spki_decode` / `pkcs8_decode` with `NcError::Unsupported`.
 
+A PKCS#8 file with version 1 (v2) and no public key is refused with `NcError::InvalidInput` (RFC
+5958 section 2), although OpenSSL reads it. `openssl pkey -in key.pem -out key-v1.pem` writes it
+again with version 0; see `src/keys/README.md`, "Version and public key".
+
 Errors (`nc_common::NcError`): `InvalidInput` = malformed DER / PEM or invalid argument,
 `Unsupported` = unknown OID or no standard encoding, `InvalidLength` = wrong key length,
 `VerificationFailed` = consistency check failed, `Rng` = RNG failure in the ML-KEM pairwise test.
