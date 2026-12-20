@@ -940,7 +940,8 @@ static void test_threads(void)
 /* ---- 4b. the NIST post-quantum security category of a key (OpenSSL >= 3.6) ----
  * Expected values: FIPS 203 Sec. 8 (ML-KEM 1 / 3 / 5), FIPS 204 Sec. 4 Table 1 (ML-DSA
  * 2 / 3 / 5), FIPS 205 Sec. 11 Table 2 (SLH-DSA 1 / 3 / 5 for 128 / 192 / 256), the HQC
- * specification (HQC-1 / -3 / -5: 1 / 3 / 5), draft-connolly-cfrg-xwing-kem-11 Sec. 1.2
+ * specification v5.1 Sec. 4.1 Table 8 (HQC-1 / -3 / -5: 1 / 3 / 5),
+ * draft-connolly-cfrg-xwing-kem-11 Sec. 1.2
  * (X-Wing: 1), and for the three TLS groups the category of their ML-KEM part, which is what
  * OpenSSL reports for its own. Where OpenSSL has the algorithm itself, its value is compared
  * as well. */

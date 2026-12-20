@@ -659,9 +659,10 @@ and the certificate validation. Details and the exact versions tested:
   kilobytes in all; the "s" sets sign slowly.
 - **The key parameter `security-category` exists only in a module built for OpenSSL 3.6 or
   later** (since 2026-12-20). The values are those of FIPS 203, FIPS 204 and FIPS 205, of
-  the HQC specification and of the X-Wing draft (1: "NIST PQC level 1"); the three TLS groups
-  report the category of their ML-KEM part, which is OpenSSL's convention for its own and
-  not a statement of RFC 10024. HQC and X-Wing are not final standards, and OpenSSL has no
+  the HQC specification (version 5.1, Table 8) and of the X-Wing draft (1: "NIST PQC level
+  1"); the three TLS groups report the category of their ML-KEM part, which is OpenSSL's
+  convention for its own and not a statement of RFC 10024. X-Wing therefore reports 1 and
+  X25519MLKEM768 reports 3 although both combine X25519 with ML-KEM-768. HQC and X-Wing are not final standards, and OpenSSL has no
   value to compare theirs with.
 - **OpenSSL 3.0 and 3.1 have no provider signature algorithms in TLS.** ML-DSA and SLH-DSA
   certificates work there for X.509 and EVP, not in a handshake. The hybrid groups work

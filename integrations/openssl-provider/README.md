@@ -406,10 +406,17 @@ and later). Built for 3.0 to 3.5 the parameter does not exist and is not offered
 | `ML-KEM-512` / `-768` / `-1024` | 1 / 3 / 5 | FIPS 203, Section 8 |
 | `ML-DSA-44` / `-65` / `-87` | 2 / 3 / 5 | FIPS 204, Section 4, Table 1 ("Claimed security strength") |
 | `SLH-DSA-*-128s`, `-128f` / `-192s`, `-192f` / `-256s`, `-256f` | 1 / 3 / 5 | FIPS 205, Section 11, Table 2 |
-| `HQC-1` / `HQC-3` / `HQC-5` | 1 / 3 / 5 | HQC specification v5.1: the parameter sets are named after the category they target (taken from `src/hqc/README.md` and `include/nc_hqc.h`; the specification PDF was not re-read for this). Not a final standard |
-| `X-Wing` | 1 | draft-connolly-cfrg-xwing-kem-11, Section 1.2: "We aim for "128 bits" security (NIST PQC level 1)". Its post-quantum part is ML-KEM-768; the draft claims level 1 for the construction, and that is what is reported |
+| `HQC-1` / `HQC-3` / `HQC-5` | 1 / 3 / 5 | HQC specification, version 5.1 (2026/11/09, `hqc_specifications_v5.1.pdf` on pqc-hqc.org, the version the library implements), Section 4.1, Table 8 "Parameter sets for HQC", column "Security": NIST-1 / NIST-3 / NIST-5. Not a final standard |
+| `X-Wing` | 1 | draft-connolly-cfrg-xwing-kem-11, Section 1.2: "We aim for "128 bits" security (NIST PQC level 1)" |
 | `X25519MLKEM768`, `SecP256r1MLKEM768` | 3 | no category in RFC 10024; OpenSSL's convention, see below |
 | `SecP384r1MLKEM1024` | 5 | the same |
+
+**X-Wing reports 1 and X25519MLKEM768 reports 3, although both combine X25519 with
+ML-KEM-768.** This is not an oversight. Where the governing document claims a category, the
+provider reports that claim (the X-Wing draft: level 1) and not a higher value derived from a
+component. RFC 10024 states no category for the TLS groups, so there OpenSSL's convention of
+reporting the ML-KEM part is followed, which keeps the value equal to that of OpenSSL's own
+X25519MLKEM768 key.
 
 Conventions taken from OpenSSL (read in the sources of 4.1.1,
 `providers/implementations/keymgmt/`): its own hybrid groups report the category of their
