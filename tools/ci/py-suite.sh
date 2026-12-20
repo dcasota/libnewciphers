@@ -14,6 +14,9 @@
 #   NC_PY_NO_SKIP    names of test files, separated by blanks, that must not skip any test
 #                    (the native-backend files skip themselves when the library cannot be
 #                    loaded; there a skip is not a pass)
+#   NC_PY_LEAVE_OUT  names of test files, separated by blanks, that are not run; the table
+#                    lists them as left out (the native-backend files in a run without the
+#                    shared library, where they would only skip themselves)
 #
 # A file fails when unittest returns a non-zero exit status, when it ran no test, or when it
 # is listed in NC_PY_NO_SKIP and skipped one. Every file writes <log dir>/<file>.log. The table
@@ -25,13 +28,17 @@ py="${2:-python}"
 here="$(cd "$(dirname "$0")" && pwd)"
 jobs="${NC_PY_JOBS:-$(nproc 2>/dev/null || echo 2)}"
 no_skip=" ${NC_PY_NO_SKIP:-} "
+leave_out=" ${NC_PY_LEAVE_OUT:-} "
 
 mkdir -p "$logdir"
 logdir="$(cd "$logdir" && pwd)"
 cd "$here/../../src_python"
 
-files=()
-for f in tests/test_*.py; do files+=("$(basename "$f")"); done
+files=(); left=()
+for f in tests/test_*.py; do
+  f="$(basename "$f")"
+  if [ "${leave_out#* "$f" }" != "$leave_out" ]; then left+=("$f"); else files+=("$f"); fi
+done
 if [ "${#files[@]}" -eq 0 ]; then
   echo "py-suite.sh: no test files in src_python/tests" >&2; exit 1
 fi
@@ -86,6 +93,7 @@ done
   echo "| File | Tests | Skipped | Seconds | Result |"
   echo "|---|---|---|---|---|"
   printf '%s\n' "${rows[@]}"
+  for f in ${left[@]+"${left[@]}"}; do echo "| \`$f\` | | | | left out (NC_PY_LEAVE_OUT) |"; done
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 if [ "$failed" -ne 0 ]; then
