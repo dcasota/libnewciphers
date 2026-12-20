@@ -31,6 +31,25 @@ The full list of commits is on the release page of each version.
   Rust port and the pure-Python port are unchanged.
 - `nc_cpu_features()` reports the new feature name `popcnt` (x86-64), which
   `NC_CPU_DISABLE` accepts as well.
+- **ML-DSA uses the x86-64 AVX2 and AArch64 Neon assembly of mldsa-native**, chosen at run
+  time for each operation: on x86-64 when the processor reports AVX2 (with the YMM state saved
+  by the operating system) and POPCNT, on AArch64 always (Advanced SIMD is part of every
+  supported AArch64 system; with SHA3 where the compiler targets it). Otherwise, and with
+  `NC_CPU_DISABLE=avx2` or `asimd`, the portable C runs as before. Outputs are identical byte
+  for byte; key generation, signing and verification are faster (measured numbers in
+  `src/mldsa/README.md`). The code is from the same release as the portable code (v2.1.0);
+  its HOL Light proofs and their limits are summarised in `src/mldsa/README.md`. CMake option
+  `NC_MLDSA_NATIVE` (on); `-DNC_MLDSA_NATIVE=OFF` builds the portable code only. The Rust port
+  and the pure-Python backend are unchanged; the Python `native` backend gets the assembly
+  through the C library.
+- The top-level `CMakeLists.txt` enables the assembly language (`.S` files, assembled by the C
+  compiler) with GCC and clang (added with the ML-KEM backends, used by both). A project that includes the library with `add_subdirectory()`
+  needs nothing else; with another compiler the assembly is left out.
+- Tests: `mldsa_cpu_env` (the ML-DSA test with `NC_CPU_DISABLE=avx2,asimd`), `mldsa_bench`
+  (running times of both code paths, never fails on a time), and on Linux `mldsa_asm_proved`
+  (the assembled routines are the machine code of upstream's proofs). `ct_check` and
+  `ct_dudect` have `_native` ML-DSA targets; their existing ML-DSA targets now always run the
+  portable code.
 
 ### Changed
 

@@ -1,0 +1,82 @@
+# Files of mldsa-native v2.1.0 (commit c9999d77599a9f0f0281ad745ad59a83f177b22c) imported for
+# the native backends, in src/mldsa/upstream/ (upstream path without the leading "mldsa/").
+# Columns: git blob id of the file at that commit (compare with "git ls-tree -r v2.1.0" in a clone
+# of https://github.com/pq-code-package/mldsa-native), upstream path, state of the copy:
+#   identical  byte for byte that blob ("git hash-object <copy>" prints the same id)
+#   modified   one comment line "/* libnewciphers: ... */" in front of each of the two
+#              MLD_CT_TESTING_DECLASSIFY of the file, nothing else (src/mldsa/README.md)
+77f60d3cbfbec73c35e69d362ee0428920f00a4e  mldsa/mldsa_native_asm.S                                                           identical
+dffe921385e3327f9adc5854bff705e5d9fcd6b5  mldsa/src/fips202/native/aarch64/auto.h                                            identical
+ff6d963effa89fb82d6e810ca8d13e47ea92fd55  mldsa/src/fips202/native/aarch64/src/fips202_native_aarch64.h                      identical
+ac336e8516ebccddfc7ea584090c6dd3e7b5f779  mldsa/src/fips202/native/aarch64/src/keccak_f1600_x1_scalar_aarch64_asm.S          identical
+f05c733c70ba1285c0a4618220afdd3fe43a6642  mldsa/src/fips202/native/aarch64/src/keccak_f1600_x1_v84a_aarch64_asm.S            identical
+7435b7054be2f3671aae0f10658c9e7936b7dfc4  mldsa/src/fips202/native/aarch64/src/keccak_f1600_x2_v84a_aarch64_asm.S            identical
+5222783a10a860109ef10ef5f1af5d4ba70a8a04  mldsa/src/fips202/native/aarch64/src/keccak_f1600_x4_v8a_scalar_hybrid_aarch64_asm.S identical
+94ae0633c7c7f5329656c787da69d0ecc0f0b4ff  mldsa/src/fips202/native/aarch64/src/keccak_f1600_x4_v8a_v84a_scalar_hybrid_aarch64_asm.S identical
+eb578bcfcdb0fefc8573e2d9925752671de97757  mldsa/src/fips202/native/aarch64/src/keccakf1600_round_constants.c                 identical
+94ac849f792405caa62807d6024539cb5ba095a5  mldsa/src/fips202/native/aarch64/x1_scalar.h                                       identical
+e0d087b13eda43fa94f10d44b4fca84897831bf7  mldsa/src/fips202/native/aarch64/x1_v84a.h                                         identical
+53e08fbca94d2090f4a93c373f31507db30e6500  mldsa/src/fips202/native/aarch64/x2_v84a.h                                         identical
+09465f83ac3181d46d078fc4f1a0d4b9feb6c856  mldsa/src/fips202/native/aarch64/x4_v8a_scalar.h                                   identical
+cf2837b3dcf418797d201e3adfe5a462a53b91cb  mldsa/src/fips202/native/aarch64/x4_v8a_v84a_scalar.h                              identical
+7abac85a4edae741740d62bfe8cce209f9b0bab3  mldsa/src/fips202/native/api.h                                                     identical
+6419518e8682d2e0e8171ff4b6541ed9f3a9b00e  mldsa/src/fips202/native/auto.h                                                    identical
+434c96ea78cadec4a851aa7491c4ae2c48bb4fd0  mldsa/src/fips202/native/x86_64/auto.h                                             identical
+e1857cc4cf0bb365eba807fdc8ec70a5a0785c35  mldsa/src/fips202/native/x86_64/keccak_f1600_x1_avx512.h                           identical
+aea86df8b332b718019def08b4091bdaeedc3133  mldsa/src/fips202/native/x86_64/keccak_f1600_x4_avx2.h                             identical
+387f3d3173ef8ad01ce0d2f60577854c8b119732  mldsa/src/fips202/native/x86_64/keccak_f1600_x4_avx512.h                           identical
+4913f23745f0455a23614ec6d5218a85b582c704  mldsa/src/fips202/native/x86_64/src/fips202_native_x86_64.h                        identical
+9e388f5d5a625c45129ea7183f86f4129094f877  mldsa/src/fips202/native/x86_64/src/keccak_f1600_x1_avx512_asm.S                   identical
+f8c54c097de5118908ddc646298becdc9f242360  mldsa/src/fips202/native/x86_64/src/keccak_f1600_x4_avx2_asm.S                     identical
+1cc68bb309eeb0ed797148b35f55559bfb32e2ff  mldsa/src/fips202/native/x86_64/src/keccak_f1600_x4_avx512_asm.S                   identical
+fe68e2080440f0cc998b5fc136ed55e7ce67e0e6  mldsa/src/fips202/native/x86_64/src/keccakf1600_constants.c                        identical
+2f5984572b4b7729b0da62cc9658b266575890dc  mldsa/src/native/aarch64/meta.h                                                    modified
+59bd04206f16781b80612d5e7705c55978b53a87  mldsa/src/native/aarch64/src/aarch64_zetas.c                                       identical
+3490f0ab8b07d03bc07997f6c0f628ab58514bb4  mldsa/src/native/aarch64/src/arith_native_aarch64.h                                identical
+e8966085084001f7586d6e67a788240906636cb6  mldsa/src/native/aarch64/src/mldsa_intt_aarch64_asm.S                              identical
+911a65215291612627265d3eab13c26f05049ac5  mldsa/src/native/aarch64/src/mldsa_ntt_aarch64_asm.S                               identical
+9a812596090d7757a04c5b58480f14798fd4f3a4  mldsa/src/native/aarch64/src/mldsa_pointwise_montgomery_aarch64_asm.S              identical
+a78ec73b3fb60bdcebf153705a6c9c77369fe221  mldsa/src/native/aarch64/src/mldsa_poly_caddq_aarch64_asm.S                        identical
+5068c9f50449b0cfcca5a030b939c2991bb0bda7  mldsa/src/native/aarch64/src/mldsa_poly_chknorm_aarch64_asm.S                      identical
+4305cedf5f727cb6953d9e77bd076ab2879bb1f1  mldsa/src/native/aarch64/src/mldsa_poly_decompose_32_aarch64_asm.S                 identical
+b4fee13868b828e8ebb228619628a895cc2fc1a3  mldsa/src/native/aarch64/src/mldsa_poly_decompose_88_aarch64_asm.S                 identical
+6a0d90a274f69faab3fbc48975bdc3128bf53b22  mldsa/src/native/aarch64/src/mldsa_poly_use_hint_32_aarch64_asm.S                  identical
+79420f5189c241c523a6509c90b28021d51fc42f  mldsa/src/native/aarch64/src/mldsa_poly_use_hint_88_aarch64_asm.S                  identical
+1c4ee5d423ab3d60e78d801f6d95f07679fa5fb0  mldsa/src/native/aarch64/src/mldsa_polyvecl_pointwise_acc_montgomery_l4_aarch64_asm.S identical
+d55225c7cf8866779b099111e15d667628abc5b9  mldsa/src/native/aarch64/src/mldsa_polyvecl_pointwise_acc_montgomery_l5_aarch64_asm.S identical
+268369e9024e23d39df362e9bdc462c7578171a3  mldsa/src/native/aarch64/src/mldsa_polyvecl_pointwise_acc_montgomery_l7_aarch64_asm.S identical
+7d8473467b09f806541d80ff30e5ad0cb96c0ed9  mldsa/src/native/aarch64/src/mldsa_polyz_unpack_17_aarch64_asm.S                   identical
+4f712993ca8835a5438e3675ea2c1550f79411bf  mldsa/src/native/aarch64/src/mldsa_polyz_unpack_19_aarch64_asm.S                   identical
+75686ac1f482d404efbbc613f45a1bfec6d49e93  mldsa/src/native/aarch64/src/mldsa_rej_uniform_aarch64_asm.S                       identical
+d319de38791f9091d40342f56ad7cd7026bd2481  mldsa/src/native/aarch64/src/mldsa_rej_uniform_eta2_aarch64_asm.S                  identical
+10202a770b87a91d589cc0db53ee999f537883f9  mldsa/src/native/aarch64/src/mldsa_rej_uniform_eta4_aarch64_asm.S                  identical
+e832106b46bf020a8fe2e848576c9e857a377366  mldsa/src/native/aarch64/src/polyz_unpack_table.c                                  identical
+b10609552512a60591e0b58724180f235b7d9082  mldsa/src/native/aarch64/src/rej_uniform_eta_table.c                               identical
+f4a4c482ecc93fb6d2f54a663a45e609a669966c  mldsa/src/native/aarch64/src/rej_uniform_table.c                                   identical
+c2eb79fbb9b721b7a38d54329366c90a3d72f532  mldsa/src/native/api.h                                                             identical
+00d200c1087c5bc637d61d2c694e5e82701ee680  mldsa/src/native/meta.h                                                            identical
+eeb4bc63edebc97c61908ae168544b315d6699b7  mldsa/src/native/x86_64/meta.h                                                     modified
+7474a9f0ad60a38c578b6979d3e2215190254271  mldsa/src/native/x86_64/src/arith_native_x86_64.h                                  identical
+03772d7f637f99a3d3a85084fb368858ab2aa4ad  mldsa/src/native/x86_64/src/consts.c                                               identical
+5d48e115131ae5038450ab72ba33870136edbc95  mldsa/src/native/x86_64/src/consts.h                                               identical
+b1cb085079904bb188b64c7e5c75c985c13427e2  mldsa/src/native/x86_64/src/mldsa_intt_avx2_asm.S                                  identical
+be5b5f9061b0397a78ddc885cdb0276b95c9a3f4  mldsa/src/native/x86_64/src/mldsa_ntt_avx2_asm.S                                   identical
+8497f7d9640183f87cf564369e042ee28b3dc29b  mldsa/src/native/x86_64/src/mldsa_nttunpack_avx2_asm.S                             identical
+22935926ce36927a18b9b10d021b5d353021cdd2  mldsa/src/native/x86_64/src/mldsa_pointwise_acc_l4_avx2_asm.S                      identical
+94ccce56e205f2c719dfde43287c291320a5410a  mldsa/src/native/x86_64/src/mldsa_pointwise_acc_l5_avx2_asm.S                      identical
+e2ce9aa9df568e95a9213705cf2c34cac607d0bc  mldsa/src/native/x86_64/src/mldsa_pointwise_acc_l7_avx2_asm.S                      identical
+bab3417a5ea8de9cf649a730b99d7d1496c005e5  mldsa/src/native/x86_64/src/mldsa_pointwise_avx2_asm.S                             identical
+d291ffccecb404c80bc5494f1aa8635598cb9726  mldsa/src/native/x86_64/src/mldsa_poly_caddq_avx2_asm.S                            identical
+a9efa3b2c7769d51559765fd3987cbb49e60d74a  mldsa/src/native/x86_64/src/mldsa_poly_chknorm_avx2_asm.S                          identical
+cf9721aac72d7ff1d23a477a9ca7056328a87ef6  mldsa/src/native/x86_64/src/mldsa_poly_decompose_32_avx2_asm.S                     identical
+86c35946d951d7906949a2148dbcdb432e167b55  mldsa/src/native/x86_64/src/mldsa_poly_decompose_88_avx2_asm.S                     identical
+9f4093ad86eff7e3b7e9c5109f425258ff038c51  mldsa/src/native/x86_64/src/mldsa_poly_use_hint_32_avx2_asm.S                      identical
+0f4a4bb7a7cc9fab6fe172e980ca2e18b5799b80  mldsa/src/native/x86_64/src/mldsa_poly_use_hint_88_avx2_asm.S                      identical
+71db60981dc2faecb51b667aeab1c58d47fbb2d2  mldsa/src/native/x86_64/src/mldsa_polyz_unpack_17_avx2_asm.S                       identical
+00ddfa4d068d4b64d16691d5b8fad270fc08d989  mldsa/src/native/x86_64/src/mldsa_polyz_unpack_19_avx2_asm.S                       identical
+2e290f9c9a6dca25c3875a9b6932c894be3b2245  mldsa/src/native/x86_64/src/mldsa_rej_uniform_avx2_asm.S                           identical
+69c614f60475ea2ad3c6186cdf949fb3635b753e  mldsa/src/native/x86_64/src/mldsa_rej_uniform_eta2_avx2_asm.S                      identical
+64bbe99e48f4eeeec6dc4f2f61da71aee78eeefd  mldsa/src/native/x86_64/src/mldsa_rej_uniform_eta4_avx2_asm.S                      identical
+c36da442544023aabc332adc08fd68a1ffdca90d  mldsa/src/native/x86_64/src/rej_uniform_table.c                                    identical
+bf52603d32dca3e99ba340980c0e9a5d1561ed0c  proofs/hol_light/bind.yml                                                          identical
+c0ada855ab504b91cd77971261c2230ced6f01b5  scripts/check-binary                                                               identical
