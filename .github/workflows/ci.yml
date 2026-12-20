@@ -248,31 +248,24 @@ jobs:
   # Component: the Rust port (src_rust/). The tests of the workspace with the lock file as
   # committed, on the current stable release and on the minimum version the crates declare.
   # No "cargo fmt --check" and no clippy: the tree does not pass either today (docs/CI.md).
-  #
-  # nc_sqisign is tested in an entry of its own that does not block: on main the crate does
-  # not compile on Linux (docs/CI.md, "Known defects found by this workflow"). The two blocking
-  # entries test the other crates of the workspace. When the crate is fixed, delete that entry
-  # and the "--exclude nc_sqisign" of the other two.
+  # Both entries test every crate of the workspace and both block.
   rust:
-    name: Rust port / ${{ matrix.scope }}, Rust ${{ matrix.rust }} (${{ matrix.role }})
+    name: Rust port / workspace, Rust ${{ matrix.rust }} (${{ matrix.role }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
         # sha256: of https://static.rust-lang.org/dist/rust-<version>-x86_64-unknown-linux-gnu.tar.xz,
         # as published in <archive>.sha256, copied on 2026-12-20.
         include:
-          - { scope: workspace without nc_sqisign, select: "--workspace --exclude nc_sqisign", rust: "1.100.1", role: stable,          experimental: false, sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea }
-          - { scope: workspace without nc_sqisign, select: "--workspace --exclude nc_sqisign", rust: "1.83.0",  role: minimum version, experimental: false, sha256: b6467a0e8a6c5dca35269785c994e4d80d89754d6c600162cc9146f90c87ee08 }
-          - { scope: nc_sqisign,                   select: "--package nc_sqisign",             rust: "1.100.1", role: "stable, known defect, does not block", experimental: true, sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea }
+          - { rust: "1.100.1", role: stable,          sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea }
+          - { rust: "1.83.0",  role: minimum version, sha256: b6467a0e8a6c5dca35269785c994e4d80d89754d6c600162cc9146f90c87ee08 }
     env:
       NC_RUST: ${{ matrix.rust }}
       NC_RUST_SHA256: ${{ matrix.sha256 }}
-      NC_SELECT: ${{ matrix.select }}
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
     steps:
@@ -289,19 +282,13 @@ jobs:
         working-directory: src_rust
         run: |
           cargo --version
-          read -r -a select <<< "$NC_SELECT"
-          cargo test "${select[@]}" --release --locked 2>&1 | tee "$RUNNER_TEMP/cargo.log"
-
-      - name: Mark a failure of an entry that does not block
-        if: failure() && matrix.experimental
-        run: |
-          echo "::warning title=Rust $NC_SELECT (does not block)::cargo test $NC_SELECT failed; this entry does not block the pull request, see docs/CI.md"
+          cargo test --workspace --release --locked 2>&1 | tee "$RUNNER_TEMP/cargo.log"
 
       - name: Summary
         if: always()
         run: |
           {
-            echo "### Rust port, \`cargo test $NC_SELECT\`, Rust $NC_RUST"
+            echo "### Rust port, \`cargo test --workspace\`, Rust $NC_RUST"
             echo
             if [ -f "$RUNNER_TEMP/cargo.log" ]; then
               awk '/^test result:/ { g++; p += $4; f += $6; i += $8 }
