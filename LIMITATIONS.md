@@ -612,12 +612,13 @@ and the certificate validation. Details and the exact versions tested:
 
 **OpenSSL provider (`ncprovider`)**
 
-- **Tested against OpenSSL 3.0.22, 3.2.6, 3.4.8 and 3.5.9 on Linux x86_64** (GCC 12.5 and
-  clang 22), **and against 3.6.5, 4.0.4 and 4.1.1** (GCC 12.5 only, 2026-12-20), as recorded
-  in its page. Not tested: OpenSSL 3.1, 3.3, macOS,
+- **Tested against OpenSSL 3.0.22, 3.2.6, 3.4.8, 3.5.9, 3.6.5, 4.0.4 and 4.1.1 on Linux
+  x86_64** with GCC 12.5 (2026-12-20); with clang 22 on that day against 3.5.9 and 4.1.1
+  only (3.6.5 and 4.0.4 never with clang; 3.0.22, 3.2.6 and 3.4.8 with clang on 2026-12-19,
+  before the changes below), as recorded in its page. Not tested: OpenSSL 3.1, 3.3, macOS,
   MSVC, a build against an installed libnewciphers, other TLS implementations on the other
   side, other post-quantum providers loaded at the same time, client certificates with
-  ML-DSA, certificate chains longer than a self-signed certificate, QUIC, the FIPS
+  ML-DSA or SLH-DSA, certificate chains longer than a self-signed certificate, QUIC, the FIPS
   provider next to this one. On Windows there was one cross-check with borrowed headers,
   which is not a supported build recipe.
 - **The module must be loaded by the libcrypto it was built for** (same major.minor
@@ -643,8 +644,23 @@ and the certificate validation. Details and the exact versions tested:
   kilobytes); fragmentation is done by libssl. With 4.1.1 the declaration changes behaviour
   only where ncprovider is loaded before the default provider; in the other order the
   handshakes ran on ncprovider before (details in its page).
-- **OpenSSL 3.0 and 3.1 have no provider signature algorithms in TLS.** ML-DSA certificates
-  work there for X.509 and EVP, not in a handshake. The hybrid groups work from 3.0 on.
+- **SLH-DSA in TLS 1.3 uses code points from an Internet-Draft** (since 2026-12-20). The
+  twelve SignatureScheme values 0x0911 to 0x091C (`slhdsa_sha2_128s` ... `slhdsa_shake_256f`)
+  are those of draft-reddy-tls-slhdsa-02 ("Use of SLH-DSA in TLS 1.3", 18 November 2025), an
+  individual Internet-Draft that expired on 22 May 2026 without a later revision. On
+  2026-12-20 the IANA "TLS SignatureScheme" registry listed the same values (Recommended
+  "N", reference draft-reddy-tls-slhdsa-01) and OpenSSL 4.1.1 used them. They are not an
+  RFC: names and values can still change, and a module with the old values then no longer
+  completes a handshake with peers that use the new ones. Tested: all twelve sets with
+  ncprovider on both sides (OpenSSL 3.2.6 to 4.1.1), and against OpenSSL's own SLH-DSA
+  schemes in both role assignments with 4.1.1, the only tested version that has them. Not
+  tested: any other TLS implementation, client certificates, certificate chains. A context
+  that uses the provider offers these schemes in its ClientHello without being asked. A
+  handshake carries two SLH-DSA signatures (certificate and CertificateVerify), 16 to 100
+  kilobytes in all; the "s" sets sign slowly.
+- **OpenSSL 3.0 and 3.1 have no provider signature algorithms in TLS.** ML-DSA and SLH-DSA
+  certificates work there for X.509 and EVP, not in a handshake. The hybrid groups work
+  from 3.0 on.
 - **With OpenSSL 3.5 and later and `overlap = on`, a fetch without a property query is not
   defined by OpenSSL.** Always give `?provider=ncprovider`.
 - **Wrong alert for an invalid server key share.** RFC 10024 wants `illegal_parameter`;
@@ -656,7 +672,7 @@ and the certificate validation. Details and the exact versions tested:
   private key is taken as it is; its root is not recomputed. Signing with update/final
   buffers the message in memory (limit 1 GiB).
 - Not exposed: the round-3 signature candidates, the pre-hash variants, X-Wing and HQC as
-  TLS groups, SLH-DSA as a TLS signature algorithm. HQC keys exist only as raw bytes.
+  TLS groups. HQC keys exist only as raw bytes.
 - **The provider sets no group list.** Which groups a connection offers is decided by
   OpenSSL and the application. The examples of its page use
   `SecP384r1MLKEM1024:X25519MLKEM768` and ML-DSA-87; a list of hybrid groups only fails

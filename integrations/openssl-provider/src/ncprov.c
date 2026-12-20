@@ -173,11 +173,35 @@ static const OSSL_PARAM tls_group_params[3][11] = {
 
 #ifdef OSSL_CAPABILITY_TLS_SIGALG_NAME /* OpenSSL >= 3.2 */
 /* ML-DSA in TLS 1.3: SignatureScheme code points mldsa44 0x0904, mldsa65 0x0905,
- * mldsa87 0x0906 (the values OpenSSL 3.5 uses for its own ML-DSA). */
-static const NCPROV_TLS_CONST tls_sigalg_const[3] = {
-    { 0x0904, 128, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 },
-    { 0x0905, 192, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 },
-    { 0x0906, 256, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 },
+ * mldsa87 0x0906 (the values OpenSSL 3.5 uses for its own ML-DSA).
+ *
+ * SLH-DSA in TLS 1.3: the twelve SignatureScheme code points 0x0911 .. 0x091C of
+ * draft-reddy-tls-slhdsa-02 ("Use of SLH-DSA in TLS 1.3", 18 November 2025, an individual
+ * Internet-Draft that expired on 22 May 2026), Section 3 and Section 6. They are in the IANA
+ * "TLS SignatureScheme" registry (Recommended: N, reference draft-reddy-tls-slhdsa-01; seen
+ * 2026-12-20) and are the values of OpenSSL 4.1 (include/internal/tlssigalgs.h,
+ * TLSEXT_SIGALG_slhdsa_*, and providers/common/capabilities.c; added by OpenSSL commit
+ * 4a08aa1346). PROVISIONAL: not an RFC; the names and values follow the draft and may change
+ * with it. The signature is the pure variant with an empty context string over the TLS 1.3
+ * CertificateVerify content (RFC 8446 Sec. 4.4.3); the draft forbids the schemes in TLS 1.2.
+ * Names, object identifiers and security bits are those of OpenSSL 4.1's own entries. */
+#define NCPROV_TLS_SIGALG_COUNT 15
+static const NCPROV_TLS_CONST tls_sigalg_const[NCPROV_TLS_SIGALG_COUNT] = {
+    { 0x0904, 128, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* mldsa44 */
+    { 0x0905, 192, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* mldsa65 */
+    { 0x0906, 256, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* mldsa87 */
+    { 0x0911, 128, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* slhdsa_sha2_128s */
+    { 0x0912, 128, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* slhdsa_sha2_128f */
+    { 0x0913, 192, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* slhdsa_sha2_192s */
+    { 0x0914, 192, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* slhdsa_sha2_192f */
+    { 0x0915, 256, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* slhdsa_sha2_256s */
+    { 0x0916, 256, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* slhdsa_sha2_256f */
+    { 0x0917, 128, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* slhdsa_shake_128s */
+    { 0x0918, 128, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* slhdsa_shake_128f */
+    { 0x0919, 192, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* slhdsa_shake_192s */
+    { 0x091A, 192, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* slhdsa_shake_192f */
+    { 0x091B, 256, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* slhdsa_shake_256s */
+    { 0x091C, 256, TLS1_3_VERSION, 0, NCPROV_MIN_DTLS, NCPROV_MAX_DTLS, 0 }, /* slhdsa_shake_256f */
 };
 
 /* The DTLS range of a signature algorithm is an optional part of the capability (libssl
@@ -209,10 +233,22 @@ static const NCPROV_TLS_CONST tls_sigalg_const[3] = {
         OSSL_PARAM_END                                                                       \
     }
 
-static const OSSL_PARAM tls_sigalg_params[3][10] = {
+static const OSSL_PARAM tls_sigalg_params[NCPROV_TLS_SIGALG_COUNT][10] = {
     NCPROV_TLS_SIGALG("mldsa44", "ML-DSA-44", "2.16.840.1.101.3.4.3.17", 0),
     NCPROV_TLS_SIGALG("mldsa65", "ML-DSA-65", "2.16.840.1.101.3.4.3.18", 1),
     NCPROV_TLS_SIGALG("mldsa87", "ML-DSA-87", "2.16.840.1.101.3.4.3.19", 2),
+    NCPROV_TLS_SIGALG("slhdsa_sha2_128s", "SLH-DSA-SHA2-128s", "2.16.840.1.101.3.4.3.20", 3),
+    NCPROV_TLS_SIGALG("slhdsa_sha2_128f", "SLH-DSA-SHA2-128f", "2.16.840.1.101.3.4.3.21", 4),
+    NCPROV_TLS_SIGALG("slhdsa_sha2_192s", "SLH-DSA-SHA2-192s", "2.16.840.1.101.3.4.3.22", 5),
+    NCPROV_TLS_SIGALG("slhdsa_sha2_192f", "SLH-DSA-SHA2-192f", "2.16.840.1.101.3.4.3.23", 6),
+    NCPROV_TLS_SIGALG("slhdsa_sha2_256s", "SLH-DSA-SHA2-256s", "2.16.840.1.101.3.4.3.24", 7),
+    NCPROV_TLS_SIGALG("slhdsa_sha2_256f", "SLH-DSA-SHA2-256f", "2.16.840.1.101.3.4.3.25", 8),
+    NCPROV_TLS_SIGALG("slhdsa_shake_128s", "SLH-DSA-SHAKE-128s", "2.16.840.1.101.3.4.3.26", 9),
+    NCPROV_TLS_SIGALG("slhdsa_shake_128f", "SLH-DSA-SHAKE-128f", "2.16.840.1.101.3.4.3.27", 10),
+    NCPROV_TLS_SIGALG("slhdsa_shake_192s", "SLH-DSA-SHAKE-192s", "2.16.840.1.101.3.4.3.28", 11),
+    NCPROV_TLS_SIGALG("slhdsa_shake_192f", "SLH-DSA-SHAKE-192f", "2.16.840.1.101.3.4.3.29", 12),
+    NCPROV_TLS_SIGALG("slhdsa_shake_256s", "SLH-DSA-SHAKE-256s", "2.16.840.1.101.3.4.3.30", 13),
+    NCPROV_TLS_SIGALG("slhdsa_shake_256f", "SLH-DSA-SHAKE-256f", "2.16.840.1.101.3.4.3.31", 14),
 };
 #endif
 
@@ -234,7 +270,7 @@ int ncprov_get_capabilities(void *provctx, const char *capability, OSSL_CALLBACK
     }
 #ifdef OSSL_CAPABILITY_TLS_SIGALG_NAME
     if (strcmp(capability, "TLS-SIGALG") == 0) {
-        for (i = 0; i < 3; i++) {
+        for (i = 0; i < NCPROV_TLS_SIGALG_COUNT; i++) {
             if (!cb(tls_sigalg_params[i], arg))
                 return 0;
         }

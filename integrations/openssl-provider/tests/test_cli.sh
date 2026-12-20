@@ -216,6 +216,39 @@ else
   skipm "ML-DSA certificates in TLS need provider signature algorithms, OpenSSL >= 3.2 (this is $VER)"
 fi
 
+# ---- SLH-DSA certificates in TLS 1.3 (OpenSSL >= 3.2) ----
+# SignatureScheme names and code points of draft-reddy-tls-slhdsa-02. Stock OpenSSL has them
+# from 4.1 on; "openssl list -tls-signature-algorithms" (OpenSSL >= 3.5) shows whether.
+native_slh=0
+$STOCK list -tls-signature-algorithms 2>/dev/null | grep -q slhdsa_sha2_128f && native_slh=1
+if [ $tls_sigalg = 1 ]; then
+  if $STOCK list -help 2>&1 | grep -q -- '-tls-signature-algorithms'; then
+    # (where stock OpenSSL has them as well, the list names each of them twice)
+    check "ncprovider's twelve SLH-DSA signature schemes are known to libssl" \
+      "[ \$($NC list -tls-signature-algorithms | tr ':' '\n' | grep '^slhdsa_' | sort -u | wc -l) = 12 ]"
+  fi
+  # default signature algorithm lists on both sides
+  tls "SLH-DSA-SHA2-128f certificate: s_server=ncprovider, s_client=ncprovider" "$NC" "$NC" slh.crt slh.key X25519MLKEM768
+  # both sides restricted to the one scheme. OpenSSL 3.2 to 3.4 know a provider's scheme by
+  # its algorithm name only, 3.5 and later by its SignatureScheme name.
+  slhname=slhdsa_sha2_128f
+  case "$VER" in 3.2.*|3.3.*|3.4.*) slhname=SLH-DSA-SHA2-128f;; esac
+  tls "SLH-DSA-SHA2-128f certificate, -sigalgs $slhname: both ncprovider" "$NC" "$NC" slh.crt slh.key X25519MLKEM768 -tls1_3 "-sigalgs $slhname"
+  if [ $native_slh = 1 ]; then
+    # stock OpenSSL >= 4.1 offers its own SLH-DSA schemes by default as well: once without
+    # and once with -sigalgs
+    tls "SLH-DSA-SHA2-128f certificate: s_server=ncprovider, s_client=stock (default lists)" "$NC" "$STOCK" slh.crt slh.key X25519MLKEM768
+    tls "SLH-DSA-SHA2-128f certificate: s_server=ncprovider, s_client=stock" "$NC" "$STOCK" slh.crt slh.key X25519MLKEM768 -tls1_3 "-sigalgs slhdsa_sha2_128f"
+    check "stock OpenSSL: SLH-DSA-SHAKE-192f key and certificate" \
+      "$STOCK genpkey -algorithm SLH-DSA-SHAKE-192f -out ns.key && $STOCK req -x509 -new -config stock.cnf -key ns.key -days 2 -out ns.crt"
+    tls "SLH-DSA-SHAKE-192f certificate: s_server=stock, s_client=ncprovider" "$STOCK" "$NC" ns.crt ns.key X25519MLKEM768 -tls1_3 "-sigalgs slhdsa_shake_192f"
+  else
+    skipm "SLH-DSA certificates against stock OpenSSL need its own SLH-DSA signature schemes, OpenSSL >= 4.1 (this is $VER)"
+  fi
+else
+  skipm "SLH-DSA certificates in TLS need provider signature algorithms, OpenSSL >= 3.2 (this is $VER)"
+fi
+
 # ---- 4. DTLS 1.3 (OpenSSL >= 4.1): the same groups and ML-DSA certificates over UDP ----
 if $STOCK s_client -help 2>&1 | grep -q -- '-dtls1_3'; then
   for g in X25519MLKEM768 SecP256r1MLKEM768 SecP384r1MLKEM1024; do
@@ -231,6 +264,8 @@ if $STOCK s_client -help 2>&1 | grep -q -- '-dtls1_3'; then
   tls "DTLS 1.3 SecP256r1MLKEM768: s_server=stock, s_client=ncprovider (loaded first)" "$STOCK" "$NCFIRST" ec.crt ec.key SecP256r1MLKEM768 -dtls1_3
   tls "DTLS 1.3 ML-DSA-65 certificate: s_server=ncprovider, s_client=stock" "$NC" "$STOCK" mldsa.crt mldsa.key X25519MLKEM768 -dtls1_3
   tls "DTLS 1.3 ML-DSA-44 certificate: s_server=stock, s_client=ncprovider" "$STOCK" "$NC" n.crt n.key X25519MLKEM768 -dtls1_3
+  tls "DTLS 1.3 SLH-DSA-SHA2-128f certificate: s_server=ncprovider, s_client=stock" "$NC" "$STOCK" slh.crt slh.key X25519MLKEM768 -dtls1_3 "-sigalgs slhdsa_sha2_128f"
+  tls "DTLS 1.3 SLH-DSA-SHAKE-192f certificate: s_server=stock, s_client=ncprovider" "$STOCK" "$NC" ns.crt ns.key X25519MLKEM768 -dtls1_3 "-sigalgs slhdsa_shake_192f"
 else
   skipm "DTLS 1.3 connections need OpenSSL >= 4.1 (this is $VER; its s_client has no -dtls1_3)"
 fi

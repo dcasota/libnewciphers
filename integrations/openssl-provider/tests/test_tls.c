@@ -12,7 +12,10 @@
  *         ECDSA P-256 certificate, nc <-> native in both role assignments (OpenSSL >= 3.5 for
  *         the native side) and nc <-> nc; HelloRetryRequest; tampered key shares.
  * Part 2: ML-DSA certificates (TLS-SIGALG capability, OpenSSL >= 3.2), nc <-> native.
- * Part 3: the same groups and ML-DSA certificates in DTLS 1.3 (OpenSSL >= 4.1), over
+ * Part 3: SLH-DSA certificates with the SignatureScheme code points 0x0911 .. 0x091C of
+ *         draft-reddy-tls-slhdsa-02 (OpenSSL >= 3.2), nc <-> nc, and nc <-> native where
+ *         OpenSSL has these signature schemes itself (>= 4.1).
+ * Part 4: the same groups, ML-DSA and SLH-DSA certificates in DTLS 1.3 (OpenSSL >= 4.1), over
  *         in-memory datagram pairs; the datagrams of every handshake are counted.
  *
  * usage: test_tls <directory containing ncprovider.so>
@@ -31,7 +34,7 @@
 
 static OSSL_LIB_CTX *nat_ctx, *nc_ctx, *first_ctx;
 static OSSL_PROVIDER *ncprov, *first_prov, *first_def;
-static int native_hybrid, native_mldsa;
+static int native_hybrid, native_mldsa, native_slh_tls;
 /* 1: the connections that follow are DTLS 1.3 instead of TLS 1.3 */
 static int use_dtls;
 /* DTLS: largest datagram both sides may send. An in-memory datagram pair has no path MTU that
@@ -209,9 +212,10 @@ static void peer_free(PEER *p)
     BIO_free(p->net);
 }
 
-/* Locate KeyShareEntry.key_exchange in the first record (ClientHello or ServerHello). */
-static unsigned char *find_key_share(unsigned char *buf, size_t len, int server, size_t *kslen,
-                                     unsigned *group)
+/* Locate an extension in the first record of a TLS flight (ClientHello or ServerHello);
+ * returns its content and sets *extlen. */
+static unsigned char *find_extension(unsigned char *buf, size_t len, int server, unsigned want,
+                                     size_t *extlen)
 {
     size_t p = 5 + 4 + 2 + 32, end, l;
 
@@ -238,20 +242,57 @@ static unsigned char *find_key_share(unsigned char *buf, size_t len, int server,
         unsigned type = ((unsigned)buf[p] << 8) | buf[p + 1];
 
         l = ((size_t)buf[p + 2] << 8) | buf[p + 3];
-        if (type == 51) {
-            size_t q = p + 4 + (server ? 0 : 2);
-
-            if (q + 4 > end)
-                return NULL;
-            *group = ((unsigned)buf[q] << 8) | buf[q + 1];
-            *kslen = ((size_t)buf[q + 2] << 8) | buf[q + 3];
-            if (q + 4 + *kslen > end)
-                return NULL;
-            return buf + q + 4;
+        if (p + 4 + l > end)
+            return NULL;
+        if (type == want) {
+            *extlen = l;
+            return buf + p + 4;
         }
         p += 4 + l;
     }
     return NULL;
+}
+
+/* Locate KeyShareEntry.key_exchange in the first record (ClientHello or ServerHello). */
+static unsigned char *find_key_share(unsigned char *buf, size_t len, int server, size_t *kslen,
+                                     unsigned *group)
+{
+    size_t l = 0, q = server ? 0 : 2;
+    unsigned char *e = find_extension(buf, len, server, 51, &l);
+
+    if (e == NULL || q + 4 > l)
+        return NULL;
+    *group = ((unsigned)e[q] << 8) | e[q + 1];
+    *kslen = ((size_t)e[q + 2] << 8) | e[q + 3];
+    if (q + 4 + *kslen > l)
+        return NULL;
+    return e + q + 4;
+}
+
+/* The SignatureScheme values a TLS ClientHello offers (extension signature_algorithms, 13):
+ * sets sigalg_seen if watch_sigalg is among them, and counts them. Looked at once per
+ * connection, in the first flight of the client. */
+static unsigned watch_sigalg;
+static int sigalg_seen, sigalg_offered;
+
+static void watch_client_hello(unsigned char *buf, size_t len)
+{
+    size_t l = 0, i, n;
+    unsigned char *e;
+
+    if (use_dtls || sigalg_offered != 0)
+        return;
+    e = find_extension(buf, len, 0, 13, &l);
+    if (e == NULL || l < 2)
+        return;
+    n = ((size_t)e[0] << 8) | e[1];
+    if (n + 2 > l)
+        return;
+    for (i = 0; i + 1 < n; i += 2) {
+        sigalg_offered++;
+        if ((((unsigned)e[2 + i] << 8) | e[3 + i]) == watch_sigalg)
+            sigalg_seen = 1;
+    }
 }
 
 static int tamper_done;
@@ -306,6 +347,8 @@ static int transfer(PEER *from, PEER *to, int from_server, int tamper, unsigned 
             if ((size_t)n > dgram[from_server].max)
                 dgram[from_server].max = (size_t)n;
         }
+        if (!from_server)
+            watch_client_hello(buf, (size_t)n);
         tamper_flight(buf, (size_t)n, from_server, tamper, group_id);
         if (BIO_write(to->rbio, buf, n) != n)
             return -1;
@@ -334,6 +377,7 @@ static int do_handshake(PEER *c, PEER *s, int tamper, unsigned group_id)
     int i;
 
     tamper_done = 0;
+    sigalg_seen = sigalg_offered = 0;
     memset(dgram, 0, sizeof(dgram));
     for (i = 0; i < 16; i++) {
         step(c);
@@ -570,9 +614,27 @@ static void test_groups(void)
              "SecP384r1MLKEM1024 need OpenSSL >= 3.5 (only ncprovider <-> ncprovider was run)");
 }
 
-/* ---- ML-DSA certificates ---- */
+/* ---- ML-DSA and SLH-DSA certificates ----
+ * sigalgs: NULL (the default list of libssl) or the SignatureScheme name both sides are
+ * restricted to.
+ * code: 0, or the SignatureScheme value that must be in the ClientHello (TLS only). */
 
-static void run_sig(const char *alg, int cside, int sside)
+/* Restrict a context to one signature scheme of a provider. From OpenSSL 3.5 on the list
+ * takes the SignatureScheme name of the TLS-SIGALG capability ("slhdsa_sha2_128f"); 3.2 to
+ * 3.4 know a provider's scheme by its algorithm name only ("SLH-DSA-SHA2-128f"). */
+static int set_sigalg(SSL_CTX *ctx, const char *scheme, const char *alg)
+{
+    int ok;
+
+    ERR_set_mark();
+    ok = SSL_CTX_set1_sigalgs_list(ctx, scheme) == 1
+         || SSL_CTX_set1_sigalgs_list(ctx, alg) == 1;
+    ERR_pop_to_mark();
+    return ok;
+}
+
+static void run_sig_ex(const char *alg, int cside, int sside, const char *sigalgs,
+                       unsigned code)
 {
     OSSL_LIB_CTX *sl = side_ctx(sside);
     const char *sprop = side_propq(sside);
@@ -592,6 +654,9 @@ static void run_sig(const char *alg, int cside, int sside)
     CHECK(key != NULL && cert != NULL && ccert != NULL && cctx != NULL && sctx != NULL);
     if (key == NULL || cert == NULL || ccert == NULL || cctx == NULL || sctx == NULL)
         goto end;
+    if (sigalgs != NULL)
+        CHECK(set_sigalg(cctx, sigalgs, alg) && set_sigalg(sctx, sigalgs, alg));
+    watch_sigalg = code;
     CHECK(t_is_from(key, sside != SIDE_NATIVE ? "ncprovider" : "default"));
     CHECK(SSL_CTX_use_certificate(sctx, cert) == 1 && SSL_CTX_use_PrivateKey(sctx, key) == 1);
     CHECK(SSL_CTX_check_private_key(sctx) == 1);
@@ -607,6 +672,8 @@ static void run_sig(const char *alg, int cside, int sside)
          && SSL_get_verify_result(c.ssl) == X509_V_OK
          && SSL_get_peer_signature_type_nid(c.ssl, &nid) == 1
          && exchange_data(&c, &s, 0, "ping") && exchange_data(&s, &c, 1, "pong");
+    if (code != 0 && !use_dtls)
+        ok = ok && sigalg_seen && (sigalgs == NULL || sigalg_offered == 1);
     if (sside != SIDE_NATIVE)
         ok = ok && t_stat(sp, "nc-sign-count") == sg0 + 1;
     else
@@ -615,9 +682,13 @@ static void run_sig(const char *alg, int cside, int sside)
         ok = ok && t_stat(cp, "nc-verify-count") > vf0;
     else
         ok = ok && t_stat(cp, "nc-verify-count") == vf0;
-    printf("%-4s %-10s certificate: client=%-10s server=%-10s peer signature type %s%s\n",
+    printf("%-4s %-18s certificate: client=%-10s server=%-10s peer signature type %s%s",
            ok ? "ok" : "FAIL", alg, side_name(cside), side_name(sside),
            done && nid != 0 ? OBJ_nid2sn(nid) : "-", done ? "" : " (no handshake)");
+    if (code != 0 && !use_dtls)
+        printf(", ClientHello %s 0x%04X (%d schemes offered)", sigalg_seen ? "offers" : "LACKS",
+               code, sigalg_offered);
+    printf("\n");
     print_dgrams();
     CHECK(dgrams_fit());
     CHECK(ok);
@@ -629,6 +700,11 @@ static void run_sig(const char *alg, int cside, int sside)
     X509_free(cert);
     X509_free(ccert);
     EVP_PKEY_free(key);
+}
+
+static void run_sig(const char *alg, int cside, int sside)
+{
+    run_sig_ex(alg, cside, sside, NULL, 0);
 }
 
 static void test_sigalgs(void)
@@ -654,6 +730,76 @@ static void test_sigalgs(void)
     if (!native_mldsa)
         SKIP("ML-DSA handshakes against OpenSSL's own ML-DSA need OpenSSL >= 3.5 "
              "(only ncprovider <-> ncprovider was run)");
+}
+
+/* ---- SLH-DSA certificates ----
+ * SignatureScheme names and values of draft-reddy-tls-slhdsa-02 (the IANA registry and
+ * OpenSSL 4.1 have the same). */
+struct slh_set {
+    const char *alg, *iana;
+    unsigned code;
+};
+static const struct slh_set slh_sets[12] = {
+    { "SLH-DSA-SHA2-128s", "slhdsa_sha2_128s", 0x0911 },
+    { "SLH-DSA-SHA2-128f", "slhdsa_sha2_128f", 0x0912 },
+    { "SLH-DSA-SHA2-192s", "slhdsa_sha2_192s", 0x0913 },
+    { "SLH-DSA-SHA2-192f", "slhdsa_sha2_192f", 0x0914 },
+    { "SLH-DSA-SHA2-256s", "slhdsa_sha2_256s", 0x0915 },
+    { "SLH-DSA-SHA2-256f", "slhdsa_sha2_256f", 0x0916 },
+    { "SLH-DSA-SHAKE-128s", "slhdsa_shake_128s", 0x0917 },
+    { "SLH-DSA-SHAKE-128f", "slhdsa_shake_128f", 0x0918 },
+    { "SLH-DSA-SHAKE-192s", "slhdsa_shake_192s", 0x0919 },
+    { "SLH-DSA-SHAKE-192f", "slhdsa_shake_192f", 0x091A },
+    { "SLH-DSA-SHAKE-256s", "slhdsa_shake_256s", 0x091B },
+    { "SLH-DSA-SHAKE-256f", "slhdsa_shake_256f", 0x091C },
+};
+
+static void test_slh_sigalgs(void)
+{
+    int i;
+
+    if (OpenSSL_version_num() < 0x30200000L) {
+        SKIP("SLH-DSA certificates in TLS need provider signature algorithms (TLS-SIGALG), "
+             "OpenSSL >= 3.2");
+        return;
+    }
+    printf("SLH-DSA (draft-reddy-tls-slhdsa-02 code points):\n");
+    {
+        /* which name a signature algorithm list of this libssl takes for these schemes */
+        SSL_CTX *probe = SSL_CTX_new_ex(nc_ctx, NC_PREF, TLS_client_method());
+        int by_scheme, by_alg;
+
+        ERR_set_mark();
+        by_scheme = probe != NULL && SSL_CTX_set1_sigalgs_list(probe, "slhdsa_sha2_128f") == 1;
+        by_alg = probe != NULL && SSL_CTX_set1_sigalgs_list(probe, "SLH-DSA-SHA2-128f") == 1;
+        ERR_pop_to_mark();
+        SSL_CTX_free(probe);
+        printf("info: SSL_CTX_set1_sigalgs_list accepts \"slhdsa_sha2_128f\": %s, "
+               "\"SLH-DSA-SHA2-128f\": %s\n", by_scheme ? "yes" : "no", by_alg ? "yes" : "no");
+        CHECK(by_scheme || by_alg);
+    }
+    /* What a client context that prefers ncprovider offers without any configuration, and
+     * whether a handshake with an SLH-DSA certificate then works. */
+    run_sig_ex("SLH-DSA-SHA2-128f", SIDE_NC, SIDE_NC, NULL, 0x0912);
+    for (i = 0; i < 12; i++) {
+        const struct slh_set *t = &slh_sets[i];
+
+        /* both sides restricted to the one scheme: its code point is the only one offered */
+        run_sig_ex(t->alg, SIDE_NC, SIDE_NC, t->iana, t->code);
+        if (native_slh_tls) {
+            run_sig_ex(t->alg, SIDE_NATIVE, SIDE_NC, t->iana, t->code);
+            run_sig_ex(t->alg, SIDE_NC, SIDE_NATIVE, t->iana, t->code);
+        }
+    }
+    /* ncprovider loaded before the default provider */
+    run_sig_ex("SLH-DSA-SHA2-128f", SIDE_NC1ST, SIDE_NC1ST, "slhdsa_sha2_128f", 0x0912);
+    if (native_slh_tls) {
+        run_sig_ex("SLH-DSA-SHA2-128f", SIDE_NATIVE, SIDE_NC1ST, "slhdsa_sha2_128f", 0x0912);
+        run_sig_ex("SLH-DSA-SHA2-128f", SIDE_NC1ST, SIDE_NATIVE, "slhdsa_sha2_128f", 0x0912);
+    }
+    if (!native_slh_tls)
+        SKIP("SLH-DSA handshakes against OpenSSL's own SLH-DSA signature schemes need "
+             "OpenSSL >= 4.1 (only ncprovider <-> ncprovider was run)");
 }
 
 /* ---- DTLS 1.3 ----
@@ -715,6 +861,17 @@ static void test_dtls(void)
     dtls_mtu = 576;
     run_sig("ML-DSA-87", SIDE_NC, SIDE_NC);
     dtls_mtu = T_DTLS_MTU_DEFAULT;
+    /* SLH-DSA: the smallest and the largest signature (7856 and 49856 bytes) */
+    run_sig_ex("SLH-DSA-SHA2-128s", SIDE_NC, SIDE_NC, "slhdsa_sha2_128s", 0);
+    run_sig_ex("SLH-DSA-SHAKE-256f", SIDE_NC, SIDE_NC, "slhdsa_shake_256f", 0);
+    if (native_slh_tls) {
+        run_sig_ex("SLH-DSA-SHAKE-256f", SIDE_NATIVE, SIDE_NC, "slhdsa_shake_256f", 0);
+        run_sig_ex("SLH-DSA-SHAKE-256f", SIDE_NC, SIDE_NATIVE, "slhdsa_shake_256f", 0);
+    }
+    run_sig_ex("SLH-DSA-SHA2-128f", SIDE_NC1ST, SIDE_NC1ST, "slhdsa_sha2_128f", 0);
+    dtls_mtu = 576;
+    run_sig_ex("SLH-DSA-SHAKE-256f", SIDE_NC, SIDE_NC, "slhdsa_shake_256f", 0);
+    dtls_mtu = T_DTLS_MTU_DEFAULT;
     use_dtls = 0;
 #else
     SKIP("DTLS 1.3 handshakes need OpenSSL >= 4.1 (this OpenSSL has no DTLS 1.3; the provider "
@@ -744,6 +901,16 @@ int main(int argc, char **argv)
     }
     native_hybrid = t_native_has(nat_ctx, "X25519MLKEM768");
     native_mldsa = t_native_has(nat_ctx, "ML-DSA-65");
+    {
+        /* does this libssl know the SLH-DSA signature schemes without the provider? */
+        SSL_CTX *probe = SSL_CTX_new_ex(nat_ctx, NULL, TLS_client_method());
+
+        ERR_set_mark();
+        native_slh_tls = probe != NULL
+                         && SSL_CTX_set1_sigalgs_list(probe, "slhdsa_sha2_128f") == 1;
+        ERR_pop_to_mark();
+        SSL_CTX_free(probe);
+    }
 
     /* Classical server certificate (ECDSA P-256, default provider). The same certificate
      * and key exist as objects of both library contexts: a server uses the pair of its
@@ -772,6 +939,7 @@ int main(int argc, char **argv)
     if (all) {
         test_groups();
         test_sigalgs();
+        test_slh_sigalgs();
         test_dtls();
     }
     for (i = 0; i < N_SIDES; i++) {

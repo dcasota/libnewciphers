@@ -3,8 +3,8 @@
 libnewciphers does not contain a TLS stack. For C and Python, TLS comes from OpenSSL, and this
 directory makes the library's algorithms available to OpenSSL 3 as a loadable **provider**
 (`ncprovider.so`, `ncprovider.dll`): through the EVP API (`EVP_PKEY_*`, `openssl genpkey`,
-`openssl req`, ...) and, for the hybrid key-exchange groups and ML-DSA certificates, in
-TLS 1.3 (`SSL_CTX_set1_groups_list`, `openssl s_server -groups ...`, Python's `ssl` module)
+`openssl req`, ...) and, for the hybrid key-exchange groups and ML-DSA and SLH-DSA
+certificates, in TLS 1.3 (`SSL_CTX_set1_groups_list`, `openssl s_server -groups ...`, Python's `ssl` module)
 and, with OpenSSL 4.1 and later, in DTLS 1.3.
 
 It is a project of its own (own `CMakeLists.txt`). The library builds without OpenSSL and the
@@ -30,7 +30,7 @@ All algorithms carry the property `provider=ncprovider`.
 | `SecP256r1MLKEM768` | KEYMGMT, KEM, **TLS 1.3 group**, DTLS 1.3 group (OpenSSL >= 4.1) | RFC 10024, group 0x11EB (4587) | none | overlap | final standard |
 | `SecP384r1MLKEM1024` | KEYMGMT, KEM, **TLS 1.3 group**, DTLS 1.3 group (OpenSSL >= 4.1) | RFC 10024, group 0x11ED (4589) | none | overlap | final standard |
 | `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` | KEYMGMT, SIGNATURE, **TLS 1.3 signature algorithm** (OpenSSL >= 3.2; DTLS 1.3 with OpenSSL >= 4.1), X.509 | FIPS 204; SignatureScheme mldsa44 0x0904, mldsa65 0x0905, mldsa87 0x0906 | SPKI / PKCS#8 (RFC 9881) | overlap | final standard |
-| `SLH-DSA-SHA2-128s` ... `SLH-DSA-SHAKE-256f` (12 sets) | KEYMGMT, SIGNATURE, X.509 | FIPS 205 | SPKI / PKCS#8 (RFC 9909) | overlap | final standard; not a TLS signature algorithm here |
+| `SLH-DSA-SHA2-128s` ... `SLH-DSA-SHAKE-256f` (12 sets) | KEYMGMT, SIGNATURE, **TLS 1.3 signature algorithm** (OpenSSL >= 3.2; DTLS 1.3 with OpenSSL >= 4.1), X.509 | FIPS 205; SignatureScheme slhdsa_sha2_128s 0x0911 ... slhdsa_shake_256f 0x091C (draft-reddy-tls-slhdsa-02) | SPKI / PKCS#8 (RFC 9909) | overlap | final standard; the TLS code points are **PROVISIONAL** (Internet-Draft), see "SLH-DSA in TLS 1.3" |
 | `HQC-1`, `HQC-3`, `HQC-5` | KEYMGMT, KEM | HQC submission v5.1.1 (selected by NIST, FIPS 207 not yet published) | none: no standard OID | always | **not a final standard**: encodings will change |
 | `X-Wing` | KEYMGMT, KEM | draft-connolly-cfrg-xwing-kem-11 | none | always | **PROVISIONAL** (Internet-Draft) |
 
@@ -46,8 +46,6 @@ Not exposed:
   They stay available through the C API of the library only.
 - HashML-DSA / HashSLH-DSA (pre-hash variants), external-mu signing.
 - X-Wing and HQC as TLS groups (no final code points).
-- SLH-DSA as a TLS 1.3 signature algorithm (the code points are an Internet-Draft; OpenSSL 3.5
-  does not have them either). SLH-DSA certificates can be created and verified.
 - Symmetric algorithms, hashes, X25519 and ECDH on their own: OpenSSL's are used.
 
 ### The three TLS groups are not general KEMs
@@ -112,6 +110,86 @@ TLS-SIGALG capability).
   use the cookie exchange. **Not tested:** packet loss, reordering and retransmission, the
   cookie exchange (`SSL_OP_COOKIE_EXCHANGE`, `DTLSv1_listen`, `SSL_new_listener`), a real
   network path with a smaller MTU than the interface, SCTP.
+
+### SLH-DSA in TLS 1.3: provisional code points
+
+Since 2026-12-20 the twelve SLH-DSA parameter sets are TLS 1.3 signature algorithms of this
+provider (TLS-SIGALG capability, registered the same way as ML-DSA; OpenSSL 3.2 and later).
+A server can authenticate with an SLH-DSA certificate and a client can verify it.
+
+| SignatureScheme | Code point | Algorithm | Signature size |
+|---|---|---|---|
+| `slhdsa_sha2_128s` | 0x0911 | `SLH-DSA-SHA2-128s` | 7856 bytes |
+| `slhdsa_sha2_128f` | 0x0912 | `SLH-DSA-SHA2-128f` | 17088 |
+| `slhdsa_sha2_192s` | 0x0913 | `SLH-DSA-SHA2-192s` | 16224 |
+| `slhdsa_sha2_192f` | 0x0914 | `SLH-DSA-SHA2-192f` | 35664 |
+| `slhdsa_sha2_256s` | 0x0915 | `SLH-DSA-SHA2-256s` | 29792 |
+| `slhdsa_sha2_256f` | 0x0916 | `SLH-DSA-SHA2-256f` | 49856 |
+| `slhdsa_shake_128s` | 0x0917 | `SLH-DSA-SHAKE-128s` | 7856 |
+| `slhdsa_shake_128f` | 0x0918 | `SLH-DSA-SHAKE-128f` | 17088 |
+| `slhdsa_shake_192s` | 0x0919 | `SLH-DSA-SHAKE-192s` | 16224 |
+| `slhdsa_shake_192f` | 0x091A | `SLH-DSA-SHAKE-192f` | 35664 |
+| `slhdsa_shake_256s` | 0x091B | `SLH-DSA-SHAKE-256s` | 29792 |
+| `slhdsa_shake_256f` | 0x091C | `SLH-DSA-SHAKE-256f` | 49856 |
+
+**The code points come from an Internet-Draft and can change.** Where they are from, all read
+on 2026-12-20 and all in agreement:
+
+- **draft-reddy-tls-slhdsa-02**, "Use of SLH-DSA in TLS 1.3" (T. Reddy, T. Hollebeek, J. Gray,
+  S. Fluhrer), dated 18 November 2025: the `SignatureScheme` enum of Section 3 and the table
+  of Section 6. It is an individual Internet-Draft, not adopted by a working group; it
+  **expired on 22 May 2026** and the IETF datatracker showed no later revision.
+- The IANA registry "TLS SignatureScheme" lists the twelve values with these names,
+  Recommended "N", reference draft-reddy-tls-slhdsa-01.
+- OpenSSL 4.1.1: `include/internal/tlssigalgs.h` (`TLSEXT_SIGALG_slhdsa_*`) and
+  `providers/common/capabilities.c`, added by OpenSSL commit 4a08aa1346 (2026-06-23).
+  OpenSSL 3.5 to 4.0 have SLH-DSA but not as a TLS signature algorithm.
+
+What the draft requires and how it is met: the pure variant of SLH-DSA with an empty context
+string over the CertificateVerify content of RFC 8446 Sec. 4.4.3 (libssl passes that content
+to the provider's one-shot signature without a context string; hedged signing, which the
+draft allows); the schemes must not be used in TLS 1.2 (declared as TLS 1.3 only; in DTLS,
+DTLS 1.3 with OpenSSL 4.1 and later); the certificate carries the matching `id-slh-dsa-*`
+object identifier (RFC 9909, the provider's encoders and decoders).
+
+If a later revision or an RFC changes names or values, a module with the old values does not
+interoperate with peers that use the new ones (the handshake fails: no common signature
+algorithm). The values are constants in `src/ncprov.c`. Do not rely on them for a deployment
+that has to keep working without updating both sides.
+
+Use (`$P` and `NCPROVIDER_OVERLAP` as in "Use" below):
+
+```sh
+openssl genpkey $P -propquery '?provider=ncprovider' -algorithm SLH-DSA-SHA2-128f -out slh.key
+openssl req -x509 -new $P -propquery '?provider=ncprovider' -key slh.key -subj /CN=localhost -days 30 -out slh.crt
+openssl s_server $P -propquery '?provider=ncprovider' -tls1_3 -groups SecP384r1MLKEM1024:X25519MLKEM768 -cert slh.crt -key slh.key -accept 4433
+openssl s_client $P -propquery '?provider=ncprovider' -tls1_3 -groups SecP384r1MLKEM1024:X25519MLKEM768 -sigalgs slhdsa_sha2_128f -CAfile slh.crt -connect localhost:4433
+```
+
+- **A context that uses the provider offers the twelve schemes without being asked.** libssl
+  appends the signature algorithms of providers to its default list: observed in the
+  ClientHello of a default client context with `?provider=ncprovider` (32 schemes with OpenSSL
+  3.2.6 and 3.5.9, 33 with 4.1.1, the SLH-DSA ones among them). A server with only an SLH-DSA
+  certificate therefore works with such a client without any option. Stock OpenSSL 4.1.1
+  does the same with its own SLH-DSA schemes (`s_client` without `-sigalgs` accepted an
+  SLH-DSA certificate of an ncprovider server). To restrict a side to one scheme use
+  `SSL_CTX_set1_sigalgs_list()` / `-sigalgs`.
+- **The name in a signature algorithm list depends on the OpenSSL version.** Observed:
+  3.5.9 and 4.1.1 accept the SignatureScheme name (`slhdsa_sha2_128f`) and the algorithm
+  name (`SLH-DSA-SHA2-128f`); 3.2.6 and 3.4.8 accept the algorithm name only, and report the
+  peer signature type by that name.
+- **DTLS 1.3** (OpenSSL 4.1 and later): the schemes are declared for DTLS 1.3 like ML-DSA.
+  Seen in the `tls` test with 4.1.1 and an MTU of 1472 bytes: 17 datagrams (18 kilobytes)
+  from the server with SLH-DSA-SHA2-128s, 75 datagrams (104 kilobytes) with
+  SLH-DSA-SHAKE-256f; with an MTU of 576 bytes 191 datagrams for the latter. The caveats of
+  "DTLS 1.3" above apply all the more: nothing was tested with packet loss.
+- **Sizes and speed.** A certificate and the handshake signature each carry one signature
+  of the size above: 16 to 100 kilobytes per handshake in addition to the key exchange.
+  libssl's default limit for a certificate chain is 100 kilobytes
+  (`SSL_CTX_set_max_cert_list`); a self-signed certificate of the largest set (about 50
+  kilobytes) is below it. Chains were not tested. The "s" sets sign slowly (the FIPS 205
+  trade-off: small signature, slow signing); a server signs once per handshake.
+- Client certificates (mutual TLS) with SLH-DSA were not tested.
 
 ## Which implementation runs: `overlap` and the property query
 
@@ -398,52 +476,65 @@ line starting with `SKIP:` that says what was skipped and why.
 | Test | Content |
 |---|---|
 | `evp` (`tests/test_evp.c`) | provider parameters and the `overlap` switch; for all 10 KEMs: generate, encapsulate, decapsulate, raw import / export, seed import, wrong lengths, small buffers, modified ciphertext; key shares through `encoded-pub-key` incl. invalid ML-KEM keys and points; ML-KEM against OpenSSL's ML-KEM in both directions (raw keys, seeds, PKCS#8, SPKI); the three TLS groups against OpenSSL's at the EVP level in both role assignments; for 15 signature parameter sets: sign, verify, tampering, context string, deterministic and hedged, update/final, PEM round trips, and against OpenSSL's ML-DSA / SLH-DSA in both directions; 8 threads on shared keys; immutability of filled keys: a second key share on all 10 KEMs through EVP, the key management's import and generate functions called directly for all 25 algorithms (another value refused, the identical value accepted, nothing added), and 6 threads using a key while a seventh keeps trying to set it. About 2 minutes (the SLH-DSA "s" sets); `test_evp <dir> quick` shortens it. |
-| `tls` (`tests/test_tls.c`) | TLS 1.3 handshakes in one process over memory BIOs between a library context with only OpenSSL's default provider and one that prefers ncprovider: the three RFC 10024 groups with an ECDSA P-256 certificate, in both role assignments and ncprovider on both sides, with HelloRetryRequest; application data in both directions; the negotiated group; the provider's counters; tampered key shares with the resulting alerts; OpenSSL's pure MLKEM groups on this provider's ML-KEM; ML-DSA-44/65/87 certificates in both role assignments. A third library context loads ncprovider before the default provider (the order decides whose TLS-GROUP entry libssl uses). With OpenSSL >= 4.1: the same groups and ML-DSA certificates in DTLS 1.3 over in-memory datagram pairs, in both role assignments, both load orders, with HelloRetryRequest and with MTUs of 1472, 1280, 576 and 256 bytes; the datagrams of every connection are counted and checked against the MTU. |
-| `cli` (`tests/test_cli.sh`) | the `openssl` command: loading with `-provider` and through a configuration file, the `overlap` switch through the environment, `genpkey`, `pkey`, `req -x509`, `verify`, `pkeyutl`, and `s_server` / `s_client` connections where one side uses ncprovider and the other the stock configuration, for the three groups and with ML-DSA certificates; with OpenSSL >= 4.1 the same over DTLS 1.3 (UDP on the loopback interface), once with `-mtu 576` and three times with ncprovider loaded before the default provider. |
+| `tls` (`tests/test_tls.c`) | TLS 1.3 handshakes in one process over memory BIOs between a library context with only OpenSSL's default provider and one that prefers ncprovider: the three RFC 10024 groups with an ECDSA P-256 certificate, in both role assignments and ncprovider on both sides, with HelloRetryRequest; application data in both directions; the negotiated group; the provider's counters; tampered key shares with the resulting alerts; OpenSSL's pure MLKEM groups on this provider's ML-KEM; ML-DSA-44/65/87 certificates in both role assignments. A third library context loads ncprovider before the default provider (the order decides whose TLS-GROUP entry libssl uses). With OpenSSL >= 4.1: the same groups and ML-DSA certificates in DTLS 1.3 over in-memory datagram pairs, in both role assignments, both load orders, with HelloRetryRequest and with MTUs of 1472, 1280, 576 and 256 bytes; the datagrams of every connection are counted and checked against the MTU. SLH-DSA certificates (OpenSSL >= 3.2): all twelve sets with both sides restricted to the one scheme, where the test reads the ClientHello and checks that it offers exactly the code point of the table above; one handshake with the default lists; against OpenSSL's own SLH-DSA schemes in both role assignments (OpenSSL >= 4.1); in DTLS 1.3 the smallest and the largest signature. |
+| `cli` (`tests/test_cli.sh`) | the `openssl` command: loading with `-provider` and through a configuration file, the `overlap` switch through the environment, `genpkey`, `pkey`, `req -x509`, `verify`, `pkeyutl`, and `s_server` / `s_client` connections where one side uses ncprovider and the other the stock configuration, for the three groups and with ML-DSA certificates; with OpenSSL >= 4.1 the same over DTLS 1.3 (UDP on the loopback interface), once with `-mtu 576` and three times with ncprovider loaded before the default provider. SLH-DSA certificates (OpenSSL >= 3.2): with the default lists and with `-sigalgs`, against stock OpenSSL in both role assignments where it has the schemes (>= 4.1), there also over DTLS 1.3. |
 | `python` (`tests/test_python_tls.py`) | see "Python". |
 
 ### Results
 
 OpenSSL versions the provider was **built against and tested with** (Linux x86_64, Photon OS 5
-in WSL 2; GCC 12.5, and clang 22 for the versions up to 3.5.9; no compiler warnings with `-Wall -Wextra -Wpedantic -Wshadow`
-and with `-DNCPROV_EXTRA_WARNINGS=ON`):
+in WSL 2; GCC 12.5 and clang 22, see below which compiler ran what; no compiler warnings with
+`-Wall -Wextra -Wpedantic -Wshadow` and with `-DNCPROV_EXTRA_WARNINGS=ON`):
 
 | OpenSSL | Where from | `evp` | `tls` | `cli` | `python` |
 |---|---|---|---|---|---|
-| **4.1.1** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 820 checks, nothing skipped | pass, 47 checks, nothing skipped | stock part only |
-| **4.0.4** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 398 checks, DTLS 1.3 skipped | pass, 35 checks, DTLS 1.3 skipped | stock part only |
-| **3.6.5** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 398 checks, DTLS 1.3 skipped | pass, 35 checks, DTLS 1.3 skipped | stock part only |
-| **3.5.9** | system package (Photon OS 5) | pass, 1962 checks, nothing skipped | pass, 398 checks, DTLS 1.3 skipped | pass, 35 checks, DTLS 1.3 skipped | pass, all parts (Python 3.14.10 uses this OpenSSL) |
-| **3.4.8** | built from the release tarball | pass, 1726 checks | pass, 158 checks | pass, 26 checks | stock part only |
-| **3.2.6** | built from the release tarball | pass, 1726 checks | pass, 158 checks | pass, 26 checks | stock part only |
+| **4.1.1** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 1234 checks, nothing skipped | pass, 56 checks, nothing skipped | stock part only |
+| **4.0.4** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 524 checks; skipped: DTLS 1.3, SLH-DSA against native | pass, 38 checks; skipped: the same two | stock part only |
+| **3.6.5** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 524 checks; skipped: the same two | pass, 38 checks; skipped: the same two | stock part only |
+| **3.5.9** | system package (Photon OS 5) | pass, 1962 checks, nothing skipped | pass, 524 checks; skipped: the same two | pass, 38 checks; skipped: the same two | pass, all parts (Python 3.14.10 uses this OpenSSL) |
+| **3.4.8** | built from the release tarball | pass, 1726 checks | pass, 284 checks | pass, 29 checks | stock part only |
+| **3.2.6** | built from the release tarball | pass, 1726 checks | pass, 284 checks | pass, 28 checks | stock part only |
 | **3.0.22** | built from the release tarball | pass, 1704 checks | pass, 110 checks | pass, 25 checks | stock part only |
 
-The numbers are those of the run of 2026-12-20 with GCC 12.5. OpenSSL 3.6.5, 4.0.4 and 4.1.1
-were added on that day and were built and run **with GCC only** (not with clang); the
-provider needed no source change for them, and one test program did: `test_tls.c` now builds
-the certificate name separately, because `X509_get_subject_name()` returns a pointer to
-const from 4.0 on. Provider and tests compile without warnings on all seven versions.
+The numbers are those of the run of 2026-12-20 with GCC 12.5, all seven versions. With
+clang 22 the complete suite was run on that day against 3.5.9 and 4.1.1 (same numbers, all
+pass); **3.6.5 and 4.0.4 were built and run with GCC only**, and for 3.0.22, 3.2.6 and 3.4.8
+the clang runs are those of 2026-12-19, before the changes of 2026-12-20. With
+`-DNCPROV_EXTRA_WARNINGS=ON` the module and the tests were built with both compilers
+against 3.0.22, 3.5.9 and 4.1.1: no warnings.
+
+OpenSSL 3.6.5, 4.0.4 and 4.1.1 were added on 2026-12-20. The provider needed no source change
+for them, and one test program did: `test_tls.c` now builds the certificate name separately,
+because `X509_get_subject_name()` returns a pointer to const from 4.0 on. Provider and tests
+compile without warnings on all seven versions.
 
 The versions other than the system one were downloaded from github.com/openssl/openssl
 (releases), checked against the published SHA-256 files and built locally. With the versions
 older than 3.5 the tests skip, as they
 announce: everything that needs OpenSSL's own post-quantum implementation as the other side
 (ML-KEM, ML-DSA, SLH-DSA, hybrid groups: needs 3.5), so that TLS runs ncprovider against
-ncprovider there; with 3.0.22 also ML-DSA certificates in TLS (needs 3.2); with every version
+ncprovider there; with 3.0.22 also ML-DSA and SLH-DSA certificates in TLS (needs 3.2); with
+every version before 4.1 SLH-DSA handshakes against OpenSSL's own schemes; with every version
 before 4.1 the DTLS 1.3 parts of `tls` and `cli` (they need a libssl with DTLS 1.3). With every version
 other than 3.5.9 the provider part of the Python test is skipped, because the system Python
 uses OpenSSL 3.5.9 and a module built for another version must not be loaded into it.
 
-Sanitizers (GCC, OpenSSL 3.5.9; libcrypto itself not instrumented), `evp` in its quick form
-(1722 checks), 2026-12-20: clean under AddressSanitizer with UndefinedBehaviorSanitizer, and
-clean under ThreadSanitizer. The same test program with the provider sources as they were
-before keys became immutable reported, in the thread test: AddressSanitizer one
-heap-use-after-free (an encapsulation reading the public key that `ncprov_key_set_public`
-had freed on behalf of another thread's `EVP_PKEY_set1_encoded_public_key`), ThreadSanitizer
-18 data races and one heap-use-after-free; 345 of the 1722 checks failed, all of them checks
-of the immutability tests. The `tls` test ran clean under AddressSanitizer and
-UndefinedBehaviorSanitizer on 2026-12-19 in its form of that day; its DTLS 1.3 part needs
-OpenSSL 4.1 and was **not run under a sanitizer**.
+Sanitizers (GCC; libcrypto and libssl themselves not instrumented), 2026-12-20, on the final
+state of that day:
+
+| | OpenSSL 3.5.9 | OpenSSL 4.1.1 |
+|---|---|---|
+| AddressSanitizer + UndefinedBehaviorSanitizer, `evp` in its quick form | clean, 1722 checks pass | clean, 1722 checks pass |
+| AddressSanitizer + UndefinedBehaviorSanitizer, `tls` | clean, 524 checks pass | clean, 1234 checks pass (with the DTLS 1.3 and SLH-DSA parts) |
+| ThreadSanitizer, `evp` in its quick form | clean, 1722 checks pass | not run |
+
+The same `evp` test program with the provider sources as they were before keys became
+immutable reported, in the thread test: AddressSanitizer one heap-use-after-free (an
+encapsulation reading the public key that `ncprov_key_set_public` had freed on behalf of
+another thread's `EVP_PKEY_set1_encoded_public_key`), ThreadSanitizer 18 data races and one
+heap-use-after-free; 345 of the 1722 checks failed, all of them checks of the immutability
+tests. Not run under a sanitizer: the `cli` and `python` tests, the full form of `evp` (the
+SLH-DSA "s" sets), `tls` under ThreadSanitizer (it has no threads).
 
 Windows 11, MinGW-w64 GCC 13.2, with the OpenSSL 3.5.8 DLLs of Git for Windows:
 `ncprovider.dll` builds without warnings, `openssl list -providers` of that OpenSSL shows it,
@@ -491,19 +582,36 @@ with DTLS 1.3 as the protocol version and every datagram within the MTU):
 ML-DSA-44 / -65 / -87 certificates in DTLS 1.3: ok in the same three role assignments, in both
 load orders, and ML-DSA-87 with an MTU of 576 bytes. The last column is the one that fails
 with a provider that declares its groups as not usable in DTLS: run against the provider
-sources of the day before, 12 of the 820 checks failed, exactly these ("no handshake").
+sources of the day before, 12 of the then 820 checks failed, exactly these ("no handshake").
 The `cli` test did the same over UDP on the loopback interface (12 connections, among them
 three with ncprovider loaded first, which also failed with the old declaration).
 
+SLH-DSA certificates in TLS 1.3 (`tls` test, 2026-12-20; "ok" as for ML-DSA, and in addition
+the ClientHello offered exactly the one expected SignatureScheme value):
+
+| OpenSSL | both ncprovider, each of the 12 sets | default lists (SLH-DSA-SHA2-128f) | ncprovider loaded first | client native, server ncprovider; and the reverse (12 sets each) | DTLS 1.3 |
+|---|---|---|---|---|---|
+| 4.1.1 | ok | ok | ok, also against native | ok | ok: SHA2-128s and SHAKE-256f, the latter also against native in both roles and with MTU 576 |
+| 4.0.4, 3.6.5, 3.5.9 | ok | ok | ok | not run: these versions have no SLH-DSA signature schemes of their own | not run: no DTLS 1.3 |
+| 3.4.8, 3.2.6 | ok | ok | ok | not run: no SLH-DSA at all | not run |
+| 3.0.22 | not run: no provider signature algorithms in TLS | | | | |
+
+The `cli` test: an SLH-DSA-SHA2-128f certificate between two ncprovider sides with the default
+lists and with `-sigalgs` (3.2.6 and later); with 4.1.1 also ncprovider as server for a stock
+client (with and without `-sigalgs`), a stock server with an SLH-DSA-SHAKE-192f certificate
+for an ncprovider client, and both again over DTLS 1.3. Run against the provider sources
+before the schemes were registered, the new handshakes fail (the ClientHello lacks the code
+point).
+
 ### What was not tested
 
-- OpenSSL 3.1 and 3.3; OpenSSL 3.6, 4.0 and 4.1 with clang (GCC only); LibreSSL, BoringSSL,
+- OpenSSL 3.1 and 3.3; OpenSSL 3.6 and 4.0 with clang (GCC only); LibreSSL, BoringSSL,
   AWS-LC (they have no provider interface).
 - macOS; MSVC. Windows only as described under "Results".
 - `-DNCPROV_USE_INSTALLED_NEWCIPHERS=ON` (building against an installed libnewciphers).
 - Interoperability with other TLS implementations (only OpenSSL on the other side) and with
   other post-quantum providers (oqs-provider) loaded at the same time.
-- Client certificates (mutual TLS) with ML-DSA; certificate chains longer than a self-signed
+- Client certificates (mutual TLS) with ML-DSA or SLH-DSA; certificate chains longer than a self-signed
   certificate; OCSP, CRLs; `openssl cms`, `openssl ca`, PKCS#12.
 - DTLS 1.3 beyond what "DTLS 1.3" above lists: no packet loss, reordering or retransmission,
   no cookie exchange, no network path with a small MTU, no SCTP. QUIC.
@@ -561,8 +669,8 @@ three with ncprovider loaded first, which also failed with the old declaration).
   `illegal_parameter` as specified.
 - No legacy ("type-specific") key formats; the keys are provider-only keys without the legacy
   `EVP_PKEY` method tables.
-- OpenSSL 3.0 and 3.1 have no provider signature algorithms in TLS: ML-DSA certificates work
-  for X.509 and EVP there, not in a handshake. The hybrid groups work from 3.0 on.
+- OpenSSL 3.0 and 3.1 have no provider signature algorithms in TLS: ML-DSA and SLH-DSA
+  certificates work for X.509 and EVP there, not in a handshake. The hybrid groups work from 3.0 on.
 - An SLH-DSA private key is taken as it is: its public half is read from the key, the root is
   not recomputed (that would be a full key generation, slow for the "s" sets).
 - `EVP_PKEY_sign` / `EVP_PKEY_verify` take the message, not a digest.
