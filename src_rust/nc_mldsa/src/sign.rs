@@ -177,6 +177,46 @@ pub(crate) fn keypair(p: &Params) -> Result<(Vec<u8>, Vec<u8>), NcError> {
     r
 }
 
+/// Range check of s1 and s2 in a secret key of the right length, run by every signing function
+/// before anything else (before the RNG is asked, too).
+///
+/// skEncode stores a coefficient `c` as `eta - c` in 3 bits (eta = 2) or 4 bits (eta = 4), so a
+/// stored value above `2 * eta` is a coefficient below `-eta`; the encoding has room for such
+/// values. The rejection sampling of ML-DSA.Sign hides the secret key only if the coefficients
+/// of s1 and s2 are in `[-eta, eta]`, so a signature made with a key outside that range can
+/// leak secret information: signing refuses it with [`NcError::InvalidInput`], the error of
+/// [`pk_from_sk`] for the same defect. This is the range check alone; the full consistency
+/// check of an imported key is [`pk_from_sk`].
+///
+/// Every stored value is looked at, without a branch and without an index that depends on
+/// the key: `2 * eta - value` wraps to a number with the top bit set exactly for a value that
+/// is out of range, and the differences are OR-ed together. Only the final verdict decides.
+fn check_sk_range(p: &Params, sk: &[u8]) -> Result<(), NcError> {
+    let off = 2 * SEEDBYTES + TRBYTES;
+    let s = &sk[off..off + (p.k + p.l) * p.eta_bytes()];
+    let mut bad = 0u32;
+    if p.eta == 2 {
+        // 8 coefficients in 3 bytes, valid values 0..=4
+        for ch in s.chunks_exact(3) {
+            let v = ch[0] as u32 | (ch[1] as u32) << 8 | (ch[2] as u32) << 16;
+            for j in 0..8 {
+                bad |= 4u32.wrapping_sub((v >> (3 * j)) & 7);
+            }
+        }
+    } else {
+        // 2 coefficients in a byte, valid values 0..=8
+        for &b in s {
+            bad |= 8u32.wrapping_sub((b & 15) as u32);
+            bad |= 8u32.wrapping_sub((b >> 4) as u32);
+        }
+    }
+    // public: the verdict "this secret key is malformed", which is the result of the call
+    if bad >> 31 != 0 {
+        return Err(NcError::InvalidInput);
+    }
+    Ok(())
+}
+
 /// ML-DSA.Sign_internal (Algorithm 7). The message M' is given as a list of parts that are
 /// hashed one after the other.
 pub(crate) fn sign_internal(
@@ -188,6 +228,7 @@ pub(crate) fn sign_internal(
     if sk.len() != p.sk_bytes() {
         return Err(NcError::InvalidLength);
     }
+    check_sk_range(p, sk)?;
     // mu = H(tr || M') (Algorithm 7 line 6)
     let tr = &sk[2 * SEEDBYTES..2 * SEEDBYTES + TRBYTES];
     let mut mu = [0u8; CRHBYTES];
@@ -211,6 +252,7 @@ pub(crate) fn sign_mu(p: &Params, mu: &[u8; CRHBYTES], rnd: &[u8; 32], sk: &[u8]
     if sk.len() != p.sk_bytes() {
         return Err(NcError::InvalidLength);
     }
+    check_sk_range(p, sk)?;
     let (k, l) = (p.k, p.l);
     let eb = p.eta_bytes();
     let (gamma1, gamma2, beta) = (1i32 << p.gamma1_bits, p.gamma2(), p.beta());
@@ -404,6 +446,7 @@ pub(crate) fn sign_ctx(p: &Params, msg: &[u8], ctx: &[u8], sk: &[u8], hedged: bo
     if sk.len() != p.sk_bytes() {
         return Err(NcError::InvalidLength);
     }
+    check_sk_range(p, sk)?;
     let mut rnd = draw_rnd(hedged)?;
     let r = sign_internal(p, &[&[0u8, ctx.len() as u8], ctx, msg], &rnd, sk);
     memzero(&mut rnd);
@@ -504,6 +547,7 @@ pub(crate) fn hash_sign_digest(
     if ph.len() != alg.digest_len() || sk.len() != p.sk_bytes() {
         return Err(NcError::InvalidLength);
     }
+    check_sk_range(p, sk)?;
     let mut rnd = draw_rnd(hedged)?;
     let r = sign_internal(p, &[&[1u8, ctx.len() as u8], ctx, &alg.oid(), ph], &rnd, sk);
     memzero(&mut rnd);
@@ -538,6 +582,7 @@ pub(crate) fn sign_extmu(p: &Params, mu: &[u8; CRHBYTES], sk: &[u8], hedged: boo
     if sk.len() != p.sk_bytes() {
         return Err(NcError::InvalidLength);
     }
+    check_sk_range(p, sk)?;
     let mut rnd = draw_rnd(hedged)?;
     let r = sign_mu(p, mu, &rnd, sk);
     memzero(&mut rnd);

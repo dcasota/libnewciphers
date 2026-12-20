@@ -18,14 +18,14 @@
 //! `sign_seed` file whose seed has a wrong length: `keypair_internal` takes `&[u8; 32]`, so
 //! such a seed cannot be passed. (The Python tests run them.)
 //!
-//! One difference from what the files expect, by design of the library: the two tests per
-//! `sign_noseed` file with the flag `InvalidPrivateKey` (s1 or s2 out of range) expect signing
-//! to fail. This library validates an imported secret key with `pk_from_sk` and does not repeat
-//! the check in every signing call (FIPS 204 lets skDecode assume a trusted key). The test
-//! therefore requires `pk_from_sk` to reject these keys, and of the signing call only that it
-//! returns a full signature or an error.
+//! The two tests per `sign_noseed` file with the flag `InvalidPrivateKey` (s1 or s2 out of
+//! range) expect signing to fail. Every signing function checks the range of s1 and s2 before
+//! it does anything else, so the test requires each of them to return
+//! `NcError::InvalidInput` without drawing random bytes, and `pk_from_sk` to reject the key
+//! too.
 
 use nc_common::{hex, set_randombytes_hook, NcError};
+use nc_mldsa::Prehash;
 use std::collections::BTreeMap;
 
 type KeyPair = Result<(Vec<u8>, Vec<u8>), NcError>;
@@ -38,7 +38,10 @@ struct Ps {
     sklen: usize,
     siglen: usize,
     keypair_internal: fn(&[u8; 32]) -> KeyPair,
+    sign: fn(&[u8], &[u8]) -> Sig,
     sign_ctx: fn(&[u8], &[u8], &[u8]) -> Sig,
+    hash_sign: fn(&[u8], &[u8], Prehash, &[u8]) -> Sig,
+    hash_sign_det: fn(&[u8], &[u8], Prehash, &[u8]) -> Sig,
     sign_ctx_det: fn(&[u8], &[u8], &[u8]) -> Sig,
     sign_internal: fn(&[u8], &[u8; 32], &[u8]) -> Sig,
     sign_extmu: fn(&[u8; 64], &[u8]) -> Sig,
@@ -60,7 +63,10 @@ macro_rules! ps {
             sklen: nc_mldsa::$m::SECRETKEYBYTES,
             siglen: nc_mldsa::$m::BYTES,
             keypair_internal: nc_mldsa::$m::keypair_internal,
+            sign: nc_mldsa::$m::sign,
             sign_ctx: nc_mldsa::$m::sign_ctx,
+            hash_sign: nc_mldsa::$m::hash_sign_digest,
+            hash_sign_det: nc_mldsa::$m::hash_sign_digest_deterministic,
             sign_ctx_det: nc_mldsa::$m::sign_ctx_deterministic,
             sign_internal: nc_mldsa::$m::sign_internal,
             sign_extmu: nc_mldsa::$m::sign_extmu,
@@ -357,13 +363,28 @@ fn sign_noseed_group(p: &Ps, g: &Fields, tests: &[Fields], name: &str) -> Vec<Ou
         return vec![BadSkLength; tests.len()];
     }
     if tests.iter().all(|t| has_flag(t, "InvalidPrivateKey")) {
-        // s1 or s2 out of range: see the text at the top of this file
+        // s1 or s2 out of range
         for t in tests {
             assert!(t["result"] == "invalid" && t["sig"].is_empty(), "{wh}: unexpected fields");
             assert_eq!((p.pk_from_sk)(&sk), Err(NcError::InvalidInput), "{wh}: pk_from_sk accepted an invalid key");
             let (msg, ctx) = (need(t, "msg", &wh), bytes(t, "ctx").unwrap_or_default());
-            if let Ok(sig) = without_rng(|| (p.sign_ctx_det)(&msg, &ctx, &sk)) {
-                assert_eq!(sig.len(), p.siglen, "{wh}");
+            // every signing function refuses the key, and does so before it asks for
+            // random bytes (the hook of without_rng panics if it is called)
+            let (mu, ph, rnd) = ([0x5Au8; 64], [0u8; 32], [0u8; 32]);
+            let results = without_rng(|| {
+                [
+                    (p.sign)(&msg, &sk),
+                    (p.sign_ctx)(&msg, &ctx, &sk),
+                    (p.sign_ctx_det)(&msg, &ctx, &sk),
+                    (p.sign_internal)(&msg, &rnd, &sk),
+                    (p.sign_extmu)(&mu, &sk),
+                    (p.sign_extmu_det)(&mu, &sk),
+                    (p.hash_sign)(&ph, &ctx, Prehash::Sha2_256, &sk),
+                    (p.hash_sign_det)(&ph, &ctx, Prehash::Sha2_256, &sk),
+                ]
+            });
+            for (i, r) in results.iter().enumerate() {
+                assert_eq!(r, &Err(NcError::InvalidInput), "{wh}: signing function {i} accepted the key");
             }
         }
         return vec![BadSk; tests.len()];

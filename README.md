@@ -889,7 +889,7 @@ The standards define more than the basic pattern, and the headers expose it:
 | Scheme | Additional functions |
 |---|---|
 | ML-KEM | Key generation and encapsulation from a seed (`_keypair_derand`, `_encaps_derand`), for seed-based key storage |
-| ML-DSA | Context strings, deterministic signing, pre-hash signing (HashML-DSA, the caller passes the digest), external mu, `_pk_from_sk` to validate a secret key |
+| ML-DSA | Context strings, deterministic signing, pre-hash signing (HashML-DSA, the caller passes the digest), external mu, `_pk_from_sk` to validate a secret key. Every signing function refuses a secret key whose s1 or s2 has a coefficient outside [-eta, eta] |
 | SLH-DSA | Context strings, deterministic signing, pre-hash signing with 12 hash functions |
 | FAEST | `_sign_with_randomness`, `_validate_keypair` for imported keys |
 

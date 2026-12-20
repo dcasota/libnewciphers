@@ -30,9 +30,23 @@ API (`include/nc_mldsa.h`), per set:
   `mu = H(H(pk) || 0x00 || ctxlen || ctx || M)` is computed from public data (possibly in another
   module) and signed / verified as a 64-byte value. Such a signature is an ordinary ML-DSA signature.
 - `pk_from_sk(pk, sk)` — **key-format check** for an imported secret key (s1/s2 range, stored t0 and
-  tr consistent with the recomputed public key) and recovery of pk. FIPS 204 mandates no check on sk
-  beyond its length, so the signing functions do not run it on every call; a malformed sk cannot
-  hang them (upstream bounds the number of signing attempts by the 16-bit ExpandMask counter).
+  tr consistent with the recomputed public key) and recovery of pk. The signing functions do not
+  run this whole check on every call; they run the range check described next.
+- **Range check of s1 and s2 in every signing function** (`nc_mldsa_sk_range_ok` in `nc_mldsa.c`,
+  not in the upstream code): `sign`, `sign_ctx`, `sign_ctx_deterministic`, `sign_internal`,
+  `hash_sign_digest*` and `sign_extmu*` refuse a secret key in which a coefficient of s1 or s2 is
+  outside [-eta, eta], before they draw random bytes and before any upstream function is called:
+  non-zero return, zeroized signature, `*siglen = 0`. skEncode stores a coefficient as eta - c in
+  3 bits (eta = 2) or 4 bits (eta = 4), so the stored values 5..7 and 9..15 are coefficients below
+  -eta; FIPS 204 Algorithm 25 (skDecode) is specified for trusted input and upstream decodes
+  such values without a check. The rejection sampling of ML-DSA.Sign hides the secret key only
+  if c*s1 and c*s2 stay below beta = tau*eta, which needs that range, so a signature made with
+  such a key can leak secret information. The check costs one pass over the 768 to 1440 bytes of
+  packed s1 and s2. It is constant time: every stored value is examined, 2*eta - value is OR-ed
+  into one word without a branch, and only the final verdict is declassified (table below). It
+  is the range check alone: a key whose t0 or tr was modified passes it and is rejected by
+  `pk_from_sk`. Independently of this, a malformed sk cannot hang the signer (upstream bounds
+  the number of signing attempts by the 16-bit ExpandMask counter).
 - `keypair_internal(pk, sk, xi)` — Alg. 6: the key pair determined by the 32-byte seed ξ. This is
   the supported way to store only the seed as private key and re-expand it.
 - `sign_internal(sig, siglen, M', M'len, rnd, sk)`, `verify_internal(sig, siglen, M', M'len, pk)` —
@@ -124,22 +138,29 @@ Not exposed: upstream's `signature_pre_hash_shake256` convenience (covered by `h
    length (per set 3 + 2 + 4); the C functions have no length arguments for keys, so these are
    counted as not applicable (the Python tests run all of them, the Rust tests all but the
    seeds). The test fails unless run + not applicable equals `numberOfTests` of each file.
-   **A difference from what the vectors expect:** the two `InvalidPrivateKey` tests per
-   sign_noseed file (s1 or s2 out of range) expect signing to fail. `pk_from_sk` rejects all six
-   keys, and the test requires that; the signing functions do not validate the secret key (see
-   the API notes above) and return a signature for them.
+   The two `InvalidPrivateKey` tests per sign_noseed file (s1 or s2 out of range) expect signing
+   to fail. The test requires every signing function to refuse these six keys (error, zeroized
+   output, no random byte drawn) and `pk_from_sk` to reject them. Before the range check was
+   added the signing functions returned a signature for them.
 4. Deterministic / HashML-DSA / external-mu / `pk_from_sk` behaviour per set: all 12 pre-hash ids
    round trip; wrong OID, wrong digest length, unknown id (0, 13, -1), pure-vs-pre-hash and
    internal domain separation, 256-byte context rejected; external-mu signatures verify as pure and
    vice versa; `pk_from_sk` rejects a modified rho / tr / t0 and an out-of-range s1; RNG failure is
    propagated by `hash_sign_digest` and `sign_extmu` with wiped outputs, and the deterministic
-   functions work with a failing RNG.
+   functions work with a failing RNG. Signing with an s1 / s2 coefficient out of range: the
+   stored values 2*eta + 1 and the largest one the encoding holds, at the first and last
+   coefficient of s1 and of s2, are refused by all eight signing functions; 2*eta and 0 are
+   accepted; a modified t0 is not refused by signing.
 5. The whole test also passes with `-DNC_MLDSA_KEYGEN_PCT=ON`.
 
 ## Constant time (`tests/ct/ct_check mldsa44|mldsa65|mldsa87`, keygen + sign)
 
 The functions added later (`sign_ctx_deterministic`, `hash_sign_digest*`, `sign_extmu*`,
-`pk_from_sk`) are not separate `ct_check` targets. The signing variants run the same
+`pk_from_sk`) are not separate `ct_check` targets (they are the `mldsa<nn>_ext` targets).
+The range check of s1 and s2 that every signing function runs first (added 2026-12-20) was
+checked on these and on the `mldsa<nn>` targets: Valgrind 3.20, GCC 12.5, normal mode 0 errors
+on all six; strict mode shows, in the wrapper, only the one branch on the verdict per signing
+call (`docs/CT_EVIDENCE.md` section 7). The signing variants run the same
 `mld_sign_signature_internal` as `sign` (they differ only in how the public M' / mu and rnd are
 formed); `compute_mu` handles public data only; `pk_from_sk` adds the one declassification
 listed in the table. The results below were measured before these functions were exposed.
@@ -158,6 +179,7 @@ declassification hooks (routed through `NC_CT_DECLASSIFY`) mark as public only:
 | `sign.c` `sig` | σ, output of Alg. 7 line 33 |
 | `sign.c` verify `cmp` | Boolean output of Alg. 8 |
 | `poly_kl.c` `t_valid` | per-nibble rejection in RejBoundedPoly (Alg. 31/15) during keygen s1/s2 sampling | reveals which positions of the SHAKE256 stream were rejected, not accepted coefficients (upstream comment) |
+| `nc_mldsa.c` `nc_mldsa_sk_range_ok`, `bad` | 1 bit: "a coefficient of s1 or s2 in sk is outside [-eta, eta]", evaluated by every signing function before anything else | it is the return value of the signing call, which fails for such a key and for no other; every key made by key generation passes, so for a well-formed key the bit is the constant 0 and says nothing about it. The differences 2*eta - value are accumulated without branching; nothing else of the check is marked |
 | `sign.c` pk_from_sk `check`, pk | Boolean result of the secret-key validation and the recomputed public key (`nc_mldsa_<ps>_pk_from_sk`) | the comparisons of t0 / tr and the range checks are accumulated without branching; only the verdict and pk (zeroized on failure) are public |
 
 No division/modulo on secrets (upstream uses Barrett/Montgomery and constant-time selects).

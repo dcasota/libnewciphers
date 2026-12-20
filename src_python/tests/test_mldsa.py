@@ -110,6 +110,21 @@ class FixedRng:
         return self.value
 
 
+def signing_calls(ps, msg, ctx, sk):
+    """One call of every signing function with the secret key sk."""
+    mu, ph, rnd = b"\x5a" * 64, bytes(32), bytes(32)
+    return (
+        lambda: ps.sign(msg, sk),
+        lambda: ps.sign_ctx(msg, ctx, sk),
+        lambda: ps.sign_ctx_deterministic(msg, ctx, sk),
+        lambda: ps.sign_internal(msg, rnd, sk),
+        lambda: ps.sign_extmu(mu, sk),
+        lambda: ps.sign_extmu_deterministic(mu, sk),
+        lambda: ps.hash_sign_digest(ph, ctx, Prehash.SHA2_256, sk),
+        lambda: ps.hash_sign_digest_deterministic(ph, ctx, Prehash.SHA2_256, sk),
+    )
+
+
 class TestSizes(unittest.TestCase):
     def test_sizes(self):
         for tag, ps in SETS.items():
@@ -402,12 +417,10 @@ class TestWycheproof(unittest.TestCase):
     compute_mu and signed again through the external-mu functions; a test that has only
     "mu" (flag Internal) uses these alone.
 
-    One difference from what the files expect, by design of the library: the two tests per
-    sign_noseed file with the flag InvalidPrivateKey (s1 or s2 out of range) expect signing
-    to fail. This library validates an imported secret key with pk_from_sk and does not
-    repeat the check in every signing call (FIPS 204 lets skDecode assume a trusted key).
-    The test therefore requires pk_from_sk to reject these keys, and of the signing call only
-    that it ends in a signature or in NcError.
+    The two tests per sign_noseed file with the flag InvalidPrivateKey (s1 or s2 out of
+    range) expect signing to fail. Every signing function checks the range of s1 and s2
+    before it does anything else, so the test requires each of them to raise NcError without
+    asking for random bytes, and pk_from_sk to reject the key too.
     """
 
     def tearDown(self):
@@ -470,6 +483,9 @@ class TestWycheproof(unittest.TestCase):
                 if rnd is None:
                     set_randombytes_hook(failing_rng)      # the deterministic variant uses no RNG
                     sig = ps.sign_ctx_deterministic(msg, ctx, sk)
+                    # sign_internal is a function of its own (nc_mldsa_<ps>_sign_internal in
+                    # the native backend) and takes the M' formatted here, not by the library
+                    self.assertEqual(ps.sign_internal(mprime, bytes(32), sk), t["sig"], where)
                     set_randombytes_hook(None)
                 else:
                     rng = FixedRng(rnd)
@@ -547,12 +563,14 @@ class TestWycheproof(unittest.TestCase):
                 self.assertEqual((t["result"], t["sig"]), ("invalid", b""), where)
                 with self.assertRaises(NcError, msg=where):
                     ps.pk_from_sk(sk)
-                try:
-                    sig = ps.sign_ctx_deterministic(t["msg"], t.get("ctx", b""), sk)
-                except NcError:
-                    pass
-                else:
-                    self.assertEqual(len(sig), ps.BYTES, where)
+                # every signing function refuses the key, before it asks for random bytes
+                rng = FixedRng(bytes(32))
+                set_randombytes_hook(rng)
+                for call in signing_calls(ps, t["msg"], t.get("ctx", b""), sk):
+                    with self.assertRaises(NcError, msg=where):
+                        call()
+                set_randombytes_hook(None)
+                self.assertEqual(rng.calls, 0, where)
                 yield "invalid: sk rejected"
             return
         self.assertEqual(ps.pk_from_sk(sk), g["publicKey"], "%s: pk_from_sk (tcId %d)" % (name, tests[0]["tcId"]))
@@ -789,8 +807,8 @@ class TestRoundTrip(unittest.TestCase):
 
     def test_malformed_secret_key_ends_in_error(self):
         # A secret key whose s1/s2 fields are all-ones decodes to coefficients far outside
-        # [-eta, eta] for ML-DSA-65 (eta = 4: 4 - 15 = -11). Signing must not loop forever and
-        # must not leak a non-NcError exception; pk_from_sk must reject the key.
+        # [-eta, eta] for ML-DSA-65 (eta = 4: 4 - 15 = -11). Signing and pk_from_sk must
+        # reject the key.
         ps = mldsa_65
         pk, sk = ps.keypair_internal(bytes(range(32)))
         bad = bytearray(sk)
@@ -799,12 +817,48 @@ class TestRoundTrip(unittest.TestCase):
         bad = bytes(bad)
         with self.assertRaises(NcError):
             ps.pk_from_sk(bad)
-        try:
-            sig = ps.sign_internal(b"m", bytes(32), bad)
-        except NcError:
-            sig = None
-        if sig is not None:
-            self.assertEqual(len(sig), ps.BYTES)
+        with self.assertRaises(NcError):
+            ps.sign_internal(b"m", bytes(32), bad)
+
+    def test_signing_refuses_s1_s2_out_of_range(self):
+        # A stored value above 2*eta is a coefficient of s1 or s2 below -eta. Tried at the
+        # first and last coefficient of s1 and of s2, with the smallest invalid value and the
+        # largest value the encoding can hold, through every signing function; no random
+        # byte may be asked for, because the key is checked first. The largest valid value
+        # 2*eta (coefficient -eta) and 0 (coefficient eta) are accepted.
+        for tag, ps in SETS.items():
+            pk, sk = ps.keypair_internal(bytes(range(7, 39)))
+            eta = 4 if tag == "65" else 2
+            bits = 3 if eta == 2 else 4
+            k = (ps.PUBLICKEYBYTES - 32) // 320
+            end = ps.SECRETKEYBYTES - 416 * k
+            ncoef = (end - 128) * 8 // bits
+            packed = int.from_bytes(sk[128:end], "little")
+            for idx in (0, ncoef - 256 * k - 1, ncoef - 256 * k, ncoef - 1):
+                for val in (2 * eta + 1, (1 << bits) - 1, 2 * eta, 0):
+                    where = "%s coefficient %d stored as %d" % (ps.name, idx, val)
+                    v = packed & ~(((1 << bits) - 1) << (bits * idx)) | (val << (bits * idx))
+                    bad = sk[:128] + v.to_bytes(end - 128, "little") + sk[end:]
+                    self.assertEqual(len(bad), len(sk))
+                    if val > 2 * eta:
+                        rng = FixedRng(bytes(32))
+                        set_randombytes_hook(rng)
+                        for call in signing_calls(ps, b"message", b"ctx", bad):
+                            with self.assertRaises(NcError, msg=where):
+                                call()
+                        set_randombytes_hook(None)
+                        self.assertEqual(rng.calls, 0, where)
+                        with self.assertRaises(NcError, msg=where):
+                            ps.pk_from_sk(bad)
+                    else:
+                        sig = ps.sign_ctx_deterministic(b"message", b"ctx", bad)
+                        self.assertEqual(len(sig), ps.BYTES, where)
+            # the check is the range of s1 and s2 only: a modified t0 is rejected by
+            # pk_from_sk, not by signing
+            bad = flip(sk, len(sk) - 5, 0x10)
+            self.assertEqual(len(ps.sign_ctx_deterministic(b"message", b"", bad)), ps.BYTES)
+            with self.assertRaises(NcError):
+                ps.pk_from_sk(bad)
 
     def test_parameter_sets_do_not_interoperate(self):
         pk, sk = mldsa_44.keypair()

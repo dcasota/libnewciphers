@@ -73,6 +73,11 @@ Differences from the C API (Python conventions of `PORTING.md`):
   length, a non-bytes argument and an RNG failure raise `NcError`.
 - `pk_from_sk` returns the public key and raises `NcError` for an invalid secret key (C: return
   code and zeroized pk).
+- Every signing function first checks that all coefficients of s1 and s2 in the secret key are
+  in [-eta, eta] and raises `NcError` if one is not, before it asks for random bytes (the same
+  rule as in the C library, so both backends agree). The key encoding has room for coefficients
+  below -eta, and a signature made with such a key can leak secret information. It is the range
+  check only: `pk_from_sk` validates an imported key completely (t0 and tr).
 - Signing with a malformed secret key cannot loop forever: when the 16-bit ExpandMask counter is
   exhausted `NcError` is raised (the C library returns an error at the same point).
 
@@ -115,7 +120,8 @@ ran in 3.6 s.
     `NcError` in signing and in `pk_from_sk` (6 tests).
   - A test without `rnd` is signed with `sign_ctx_deterministic` with a failing RNG
     installed; the one test per file with `rnd` with the hedged `sign_ctx` and that value
-    from the `randombytes` hook, and with `sign_internal` on M'. The signature must equal
+    from the `randombytes` hook. Both are also signed with `sign_internal` on the M' that
+    the test formats itself (a function of its own in both backends). The signature must equal
     the vector and verify; `compute_mu` must equal `mu`; `sign_extmu_deterministic` (with
     `rnd`: `sign_extmu`) on `mu` must give the same signature. Tests with the flag
     `Internal` have only `mu`.
@@ -124,10 +130,9 @@ ran in 3.6 s.
     (modified, invalid hint encoding, infinity-norm violation, zero public key) and 9 of a
     wrong length give `False`, 15 contexts of 256 bytes and 12 public keys of a wrong length
     raise `NcError`.
-  - A difference from what the vectors expect: the six `InvalidPrivateKey` tests (s1 or s2
-    out of range) expect signing to fail. `pk_from_sk` raises `NcError` for all six, and
-    the test requires that; the signing functions do not validate the secret key and return
-    a signature, in both backends.
+  - The six `InvalidPrivateKey` tests (s1 or s2 out of range) expect signing to fail: the
+    test requires all eight signing functions and `pk_from_sk` to raise `NcError` for these
+    keys, without a request for random bytes, in both backends.
   The test fails unless the number of tests run equals `numberOfTests` of each file and the
   split is the expected one.
 - The full set runs by default; nothing is cut, so `NC_FULL_KAT` has no effect here.
