@@ -682,7 +682,18 @@ fn mlkem_check_pk(m: Ml, pk: &[u8]) -> bool {
 // ---- DHKEM (RFC 9180 section 4.1) ------------------------------------------------------------
 
 /// DeriveKeyPair of RFC 9180 section 7.1.3 -> (pk, sk)
+///
+/// RFC 9180 section 7.1.3: "For a given KEM, the ikm parameter given to DeriveKeyPair() SHOULD
+/// have length at least Nsk, and SHOULD have at least Nsk bytes of entropy." This library makes
+/// the length part a requirement for the DHKEMs: `ikm` shorter than Nsk is `HpkeError::Fail`
+/// (an empty `ikm` would give a fixed key pair that anyone can compute). The entropy cannot be
+/// checked. Every DHKEM derivation comes through here: `derive_key_pair`, `generate_key_pair`
+/// (always Nsk random bytes) and the deterministic encapsulation, whose `ikm_e` is the `ikm`
+/// of the ephemeral key pair.
 fn dhkem_derive(k: &KemDesc, ikm: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
+    if ikm.len() < k.nsk {
+        return Err(HpkeError::Fail);
+    }
     let sid = kem_suite_id(k.id);
     let nh = k.hash.digest_len();
     let mut prk = [0u8; 64];
@@ -926,6 +937,10 @@ pub fn deserialize_private_key(kem: u16, input: &[u8]) -> Res<Vec<u8>> {
 }
 
 /// DeriveKeyPair(ikm) -> `(pk, sk)` (RFC 9180 section 7.1.3; draft-ietf-hpke-pq-05 sections 3, 4).
+/// `ikm` is secret and should have at least Nsk bytes of entropy. For the DHKEMs (Nsk = 32 for
+/// P-256 and X25519, 48 for P-384) the length is enforced: `ikm.len() < Nsk` is
+/// `HpkeError::Fail` (RFC 9180 section 7.1.3: "the ikm parameter given to DeriveKeyPair()
+/// SHOULD have length at least Nsk"). The ML-KEM and hybrid KEMs accept every length.
 pub fn derive_key_pair(kem: u16, ikm: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
     let k = kem_find(kem).ok_or(HpkeError::Unsupported)?;
     if k.hash == HashId::Sha256 && ikm.len() as u64 > SHA256_MAX_IKM {
@@ -1304,7 +1319,8 @@ pub fn setup_sender(suite: &Suite, mode: u8, pk_r: &[u8], info: &[u8], psk: &[u8
 
 /// The same with caller-supplied encapsulation randomness. FOR KNOWN-ANSWER TESTS and callers
 /// with their own approved RBG: `ikm_e` must be fresh, uniform and secret for every call.
-/// DHKEM: `(skE, pkE) = DeriveKeyPair(ikm_e)`; other KEMs: exactly `kem_nrandom(kem)` bytes.
+/// DHKEM: `(skE, pkE) = DeriveKeyPair(ikm_e)`, at least Nsk bytes (shorter: `HpkeError::Fail`);
+/// other KEMs: exactly `kem_nrandom(kem)` bytes.
 pub fn setup_sender_derand(suite: &Suite, mode: u8, pk_r: &[u8], info: &[u8], psk: &[u8], psk_id: &[u8], sk_s: Option<&[u8]>, ikm_e: &[u8]) -> Res<(Vec<u8>, Context)> {
     setup_sender_inner(suite, mode, pk_r, info, psk, psk_id, sk_s, Some(ikm_e))
 }

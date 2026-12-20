@@ -30,7 +30,9 @@ of `NcError`) whose `.code` is the C return value (`ERR_FAIL`, `ERR_KEY`, `ERR_O
   `hpke_kdf_nh/is_one_stage`, `hpke_aead_nk/nn/nt`, `hpke_suite_is_supported/is_provisional`
 - `hpke_generate_key_pair(kem) -> (pk, sk)`, `hpke_derive_key_pair(kem, ikm) -> (pk, sk)`,
   `hpke_public_from_private(kem, sk)`, `hpke_deserialize_public_key(kem, data)`,
-  `hpke_deserialize_private_key(kem, data)`
+  `hpke_deserialize_private_key(kem, data)`. For the DHKEMs `ikm` has at least Nsk bytes
+  (32, 48 for P-384); shorter is `ERR_FAIL`, also for `ikmE` below (RFC 9180 section 7.1.3:
+  "SHOULD have length at least Nsk", enforced here; see `src/hpke/README.md`)
 - `hpke_seal(suite, pkR, info, aad, pt) -> (enc, ct)`, `hpke_open(suite, enc, skR, info, aad, ct) -> pt`
   and `hpke_seal_psk / hpke_open_psk (..., psk, psk_id)`, `hpke_seal_auth (..., skS)` /
   `hpke_open_auth (..., pkS)`, `hpke_seal_auth_psk (..., psk, psk_id, skS)` /

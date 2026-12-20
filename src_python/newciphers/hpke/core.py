@@ -391,8 +391,20 @@ def _grp_dh(g, sk, pk, check_zero=True):
 # ---- DHKEM (RFC 9180 section 4.1) ----
 
 def _dhkem_derive(k, ikm):
-    """DeriveKeyPair of RFC 9180 section 7.1.3 -> (pk, sk)."""
-    prk = _labeled_extract(k.hash, b"", k.suite_id, b"dkp_prk", ikm)
+    """DeriveKeyPair of RFC 9180 section 7.1.3 -> (pk, sk).
+
+    RFC 9180 section 7.1.3: "For a given KEM, the ikm parameter given to DeriveKeyPair() SHOULD
+    have length at least Nsk, and SHOULD have at least Nsk bytes of entropy." This library makes
+    the length part a requirement for the DHKEMs: ``ikm`` shorter than Nsk is ``ERR_FAIL`` (an
+    empty ``ikm`` would give a fixed key pair that anyone can compute). The entropy cannot be
+    checked. Every DHKEM derivation comes through here: ``hpke_derive_key_pair``,
+    ``hpke_generate_key_pair`` (always Nsk random bytes) and the deterministic encapsulation,
+    whose ``ikmE`` is the ``ikm`` of the ephemeral key pair."""
+    if len(ikm) < k.nsk:
+        raise HpkeError(ERR_FAIL, "ikm must be at least Nsk = %d bytes for this KEM" % k.nsk)
+    if k.hash == "sha256" and len(ikm) > _SHA256_MAX_IKM:  # input limit of SHA-256, as in C and Rust
+        raise HpkeError(ERR_FAIL, "ikm too long")
+    prk =_labeled_extract(k.hash, b"", k.suite_id, b"dkp_prk", ikm)
     if k.grp is _X:
         sk = _labeled_expand(k.hash, prk, k.suite_id, b"sk", b"", k.nsk)
         return _grp_pk(k.grp, sk), sk
@@ -548,7 +560,13 @@ def hpke_deserialize_private_key(kem, data):
 
 
 def hpke_derive_key_pair(kem, ikm):
-    """DeriveKeyPair(ikm) -> ``(pk, sk)`` (RFC 9180 section 7.1.3; draft-ietf-hpke-pq-05)."""
+    """DeriveKeyPair(ikm) -> ``(pk, sk)`` (RFC 9180 section 7.1.3; draft-ietf-hpke-pq-05).
+
+    ``ikm`` is secret and should have at least Nsk bytes of entropy. For the DHKEMs (Nsk = 32
+    for P-256 and X25519, 48 for P-384) the length is enforced: ``len(ikm) < Nsk`` raises
+    ``HpkeError`` with ``ERR_FAIL`` (RFC 9180 section 7.1.3: "the ikm parameter given to
+    DeriveKeyPair() SHOULD have length at least Nsk"). The ML-KEM and hybrid KEMs accept every
+    length."""
     k = _kem(kem)
     ikm = _b(ikm, "ikm")
     if k.kind == "dh":
@@ -809,7 +827,8 @@ def hpke_setup_sender(suite, mode, pkR, info=b"", psk=b"", psk_id=b"", skS=None)
 
 def hpke_setup_sender_derand(suite, mode, pkR, info, psk, psk_id, skS, ikmE):
     """The same with caller-supplied encapsulation randomness ``ikmE``. FOR KNOWN-ANSWER TESTS:
-    ``ikmE`` must be fresh, uniform and secret for every call."""
+    ``ikmE`` must be fresh, uniform and secret for every call. DHKEM: at least Nsk bytes
+    (shorter: ``ERR_FAIL``); other KEMs: exactly ``hpke_kem_nrandom(kem)`` bytes."""
     return _setup_sender(suite, mode, pkR, info, psk, psk_id, skS, _b(ikmE, "ikmE"))
 
 

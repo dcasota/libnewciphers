@@ -504,7 +504,15 @@ static int mlkem_check_pk(int m, const uint8_t *pk)
 
 /* ------------------------------------------------------------------ DHKEM (RFC 9180 section 4.1) */
 
-/* DeriveKeyPair of RFC 9180 section 7.1.3. sk: Nsk bytes, pk: Npk bytes. */
+/* DeriveKeyPair of RFC 9180 section 7.1.3. sk: Nsk bytes, pk: Npk bytes.
+ *
+ * RFC 9180 section 7.1.3: "For a given KEM, the ikm parameter given to DeriveKeyPair() SHOULD
+ * have length at least Nsk, and SHOULD have at least Nsk bytes of entropy." This library makes
+ * the length part a requirement for the DHKEMs: ikm shorter than Nsk is NC_HPKE_ERR_FAIL (an
+ * empty ikm would give a fixed key pair that anyone can compute). The entropy cannot be
+ * checked. Every DHKEM derivation comes through here: nc_hpke_derive_key_pair,
+ * nc_hpke_generate_key_pair (always Nsk random bytes) and the deterministic encapsulation,
+ * whose ikmE is the ikm of the ephemeral key pair. */
 static int dhkem_derive(const kem_desc *k, uint8_t *pk, uint8_t *sk, const uint8_t *ikm, size_t ikmlen)
 {
     uint8_t sid[5], prk[NC_HASH_MAX_BYTES], ctr;
@@ -514,6 +522,11 @@ static int dhkem_derive(const kem_desc *k, uint8_t *pk, uint8_t *sk, const uint8
     unsigned counter;
     int r;
 
+    if (ikmlen < k->nsk) {
+        nc_memzero(sk, k->nsk);
+        nc_memzero(pk, k->npk);
+        return NC_HPKE_ERR_FAIL;
+    }
     r = labeled_extract(h, prk, NULL, 0, sid, sidlen, "dkp_prk", ikm, ikmlen);
     if (r == 0) {
         if (k->grp == G_X25519) {

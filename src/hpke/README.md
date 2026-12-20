@@ -187,6 +187,21 @@ application).
   RFC demands at least 32 bytes of entropy (sections 5.1.2, 9.5), which a shorter string cannot
   have. The library cannot measure entropy: **a password is not a PSK** - the PSK mode allows an
   offline dictionary attack on a guessable value. RFC 9180 recommends Nh bytes or more.
+- **`ikm` of the DHKEMs has at least Nsk bytes** (32 for P-256 and X25519, 48 for P-384).
+  RFC 9180 section 7.1.3 says: "For a given KEM, the ikm parameter given to DeriveKeyPair()
+  SHOULD have length at least Nsk, and SHOULD have at least Nsk bytes of entropy." That is a
+  recommendation; the library turns its length part into a rule, as a deliberate hardening
+  choice (OpenSSL does the same). `nc_hpke_derive_key_pair` with a shorter `ikm` returns
+  `NC_HPKE_ERR_FAIL`, because a short or empty `ikm` gives a key pair that anyone can compute.
+  The same holds for `ikmE` of the deterministic setup and encapsulation
+  (`nc_hpke_setup_sender_derand`, `nc_hpke_kem_encap_derand`): for a DHKEM it is the `ikm` of
+  the ephemeral key pair. The entropy cannot be checked: `ikm` must come from a random bit
+  generator or a key derivation, not from a password.
+  **Not enforced for the ML-KEM and hybrid KEMs:** their `DeriveKeyPair` accepts every length,
+  also zero. draft-ietf-hpke-pq-05 section 3 (ML-KEM, Nsk = 64) states no length; its section
+  4 (hybrid KEMs, Nsk = 32) says "The input to this function SHOULD be at least 32 bytes
+  long."; the vectors of the draft use exactly Nsk bytes. Give these KEMs at least Nsk random
+  bytes as well. Their `ikmE` has exactly `nc_hpke_kem_nrandom(kem)` bytes, which is enforced.
 - One-stage KDFs: `psk`, `psk_id`, `info` at most 65535 bytes each, exported values at most
   65535 bytes. HKDF: exported values at most 255 * Nh bytes.
 - Public keys are validated (section 7.1.4): P-256/384 points with full validation in
@@ -293,7 +308,14 @@ README there):
   off the curve, compressed form, coordinates out of range, scalars 0 and >= n, X25519
   low-order points, ML-KEM keys failing the modulus check), roles, failed open, replay and
   skipped message inside a context, the sequence-number limit, wiping, RNG use (one draw) and
-  RNG failure, a run on a small stack.
+  RNG failure, a run on a small stack;
+- the length of `ikm`: 0, 1 and Nsk - 1 bytes refused and Nsk, Nsk + 1, 2 Nsk + 1 accepted for
+  each DHKEM, in DeriveKeyPair, Encap, AuthEncap and the deterministic setup; every length
+  accepted by DeriveKeyPair of the other KEMs, and only Nrandom bytes of `ikmE`; six derived
+  keys that the C, Rust and Python tests share, so that the three agree;
+- an empty plaintext, with and without `aad`, for every KEM and AEAD in the Base and PSK
+  modes, single-shot and in a context: the ciphertext is the 16-byte tag, it opens, and
+  another `aad`, a modified tag and a truncated tag are refused.
 
 What no independent vector confirms is listed in `tests/kat/hpke/README.md` (in short: P-384
 and HKDF-SHA384 only through the draft vectors; no DHKEM with HKDF-SHA512 inside, since

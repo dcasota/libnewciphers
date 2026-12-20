@@ -604,3 +604,133 @@ fn mlkem768_x25519_is_xwing_of_nc_hybrid() {
         assert!(dsk != xdsk && dpk != xdpk);
     }
 }
+
+/// RFC 9180 section 7.1.3: "the ikm parameter given to DeriveKeyPair() SHOULD have length at
+/// least Nsk". The library enforces it for the DHKEMs, in DeriveKeyPair and in the
+/// deterministic encapsulation (`ikm_e` is the `ikm` of the ephemeral key pair).
+#[test]
+fn ikm_length() {
+    let ikm: Vec<u8> = (0..256usize).map(|i| (i * 11 + 5) as u8).collect();
+    let mut ndh = 0;
+    for kem in KEMS {
+        let k = keys(kem);
+        let (nsk, nrand) = (kem_nsk(kem), kem_nrandom(kem));
+        let su = Suite::new(kem, 1, 1);
+        if matches!(kem, 0x0010 | 0x0011 | 0x0020) {
+            ndh += 1;
+            assert_eq!((nsk, nrand), if kem == 0x0011 { (48, 48) } else { (32, 32) });
+            for n in [0, 1, nsk - 1] {
+                let id = format!("kem {kem:04x}, {n} bytes");
+                assert_eq!(derive_key_pair(kem, &ikm[..n]).err(), Some(HpkeError::Fail), "{id}");
+                assert_eq!(kem_encap_derand(kem, &k.pk, None, &ikm[..n]).err(), Some(HpkeError::Fail), "{id}");
+                assert_eq!(kem_encap_derand(kem, &k.pk, Some(&k.sk_s), &ikm[..n]).err(), Some(HpkeError::Fail), "{id}");
+                assert_eq!(setup_sender_derand(&su, 0, &k.pk, b"", b"", b"", None, &ikm[..n]).err(), Some(HpkeError::Fail), "{id}");
+            }
+            // Nsk and longer are accepted, and every length gives another key
+            let mut last = Vec::new();
+            for n in [nsk, nsk + 1, 2 * nsk + 1] {
+                let id = format!("kem {kem:04x}, {n} bytes");
+                let (pk, sk) = derive_key_pair(kem, &ikm[..n]).unwrap_or_else(|e| panic!("{id}: {e}"));
+                assert_eq!(public_from_private(kem, &sk).unwrap(), pk, "{id}");
+                assert_ne!(sk, last, "{id}");
+                let (_ss, enc) = kem_encap_derand(kem, &k.pk, None, &ikm[..n]).unwrap();
+                assert_eq!(enc, pk, "enc = pk(DeriveKeyPair(ikmE)), {id}");
+                assert!(setup_sender_derand(&su, 0, &k.pk, b"", b"", b"", None, &ikm[..n]).is_ok(), "{id}");
+                last = sk;
+            }
+        } else {
+            // ML-KEM and hybrid KEMs. DeriveKeyPair: no minimum is enforced (this pins what the
+            // library does today). Encapsulation: ikmE has exactly Nrandom bytes.
+            let mut last = Vec::new();
+            for n in [0, 1, nsk - 1, nsk, nsk + 1] {
+                let id = format!("kem {kem:04x}, {n} bytes");
+                let (pk, sk) = derive_key_pair(kem, &ikm[..n]).unwrap_or_else(|e| panic!("{id}: {e}"));
+                assert_eq!(public_from_private(kem, &sk).unwrap(), pk, "{id}");
+                assert_ne!(sk, last, "{id}");
+                last = sk;
+            }
+            assert!(kem_encap_derand(kem, &k.pk, None, &ikm[..nrand]).is_ok());
+            for n in [0, nrand - 1, nrand + 1] {
+                let id = format!("kem {kem:04x}, {n} bytes");
+                assert_eq!(kem_encap_derand(kem, &k.pk, None, &ikm[..n]).err(), Some(HpkeError::Fail), "{id}");
+                assert_eq!(setup_sender_derand(&su, 0, &k.pk, b"", b"", b"", None, &ikm[..n]).err(), Some(HpkeError::Fail), "{id}");
+            }
+        }
+    }
+    assert_eq!(ndh, 3);
+}
+
+/// Parity: the same table is in `tests/test_hpke.c` (test_ikm_length) and in
+/// `src_python/tests/test_hpke.py` (IKM_PARITY). `ikm[i] = 11 * i + 5 mod 256`; DeriveKeyPair
+/// with the first Nsk and Nsk + 1 bytes gives these private keys in every language, and
+/// 0 and Nsk - 1 bytes give the error code -1 (`NC_HPKE_ERR_FAIL`).
+#[test]
+fn ikm_length_parity() {
+    let ikm: Vec<u8> = (0..256usize).map(|i| (i * 11 + 5) as u8).collect();
+    let table: [(u16, usize, &str); 6] = [
+        (0x0010, 32, "5651747b7a092a1e7d643afee8a2937a613a2513bf68840875d013b46baf8d3e"),
+        (0x0010, 33, "3d06f7813667fe3afda150d1c5fb3d90438ccae4039a71343cde0a1b6dd90df6"),
+        (0x0011, 48, "988acb285cc68b9421db361c1be1888439173f9b964f5f1d73ba748f679438e92023d75d5fff75505a18d61163042331"),
+        (0x0011, 49, "2486babe299cb08ecebdf1e2c0cf09601c89a2f22ea6265563fe042643755c7ada51fd5ff55c560d85e79679fc9f3dbd"),
+        (0x0020, 32, "ab9bfbcfe9d0f218e4c5f8c62d565a4c0e774b02d04f8a60d97e56ab398e65ca"),
+        (0x0020, 33, "5fea43537c411cd8452d22ddff948938284abc328e63528d54d9da41c36384a4"),
+    ];
+    for (kem, n, sk) in table {
+        assert_eq!(derive_key_pair(kem, &ikm[..n]).unwrap().1, hex::decode(sk), "kem {kem:04x}, {n} bytes");
+    }
+    for kem in [0x0010u16, 0x0011, 0x0020] {
+        for n in [0, kem_nsk(kem) - 1] {
+            assert_eq!(derive_key_pair(kem, &ikm[..n]).map_err(|e| e.code()).err(), Some(-1), "kem {kem:04x}, {n} bytes");
+        }
+    }
+}
+
+/// A plaintext of length zero is a valid message (RFC 9180 section 5.2 has no minimum): the
+/// ciphertext is the 16-byte tag, and it authenticates aad, key and sequence number.
+#[test]
+fn empty_plaintext() {
+    let msg = b"8 bytes.";
+    let mut n = 0;
+    for (ki, &kem) in KEMS.iter().enumerate() {
+        let k = keys(kem);
+        for (ai, &aead) in AEADS[..3].iter().enumerate() {
+            for mode in 0..2u8 {
+                for aad in [&b""[..], AAD] {
+                    let su = Suite::new(kem, KDFS[(ki + ai) % KDFS.len()], aead);
+                    let (psk, psk_id): (&[u8], &[u8]) = if mode == 1 { (PSK, PSK_ID) } else { (b"", b"") };
+                    let id = format!("kem {kem:04x} aead {aead:04x} mode {mode} aad {}", aad.len());
+                    n += 1;
+                    // single-shot
+                    let sealed = if mode == 0 { seal(&su, &k.pk, INFO, aad, b"") } else { seal_psk(&su, &k.pk, INFO, aad, b"", psk, psk_id) };
+                    let (enc, mut ct) = sealed.unwrap_or_else(|e| panic!("seal {id}: {e}"));
+                    assert_eq!(ct.len(), NT, "{id}");
+                    let opened = if mode == 0 { open(&su, &enc, &k.sk, INFO, aad, &ct) } else { open_psk(&su, &enc, &k.sk, INFO, aad, &ct, psk, psk_id) };
+                    assert!(opened.unwrap_or_else(|e| panic!("open {id}: {e}")).is_empty(), "{id}");
+                    // the tag is checked: other aad, modified tag, truncated tag
+                    if mode == 0 {
+                        assert_eq!(open(&su, &enc, &k.sk, INFO, b"aa", &ct), Err(HpkeError::Open), "{id}");
+                        ct[15] ^= 1;
+                        assert_eq!(open(&su, &enc, &k.sk, INFO, aad, &ct), Err(HpkeError::Open), "{id}");
+                        ct[15] ^= 1;
+                        assert_eq!(open(&su, &enc, &k.sk, INFO, aad, &ct[..15]), Err(HpkeError::Open), "{id}");
+                    }
+                    // context: empty, empty again (another nonce: another tag), then a message
+                    let (enc, mut cs) = setup_sender(&su, mode, &k.pk, INFO, psk, psk_id, None).unwrap();
+                    let mut cr = setup_receiver(&su, mode, &enc, &k.sk, INFO, psk, psk_id, None).unwrap();
+                    let t1 = cs.seal(aad, b"").unwrap();
+                    assert!(t1.len() == NT && cs.seq() == 1, "{id}");
+                    assert!(cr.open(aad, &t1).unwrap().is_empty() && cr.seq() == 1, "{id}");
+                    let t2 = cs.seal(aad, b"").unwrap();
+                    assert!(t2.len() == NT && t2 != t1 && cs.seq() == 2, "{id}");
+                    assert_eq!(cr.open(aad, &t1), Err(HpkeError::Open), "{id}");
+                    assert_eq!(cr.seq(), 1, "{id}");
+                    assert!(cr.open(aad, &t2).unwrap().is_empty() && cr.seq() == 2, "{id}");
+                    let ct = cs.seal(aad, msg).unwrap();
+                    assert_eq!(cr.open(aad, &ct).unwrap(), msg, "{id}");
+                    assert_eq!(cr.seq(), 3, "{id}");
+                }
+            }
+        }
+    }
+    assert_eq!(n, 9 * 3 * 2 * 2);
+}
