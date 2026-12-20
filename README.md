@@ -490,6 +490,73 @@ Windows, `getrandom` on Linux, `arc4random_buf` on macOS and the BSDs.
 generator; the replacement must be thread-safe. The tests use the same hook to install the
 NIST CTR_DRBG of the known-answer files.
 
+#### CPU features
+
+Code that uses instruction-set extensions (today: AES-GCM and AES key wrap in `nc_aead`) is
+chosen at run time. One module of the library asks the processor and the operating system
+once per process which extensions exist and may be used: CPUID and XGETBV on x86-64 (AVX and
+AVX2 only if the operating system saves the YMM registers), `getauxval` on Linux,
+`sysctlbyname` on macOS and `IsProcessorFeaturePresent` on Windows for AArch64. On a machine
+without an extension, with a compiler other than GCC or clang, or where the system offers no
+documented way to ask, the portable code runs.
+
+```c
+char features[256];
+nc_cpu_features(features, sizeof features);   /* "sse2 ssse3 sse4_1 aes pclmulqdq avx avx2 ..." */
+```
+
+`nc_cpu_features()` reports what the library found and may use in this process, for logs and
+bug reports (Python: `backend.info()["cpu_features"]`). The names are the flag names of Linux
+`/proc/cpuinfo`, on every operating system:
+
+| Architecture | Names |
+|---|---|
+| x86-64 | `sse2` `ssse3` `sse4_1` `aes` `pclmulqdq` `avx` `avx2` `bmi1` `bmi2` `adx` `sha_ni` `vaes` `vpclmulqdq` `rdrand` `rdseed` |
+| AArch64 | `asimd` `aes` `pmull` `sha2` `sha512` `sha3` `dit` |
+
+A name in the list means the library may use the feature; whether a scheme has code for it is
+a property of the scheme. AVX-512 is not detected and not used.
+
+**Switching features off: `NC_CPU_DISABLE`.** The environment variable removes features from
+that list, for testing and for installations that must not use a certain instruction set:
+
+```sh
+NC_CPU_DISABLE=aes ./app            # AES-GCM and AES key wrap run the portable code
+NC_CPU_DISABLE=avx2,sha_ni ./app    # several features
+NC_CPU_DISABLE=all ./app            # portable code only
+```
+
+- The value is a list of the names above, separated by commas; case and surrounding spaces do
+  not matter. `all` means every feature. A name of the other architecture is accepted and has
+  no effect, so one setting works on x86-64 and AArch64 machines.
+- Removing a feature removes what builds on it: `aes` also removes `vaes`, `avx` also removes
+  `avx2`, `vaes` and `vpclmulqdq`, `asimd` removes every AArch64 feature except `dit`.
+- **It can only remove.** No value makes the library use an instruction the machine does not
+  report. What it selects is the portable constant-time code that every platform has as its
+  fallback, at lower speed.
+- **It cannot remove `dit`.** Data-independent timing is a protection, not an acceleration,
+  and an environment variable must not be able to switch a protection off.
+- **A value that is not understood switches everything off.** A misspelt or unknown name
+  (which includes `dit` and names that only a newer version knows) or a value longer than 255
+  characters removes every feature the variable may remove. The library cannot report an error
+  from there; this way a typing error costs speed and never leaves switched on what was meant
+  to be off. Check the result with `nc_cpu_features()`.
+- It is read once, at the first use of the library in a process; changing it later has no
+  effect. An empty value is the same as no variable.
+- It is ignored in a process that runs with more privileges than its caller: set-user-ID,
+  set-group-ID or file capabilities on Linux (`AT_SECURE`), `issetugid()` on macOS and the
+  BSDs. An unprivileged user can therefore not choose the implementation a privileged program
+  runs. Windows has no such mode.
+- A library built with `-DNC_CPU_ENV=OFF` does not read the variable at all.
+- Whoever controls the environment of a process controls much more than this (the loader
+  path, for one); the variable adds no capability that such a party does not have. What it
+  can cost is speed, and, on a processor whose multiply instruction is not constant-time, the
+  protection that hardware AES gives against that (the portable GHASH multiplies, see
+  [Security notes](#security-notes)).
+- Not covered: FAEST. Its upstream code detects AES-NI and AVX2 by itself and ignores the
+  variable, and `nc_cpu_features()` says nothing about what FAEST uses. The Rust port and
+  the pure-Python code have no accelerated code and do not read the variable.
+
 #### Tests
 
 ```sh
@@ -509,7 +576,8 @@ The full run takes about 15 minutes. What each test checks against is in [Tests]
 - The library shares no mutable state between threads, so different threads can use it at the
   same time.
 - `nc_aead` uses hardware AES where the processor has it, chosen at run time; everything else
-  except FAEST is portable C (see [Security notes](#security-notes)).
+  except FAEST is portable C (see [Security notes](#security-notes)). `NC_CPU_DISABLE=aes`
+  in the environment selects the portable code at run time (see [CPU features](#cpu-features)).
 - The measurements were made with GCC and clang builds; the compiler of the release binaries
   was measured once and less thoroughly (see [`LIMITATIONS.md`](LIMITATIONS.md), section
   "Release binaries"). There has been no independent external audit. Everything else is in
@@ -973,6 +1041,7 @@ What the defaults do not do for you:
 | `-DNC_QRUOV_SPEC_COMPAT=ON` | `OFF` | QR-UOV signing exactly as specified, with its timing leak (see [Security notes](#security-notes)) |
 | `-DNC_AEAD_HWACCEL=OFF` | `ON` | `nc_aead`: leave out the hardware backends for AES-GCM and AES key wrap (AES-NI with PCLMULQDQ on x86-64, ARMv8 Cryptography Extensions on AArch64; GCC and clang only). With the option on, the backend is chosen at run time, only on a processor that reports the instructions, and the binary still runs on processors without them. `OFF` gives portable code only. Why it is on by default: [Security notes](#security-notes) |
 | `-DNC_AEAD_GHASH_BITWISE=ON` | `OFF` | `nc_aead`: portable GHASH bit by bit, without any multiplication instruction, for processors whose multiplier is not constant-time. Slower. Does not affect a hardware backend that is enabled and present. Why it is off by default: [Defaults](#defaults) |
+| `-DNC_CPU_ENV=OFF` | `ON` | Do not read the environment variable `NC_CPU_DISABLE`, with which a user switches CPU features, and with them accelerated code paths, off at run time (see [CPU features](#cpu-features)). With `OFF` the library never reads its environment |
 | `-DNC_PACKAGE_SUFFIX=<name>` | describes the build machine | Suffix of the archive names that `cpack` writes (`libnewciphers-<version>-<suffix>`) |
 | `-DNC_CT_TESTING=ON` | `OFF` | Build the timing-check tools (Linux with Valgrind) |
 | `-DNC_CT_MODE=normal\|strict\|audit` | `normal` | Mode of the timing check |
@@ -1012,6 +1081,13 @@ answers and then runs round-trip and tamper tests.
 Further tests:
 
 - `common` tests the random generator interface and the secure wipe.
+- `cpu` tests the CPU feature detection and prints what it found on the machine it runs on:
+  consistency of the detected set, first use from eight threads at once, the parser of
+  `NC_CPU_DISABLE`, the test mask and `nc_cpu_features()`. `cpu_env_list` and
+  `cpu_env_invalid` run it with the variable set to a list and to a value that is not
+  understood. `aead_cpu_env` runs the complete `nc_aead` test with `NC_CPU_DISABLE=aes`: the
+  automatic selection must then be the portable code. It cannot test a processor that really
+  lacks a feature.
 - `all_link` links every scheme and every library above into one program, uses each of them,
   and checks that key generation and encapsulation report a failing random generator as an
   error. With
@@ -1155,7 +1231,9 @@ code into a secret-dependent jump, which was found this way and fixed.
   than the optimised upstream versions. Two exceptions use CPU extensions when the processor
   has them, chosen at run time: FAEST, whose upstream code uses AES-NI and AVX2 by itself,
   and `nc_aead`, which uses AES-NI with PCLMULQDQ or the ARMv8 Cryptography Extensions for
-  AES-GCM and AES key wrap unless built with `-DNC_AEAD_HWACCEL=OFF`. On the
+  AES-GCM and AES key wrap unless built with `-DNC_AEAD_HWACCEL=OFF` or run with
+  `NC_CPU_DISABLE=aes` (see [CPU features](#cpu-features); FAEST's own detection does not
+  read that variable). On the
   development machine the ARM backend was tested only under emulation; on real ARM hardware
   its test ran only on GitHub's arm64 runners, see `LIMITATIONS.md`.
 - **Why hardware AES is on by default.** The rule of the library (`docs/CONVENTIONS.md`) is

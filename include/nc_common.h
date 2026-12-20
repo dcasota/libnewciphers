@@ -41,6 +41,25 @@ void nc_randombytes_set_hook(nc_randombytes_fn fn);
  * cleared before going out of scope. */
 void nc_memzero(void *p, size_t n);
 
+/* Which CPU features the library uses in this process, for logs, bug reports and for checking
+ * that a setting of the environment variable NC_CPU_DISABLE took effect.
+ *
+ * Writes the names of the instruction-set extensions that the library found on this machine and
+ * is allowed to use, separated by single spaces, as a NUL-terminated string into buf, for
+ * example "sse2 ssse3 sse4_1 aes pclmulqdq avx avx2 bmi1 bmi2 adx" or "asimd aes pmull sha2".
+ * The names are those of Linux /proc/cpuinfo, on every operating system; the string is empty on
+ * a machine or in a build where nothing was detected. A feature in the list is available to the
+ * library; whether a scheme has code that uses it is a property of the scheme.
+ *
+ * Returns the length of the complete list (without the NUL). If that is >= buflen the text in
+ * buf was cut short (it is still NUL-terminated when buflen > 0); buf may be NULL when buflen
+ * is 0, to ask for the length only. 256 bytes are always enough. Thread-safe.
+ *
+ * NC_CPU_DISABLE=<name>[,<name>...] removes features from this list before the first use of the
+ * library in a process: every scheme then runs its portable code where it would have used one
+ * of them. It can only remove (rules: README.md, "CPU features"). */
+size_t nc_cpu_features(char *buf, size_t buflen);
+
 #ifdef __cplusplus
 }
 #endif

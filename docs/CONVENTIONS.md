@@ -20,9 +20,11 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
 - Portable C (C11, no mandatory AVX2/asm): every function must work on a CPU without any
   extension. An accelerated path (SIMD, AES or carry-less multiplication instructions) sits
   behind a CMake option, and that option may be ON by default only if all of the following hold:
-  1. the path is selected by run-time CPU detection, and a portable constant-time implementation
-     remains as the fallback (no global `-maes` / `-mavx2`; the accelerated functions carry
-     `target` attributes), so the binary runs on every CPU;
+  1. the path is selected by run-time CPU detection through the shared module
+     `src/common/nc_cpu.h` (rules in [CPU features](#cpu-features-how-an-accelerated-path-asks-for-them)
+     below), and a portable constant-time implementation remains as the fallback (no global
+     `-maes` / `-mavx2`; the accelerated functions carry `target` attributes), so the binary
+     runs on every CPU;
   2. its output is bit-identical to that of the portable code;
   3. it is itself constant time: no secret-dependent branches and no secret-dependent table
      lookups;
@@ -36,17 +38,67 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   the hardware backend. What is still missing for the AArch64 half of it (tested only under
   emulation, no timing measurement on ARM) is stated in `src/aead/README.md` and `LIMITATIONS.md`.
   The AES-NI / AVX2 code of FAEST is not such an option: it is upstream code that upstream's
-  `compat.h` enables and selects at run time by itself (`src/faest/README.md`).
+  `compat.h` enables and selects at run time by itself (`src/faest/README.md`). It is the one
+  place that does not ask `nc_cpu.h` (see the last rule of the next section).
 - Build & test in your own dir: `cmake -S . -B build-<scheme> -G Ninja -DNC_ONLY=<scheme> && cmake --build build-<scheme> && ctest --test-dir build-<scheme> --output-on-failure`
   - `NC_ONLY` takes one scheme or a semicolon list (`-DNC_ONLY="mlkem;mldsa"`); an unknown name is a
     configuration error. `NC_EXCLUDE` (semicolon list) skips schemes. A scheme that another one needs
     (wgcm needs rijndael256) is pulled in automatically.
-  - Every build with tests also contains the test `common` (`tests/test_common.c`: RNG and wiping
-    primitives of the shared core), so `ctest` in a single-scheme build runs at least two tests.
+  - Every build with tests also contains the tests of the shared core: `common`
+    (`tests/test_common.c`: RNG and wiping primitives) and `cpu`, `cpu_env_list`,
+    `cpu_env_invalid` (`tests/test_cpu.c`: CPU feature detection and its masks), so `ctest` in a
+    single-scheme build runs at least five tests.
   - The all-in-one link test (`all_link`), `ct_check`, `ct_audit` and `ct_dudect` exist only when
     every scheme is built (the list is `NC_ALL_TEST_NEEDS` in the root `CMakeLists.txt`; it
     includes the libraries `hash`, `kdf`, `aead`, `x25519`, `ecdh`, `hybrid`, `hpke` and `keys`).
 - Must compile warning-clean enough to be sane with `-O2` (don't chase every upstream warning).
+
+## CPU features: how an accelerated path asks for them
+`nc_common` has one module that knows which instruction-set extensions the machine has:
+`src/common/nc_cpu.c`, private header `src/common/nc_cpu.h` (not installed). It asks CPUID and
+XGETBV on x86-64, `getauxval(AT_HWCAP)` on AArch64 Linux, `sysctlbyname("hw.optional...")` on
+AArch64 macOS and `IsProcessorFeaturePresent()` on AArch64 Windows, once per process and
+thread-safely, with GCC and clang. The primary documentation for each is cited at the top of
+`nc_cpu.c`. Every accelerated path of every scheme follows these rules:
+
+1. **Ask `nc_cpu_has()` and nothing else.** No CPUID, `getauxval`, `sysctl`,
+   `IsProcessorFeaturePresent`, `__builtin_cpu_supports`, `__builtin_cpu_init` or compiler macro
+   (`__AVX2__`, `__ARM_FEATURE_AES`) decides at run time. (`__builtin_cpu_supports` always
+   answers 0 with the release compiler on x86_64 Linux, `tools/release/zig-toolchain.cmake`.)
+   CMake: `target_include_directories(nc_<scheme> PRIVATE ${NC_ROOT_DIR}/src/common)`.
+2. **Name everything the code needs in one mask**, base features included, for example
+   `#define X_NEED (NC_CPU_X86_SSE2 | NC_CPU_X86_AES | NC_CPU_X86_PCLMULQDQ)` or
+   `(NC_CPU_ARM_NEON | NC_CPU_ARM_SHA2)`, and call `nc_cpu_has(X_NEED)`. A bit that is set
+   means the instructions exist AND the operating system keeps their register state (for AVX and
+   AVX2: OSXSAVE and XCR0 were checked), so no further check is needed. A bit that is clear
+   means "do not use", whatever the reason; never probe by executing an instruction.
+3. **Decide once per operation and do not cache the answer.** `nc_cpu_has()` is two atomic
+   loads; call it at the start of each public operation and use the implementation it selects
+   for the whole operation. A scheme keeps no copy of the answer in a static variable: the
+   test mask must take effect at the next operation.
+4. **Both paths are tested, by masking.** The scheme's test runs its known-answer vectors on
+   the automatic selection and again with the path's features removed by
+   `nc_cpu_internal_set_mask()` (it returns the previous mask: restore it), compares the
+   outputs of the two, and prints which path the automatic selection took, so that a CI log
+   shows what ran on each platform. The constant-time targets of the path (`ct_check`, dudect)
+   select it the same way. The model is `tests/test_aead.c` (`test_cpu_mask`, and the run
+   `aead_cpu_env`, which is the whole test with `NC_CPU_DISABLE=aes` in the environment).
+5. **A feature the module does not know is added to the module**, never detected inside a
+   scheme: a bit in `nc_cpu.h`, its name (the flag name of Linux `/proc/cpuinfo`), detection on
+   x86-64 or on all three AArch64 systems with the documentation cited, its row in the
+   "needs" table, and the tables of `tests/test_cpu.c`. An AVX-512 bit additionally needs the
+   opmask and ZMM state check (XCR0 bits 5 to 7) before it may be reported; there is none today
+   on purpose.
+6. **What the masks can do.** The environment variable `NC_CPU_DISABLE` (read once per process;
+   not in set-user-ID programs; compiled out with `-DNC_CPU_ENV=OFF`) and the test mask can only
+   REMOVE features, so they can only select the portable code. The environment variable cannot
+   remove `NC_CPU_ARM_DIT`: DIT is a protection, not an acceleration. Syntax and rules for users:
+   `README.md`, "CPU features".
+7. **Upstream code with its own dispatch.** FAEST's upstream code (`src/faest/upstream/cpu.c`)
+   still asks CPUID by itself, without the XGETBV check, and is not affected by either mask
+   (`LIMITATIONS.md`). Routing it changes the dispatch of vendored code and belongs to the next
+   update of that code; upstream code that is imported or updated from now on is routed to
+   `nc_cpu_has()` when it comes in.
 
 ## Symbol hygiene (critical — all 24 scheme directories are linked into one binary)
 - Every upstream ships its own Keccak/SHAKE, AES, randombytes, etc. These WILL clash.

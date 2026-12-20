@@ -110,15 +110,25 @@ safe on every CPU: the hardware functions carry `target` attributes (no global `
 are called only after a run-time check. Set it OFF for a build that must contain only portable
 code. With MSVC, on 32-bit targets and on other architectures the option has no effect.
 
-Run-time detection: x86-64 `CPUID.1:ECX` bits 25 (AES) and 1 (PCLMULQDQ); AArch64 Linux
-`getauxval(AT_HWCAP)` bits `HWCAP_AES` and `HWCAP_PMULL`; AArch64 Windows
-`IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE)`; Apple arm64: always
-present; any other AArch64 system: portable code. Not tested: the automatic fallback on a CPU
-without the instructions (no such x86-64 machine was available, and this qemu version cannot
-switch the ARM features off); the forced portable path is tested on both architectures.
+Run-time detection comes from the shared module of `nc_common` (`src/common/nc_cpu.h`); this
+library only names what it needs: `sse2`, `aes` and `pclmulqdq` on x86-64 (`CPUID.1`: EDX bit
+26, ECX bits 25 and 1), `asimd`, `aes` and `pmull` on AArch64 (Linux: `getauxval(AT_HWCAP)`;
+macOS: `sysctlbyname("hw.optional.arm.FEAT_AES")` and `FEAT_PMULL`, taken as present on a system
+too old to know these names; Windows:
+`IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE)`; any other AArch64 system:
+portable code). The selection is the same as before the shared module existed, with one
+addition: the environment variable `NC_CPU_DISABLE=aes` (or `pclmulqdq`, `pmull`, `all`, ...)
+makes the library take the portable code at run time (root `README.md`, "CPU features").
 
-Global state: the library keeps two atomic integers for this, the cached result of the CPU check
-(idempotent: a race only repeats the check) and the test-only override below. Nothing else.
+The fallback is tested by masking: `test_aead` removes the AES feature with the test mask of
+the module and checks that the automatic selection becomes the portable code, that the hardware
+backend is then refused, and that AES-GCM and AES key wrap give the same bytes as before; the
+run `aead_cpu_env` is the complete test with `NC_CPU_DISABLE=aes`. Not tested: a CPU that
+really lacks the instructions (no such x86-64 machine was available, and this qemu version
+cannot switch the ARM features off).
+
+Global state: the library keeps one atomic integer, the test-only override below. The cached
+result of the CPU check is in `nc_common` (computed once per process, published atomically).
 
 What a backend replaces is small: single-block AES encryption and decryption, the counter-mode
 keystream, and the GHASH block function (section "AES and GHASH primitives" in `nc_aead.c`).

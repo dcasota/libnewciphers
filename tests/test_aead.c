@@ -11,15 +11,28 @@
  *  7. The AES and GHASH implementations themselves: FIPS 197 examples, a Monte-Carlo cross-check
  *     of the bitsliced and the hardware AES against the independent Rijndael core of
  *     src/rijndael256, and the three GHASH multiplications against each other
+ *  8. The CPU feature mask of nc_common (src/common/nc_cpu.h): with the AES instructions
+ *     masked the automatic selection is the portable code and the hardware backend is refused;
+ *     AES-GCM and AES key wrap give the same bytes with and without the mask
  * Everything that involves AES runs once per available backend (portable, hardware), selected
  * through the private header nc_aead_internal.h.
- * `test_aead bench` measures the speed of every backend instead. */
+ * `test_aead bench` measures the speed of every backend instead.
+ * `test_aead cpu-env` puts NC_CPU_DISABLE=aes into the environment of the process before the
+ * first call into the library and runs everything: the whole suite on the automatic selection
+ * of a process in which a user switched the AES instructions off. */
+#if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE 1        /* setenv() */
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "nc_aead.h"
 #include "nc_aead_internal.h"   /* private: backend selector, raw AES and GHASH */
+#include "nc_cpu.h"             /* private (nc_common): CPU features and their test mask */
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 #include "rijndael_ct_impl.h"    /* the independent (slow) Rijndael core, as reference for AES */
 
 static int fails = 0;
@@ -930,9 +943,74 @@ static void run_aes_tests(int backend)
     test_params();
 }
 
+/* AES-GCM (sizes around the block and the parallel-block boundaries, with and without AAD) and
+ * AES key wrap on the automatic selection: a digest-free transcript of all outputs, to compare
+ * two runs byte for byte. */
+#define MASK_TRANSCRIPT 8192
+static size_t mask_transcript(uint8_t *t)
+{
+    static const size_t LEN[] = {0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257};
+    static const size_t KL[] = {16, 24, 32};
+    uint8_t key[32], nonce[12], aad[40], pt[260], ct[260 + 16], kw[48];
+    size_t ki, li, n = 0;
+    prng_fill(nonce, sizeof nonce); prng_fill(aad, sizeof aad); prng_fill(pt, sizeof pt);
+    for (ki = 0; ki < 3; ki++) {
+        prng_fill(key, sizeof key);
+        for (li = 0; li < sizeof LEN / sizeof LEN[0]; li++) {
+            uint8_t back[260];
+            if (nc_aead_aes_gcm_seal(key, KL[ki], nonce, aad, li % 3 ? sizeof aad : 0,
+                                     pt, LEN[li], ct) != NC_OK) return 0;
+            if (nc_aead_aes_gcm_open(key, KL[ki], nonce, aad, li % 3 ? sizeof aad : 0,
+                                     ct, LEN[li] + 16, back) != NC_OK || memcmp(back, pt, LEN[li])) return 0;
+            if (n + LEN[li] + 16 > MASK_TRANSCRIPT) return 0;
+            memcpy(t + n, ct, LEN[li] + 16); n += LEN[li] + 16;
+        }
+        if (nc_aead_aes_kw_wrap(key, KL[ki], pt, 40, kw) != NC_OK) return 0;
+        if (n + sizeof kw > MASK_TRANSCRIPT) return 0;
+        memcpy(t + n, kw, sizeof kw); n += sizeof kw;
+    }
+    return n;
+}
+
+/* The CPU feature mask of nc_common decides what the automatic selection is. */
+static void test_cpu_mask(int have_hw)
+{
+    static uint8_t plain[MASK_TRANSCRIPT], masked[MASK_TRANSCRIPT];
+    const uint32_t aes = NC_CPU_X86_AES | NC_CPU_ARM_AES;
+    uint64_t seed = prng_state;
+    size_t n1, n2;
+    int def = nc_aead_internal_backend();
+
+    n1 = mask_transcript(plain);
+    CHECK(nc_cpu_internal_set_mask(aes) == 0, "a CPU test mask was already set");
+    CHECK(nc_aead_internal_backend() == NC_AEAD_BACKEND_PORTABLE, "AES masked, but the selection is not the portable code");
+    CHECK(nc_aead_internal_set_backend(NC_AEAD_BACKEND_HW) != NC_OK, "AES masked, but the hardware backend was accepted");
+    CHECK(nc_aead_internal_aes_ecb(NC_AEAD_BACKEND_HW, plain, 16, 0, plain, masked, 1) != NC_OK,
+          "AES masked, but raw hardware AES ran");
+    CHECK(nc_aead_internal_ghash(NC_AEAD_GHASH_HW, plain, plain, 1, masked) != NC_OK,
+          "AES masked, but raw hardware GHASH ran");
+    prng_state = seed;
+    n2 = mask_transcript(masked);
+    nc_cpu_internal_set_mask(0);
+    CHECK(n1 > 0 && n1 == n2 && !memcmp(plain, masked, n1), "outputs differ with the AES instructions masked");
+    CHECK(nc_aead_internal_backend() == def, "selection not restored after the mask was removed");
+    CHECK((nc_aead_internal_set_backend(NC_AEAD_BACKEND_HW) == NC_OK) == have_hw, "hardware backend not back");
+    nc_aead_internal_set_backend(NC_AEAD_BACKEND_AUTO);
+    printf("cpu mask: automatic selection %s; with AES masked: portable, %u output bytes identical\n",
+           def == NC_AEAD_BACKEND_HW ? "hardware" : "portable", (unsigned)n1);
+}
+
 int main(int argc, char **argv)
 {
-    int have_hw = nc_aead_internal_set_backend(NC_AEAD_BACKEND_HW) == NC_OK, def;
+    int have_hw, def, cpu_env = argc > 1 && !strcmp(argv[1], "cpu-env");
+    if (cpu_env) {                 /* before the first call into the library */
+#if defined(_WIN32)
+        CHECK(SetEnvironmentVariableA("NC_CPU_DISABLE", "aes") != 0, "cannot set NC_CPU_DISABLE");
+#else
+        CHECK(setenv("NC_CPU_DISABLE", "aes", 1) == 0, "cannot set NC_CPU_DISABLE");
+#endif
+    }
+    have_hw = nc_aead_internal_set_backend(NC_AEAD_BACKEND_HW) == NC_OK;
     nc_aead_internal_set_backend(NC_AEAD_BACKEND_AUTO);
     def = nc_aead_internal_backend();
     if (argc > 1 && !strcmp(argv[1], "bench")) {
@@ -940,8 +1018,20 @@ int main(int argc, char **argv)
         bench(NC_AEAD_BACKEND_HW);
         return 0;
     }
+    {
+        char cpu[256];
+        nc_cpu_features(cpu, sizeof cpu);
+        printf("cpu features in use: %s\n", cpu[0] ? cpu : "(none)");
+    }
     printf("default backend: %s\n", nc_aead_internal_backend_name(def));
     CHECK(def == (have_hw ? NC_AEAD_BACKEND_HW : NC_AEAD_BACKEND_PORTABLE), "automatic selection is wrong");
+    /* No AES instructions (absent, or switched off with NC_CPU_DISABLE): no hardware backend. */
+    if (!nc_cpu_has(NC_CPU_X86_AES) && !nc_cpu_has(NC_CPU_ARM_AES))
+        CHECK(!have_hw && def == NC_AEAD_BACKEND_PORTABLE, "hardware backend without AES instructions");
+    if (cpu_env && nc_cpu_internal_env_mode() == 1) {
+        CHECK(!nc_cpu_has(NC_CPU_X86_AES) && !nc_cpu_has(NC_CPU_ARM_AES), "NC_CPU_DISABLE=aes had no effect");
+        CHECK(!have_hw && def == NC_AEAD_BACKEND_PORTABLE, "NC_CPU_DISABLE=aes, but the hardware backend is used");
+    }
     CHECK(nc_aead_internal_set_backend(7) != NC_OK, "unknown backend accepted");
 
     printf("---- backend: %s\n", nc_aead_internal_backend_name(NC_AEAD_BACKEND_PORTABLE));
@@ -957,6 +1047,11 @@ int main(int argc, char **argv)
         printf("---- no hardware backend in this build or on this CPU: not tested\n");
     }
     nc_aead_internal_set_backend(NC_AEAD_BACKEND_AUTO);
+
+    printf("---- the automatic selection (%s)\n", nc_aead_internal_backend_name(def));
+    CHECK(nc_aead_internal_backend() == def, "automatic selection changed");
+    run_aes_tests(def);
+    test_cpu_mask(have_hw);
 
     printf("---- independent of the backend\n");
     test_ghash_cross();

@@ -71,12 +71,47 @@ class Selection(unittest.TestCase):
         self.assertEqual(backend.current(), before)
         self.assertEqual(seen["other"], before)   # the other thread never saw "pure"
 
+    # the names nc_cpu_features() can print (src/common/nc_cpu.c)
+    CPU_NAMES = {"sse2", "ssse3", "sse4_1", "aes", "pclmulqdq", "avx", "avx2", "bmi1", "bmi2", "adx",
+                 "sha_ni", "vaes", "vpclmulqdq", "rdrand", "rdseed",
+                 "asimd", "pmull", "sha2", "sha512", "sha3", "dit"}
+
+    def test_cpu_features_follow_nc_cpu_disable(self):
+        """NC_CPU_DISABLE is read by the C library once per process, so each setting is a child.
+        It can only remove: the list of a child is a subset of the unrestricted list."""
+        lib = backend.info()["library_path"]
+        probe = ("backend.require_native()\n"
+                 "ct, ss = mlkem_512.encaps(mlkem_512.keypair()[0])\n"
+                 "print('CPU', ' '.join(backend.info()['cpu_features']))\n")
+
+        def features(**env):
+            full = {"NEWCIPHERS_NATIVE_LIB": lib, "NC_CPU_DISABLE": ""}
+            full.update(env)
+            rc, out, err = _child(probe, **full)
+            self.assertEqual(rc, 0, err)
+            line = [l for l in out.splitlines() if l.startswith("CPU")]
+            self.assertEqual(len(line), 1, out)
+            return line[0].split()[1:]
+
+        everything = features()
+        self.assertTrue(set(everything) <= self.CPU_NAMES, everything)
+        without_aes = features(NC_CPU_DISABLE="AES")
+        self.assertNotIn("aes", without_aes)
+        self.assertNotIn("vaes", without_aes)
+        self.assertEqual([f for f in everything if f not in ("aes", "vaes")], without_aes)
+        self.assertEqual(features(NC_CPU_DISABLE="all"), [f for f in everything if f == "dit"])
+        # a value that is not understood switches everything off, it is not ignored
+        self.assertEqual(features(NC_CPU_DISABLE="aes,no-such-feature"), [f for f in everything if f == "dit"])
+
     def test_info_and_dispatch_are_inspectable(self):
         from newciphers.mlkem import mlkem_768
         i = backend.info()
         self.assertTrue(i["native_loaded"])
         self.assertTrue(os.path.isabs(i["library_path"]))
         self.assertEqual(i["library_api_hash"], i["package_api_hash"])
+        self.assertIsInstance(i["cpu_features"], tuple)
+        self.assertTrue(set(i["cpu_features"]) <= self.CPU_NAMES, i["cpu_features"])
+        self.assertEqual(len(set(i["cpu_features"])), len(i["cpu_features"]))
         self.assertEqual(i["wired"]["mlkem"]["native"]["mlkem.768.decaps"], "nc_mlkem_768_decaps")
         self.assertEqual(mlkem_768.decaps.newciphers_native, "nc_mlkem_768_decaps")
         self.assertTrue(callable(mlkem_768.decaps.newciphers_pure))

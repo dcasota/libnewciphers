@@ -1,9 +1,10 @@
 /* libnewciphers - nc_aead: optional hardware backends for AES and GHASH (internal, header-only).
  *
- *   x86-64:  AES-NI + PCLMULQDQ   (GCC / clang; run-time check with CPUID)
- *   AArch64: ARMv8 Cryptography Extensions, AES + PMULL (GCC / clang; run-time check through
- *            getauxval on Linux, IsProcessorFeaturePresent on Windows; always present on Apple
- *            silicon)
+ *   x86-64:  AES-NI + PCLMULQDQ                               (GCC / clang)
+ *   AArch64: ARMv8 Cryptography Extensions, AES + PMULL       (GCC / clang)
+ *
+ * Whether the CPU has the instructions is asked at run time from the shared detection module
+ * of nc_common (src/common/nc_cpu.h); this file only names what it needs (AEAD_HW_NEED).
  *
  * Compiled only with -DNC_AEAD_HWACCEL (CMake option NC_AEAD_HWACCEL) and only for these two
  * architectures with GCC or clang; everything else uses the portable code.  The functions carry
@@ -19,7 +20,7 @@
  *
  * Every backend provides:
  *   AEAD_HW                         defined to 1
- *   aead_hw_detect()                1 if this CPU has what the backend needs
+ *   AEAD_HW_NEED                    the nc_cpu.h features the backend needs
  *   aead_hw_encrypt_block / aead_hw_decrypt_block (rk, nr, out, in)
  *   aead_hw_ctr32(rk, nr, j0, ctr0, in, out, len)
  *   aead_hw_ghash_blocks(y, h, data, nblocks) */
@@ -28,20 +29,13 @@
 
 #if defined(NC_AEAD_HWACCEL) && (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
 /* ============================== x86-64: AES-NI + PCLMULQDQ ============================== */
-#include <cpuid.h>
 #include <emmintrin.h>
 #include <wmmintrin.h>
 #define AEAD_HW 1
 #define AEAD_HW_NAME "x86-64 AES-NI + PCLMULQDQ"
 #define AEAD_HW_FN __attribute__((target("sse2,aes,pclmul")))
 #define AEAD_HW_PAR 8
-
-static int aead_hw_detect(void)
-{
-    unsigned a = 0, b = 0, c = 0, d = 0;
-    if (!__get_cpuid(1, &a, &b, &c, &d)) return 0;
-    return (c & (1u << 25)) != 0 && (c & (1u << 1)) != 0;     /* CPUID.1:ECX bit 25 AES, bit 1 PCLMULQDQ */
-}
+#define AEAD_HW_NEED (NC_CPU_X86_SSE2 | NC_CPU_X86_AES | NC_CPU_X86_PCLMULQDQ)
 
 #define AEAD_HW_LOAD(p)      _mm_loadu_si128((const __m128i *)(const void *)(p))
 #define AEAD_HW_STORE(p, v)  _mm_storeu_si128((__m128i *)(void *)(p), (v))
@@ -91,11 +85,6 @@ AEAD_HW_FN static inline void aead_hw_clmul(uint64_t a, uint64_t b, uint64_t *lo
 #elif defined(NC_AEAD_HWACCEL) && (defined(__GNUC__) || defined(__clang__)) && defined(__aarch64__)
 /* ============================== AArch64: ARMv8 Cryptography Extensions ============================== */
 #include <arm_neon.h>
-#if defined(__linux__)
-#include <sys/auxv.h>
-#elif defined(_WIN32)
-#include <windows.h>
-#endif
 #define AEAD_HW 1
 #define AEAD_HW_NAME "AArch64 AES + PMULL"
 #if defined(__clang__)
@@ -104,20 +93,7 @@ AEAD_HW_FN static inline void aead_hw_clmul(uint64_t a, uint64_t b, uint64_t *lo
 #define AEAD_HW_FN __attribute__((target("+aes")))
 #endif
 #define AEAD_HW_PAR 4
-
-static int aead_hw_detect(void)
-{
-#if defined(__APPLE__)
-    return 1;                                  /* every Apple arm64 CPU has AES and PMULL */
-#elif defined(__linux__)
-    unsigned long caps = getauxval(AT_HWCAP);
-    return (caps & (1ul << 3)) != 0 && (caps & (1ul << 4)) != 0;   /* HWCAP_AES, HWCAP_PMULL */
-#elif defined(_WIN32)
-    return IsProcessorFeaturePresent(30) != 0; /* PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE */
-#else
-    return 0;                                  /* unknown system: no safe way to ask */
-#endif
-}
+#define AEAD_HW_NEED (NC_CPU_ARM_NEON | NC_CPU_ARM_AES | NC_CPU_ARM_PMULL)
 
 /* AESE = AddRoundKey, SubBytes, ShiftRows; AESMC = MixColumns */
 AEAD_HW_FN static void aead_hw_encrypt_block(const uint8_t *rk, unsigned nr, uint8_t out[16], const uint8_t in[16])
