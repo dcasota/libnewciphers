@@ -43,7 +43,8 @@ tree with 24 libraries (the sixteen schemes and the eight libraries named above)
 | C, whole tree in one build with `-DNC_BUILD_SHARED=ON` (Ninja, 1681 build steps), `ctest` | 0 compiler warnings, 37 of 37 tests passed (including `all_link` and, against the shared library alone, `all_link_shared`) |
 | Rust, whole workspace, `cargo test --workspace --release` | all 77 test binaries and doc-test groups ok: 717 tests passed, 0 failed, 12 ignored, 0 compiler warnings. `cargo +1.83 check --workspace` succeeds |
 | Rust, `integrations/rustls`, `cargo test --release`, with the fail-closed defaults | all ok: 49 passed, 7 ignored (the six opt-in OpenSSL interoperability tests and one documentation example that is not compiled, see [TLS integrations](#tls-integrations)) |
-| Python native library, built from this tree | 0 build warnings; `gen_bindings.py --check`: up to date, 757 functions, API hash `17597e900f6e8a3d` |
+| Python native library, built from this tree | 0 build warnings; `gen_bindings.py --check`: up to date, 757 functions, API hash `17597e900f6e8a3d`. Since the CPU feature module (`nc_cpu_features()` in the export table, generator version 3) the hash is `9f434633ba05603a`, still 757 functions; the other rows of this table were not all repeated for that change, see the next row |
+| After the CPU feature module (commit `f4712cf`): dry run 50629350579 of the release workflow, all six platforms, release compiler | every build job passed: complete C suite, now 41 tests (the 37 plus `cpu`, `cpu_env_list`, `cpu_env_invalid`, `aead_cpu_env`), 40 on `linux-arm64` and `macos-arm64` where `faest` runs in its own job; Python native-backend suites passed in the same jobs. Rust, Valgrind and dudect were not run again: the module handles no secret data, and the code of the AES backends did not change, only the question they ask before they are selected |
 | Python, `tests.test_native_backend` in the strict mode `native` | 34 tests passed |
 | Python through the C library, whole suite, `NEWCIPHERS_BACKEND=native+reference` | 597 tests passed, 8 skipped |
 | Python, pure port, whole suite, `NEWCIPHERS_BACKEND=pure` | 597 tests passed, 8 skipped |
@@ -248,6 +249,42 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 - **FAEST:** a few local variables of the upstream code are not wiped from the stack. Heap
   memory is wiped. FAEST's upstream code uses AES-NI and AVX2 by itself when the processor
   has them; everything else is portable C and slower than the optimised upstream versions.
+- **FAEST does not use the shared CPU detection.** Its upstream code (`src/faest/upstream/cpu.c`)
+  reads CPUID itself, or calls `__builtin_cpu_supports` with GCC on Linux. It does not check
+  that the operating system saves the YMM registers (no XGETBV check) before it selects its
+  AVX2 code, it caches the answer in a plain variable, and it ignores `NC_CPU_DISABLE` and
+  the test mask. `nc_cpu_features()` says nothing about what FAEST uses. This is the state
+  before the shared module existed, left unchanged.
+- **CPU feature detection (`src/common/nc_cpu.c`), what it does not do.**
+  - It is implemented for GCC and clang on x86-64 and on AArch64 Linux, macOS and Windows.
+    With another compiler, on 32-bit x86, on any other architecture and on any other AArch64
+    system it reports nothing, and the library runs its portable code.
+  - AVX-512 is not detected (that would need the opmask and ZMM state check), and `vaes` and
+    `vpclmulqdq` are reported only for their 256-bit VEX forms and only together with `avx2`.
+  - `rdrand` and `rdseed` are the CPUID bits only. Nothing checks the output of these
+    instructions, and nothing in the library uses them.
+  - AArch64 Windows: `dit` is never reported, because Windows documents no way to ask for it;
+    `aes`, `pmull` and `sha2` come from one constant
+    (`PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE`), whose documentation names AES, SHA1 and SHA2
+    "for example" and does not name PMULL; `sha512` and `sha3` need Windows 11 24H2 or Windows
+    Server 2025 and are reported as absent on older systems.
+  - AArch64 macOS: on a system that does not know the `hw.optional.arm.FEAT_*` names,
+    `asimd`, `aes`, `pmull` and `sha2` are taken as present (the assumption `nc_aead` made on
+    every Apple system before), and `sha512`, `sha3` and `dit` are looked up under their older
+    names or reported as absent. No such system was available for a test.
+  - The masks imitate a processor without a feature. A processor that really lacks AES, AVX
+    or Advanced SIMD was not available, and neither was an operating system that does not
+    enable the YMM state.
+  - `NC_CPU_DISABLE` is read with `getenv()` outside Windows; an application that changes its
+    environment from another thread at the moment of the first use of the library has a race
+    in the C library's `getenv()`, as with any other use of it. On Windows the variable is
+    also read in elevated processes and services: Windows has no counterpart of the
+    set-user-ID check. `-DNC_CPU_ENV=OFF` removes the lookup.
+  - That a set-user-ID process ignores the variable was checked once by hand on Linux x86_64
+    (the release compiler's `test_cpu`, made set-user-ID to an unprivileged account and run by
+    another one: the variable was ignored; without the bit it was read). No automatic test
+    covers it (it needs a set-user-ID binary), and the macOS and BSD branch (`issetugid()`)
+    and the file-capability case were not executed.
 - **SDitH:** two `abort()` calls remain in branches that no key, message or signature can
   reach. Little-endian targets only (a big-endian build is refused at compile time).
 - **MQOM:** unused upstream code paths are still compiled into the library. They are not
@@ -315,18 +352,39 @@ has the details and the sources.
   the same known-answer tests and by constant-time targets of its own (`aead_aes_gcm_hw`,
   `aead_aes_kw_hw`). Every other optional accelerated path stays off by default. What follows
   is where the evidence for this backend ends.
-- **Hardware AES, state of the tests.** The backend is chosen at run time from `CPUID` on x86-64 and from the
-  operating system on AArch64. The x86-64 backend passed every vector on real hardware. The
-  AArch64 backend was compiled with clang only. On the development machine it was tested
-  only under emulation (qemu-aarch64). On real ARM hardware its test ran only inside the dry
-  runs of the release workflow, on GitHub's arm64 Linux and macOS runners: the jobs passed,
-  but their logs were not read to confirm that the test selected the hardware backend there.
-  Its Windows detection path ran for the first time in the dry run of 2026-12-20 on
-  GitHub's `windows-11-arm` runner (job passed, log likewise not read for the backend
-  chosen). The automatic fall-back on a processor without the
-  instructions was not tested (no such machine was available); the forced portable path is
+- **Hardware AES, state of the tests.** The backend is chosen at run time by the shared CPU
+  detection of `nc_common` (`CPUID` on x86-64, the operating system on AArch64). The x86-64
+  backend passed every vector on real hardware. The AArch64 backend was compiled with clang
+  only. On the development machine it was tested only under emulation (qemu-aarch64). On real
+  ARM hardware its test ran only inside the dry runs of the release workflow on GitHub's
+  runners. For the dry run of 2026-12-20 on commit `f4712cf` (run 50629350579) the test logs
+  were read: on all six platforms `test_aead` reported the hardware backend as the automatic
+  selection ("x86-64 AES-NI + PCLMULQDQ" on the three x86_64 runners, "AArch64 AES + PMULL" on
+  `ubuntu-24.04-arm`, `windows-11-arm` and `macos-15`) and passed every vector on it, on the
+  portable code, and with the AES feature masked. The detected feature sets of that run are
+  in the next item. The automatic fall-back on a processor that really lacks the
+  instructions was not tested (no such machine was available); it is imitated by the CPU
+  feature mask (`NC_CPU_DISABLE=aes`, test `aead_cpu_env`), and the forced portable path is
   tested on both architectures. No hardware backend exists for 32-bit targets, for compilers
   other than GCC and clang, or for ChaCha20-Poly1305.
+- **CPU features the release runners reported** (test `cpu`, run 50629350579, release
+  compiler zig 0.17.1 = clang 22.1.8). These are six machines, not the six platforms: another
+  machine of the same platform reports what its processor has.
+
+  | Runner | Detected |
+  |---|---|
+  | `linux-x86_64` (`ubuntu-24.04`) | `sse2 ssse3 sse4_1 aes pclmulqdq avx avx2 bmi1 bmi2 adx sha_ni vaes vpclmulqdq rdrand rdseed` |
+  | `windows-x86_64` (`windows-2022`) | the same fifteen |
+  | `macos-x86_64` (`macos-15-intel`) | `sse2 ssse3 sse4_1 aes pclmulqdq avx avx2 bmi1 bmi2 adx rdrand rdseed` (no `sha_ni`, `vaes`, `vpclmulqdq`) |
+  | `linux-arm64` (`ubuntu-24.04-arm`) | `asimd aes pmull sha2 sha512 sha3` (no `dit`) |
+  | `windows-arm64` (`windows-11-arm`) | `asimd aes pmull sha2 sha512 sha3` (`dit` is never reported on Windows) |
+  | `macos-arm64` (`macos-15`) | `asimd aes pmull sha2 sha512 sha3 dit` |
+
+  Consequences for the tests: no runner lacks AES, AVX2 or Advanced SIMD, so every "absent"
+  case is a masked one; `sha_ni`, `vaes` and `vpclmulqdq` code could not be executed on the
+  Intel macOS runner; code that needs `dit` can be executed on the macOS arm64 runner only.
+  Why the Linux arm64 runner reports no `dit` was not investigated (the answer is the
+  kernel's `AT_HWCAP`; the test now also compares it with `/proc/cpuinfo`).
 - The hardware backend is simple, not tuned (about half a GB/s on the loaded test machine).
 - Not tested: a message at the exact upper length limits (64 GiB and more); only the
   rejection of the limit plus one is tested, on 64-bit hosts.

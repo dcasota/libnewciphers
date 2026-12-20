@@ -258,8 +258,9 @@ uint32_t nc_cpu_internal_parse_disable(const char *text)
  *     condition under which secure_getenv(3) returns NULL.
  *   macOS and the BSDs: issetugid(2).
  *   Other POSIX systems: real and effective IDs differ.
- *   Windows has no such execution mode: a process is always started by a party that controls
- *     its whole environment. */
+ *   Windows has no set-user-ID mode and no counterpart of AT_SECURE: the variable is always
+ *     read there (a deployment that starts privileged processes with an environment supplied
+ *     by an unprivileged party builds with -DNC_CPU_ENV=OFF). */
 #if !defined(NC_CPU_NO_ENV)
 static int cpu_env_trusted(void)
 {
@@ -387,9 +388,9 @@ static uint32_t cpu_detect_raw(void)
 
 #elif defined(NC_CPU_DETECT_AARCH64) && defined(__APPLE__)
 /* 1 / 0 = the system knows the name and says implemented / not implemented; -1 = it does not
- * know the name ("Non-existent features return an error" [APPLE-ISA]).  The values are
- * integers of 4 bytes on the systems seen; an 8-byte buffer that starts as 0 takes either size
- * (arm64 macOS is little-endian). */
+ * know the name ("Non-existent features return an error" [APPLE-ISA]).  Apple's example reads
+ * the value into an int [APPLE-DIT]; an 8-byte buffer that starts as 0 gives the same answer
+ * for a 4-byte and for an 8-byte value (arm64 macOS is little-endian). */
 static int cpu_sysctl(const char *name)
 {
     uint64_t v = 0;
