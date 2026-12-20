@@ -1,0 +1,539 @@
+# Checks on pull requests
+
+Every pull request is checked by the workflow `.github/workflows/ci.yml` before it can be
+merged. The workflow is organised by component: each job says in its name which part of the
+repository it covers, a job runs only when its component is affected by the change, and one
+last job, **PR CI result**, gives the verdict.
+
+The workflow builds and publishes nothing. Releases are made by `release.yml`, see
+[`RELEASING.md`](RELEASING.md).
+
+## Contents
+
+- [When it runs](#when-it-runs)
+- [The jobs](#the-jobs)
+- [Which change runs which job](#which-change-runs-which-job)
+- [Which pull requests can go through together](#which-pull-requests-can-go-through-together)
+- [What each job covers and does not cover](#what-each-job-covers-and-does-not-cover)
+- [What no job covers](#what-no-job-covers)
+- [Known defects found by this workflow](#known-defects-found-by-this-workflow)
+- [Measured run](#measured-run)
+- [Security of the workflow](#security-of-the-workflow)
+- [Recommended repository settings](#recommended-repository-settings)
+- [Decisions and rejected alternatives](#decisions-and-rejected-alternatives)
+- [Maintenance](#maintenance)
+
+## When it runs
+
+| Event | What runs |
+|---|---|
+| `pull_request` (opened, new commits, reopened) | The jobs of the components the pull request changes, and always `changes`, `Static hygiene` and `PR CI result` |
+| `push` to `main` | Everything. It checks the merged state and writes the cache of the OpenSSL builds where every pull request can read it |
+| *Run workflow* by hand (`workflow_dispatch`) | Everything, on the chosen branch |
+
+A new push to a pull request cancels the run of the previous push. Runs on `main` are never
+cancelled.
+
+GitHub starts no run for a pull request that has a merge conflict with its target branch.
+
+There is no `merge_group` trigger, because the repository has no merge queue and a trigger
+that cannot be exercised is not shipped. **If a merge queue is ever enabled, add
+`merge_group:` to the `on:` block first:** without it the required check is never reported
+for the queue and nothing can be merged (GitHub Docs, "Troubleshooting required status
+checks"). The job `changes` already treats every event that is not a pull request as "run
+everything".
+
+## The jobs
+
+| Job (name on the pull request) | Component | Runner | Blocks |
+|---|---|---|---|
+| `changes` | Decides which components the change affects | `ubuntu-24.04` | yes |
+| `Static hygiene` | The repository itself: workflows, scripts, generated binding, versions | `ubuntu-24.04` | yes |
+| `C library / gcc, linux-x86_64` | C library | `ubuntu-24.04` | yes |
+| `C library / clang, linux-x86_64` | C library | `ubuntu-24.04` | yes |
+| `C library / gcc, linux-arm64` | C library (without the test `faest`) | `ubuntu-24.04-arm` | yes |
+| `C library / MinGW gcc, windows-x86_64` | C library | `windows-2022` | yes |
+| `C library / AddressSanitizer, clang, linux-x86_64` | C library, memory errors and leaks | `ubuntu-24.04` | yes |
+| `C library / UndefinedBehaviorSanitizer (uov, qruov_spec_kat), ...` | C library, undefined behaviour, the two slowest tests | `ubuntu-24.04` | yes |
+| `C library / UndefinedBehaviorSanitizer (all other tests), ...` | C library, undefined behaviour, the other 33 tests | `ubuntu-24.04` | yes |
+| `Rust port / workspace without nc_sqisign, Rust 1.100.1 (stable)` | Rust port | `ubuntu-24.04` | yes |
+| `Rust port / workspace without nc_sqisign, Rust 1.83.0 (minimum version)` | Rust port | `ubuntu-24.04` | yes |
+| `Rust port / nc_sqisign, Rust 1.100.1 (stable, known defect, does not block)` | Rust port, the crate `nc_sqisign` | `ubuntu-24.04` | **no** |
+| `rustls integration / Rust 1.100.1 (stable)` | `integrations/rustls` | `ubuntu-24.04` | yes |
+| `rustls integration / Rust 1.85.0 (minimum version)` | `integrations/rustls` | `ubuntu-24.04` | yes |
+| `Python port / native backend, Python 3.14` and `3.11` | Python port through the C library | `ubuntu-24.04` | yes |
+| `Python port / pure backend, Python 3.14` and `3.11` | Pure-Python port | `ubuntu-24.04` | yes |
+| `OpenSSL provider / OpenSSL system` | `integrations/openssl-provider` against the OpenSSL package of the runner | `ubuntu-24.04` | yes |
+| `OpenSSL provider / OpenSSL 3.5.10` | The same against OpenSSL 3.5.10, built from source | `ubuntu-24.04` | yes |
+| `OpenSSL provider / OpenSSL 3.6.5`, `4.0.4`, `4.1.1` `(does not block)` | The same against newer OpenSSL series | `ubuntu-24.04` | **no** |
+| `PR CI result` | The verdict over all jobs above that block | `ubuntu-24.04` | yes: **the one required check** |
+
+"Blocks: no" means: the entry runs and shows its own result on the pull request, a failure
+is marked with a warning on the page of the run, and `PR CI result` does not depend on it.
+
+### Why there is one last job
+
+GitHub treats a job that is skipped by its `if` as passed, so a job that only runs for some
+changes can be a required check without leaving the pull request waiting for ever. A whole
+workflow that is skipped by a `paths:` filter does the opposite: its checks stay "Pending"
+and block the merge (GitHub Docs, "Troubleshooting required status checks", section
+"Handling skipped but required checks"). That is why the selection is done by a job
+(`changes`) and job-level `if`, not by `paths:`.
+
+The same rule has a trap: a job that needs a **failed** job is skipped too, and skipped
+counts as passed. `PR CI result` therefore always runs (`if: always()`) and compares the
+result of every job with what `changes` said was needed (`tools/ci/result.py`):
+
+| The job was | Accepted results |
+|---|---|
+| needed | `success` only |
+| not needed | `skipped` (or `success`) |
+
+`failure`, `cancelled`, a missing job, and `skipped` for a needed job all fail the check.
+A job that is added to the workflow must be added to the table in `tools/ci/result.py`; the
+script fails when it sees a job it does not know.
+
+## Which change runs which job
+
+The mapping is in one place, `tools/ci/changes.sh`. For a pull request the changed files are
+taken with plain git from the merge commit GitHub builds (`git diff HEAD^1 HEAD`: the first
+parent is the target branch); no API call and no third-party action is involved. The job
+writes a table with the result on the page of the run.
+
+| Changed path | C library (7 jobs) | Rust port | rustls | Python port | OpenSSL provider |
+|---|---|---|---|---|---|
+| `src/`, `include/`, `CMakeLists.txt` | runs | | | runs | runs |
+| `tests/kat/` | runs | runs | | runs | |
+| `tests/` (the rest) | runs | | | | |
+| `src_rust/` | | runs | runs | | |
+| `integrations/rustls/` | | | runs | | |
+| `src_python/`, `tools/keys/` | | | | runs | |
+| `integrations/openssl-provider/` | | | | | runs |
+| `.github/`, `tools/ci/` | runs | runs | runs | runs | runs |
+| `*.md` anywhere, `docs/`, `LICENSE`, `.gitignore`, `.gitattributes` | | | | | |
+| `tools/release/`, `tools/ct/` | | | | | |
+| anything else | runs | runs | runs | runs | runs |
+
+Why the dependencies are what they are:
+
+- The Python native backend is built from the C sources, and the OpenSSL provider links the
+  C library: a change of the C library can break both.
+- The three languages read the same known-answer files in `tests/kat/`.
+- `integrations/rustls` uses the crates of `src_rust` as path dependencies.
+- `src_python/tests/test_keys_env.py` runs `tools/keys/nc_keytool.py`.
+- A path the mapping does not know runs everything. A path may only be mapped to "no job"
+  when no job can be affected by it.
+
+`tools/release/` and `tools/ct/` are executed by no job here. When a pull request changes
+them, the page of the run says so; start the workflow `release` by hand on the branch (a dry
+run, [`RELEASING.md`](RELEASING.md)), or repeat the constant-time runs of
+[`CT_EVIDENCE.md`](CT_EVIDENCE.md).
+
+## Which pull requests can go through together
+
+Two pull requests can be reviewed and merged independently of each other when the sets of
+jobs they run do not overlap: neither can change the result of a job of the other. The page
+of each run shows the set in the table of the job `changes`.
+
+| Pull request changes only | Jobs that run | Independent of |
+|---|---|---|
+| `integrations/openssl-provider/` | OpenSSL provider | Rust, rustls, Python and C-library changes that do not touch `src/`, `include/`, `CMakeLists.txt` |
+| `src_rust/` | Rust port, rustls integration | C library, Python port, OpenSSL provider |
+| `src_python/` | Python port | C library, Rust port, rustls, OpenSSL provider |
+| `integrations/rustls/` | rustls integration | everything except `src_rust/` |
+| documentation | none (hygiene only) | everything |
+
+A pull request that changes `src/` or `include/` is **not** independent of a Python or
+provider pull request: it runs their jobs too, because they build on the C library. A pull
+request that changes one thing in C, Rust and Python at once (the usual shape of a change
+of an algorithm, or new vectors in `tests/kat/` with the test code of three languages) runs
+nearly everything and overlaps with every other pull request of that kind.
+
+What the workflow does not do: it tests each pull request merged with the target branch as
+it was when the run started. Two pull requests that both pass can still break `main`
+together. The run on `main` after each merge shows that; requiring branches to be up to
+date before merging prevents it (see
+[Recommended repository settings](#recommended-repository-settings)).
+
+## What each job covers and does not cover
+
+### C library
+
+Covers: the whole tree with `-DNC_BUILD_SHARED=ON` and the default options otherwise,
+built with Ninja, and the complete suite of `ctest` (37 tests; on arm64 36, see below), with
+four compilers: GCC and clang on Linux x86_64 (the two compilers of the README), GCC on
+Linux arm64, MinGW-w64 GCC on Windows x86_64. The compilers and CMake are those of the
+runner images; the job writes their versions on the page of the run.
+
+Does not cover:
+
+- **The test `faest` on arm64.** FAEST has no hardware AES there and its test takes more
+  than an hour ([`RELEASING.md`](RELEASING.md)). It runs on arm64 only in the separate job
+  of the release workflow.
+- **macOS, Windows on arm64, and the release compiler (zig).** They are built and tested by
+  the dry run of the release workflow only. Start it before merging a change of
+  platform-specific code (random numbers, hardware AES, build files).
+- Options other than the defaults (`NC_QRUOV_SPEC_COMPAT`, the key-generation consistency
+  tests, `NC_AEAD_HWACCEL=OFF`, ...), `NC_FULL_KAT=1`, the install rules and the CMake
+  package, the library as a subproject.
+- Compiler warnings: they are counted on the page of the run and do not fail the job (see
+  [Known defects](#known-defects-found-by-this-workflow)).
+- Timing. No job measures or checks constant-time behaviour.
+
+### C library under the sanitizers
+
+Covers: the complete suite (35 tests: without the shared library there are no `*_shared`
+tests) built with clang, `-O2 -g`, once with `-fsanitize=address` (memory errors; leak
+detection on) and once with `-fsanitize=undefined`. Nothing is left out. The suite under
+UndefinedBehaviorSanitizer is spread over two runners, because the tests `uov` and
+`qruov_spec_kat` took 17 to 18 minutes each while they shared a runner with the other tests.
+
+- AddressSanitizer: an error ends the test and fails the job.
+- UndefinedBehaviorSanitizer: the build recovers after a report, so one run shows every
+  finding. `tools/ci/ubsan-report.py` groups the reports by file and kind and compares them
+  with `tools/ci/ubsan-known.txt`. A finding that is not in that file fails the job; the
+  known ones are listed on the page of every run and do not fail it.
+
+Does not cover: MemorySanitizer and ThreadSanitizer; GCC's sanitizers; the Python native
+library and the OpenSSL provider (their own code is not built with a sanitizer here); code
+paths the tests do not reach.
+
+### Rust port
+
+Covers: `cargo test --workspace --exclude nc_sqisign --release --locked` in `src_rust`,
+with Rust 1.100.1 (the stable release when the workflow was written) and with Rust 1.83.0
+(the minimum version three crates declare). `--locked` fails when `Cargo.lock` does not
+match the manifests. The crate `nc_sqisign` runs in an entry of its own that does not
+block, see [Known defects](#known-defects-found-by-this-workflow).
+
+Does not cover: `cargo fmt --check` and clippy (the tree passes neither, see
+[Known defects](#known-defects-found-by-this-workflow)); the ignored tests (the FAEST tests
+with all 100 records); `NC_FULL_KAT=1`; cargo features that are off by default; `cargo
+audit`; other targets than Linux x86_64; Rust versions between the two; timing.
+
+### rustls integration
+
+Covers: `cargo test --release --locked` in `integrations/rustls`, with Rust 1.100.1 and
+with Rust 1.85.0 (the minimum version its manifest declares).
+
+Does not cover: the six tests against an installed OpenSSL, which are opt-in and ignored by
+default; the documentation example that is not compiled; `cargo fmt --check`, clippy.
+
+### Python port
+
+Covers, on Python 3.14 and on Python 3.11 (the newest and the oldest version
+`src_python/pyproject.toml` names; the patch release is the one `actions/setup-python`
+provides and is written on the page of the run):
+
+- `native`: the shared library is built from the C sources with `native/build.py --no-spec`
+  (this compares the committed binding with the headers), it must load
+  (`backend.require_native()`), `tests.test_native_backend` must pass in the strict default
+  mode without a skipped test, and the complete suite must pass with
+  `NEWCIPHERS_BACKEND=native+reference`, where the two test files of the native backend may
+  not skip anything.
+- `pure`: the complete suite with `NEWCIPHERS_BACKEND=pure`, without
+  `test_native_backend.py` and `test_native_cross.py`: without the shared library they would
+  only skip themselves, and the `native` entries run them.
+
+The suites run one process per test file, four files at a time (`tools/ci/py-suite.sh`,
+which runs `python -m unittest discover -s tests -p <file>` for each file); a file that
+runs no test fails.
+
+Does not cover: `NC_FULL_KAT=1` (the 8 tests that are skipped without it); Python 3.12 and
+3.13; `pip install .` and wheels; Windows and macOS (the release workflow runs the native
+suites there); the timing checks of `native/ct_timing.py`.
+
+### OpenSSL provider
+
+Covers: the provider built with GCC against one OpenSSL per entry, and its four tests
+(`evp`, `tls`, `cli`, `python`).
+
+| Entry | OpenSSL | Blocks | Why |
+|---|---|---|---|
+| `system` | The package of the runner image (Ubuntu 24.04: 3.0.13 in the measured run) | yes | The oldest series the provider supports, as a distribution ships it, and the only entry where the Python test loads the provider: Python's `ssl` module uses this OpenSSL |
+| `3.5.10` | Built from the release archive | yes | The long-term-support series; the only blocking entry where no part of `evp`, `tls` and `cli` is skipped |
+| `3.6.5`, `4.0.4`, `4.1.1` | Built from the release archive | no | Series the page of the provider lists as not tested. They are here so that their state is seen on every pull request |
+
+The archives are the ones of the releases on GitHub (the download links of
+openssl-library.org lead there), checked against a pinned SHA-256. An OpenSSL build is
+OpenSSL's default configuration as a shared library, without OpenSSL's own test programs,
+and is cached per version.
+
+Does not cover: OpenSSL 3.0 to 3.4 built from source (the page of the provider lists the
+versions that were tested by hand); the Python test with the provider on OpenSSL 3.5 or
+later (the Python of the runner uses OpenSSL 3.0); clang; Windows and macOS; sanitizers;
+`-DNCPROV_USE_INSTALLED_NEWCIPHERS=ON`. A newer OpenSSL is added with one line in the
+matrix of the job (version and SHA-256).
+
+### Static hygiene
+
+Covers:
+
+- `actionlint` 1.7.12 on all workflows, with `shellcheck` 0.11.0 on their shell steps;
+- `shellcheck` on the scripts in `tools/ci/`, `tools/release/` and `tools/ct/`;
+- `tools/ci/check-tree.sh`: no template placeholder (a name between two pairs of at-signs)
+  in a tracked text file; the same version in `CMakeLists.txt`,
+  `src_python/newciphers/__init__.py` and every `src_rust/nc_*/Cargo.toml`; every action in
+  every workflow pinned to a full commit id with a version comment; no workflow uses the
+  event `pull_request_target`;
+- `src_python/native/gen_bindings.py --check`: the committed binding is what the generator
+  derives from the C headers (same API hash).
+
+Does not cover: the two shell scripts that do not pass `shellcheck` today (see below);
+formatting of C, Python or Rust code; spelling; links in the documentation.
+
+## What no job covers
+
+- macOS, Windows on arm64 and the release compiler: the dry run of the release workflow.
+- Timing side channels: Valgrind and dudect are run by hand, see
+  [`CT_EVIDENCE.md`](CT_EVIDENCE.md).
+- `tools/release/` and `tools/ct/` themselves.
+- Performance.
+
+## Known defects found by this workflow
+
+The first runs of the workflow on the pull request that added it found the following on
+`main` (commit `169e56f`). None of them was changed by that pull request.
+
+### The Rust crate `nc_sqisign` does not compile on Linux
+
+With Rust 1.83.0 (run 50625174266):
+
+```
+error: couldn't read nc_sqisign/src/lvl1/../precomp/p324_3.rs: No such file or directory (os error 2)
+  --> nc_sqisign/src/lib.rs:36:13
+```
+
+`src_rust/nc_sqisign/src/lib.rs` declares the modules of each level inside an inline module
+(`pub mod lvl1 { #[path = "../precomp/p324_3.rs"] mod params; ... }`). Such a path is
+resolved from the directory `src/lvl1/`, which does not exist. Windows shortens
+`lvl1/../precomp` without looking at `lvl1`; Linux (and macOS) look it up and fail. So
+`cargo test --workspace` works on Windows, where the port was developed and tested, and
+fails on Linux with Rust 1.83.0 and 1.100.1 before any test runs.
+
+Consequence in the workflow: the two blocking Rust entries leave the crate out
+(`--exclude nc_sqisign`), and `Rust port / nc_sqisign` tests the crate alone and does not
+block. It is red on every pull request until the crate is fixed. Then delete that entry
+and the `--exclude nc_sqisign` of the other two.
+
+### Undefined behaviour in third-party scheme code
+
+All 35 tests pass under AddressSanitizer without an error or a leak, and under
+UndefinedBehaviorSanitizer. UndefinedBehaviorSanitizer (clang 18.1.3) reports five findings,
+all in code taken from the submissions:
+
+| File | Lines | Report |
+|---|---|---|
+| `src/sdith/upstream/lib/sha3/opt64/KeccakP-1600-opt64.c` | 140 to 160, 535 | load of misaligned address for type `uint64_t` |
+| `src/faest/upstream/sha3/KeccakP-1600-opt64.c` | 140 to 160, 535 | load of misaligned address for type `uint64_t` |
+| `src/sdith/upstream/src/ggm.c` | 124, 126 | load of misaligned address for type `const uint64_t` |
+| `src/uov/pqov/utils/utils_hash.c` | 185 | applying zero offset to null pointer |
+| `src/snova/upstream/symmetric.c` | 81 | null pointer passed as argument 2, which is declared to never be null |
+
+The first three read bytes as 64-bit words through a pointer cast (the XKCP Keccak code in
+its 64-bit form, and the GGM tree of SDitH) at addresses that are not multiples of 8. The
+fourth is `out += 0` on a null output pointer of a squeeze of length 0, the fifth
+`memcpy(block, in, 0)` with a null input. All five are undefined behaviour by the C
+standard. On the processors the library is built for, the compilers in use turn them into
+working code, and the tests pass; that is an observation, not a guarantee for other
+compilers or options.
+
+Consequence in the workflow: the five findings are listed in `tools/ci/ubsan-known.txt`
+(file and kind of report). They are shown on the page of every run and do not fail the
+job; any other finding does. Delete a line of that file when its defect is fixed.
+
+### Compiler warnings on Linux
+
+`LIMITATIONS.md` reports 0 warnings for MinGW-w64 GCC 13.2, and the Windows entry of the
+workflow (MinGW-w64 GCC 14.2.0) has 0 as well. On Linux the build log has 25 warnings with
+GCC 13.3.0, all `"faest_explicit_bzero" redefined` at `src/faest/upstream/compat.h:108`,
+and 1323 with clang 18.1.3: 1296 of them `-Wunknown-warning-option` (a warning option of
+GCC that clang does not know), the same 25, and 2 `-Wcomment`. The jobs count the warnings
+and do not fail on them.
+
+With OpenSSL 4.0.4 and 4.1.1 the provider's test program has one warning,
+`tests/test_tls.c:62: assignment discards 'const' qualifier from pointer target type`; with
+OpenSSL 3.0.13, 3.5.10 and 3.6.5 it has none.
+
+### Checks that were left out because the tree does not pass them
+
+| Check | State of `main` | Measured with |
+|---|---|---|
+| `cargo fmt --all -- --check` in `src_rust` | 1137 places would be reformatted | rustfmt of Rust 1.97.0, 2026-12-20 |
+| `cargo fmt -- --check` in `integrations/rustls` | 257 places would be reformatted | the same |
+| clippy | not clean according to `LIMITATIONS.md`, "Rust port"; not counted again | |
+| `shellcheck` on `integrations/rustls/tests/data/gen.sh` | 12 notes (SC2086, unquoted variables) | shellcheck 0.11.0 |
+| `shellcheck` on `integrations/openssl-provider/tests/test_cli.sh` | 1 finding | shellcheck 0.11.0 |
+
+Each of them can become a step of the workflow once the tree passes it.
+
+## Measured run
+
+Run [50630987416](https://github.com/dcasota/libnewciphers/actions/runs/50630987416) of
+2026-12-20 on the pull request that added the workflow (commit `a4f58ad`; the later commits
+of that pull request change documentation only). Every job ran, because the pull request
+changes `.github/` and `tools/ci/`. The OpenSSL builds came from the cache; without the
+cache, in the first run, an entry that builds OpenSSL took between 2 min 35 s and 3 min 24 s.
+
+**From start to verdict: 10 minutes 54 seconds.**
+
+| Job | Result | Duration | What ran |
+|---|---|---|---|
+| `changes` | passed | 0:08 | |
+| `Static hygiene` | passed | 0:12 | 27 action references pinned; binding up to date, 757 functions, API hash `17597e900f6e8a3d` |
+| C library, gcc, linux-x86_64 | passed | 6:08 | 37 of 37 tests |
+| C library, clang, linux-x86_64 | passed | 9:21 | 37 of 37 tests |
+| C library, gcc, linux-arm64 | passed | 6:09 | 36 of 36 tests (without `faest`) |
+| C library, MinGW gcc, windows-x86_64 | passed | 9:21 | 37 of 37 tests |
+| C library, AddressSanitizer | passed | 9:44 | 35 of 35 tests, no report |
+| C library, UndefinedBehaviorSanitizer, `uov` and `qruov_spec_kat` | passed | 9:20 | 2 of 2 tests; known findings only |
+| C library, UndefinedBehaviorSanitizer, all other tests | passed | 10:31 | 33 of 33 tests; known findings only |
+| Rust port, workspace without `nc_sqisign`, 1.100.1 | passed | 10:04 | 647 tests passed, 12 ignored, 0 compiler warnings |
+| Rust port, workspace without `nc_sqisign`, 1.83.0 | passed | 8:10 | 647 tests passed, 12 ignored, 0 compiler warnings |
+| Rust port, `nc_sqisign`, 1.100.1 (does not block) | **failed** | 0:24 | does not compile, see above |
+| rustls integration, 1.100.1 | passed | 0:56 | 49 tests passed, 7 ignored |
+| rustls integration, 1.85.0 | passed | 0:45 | 49 tests passed, 7 ignored |
+| Python port, native, 3.14 | passed | 6:22 | 34 tests strict; 597 tests in 28 files, 8 skipped |
+| Python port, native, 3.11 | passed | 6:15 | 34 tests strict; 597 tests in 28 files, 8 skipped |
+| Python port, pure, 3.14 | passed | 4:30 | 530 tests in 26 files, 8 skipped |
+| Python port, pure, 3.11 | passed | 4:55 | 530 tests in 26 files, 8 skipped |
+| OpenSSL provider, system (3.0.13) | passed | 0:52 | `evp` 862 checks, 3 parts skipped; `tls` 86, 2 skipped; `cli` 25, 3 skipped; `python` 2 parts skipped |
+| OpenSSL provider, 3.5.10 | passed | 1:12 | `evp` 1120 checks, `tls` 239, `cli` 35, nothing skipped; `python` 2 parts skipped |
+| OpenSSL provider, 3.6.5 (does not block) | passed | 1:10 | as 3.5.10 |
+| OpenSSL provider, 4.0.4 (does not block) | passed | 1:16 | as 3.5.10 |
+| OpenSSL provider, 4.1.1 (does not block) | passed | 1:17 | as 3.5.10 |
+| `PR CI result` | passed | 0:06 | |
+
+The durations vary from run to run with the machine a job gets: in the run before
+(50627985153) the two pure-Python entries took 7:24 and 8:01, and the C library with clang
+5:35.
+
+The skipped parts of the provider tests are the ones the tests announce: with OpenSSL 3.0
+everything that needs OpenSSL's own post-quantum implementation as the other side (3.5 or
+later) and ML-DSA certificates in TLS (3.2 or later); with the versions built from source
+the provider part of the Python test, because the Python of the runner uses OpenSSL 3.0.13.
+
+So the provider builds and passes its tests against OpenSSL 3.6.5, 4.0.4 and 4.1.1 on
+Linux x86_64 with GCC 13.3.0. These entries stay non-blocking until the owner of the
+provider decides to support those series.
+
+## Security of the workflow
+
+- **Event.** `pull_request`, never `pull_request_target`. For a pull request from a fork
+  GitHub gives the run a read-only token and no secrets (GitHub Docs, "Events that trigger
+  workflows"). The workflow uses no secret at all.
+- **Token.** `permissions: contents: read` for the whole workflow; no job asks for more.
+  Checkout does not leave the token in the work tree (`persist-credentials: false`).
+- **Actions.** Four, all by GitHub (`actions/checkout`, `setup-python`, `cache`,
+  `upload-artifact`), each pinned to the full commit id of a release that runs on Node.js
+  24. No third-party action. `check-tree.sh` fails on a reference that is not pinned.
+- **Downloads.** Every downloaded tool is pinned by version and SHA-256 and refused when
+  the hash differs: Ninja through pip's `--require-hashes`
+  (`tools/ci/requirements-ninja.txt`); Rust, OpenSSL, actionlint and shellcheck through
+  `tools/ci/fetch.sh`. Rust is installed from the standalone archive of the release, not
+  with rustup, which takes its hashes from a manifest it downloads itself. The crates come
+  from crates.io with the checksums of the committed lock files (`--locked`).
+- **Not pinned:** the runner images and what they contain (GCC, clang, MinGW-w64, CMake,
+  the system OpenSSL and its Python), and the patch release of Python that
+  `actions/setup-python` provides for `3.11`, `3.12` and `3.14`. The jobs write the
+  versions they used on the page of the run.
+- **Expressions.** No workflow expression is expanded inside a shell command; values reach
+  the scripts through environment variables. File names of a pull request are shown on
+  the page of the run with every unusual character replaced.
+- **Cache.** Only the OpenSSL builds are cached. A cache written by the run of a pull
+  request can be read by later runs of the same pull request only; the caches every pull
+  request reads are written by runs on `main`.
+- **The limit of every pull-request workflow.** The workflow and its scripts are taken
+  from the pull request itself. A pull request can therefore change what is checked,
+  including `tools/ci/changes.sh` and `tools/ci/result.py`. Such a change is visible in the
+  diff (and makes every job run), but only a reviewer can refuse it. See the next section.
+
+## Recommended repository settings
+
+These are recommendations for the owner. Nothing of this is configured by the workflow or
+by the pull request that added it.
+
+Branch protection (or a ruleset) for `main`:
+
+| Setting | Recommendation | Why |
+|---|---|---|
+| Require a pull request before merging | on | Nothing reaches `main` without the checks |
+| Required status checks | **`PR CI result` only** | It fails when any needed job fails. The other jobs must not be required one by one: their names change with the matrix, and the non-blocking entries would block |
+| Require branches to be up to date before merging | on | A pull request is tested merged with `main` as it was when its run started. Without this setting two pull requests that each pass can break `main` together. With one maintainer and few open pull requests the cost is one more run of about 11 minutes per merge |
+| Require approvals | 1, when a second person with write access exists | The only defence against a pull request that changes the checks themselves |
+| Require review from Code Owners, with a `CODEOWNERS` entry for `.github/` and `tools/ci/` | on, when a second person exists | The same, aimed at the files that define the checks |
+| Do not allow bypassing the above settings (include administrators) | on | Otherwise a direct push to `main` skips everything; the run on `main` would report it only afterwards |
+| Require linear history | on, with squash merging | Not needed for the checks. It makes every commit of `main` one merged pull request whose state was tested, which is what `git bisect` and the release notes (generated from the commits since the last tag) need |
+| Allow force pushes, allow deletions | off | |
+
+Settings of Actions (Settings, Actions, General):
+
+| Setting | Recommendation |
+|---|---|
+| Fork pull request workflows from outside collaborators | "Require approval for all external contributors" (or at least for first-time contributors): a run of a fork cannot write or read secrets, but it uses runner time |
+| Workflow permissions | "Read repository contents and packages permissions" as the default; both workflows state their permissions themselves |
+| Allow GitHub Actions to create and approve pull requests | off |
+
+Tags `v*` start a release. A tag protection rule (ruleset for tags `v*`, creation restricted
+to the owner) keeps a collaborator from starting one.
+
+## Decisions and rejected alternatives
+
+- **Path selection by a job and job-level `if`, not by `paths:`.** A workflow skipped by
+  `paths:` leaves a required check pending for ever. Rejected as well: a third-party
+  "paths filter" action (one more dependency with access to the run, for what one
+  `git diff` does) and the GitHub API (needs a token permission for nothing).
+- **One required check.** Rejected: requiring every job. The names of matrix jobs are part
+  of the required-check configuration and would have to be changed with every change of a
+  matrix.
+- **`push` to `main` as a trigger.** Kept: it checks the merged state and writes the cache
+  the pull requests read.
+- **No `merge_group` trigger.** The repository has no merge queue; see
+  [When it runs](#when-it-runs).
+- **Windows (MinGW-w64) is in, macOS is not.** The Windows entry passed the complete suite
+  in the first run and takes about as long as the Linux entries (9 to 15 minutes in three
+  runs), and Windows has the most code of its own (random numbers, the AES of FAEST through
+  Windows CNG). macOS and Windows on arm64 stay in the release dry run: they would add
+  runners to every pull request for platforms whose own code is small, and the release
+  workflow tests them with the compiler the binaries are really built with.
+- **Linux arm64 is in, without `faest`.** It is the only job that builds and runs the
+  library on an arm64 processor on a pull request, and it takes no longer than the x86_64
+  entries.
+- **Sanitizers in separate builds, and the suite under UndefinedBehaviorSanitizer on two
+  runners.** One build with both sanitizers ran the suite in 19 minutes (job 23.5 minutes,
+  run 50625174266), UndefinedBehaviorSanitizer alone on one runner as well (job 24 minutes,
+  run 50627985153). Rejected: leaving out the two slow tests. Nothing is left out now.
+- **Known findings of UndefinedBehaviorSanitizer are listed, the job stays blocking.**
+  Rejected: making the job non-blocking (new undefined behaviour would then pass), and
+  switching off the alignment check (it would hide the same class of defect in new code).
+- **Rust without rustup.** See [Security of the workflow](#security-of-the-workflow). The
+  price: the version and its SHA-256 are changed by hand.
+- **Pinned "stable" instead of the moving `stable`.** A new Rust release cannot break an
+  unrelated pull request. The price: somebody has to raise the version.
+- **The Python suites one process per file.** In one process the pure suite takes about
+  20 minutes on a developer machine according to the README; file by file on four
+  processors it took 4.5 to 8 minutes in the runs above.
+- **No cache for cargo.** The workspace has one third-party crate; a cache would add a
+  place where a build can differ for little time saved.
+- **OpenSSL 3.6, 4.0 and 4.1 as non-blocking entries.** They pass today. They do not block
+  because the provider has not been declared as supporting them.
+
+## Maintenance
+
+- **An action:** take the commit of the new release tag
+  (`gh api repos/actions/<name>/commits/<tag> --jq .sha`), change commit id and comment
+  together, in both workflows.
+- **Rust:** the version and the SHA-256 of
+  `https://static.rust-lang.org/dist/rust-<version>-x86_64-unknown-linux-gnu.tar.xz`
+  (published next to it as `.sha256`) in the matrices of the jobs `rust` and `rustls`. The
+  minimum versions change only together with `rust-version` in the manifests.
+- **OpenSSL:** the version and the SHA-256 of `openssl-<version>.tar.gz` (published in the
+  release on GitHub as `.sha256`) in the matrix of the job `openssl-provider`.
+- **actionlint, shellcheck:** version and SHA-256 in the `env` block of the job `hygiene`.
+- **Ninja:** `tools/ci/requirements-ninja.txt`, with the digests PyPI publishes for the
+  wheels.
+- **A new job:** add it to `needs` of the job `result` and to the table in
+  `tools/ci/result.py`, and to the mapping in `tools/ci/changes.sh` if it belongs to a new
+  component.
+- **A new top-level directory:** add it to the mapping in `tools/ci/changes.sh`; until then
+  a change in it runs everything.
