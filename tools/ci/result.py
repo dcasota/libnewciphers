@@ -68,9 +68,8 @@ def main():
                   % ", ".join("`%s`" % u for u in unknown), ""]
     lines += ["Every job that this change needs passed." if not bad
               else "**At least one needed job did not pass.**", "",
-              "Entries of the job `rust` and of the job `openssl-provider` that are marked "
-              "\"does not block\" are not part of this verdict; read their result on the page "
-              "of the run."]
+              "Entries of the job `openssl-provider` that are marked \"does not block\" are not "
+              "part of this verdict; read their result on the page of the run."]
     text = "\n".join(lines) + "\n"
     sys.stdout.write(text)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
