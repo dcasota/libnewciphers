@@ -7,6 +7,18 @@ Root: the repository root. Reference toolchain: MinGW-w64 gcc 13 + CMake + Ninja
 - `include/nc_<scheme>.h`    the ONLY public header for the scheme
 - `tests/test_<scheme>.c`    test program (registered from src/<scheme>/CMakeLists.txt via add_test)
 - `tests/kat/<scheme>/`      optional KAT files (keep < 2 MB; trim to first N vectors if needed)
+  Exception, external conformance suites: the files of a published conformance suite
+  (Project Wycheproof, NIST ACVP) may exceed 2 MB per scheme directory, untrimmed, when the
+  tests run every vector of the suite. All of the following are then required: the files are
+  in the repository (the tests need no network); the `README.md` of the directory records the
+  upstream repository, the commit, and the SHA-256 of every upstream file; if the files are
+  converted, the converter is committed, deterministic, copies values without computing any,
+  and can check the committed files against the upstream ones; the licence of the data is
+  next to the files. The exception covers that suite only, not other files of the directory.
+  In use (2026-12-20): `tests/kat/mlkem`, 12 Wycheproof files, 8,198,023 bytes, next to the
+  ACVP file of 1,340,166 bytes; `tests/kat/mldsa`, 9 Wycheproof files, 9,648,366 bytes, next to
+  the five ACVP files of 3,845,499 bytes; largest single file 2,418,710 bytes. Converter:
+  `tools/wycheproof/convert_mlkem_mldsa.py`.
 Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other schemes' dirs.
 
 ## Build target
