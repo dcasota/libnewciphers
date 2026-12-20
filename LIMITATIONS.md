@@ -56,14 +56,16 @@ tree with 24 libraries (the sixteen schemes and the eight libraries named above)
 On 2026-12-20 the Project Wycheproof vectors for ML-KEM and ML-DSA were added to the three
 test suites (vector files, a conversion script and test code), and the ML-DSA signing
 functions got a range check of s1 and s2 in the secret key ([C library](#c-library)). The
-whole-tree rows were repeated on that tree (rebased on `1c3af85`), on the same machine:
+whole-tree rows were repeated on that tree (rebased on `1c3af85`, that is before the CPU
+feature module and the HPKE and X-Wing changes of the same day were merged), on the same
+machine:
 
 | Run | Result |
 |---|---|
 | C, whole tree in one build with `-DNC_BUILD_SHARED=ON` (Ninja, 1681 build steps), `ctest` | 0 compiler warnings, 37 of 37 tests passed |
 | C, `mlkem` and `mldsa` alone with `-DNC_MLKEM_KEYGEN_PCT=ON -DNC_MLDSA_KEYGEN_PCT=ON` | passed (run before the range check was added, not repeated after it) |
 | Rust, whole workspace, `cargo test --workspace --release -j 1 -- --test-threads=1` | all 79 test binaries and doc-test groups ok: 724 tests passed, 0 failed, 12 ignored, 0 compiler warnings |
-| Python native library, built from this tree | 0 build warnings; `gen_bindings.py --check`: up to date, 757 functions, API hash `17597e900f6e8a3d` (unchanged: no prototype changed) |
+| Python native library, built from this tree | 0 build warnings; `gen_bindings.py --check`: up to date, 757 functions, API hash `17597e900f6e8a3d`, the value of `main` at `1c3af85`: this work changes no prototype. After the rebase on `f73c091`, which has the CPU feature module: `9f434633ba05603a`, 757 functions, again the value of `main` |
 | Python, `tests.test_native_backend` in the strict mode `native` | 34 tests passed |
 | Python through the C library, whole suite, `NEWCIPHERS_BACKEND=native+reference` | 605 tests passed, 8 skipped |
 | Python, pure port, whole suite, `NEWCIPHERS_BACKEND=pure` | 605 tests passed, 8 skipped |

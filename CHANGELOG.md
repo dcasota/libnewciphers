@@ -7,8 +7,30 @@ The full list of commits is on the release page of each version.
 
 ## [Unreleased]
 
+### Added
+
+- Tests: the Project Wycheproof vectors for ML-KEM (12 files, 1725 tests) and ML-DSA (9 files,
+  1138 tests) are run by the C, Rust and Python test suites, next to the NIST ACVP vectors.
+  Source: <https://github.com/C2SP/wycheproof>, commit
+  `cb2308fa39a7451e03405ef4796d62dc9924d82d`; licence Apache-2.0. The files are in
+  `tests/kat/mlkem` and `tests/kat/mldsa` in a line format, converted and checked by
+  `tools/wycheproof/convert_mlkem_mldsa.py`; upstream files and SHA-256 are in the `README.md`
+  of the two directories. No library function is added.
+
 ### Changed
 
+- **ML-DSA: every signing function refuses a secret key in which a coefficient of s1 or s2 is
+  outside [-eta, eta].** Affected: `sign`, `sign_ctx`, `sign_ctx_deterministic`,
+  `sign_internal`, `hash_sign_digest`, `hash_sign_digest_deterministic`, `sign_extmu` and
+  `sign_extmu_deterministic`, for ML-DSA-44, -65 and -87, in C, Rust and Python (both
+  backends). C: non-zero return, zeroized signature, `*siglen = 0`. Rust:
+  `NcError::InvalidInput`. Python: `NcError`. The key is checked before random bytes are
+  drawn. Before, only `pk_from_sk` checked the range, and the signing functions signed with
+  such a key (found with the six `InvalidPrivateKey` vectors of Project Wycheproof); a
+  signature made with it can leak secret information, because the rejection sampling of
+  ML-DSA relies on that range. Keys made by key generation, and keys that `pk_from_sk`
+  accepts, are not affected, and no prototype changed. The check is the range of s1 and s2
+  only: `pk_from_sk` remains the complete check of an imported key (t0, tr).
 - **HPKE `DeriveKeyPair` refuses input keying material shorter than Nsk, for every KEM.**
   `nc_hpke_derive_key_pair` (Rust `derive_key_pair`, Python `hpke_derive_key_pair`) returns
   `NC_HPKE_ERR_FAIL` (`HpkeError::Fail`, `ERR_FAIL`) when `ikm` is shorter than the private
