@@ -290,11 +290,11 @@ classes randomly interleaved; |t| > 10 = strong evidence, < 4.5 = no evidence at
 size.
 
 **The harness.** It had 19 targets at the first measurement, 27 after the audit and 56 in the
-run of 5a below: the eight libraries added after the audit brought targets for HMAC, HKDF,
-AES-GCM, key wrap, ChaCha20-Poly1305, X25519, ECDH, the hybrids and HPKE. Targets added after
-that run (the secret-only targets named in 5a) were not
-part of it, and the two P-521 targets of that run were removed later with the curve; the
-harness now has 62 targets. A target prepares 17 secrets, one fixed (class 0) and a pool of 16 random ones
+first run on the release compiler (tree of 2026-12-19, 15:38 CET): the eight libraries added
+after the audit brought targets for HMAC, HKDF, AES-GCM, key wrap, ChaCha20-Poly1305, X25519,
+ECDH, the hybrids and HPKE. After that run the secret-only targets and the public-only
+control named in 5a were added and the two P-521 targets were removed with the curve; the
+harness of commit `cc7e61f`, the one measured in 5a, has 62 targets. A target prepares 17 secrets, one fixed (class 0) and a pool of 16 random ones
 (class 1). Before every measurement the selected secret is copied into one fixed working
 buffer outside the timed region, so both classes touch the same addresses.
 
@@ -306,40 +306,107 @@ class-dependent (5b). The loop now draws a slot for every sample and selects it 
 `slot & -(int)cls[k]`. Every dudect number in this file that is older than this change (the
 MinGW tables in 5c and 5d) was measured with the old loop.
 
-### 5a. The release compiler, all 56 targets (2026-12-19)
+### 5a. The release compiler, all 62 targets (commit `cc7e61f`, 2026-12-20)
 
 Binaries built with zig 0.17.1 (clang 22.1.8), the compiler of the release archives, from the
-source tree of 2026-12-19, 15:38 CET (the sixteen schemes and the eight libraries of section
-6; `nc_ecdh` still had P-521), with the fixed loop. Level `normal`, all 56 targets, Core i9-13905H.
-**The machine was not quiet:** an emulation job and compilations were running.
+source tree of commit `cc7e61f` (the sixteen schemes and the eight libraries of section 6,
+without P-521), with the fixed loop. Level `normal`, all 62 targets, Core i9-13905H, no other
+build or test running. **The Windows machine was not quiet:** in the ten seconds before the
+run its background services used several processor cores (a firewall service, an update
+service, the WSL virtual machine). The Windows run was pinned to one performance core at
+high priority; the Linux run used one CPU inside WSL.
 
-| Run | Flagged (max\|t\| > 4.5), in the order of the list below | Largest max\|t\| of the other 50 targets |
-|---|---|---|
-| `windows-x86_64`, pinned to one performance core, high priority | 65.1, 65.8, 26.0, 23.7, 29.6, 18.0 | 2.88 |
-| `windows-x86_64`, not pinned | 69.0, 75.9, 14.4, 8.3, 8.7, 4.9 | 3.05 |
-| `linux-x86_64` binary in WSL, one CPU | 87.0, 86.4, 26.4, 20.3, 20.9, 23.4 | 3.2 |
+Valgrind on the same tree and compiler (`build.sh ct linux-x86_64`, `-O2 -g`, normal mode):
+all 77 targets of `ct_check` ended with exit code 0; 76 report 0 contexts, `sqisign_lvl1`
+9,491 (the known residual). Strict mode and the marking audit were not run with zig.
+
+Flagged targets (max|t| > 4.5):
+
+| Target | What varies | Samples | `windows-x86_64` | `linux-x86_64` |
+|---|---|---|---|---|
+| `mlkem_768_decaps` | fresh key pair per sample | 10,000 | 55.0 | 82.0 |
+| `mlkem_768_decaps_valid` | fresh key pair per sample | 10,000 | 79.6 | 84.0 |
+| `mlkem_768_decaps_public` | only ρ and H(ek) | 10,000 | 90.7 | 68.9 |
+| `hpke_mlkem_768_open` | fresh key pair per sample | 1,000 | 32.6 | 28.1 |
+| `hybrid_xwing_decaps` | fresh key pair per sample | 1,000 | 31.9 | 18.8 |
+| `hybrid_xwing_decaps_valid` | fresh key pair per sample | 1,000 | 26.4 | 25.4 |
+| `hybrid_x25519mlkem768_decaps_valid` | fresh key pair per sample | 1,000 | 23.5 | 26.6 |
+| `hpke_mlkem1024_p384_open` | fresh key pair per sample | 1,000 | 4.87 | 2.57 (not flagged) |
+
+Their counterparts with public data fixed, same runs:
+
+| Target | Samples | `windows-x86_64` | `linux-x86_64` |
+|---|---|---|---|
+| `mlkem_768_decaps_secret` | 10,000 | 1.23 | 1.72 |
+| `mlkem_768_decaps_reject` | 10,000 | 2.18 | 1.02 |
+| `hpke_mlkem_768_open_secret` | 1,000 | 2.35 | 0.99 |
+| `hpke_mlkem_768_open_secret_z` | 1,000 | 2.10 | 1.05 |
+| `hybrid_xwing_decaps_secret` | 1,000 | 0.88 | 2.97 |
+| `hybrid_xwing_decaps_valid_secret` | 1,000 | 1.08 | 1.86 |
+| `hybrid_x25519mlkem768_decaps_valid_secret` | 1,000 | 1.58 | 1.36 |
+| `hpke_mlkem1024_p384_open_secret` | 1,000 | 1.13 | 1.37 |
+
+The other targets show nothing: 54 on Windows (largest max|t| 3.58, `aead_aes_gcm_reject`)
+and 55 on Linux (largest 3.43, `wgcm_decrypt`). `hpke_x25519_open`, the same HPKE code
+without ML-KEM, gives 1.41 and 1.88.
 
 Samples per target: 20,000 for the symmetric, AEAD and KDF targets; 10,000 for ML-KEM; 2,000
 for ML-DSA, HQC, MAYO, SNOVA and X25519; 1,000 for UOV, P-256, HPKE and the hybrids; 400 for
-QR-UOV, FAEST, MQOM, SDitH and P-384; 200 for SLH-DSA, SQIsign and P-521 (a curve the library had then). 200 to 2,000 samples
+QR-UOV, FAEST, MQOM, SDitH and P-384; 200 for SLH-DSA and SQIsign. 200 to 2,000 samples
 can only show a large effect.
 
-The same six targets were flagged in all three runs:
+Selected targets again on the Windows binary, pinned, level `thorough`:
 
-1. `mlkem_768_decaps` and
-2. `mlkem_768_decaps_valid`: the documented public-data effect of 5d. Each sample of class 1
-   uses another complete key pair, so the public seed ρ varies with the secret. The targets
-   that isolate the secret (`mlkem_768_decaps_secret`) and the rejection path
-   (`mlkem_768_decaps_reject`) show nothing in these runs.
-3. `hpke_mlkem_768_open`,
-4. `hybrid_xwing_decaps`,
-5. `hybrid_xwing_decaps_valid` and
-6. `hybrid_x25519mlkem768_decaps_valid`: each contains an ML-KEM-768 decapsulation with a
-   fresh key pair per sample, so the same public data varies. In these runs no target
-   varied their secret alone. `hpke_x25519_open`, the same HPKE code without ML-KEM, shows
-   nothing.
+| Target | Samples | max\|t\| |
+|---|---|---|
+| `hpke_mlkem1024_p384_open` | 5,000 | 5.72 |
+| `hpke_mlkem1024_p384_open_secret` | 5,000 | 0.29 |
+| `hpke_mlkem_768_open_secret` | 5,000 | 0.82 |
+| `hybrid_xwing_decaps_secret` | 5,000 | 1.54 |
+| `mlkem_768_decaps_secret` | 50,000 | 1.61 |
+| `ascon_aead128` | 100,000 | 0.93 |
 
-Secret-only variants were then added to `tests/ct/dudect.c` and measured on 2026-12-19 with
+Reading: the seven targets flagged on both binaries are the public-data effect of 5d. Each
+sample of class 1 uses another complete key pair, so the public seed ρ varies with the
+secret; the control that varies only public data is flagged as strongly, and every variant
+with public data fixed shows nothing. `hpke_mlkem1024_p384_open` is flagged on the Windows
+binary only and weakly (4.87, and 5.72 at 5,000 samples); it also uses a fresh key pair per
+sample, and its secret-only variant shows nothing. That reading was a small sample.
+
+Controls that vary only public data exist since 2026-12-20 for this suite.
+`mlkem_1024_decaps_public` holds s, z and the ciphertext of one ML-KEM-1024 key fixed and
+varies only the public seed ρ (and H(ek), which has to follow it).
+`hpke_mlkem1024_p384_open_public` runs the same recomposed steps as
+`hpke_mlkem1024_p384_open_secret` with every secret identical in both classes (the
+ML-KEM-1024 s and z and the P-384 scalar; also t̂, ek_T, enc and the ciphertext) and only ρ
+varying; every open is rejected in both classes. Level `extreme` (500,000 measurements for
+the ML-KEM-1024 targets, 50,000 for the HPKE targets), one pinned performance core on
+Windows, max|t| per run:
+
+| Target | What varies | MinGW GCC 13.2 | zig, Windows (two runs) | zig, Linux |
+|---|---|---|---|---|
+| `mlkem_1024_decaps` | fresh key pair | 726.1 / 589.8 | 341.1 / 327.7 | 369.8 |
+| `mlkem_1024_decaps_secret` | secrets only | 0.60 / 1.79 | 1.61 / 2.11 | 2.14 |
+| `mlkem_1024_decaps_public` | only ρ and H(ek) | 364.8 / 623.7 | 485.0 / 359.3 | 500.1 |
+| `hpke_mlkem1024_p384_open` | fresh key pair | 27.6 / 12.5 / 8.6 | 41.5 / 38.9 | 19.6 |
+| `hpke_mlkem1024_p384_open_secret` | secrets only | 1.57 / 1.65 / 1.29 | 1.82 / 1.81 | 1.27 |
+| `hpke_mlkem1024_p384_open_public` | only ρ | 26.1 / 7.0 / 7.0 | 20.3 / 32.4 | 12.9 |
+
+The public seed alone reproduces the difference on every binary, and no secret-only variant
+reaches 2.2. On MinGW the second run was disturbed by Windows background services (80 % total
+load at its end), which is why there is a third for the HPKE targets; during the zig runs no
+build or test was running (OneDrive and the search indexer were). The zig `ct_dudect` was
+rebuilt from the changed harness file against the libraries of commit `cc7e61f`. Not covered:
+the expansion of the 32-byte private seed, which cannot be run with ρ fixed, and the other
+public values that vary with a fresh key pair (t̂, ek_T, enc).
+
+The first run on the release compiler, on the tree of 2026-12-19, 15:38 CET (56 targets, the
+harness without the secret-only variants, a machine running other jobs), gave the same
+picture: six targets flagged in three runs (Windows pinned, Windows not pinned, Linux), the
+two ML-KEM targets with max|t| 65 to 87 and the four HPKE and hybrid targets with 4.9 to 30,
+and at most 3.2 for the other 50.
+
+Secret-only variants were added to `tests/ct/dudect.c` after that first run and measured on 2026-12-19 with
 MinGW GCC 13.2, pinned to one performance core, level `extreme` (50,000 measurements for the
 HPKE and hybrid targets, 500,000 for ML-KEM), each twice; the machine ran Windows background
 services (17 to 24 % total load) and no build or test. max|t|, run 1 / run 2:
@@ -374,7 +441,8 @@ public library functions (`setup()` checks the result against the library functi
 genuine key), with s, z and the X25519 or P-384 scalar varied. **Not measured with fixed
 public data, because it cannot be:** the expansion of the seed (SHAKE256, ML-KEM
 KeyGen_internal, the base-point multiplication). For that part the evidence is Valgrind.
-These measurements were made with MinGW GCC, not on the zig-built binaries.
+The measurements of this table were made with MinGW GCC; the same targets on the zig-built
+binaries, at the level `normal`, are in the tables at the top of this section.
 
 With six flagged targets `ct_dudect all` exits with a non-zero code.
 
@@ -598,10 +666,10 @@ verification given a signature marked secret, which memcheck reported, as it had
 | QR-UOV rank bit `qruov_common.c:131`, q = 127 and q = 31 parameter sets | too rare to test statistically (1 to 4 events in 120–360 signatures); covered by argument and review only |
 | Eight marking values added after the independent review | written argument and mechanical checks only (section 4) |
 | The 16 marking sites of the libraries added after the audit | written argument and Valgrind in normal mode only; no strict mode, no `ct_audit`, no independent review (section 6) |
-| The libraries added after the audit: dudect | level `normal` only, on zig-built binaries, on a busy machine (section 5a) |
+| The libraries added after the audit: dudect | level `normal` only, on zig-built binaries of commit `cc7e61f`, with busy background services on the Windows machine (section 5a) |
 | `hpke_mlkem_768_open`, `hybrid_xwing_decaps`, `hybrid_xwing_decaps_valid`, `hybrid_x25519mlkem768_decaps_valid`, `hpke_mlkem1024_p384_open` in dudect | flagged (max\|t\| 19 to 132 at 50,000 measurements); their secret-only variants show nothing (max\|t\| at most 3.1) and the ρ-only control `mlkem_768_decaps_public` is flagged (415 / 426): effect of public data. Seed expansion cannot be isolated (section 5a) |
 | The libraries added after the audit: Valgrind with other compilers than GCC 12.5, clang 22.1 and zig 0.17.1 | not measured |
-| The 55 targets of the sixteen schemes on the tree with the new libraries | not run again with GCC 12.5 or clang 22.1; the numbers of sections 1–3 describe the tree before the libraries were added. One run of all 77 targets of that day with zig 0.17.1 in normal mode (section 5a) |
+| The 55 targets of the sixteen schemes on the tree with the new libraries | not run again with GCC 12.5 or clang 22.1; the numbers of sections 1–3 describe the tree before the libraries were added. All 77 targets were run with zig 0.17.1 in normal mode on commit `cc7e61f` (section 5a) |
 | Multiplier timing in portable GHASH, Poly1305, X25519, ECDH | assumed constant-time; true for the x86-64 and ARMv8-A processors whose vendors say so, not for some small or old cores; `-DNC_AEAD_GHASH_BITWISE=ON` removes the assumption for GHASH only |
 | Parameter sets not run under Valgrind | FAEST 192/256, SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
 | Valgrind does not model variable-latency instructions | division/modulo on secrets reviewed per scheme |

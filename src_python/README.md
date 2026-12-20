@@ -122,8 +122,10 @@ Notes per platform:
   The binding was developed on Windows. The release tooling (`../tools/release`) built
   `newciphers_native` for linux-x86_64 and ran both native test suites there, on the snapshot
   with the sixteen original schemes, and cross-built it for the other five platforms
-  (linux-arm64, windows-x86_64, windows-arm64, macos-x86_64, macos-arm64). The windows-arm64
-  and the two macOS libraries were never executed.
+  (linux-arm64, windows-x86_64, windows-arm64, macos-x86_64, macos-arm64). On the GitHub
+  runners of the release workflow the native-backend suites then ran as part of the passing
+  build jobs for linux-x86_64, linux-arm64, windows-x86_64, macos-x86_64 and macos-arm64
+  (dry runs of 2026-12-19 and 2026-12-20). The windows-arm64 library has never been executed.
 - Python and the library must have the same word size (both 64-bit); the loader checks it.
 
 How the pieces fit:

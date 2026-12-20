@@ -405,9 +405,9 @@ packs the same files into a `.zip` and a `.tar.gz`.
 
 Release archives (`libnewciphers-<version>-<platform>.zip` and `.tar.gz`: static libraries,
 the shared library, headers, the CMake package and the licences, for six platforms) are made
-by the procedure in [`docs/RELEASING.md`](docs/RELEASING.md). The release workflow has never
-run; what is known about the binaries is in [`LIMITATIONS.md`](LIMITATIONS.md), section
-"Release binaries".
+by the procedure in [`docs/RELEASING.md`](docs/RELEASING.md). The release workflow has run
+as a dry run only and has published nothing yet; what is known about the binaries is in
+[`LIMITATIONS.md`](LIMITATIONS.md), section "Release binaries".
 
 Each scheme has exactly one public header, `include/nc_<scheme>.h`. Every exported symbol
 starts with `nc_<scheme>_`, so schemes never clash with each other or with your code.
@@ -1101,11 +1101,13 @@ Valgrind reports nothing for any of them. `ct_check` has 77 targets and `ct_dude
 Limits of these measurements: the strict mode and the marking audit were not run on the
 new targets, and with GCC and clang the 55 older targets were not run again on the tree that
 contains the new libraries. The compiler of the release binaries, zig 0.17.1, was measured
-once on that tree: Valgrind in normal mode on all 77 targets of that day (nothing on 76,
-SQIsign as above; one of the 77 was `ecdh_p521`) and dudect at the level `normal` on all 56
-targets of that day (two of them for P-521), on a busy machine (50 show nothing, six are
-flagged, see above). GCC 13 and 15 were measured only before the
-latest changes.
+on the tree of commit `cc7e61f`: Valgrind in normal mode on all 77 targets (nothing on 76,
+SQIsign as above) and dudect at the level `normal` on all 62 targets, on the Windows and
+the Linux x86-64 binary, with busy background services on the Windows machine. 54 targets
+show nothing on Windows and 55 on Linux. Seven are flagged on both, all of them targets
+whose public key data varies (see above); an eighth, `hpke_mlkem1024_p384_open`, is flagged
+weakly on Windows only, and its secret-only variant shows nothing. GCC 13 and 15 were
+measured only before the latest changes.
 Valgrind covers one or two parameter sets per scheme, not all of them. The dudect timing
 measurement was repeated only for the changed functions and with small sample sizes.
 Testing several compilers matters: clang once turned a masked operation in the Accordion

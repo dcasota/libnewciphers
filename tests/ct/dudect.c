@@ -710,7 +710,7 @@ static void hpke_ds_op(hpke_ds_t *d) {
     d->rc = r ? -1000 : nc_hpke_context_open(&ctx, NULL, 0, d->ct, sizeof d->ct, d->pt);
     nc_hpke_context_clear(&ctx);
 }
-static int hpke_ds_setup(hpke_ds_t *d) {
+static int hpke_ds_setup(hpke_ds_t *d, int public_only) {
     static uint8_t pk[NC_HPKE_MAX_NPK], ek[NC_MLKEM_1024_PUBLICKEYBYTES], pk_t[NC_ECDH_P384_PUBLICKEYBYTES];
     static const uint8_t msg[HPKE_DD_PT] = "dudect message for nc_hpke_open";
     uint8_t seed[NC_HPKE_MAX_NSK], full[64 + 48], want[32];
@@ -741,27 +741,102 @@ static int hpke_ds_setup(hpke_ds_t *d) {
     hpke_ds_prep(d, 0);
     hpke_ds_op(d);
     if (d->rc != 0 || memcmp(d->ss, want, sizeof want) != 0 || memcmp(d->pt, msg, sizeof msg) != 0) return -1;
-    /* the pool: s, z and the scalar replaced in EVERY entry (0 = the fixed one of class 0) */
+    /* the pool: s, z and the scalar replaced in EVERY entry (0 = the fixed one of class 0);
+     * public_only: s, z and the scalar are the genuine ones in every entry, and only rho inside
+     * ek_PQ is replaced (H(ek_PQ) recomputed so that the FIPS 203 section 7.3 check passes) */
     for (int i = POOL; i >= 0; i--) {
         uint8_t z[32];
         if (i != 0) memcpy(d->dk[i], d->dk[0], dk_bytes);   /* entry 0 is changed last */
-        mlkem_random_s_n(d->dk[i], s_bytes);
-        rnd_fill(z, sizeof z);
-        memcpy(d->dk[i] + dk_bytes - 32, z, 32);
-        if (d->hybrid && nc_ecdh_p384_keypair(pk_t, d->skt[i]) != 0) return -1;
+        if (public_only) {
+            if (i != 0) memcpy(d->skt[i], d->skt[0], sizeof d->skt[i]);
+            rnd_fill(d->dk[i] + s_bytes + ek_bytes - 32, 32);                 /* rho */
+            if (nc_hash_sha3_256(d->dk[i] + s_bytes + ek_bytes, d->dk[i] + s_bytes, ek_bytes) != 0) return -1;
+        } else {
+            mlkem_random_s_n(d->dk[i], s_bytes);
+            rnd_fill(z, sizeof z);
+            memcpy(d->dk[i] + dk_bytes - 32, z, 32);
+            if (d->hybrid && nc_ecdh_p384_keypair(pk_t, d->skt[i]) != 0) return -1;
+        }
         if ((d->hybrid ? nc_mlkem_1024_check_sk(d->dk[i]) : nc_mlkem_768_check_sk(d->dk[i])) != 0) return -1;
         hpke_ds_prep(d, i);
         hpke_ds_op(d);
         if (d->rc != NC_HPKE_ERR_OPEN) return -1;                    /* rejected by the tag, in both classes */
     }
+    if (public_only) {   /* no secret differs between any two entries: s, z, scalar are one value */
+        for (int i = 1; i <= POOL; i++)
+            if (memcmp(d->dk[i], d->dk[0], s_bytes) != 0 || memcmp(d->dk[i] + dk_bytes - 32, d->dk[0] + dk_bytes - 32, 32) != 0 ||
+                memcmp(d->skt[i], d->skt[0], sizeof d->skt[i]) != 0 ||
+                memcmp(d->dk[i] + s_bytes, d->dk[0] + s_bytes, ek_bytes - 32) != 0) return -1;   /* t-hat too */
+    }
     return 0;
 }
-static int setup_hpke_ds_m(void) { return hpke_ds_setup(&hpke_ds_m); }
+static int setup_hpke_ds_m(void) { return hpke_ds_setup(&hpke_ds_m, 0); }
 static void prep_hpke_ds_m(int i) { hpke_ds_prep(&hpke_ds_m, i); }
 static void op_hpke_ds_m(void) { hpke_ds_op(&hpke_ds_m); }
-static int setup_hpke_ds_p(void) { return hpke_ds_setup(&hpke_ds_p); }
+static int setup_hpke_ds_p(void) { return hpke_ds_setup(&hpke_ds_p, 0); }
 static void prep_hpke_ds_p(int i) { hpke_ds_prep(&hpke_ds_p, i); }
 static void op_hpke_ds_p(void) { hpke_ds_op(&hpke_ds_p); }
+
+/* ---- Public-only controls for the default suite of nc_keys (MLKEM1024-P384), and the
+ * ML-KEM-1024 analogue of the three ML-KEM-768 targets mlkem_768_decaps / _secret / _public.
+ *
+ * hpke_mlkem1024_p384_open_public - the opposite of hpke_mlkem1024_p384_open_secret, through the
+ *   same recomposed steps (nc_mlkem_1024_decaps, nc_ecdh_p384_shared_secret, SHA3-256 combiner,
+ *   nc_hpke_key_schedule, nc_hpke_context_open; setup() checks them against nc_hpke_kem_decap
+ *   and the opened message for the genuine key, as there).
+ *   Fixed, identical in every pool entry and so in both classes: ALL secrets - the ML-KEM-1024
+ *   secret vector s, the implicit-rejection value z, the P-384 scalar - and also t-hat, ek_T,
+ *   enc (ML-KEM ciphertext and the sender's P-384 point) and the AEAD ciphertext. setup()
+ *   compares s, z, the scalar and t-hat of every entry with entry 0.
+ *   Varies: only rho, the 32-byte public seed inside ek_PQ from which decapsulation expands the
+ *   matrix A for the re-encryption, and H(ek_PQ), a hash of public data that has to follow it.
+ *   Class 0 is one fixed replaced rho, class 1 random ones: with the genuine rho in class 0
+ *   that class would open the message and the other would not (a public verdict, but a
+ *   different path). With a replaced rho ML-KEM takes the implicit rejection and the AEAD tag
+ *   rejects, in both classes. A difference reported here cannot come from a secret.
+ *   NOT varied, although public and varying in hpke_mlkem1024_p384_open: t-hat, ek_T, enc and
+ *   the ciphertext. And as for "_secret": the expansion of the 32-byte private seed is not in
+ *   the timed steps.
+ *
+ * mlkem_1024_decaps          as mlkem_768_decaps: fresh key pairs, one ciphertext (for key 0)
+ * mlkem_1024_decaps_secret   as mlkem_768_decaps_secret: only s varies (1536 bytes)
+ * mlkem_1024_decaps_public   as mlkem_768_decaps_public: only rho (offset 3072) and H(ek)
+ *                            (offset 3104) vary; s, z and the ciphertext are identical */
+static hpke_ds_t hpke_ds_q = {{NC_HPKE_KEM_MLKEM1024_P384, NC_HPKE_KDF_HKDF_SHA384, NC_HPKE_AEAD_AES_256_GCM}, 1, {{0}}, {{0}}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, 0};
+static int setup_hpke_ds_q(void) { return hpke_ds_setup(&hpke_ds_q, 1); }
+static void prep_hpke_ds_q(int i) { hpke_ds_prep(&hpke_ds_q, i); }
+static void op_hpke_ds_q(void) { hpke_ds_op(&hpke_ds_q); }
+
+#define MLKEM1024_S_BYTES 1536
+#define MLKEM1024_OFF_RHO 3072
+#define MLKEM1024_OFF_H   3104
+static uint8_t m10_sk[POOL + 1][NC_MLKEM_1024_SECRETKEYBYTES], m10_wsk[NC_MLKEM_1024_SECRETKEYBYTES];
+static uint8_t m10_ct[NC_MLKEM_1024_CIPHERTEXTBYTES], m10_ss[NC_MLKEM_1024_BYTES];
+static int setup_mlkem1024(int mode) {            /* 0: fresh key pairs, 1: only s, 2: only rho */
+    static uint8_t pk[NC_MLKEM_1024_PUBLICKEYBYTES];
+    for (int i = (mode == 0 ? POOL : 0); i >= 0; i--)   /* key 0 last: pk is its public key */
+        if (nc_mlkem_1024_keypair(pk, m10_sk[i]) != 0) return -1;
+    if (nc_mlkem_1024_encaps(m10_ct, m10_ss, pk) != 0) return -1;
+    if (memcmp(m10_sk[0] + MLKEM1024_S_BYTES, pk, sizeof pk) != 0) return -1;   /* the layout assumed here */
+    for (int i = 1; i <= POOL && mode != 0; i++) {
+        memcpy(m10_sk[i], m10_sk[0], sizeof m10_sk[i]);
+        if (mode == 1) {
+            mlkem_random_s_n(m10_sk[i], MLKEM1024_S_BYTES);
+        } else {
+            rnd_fill(m10_sk[i] + MLKEM1024_OFF_RHO, 32);
+            if (nc_hash_sha3_256(m10_sk[i] + MLKEM1024_OFF_H, m10_sk[i] + MLKEM1024_S_BYTES, sizeof pk) != 0) return -1;
+            if (memcmp(m10_sk[i], m10_sk[0], MLKEM1024_OFF_RHO) != 0 ||           /* s and t-hat */
+                memcmp(m10_sk[i] + MLKEM1024_OFF_H + 32, m10_sk[0] + MLKEM1024_OFF_H + 32, 32) != 0) return -1;   /* z */
+        }
+        if (nc_mlkem_1024_check_sk(m10_sk[i]) != 0) return -1;
+    }
+    return 0;
+}
+static int setup_mlkem1024_mixed(void) { return setup_mlkem1024(0); }
+static int setup_mlkem1024_secret(void) { return setup_mlkem1024(1); }
+static int setup_mlkem1024_public(void) { return setup_mlkem1024(2); }
+static void prep_mlkem1024(int i) { memcpy(m10_wsk, m10_sk[i], sizeof m10_wsk); }
+static void op_mlkem1024(void) { nc_mlkem_1024_decaps(m10_ss, m10_ct, m10_wsk); }
 
 /* ---- nc_kdf: secret = HMAC key / HKDF input keying material (class 0: one fixed secret,
  * class 1: random secrets) and the message (wpt, same classes); lengths, salt and info are
@@ -901,6 +976,11 @@ static const target_t TARGETS[] = {
     {"hybrid_x25519mlkem768_decaps_valid_secret", setup_hybrid_tls_secret, prep_hybrid_tls_secret, op_hybrid_tls, 20},
     {"hpke_mlkem1024_p384_open", setup_hpke_p, prep_hpke_p, op_hpke_p, 20},
     {"hpke_mlkem1024_p384_open_secret", setup_hpke_ds_p, prep_hpke_ds_p, op_hpke_ds_p, 20},
+    /* public-only controls for the default suite of nc_keys, and ML-KEM-1024 on its own */
+    {"hpke_mlkem1024_p384_open_public", setup_hpke_ds_q, prep_hpke_ds_q, op_hpke_ds_q, 20},
+    {"mlkem_1024_decaps", setup_mlkem1024_mixed, prep_mlkem1024, op_mlkem1024, 2},
+    {"mlkem_1024_decaps_secret", setup_mlkem1024_secret, prep_mlkem1024, op_mlkem1024, 2},
+    {"mlkem_1024_decaps_public", setup_mlkem1024_public, prep_mlkem1024, op_mlkem1024, 2},
 };
 
 /* Sample-count presets: the command line only selects one of these compile-time constants, so

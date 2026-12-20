@@ -110,27 +110,31 @@ the constant-time evidence was gathered with, see `LIMITATIONS.md` and
 
 ## Status of this procedure
 
-**The results in this section describe the source tree of 2026-12-19, 15:38 CET,
-with 24 libraries.** That tree still contained ECDH on P-521 and DHKEM(P-521) in HPKE, which
-were removed afterwards; the new default suite of `nc_keys` (MLKEM1024-P384) and
-the later changes to the tests were not part of it. The complete re-run on the final tree
-had not been done when this was written.
+**The results in this section describe the source tree of commit `cc7e61f` (snapshot of
+2026-12-19, 23:55 CET), with 24 libraries.** P-521 and Ed25519 are not in this tree; the
+default suite of `nc_keys` (MLKEM1024-P384) is. A later commit that only changes
+`tools/release/fetch-zig.sh` was not part of the local run. Where a number is older, the
+text says which tree it is from.
 
-**The workflow itself has not run yet.** It cannot be started from a developer machine. What
-follows was done on 2026-12-19 on one x86_64 machine (Windows 11 with WSL 2, Core i9-13905H),
-with the script the workflow calls and zig 0.17.1, on the source tree as it was at 15:38 CET
-that day: the sixteen original schemes and the eight libraries added since (`nc_hash`,
-`nc_kdf`, `nc_aead`, `nc_x25519`, `nc_ecdh`, `nc_hybrid`, `nc_hpke`, `nc_keys`). Anything
-added, changed or removed later (the removal of P-521 included) has not been through any of it.
+**No release has been published yet; the workflow has run twice as a dry run** (see "The dry
+runs on GitHub" below). What follows first was done in the night of 2026-12-19 to 2026-12-20
+on one x86_64 machine (Windows 11 with WSL 2, Core i9-13905H), with the script the workflow
+calls and zig 0.17.1, on the source tree of commit `cc7e61f`: the sixteen original schemes
+and the eight libraries added since (`nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`, `nc_ecdh`,
+`nc_hybrid`, `nc_hpke`, `nc_keys`).
 
-| Platform | Built and packaged | Executed |
+| Platform | Built and packaged | Executed on that machine |
 |---|---|---|
 | `linux-x86_64` | yes | Complete C suite (37 tests) natively: passed. Python native-backend suites (34 and 33 tests, none skipped): passed. Twelve test programs also against glibc 2.28. A consumer project with `find_package(newciphers)` against the unpacked archive, compiled with GCC and with clang, static and shared: built and ran |
-| `linux-arm64` | yes | Under qemu-user with glibc 2.28: 36 of the 37 tests passed. The 37th, FAEST, was stopped after 70 minutes with four of its twelve parameter sets passed (see below). Python suites: not run (no arm64 Python here). Emulation shows nothing about timing |
+| `linux-arm64` | yes | Under qemu-user with glibc 2.28: 36 of the 37 tests passed; the 37th, FAEST, was left out (see below). Python suites: not run (no arm64 Python here). Emulation shows nothing about timing |
 | `windows-x86_64` | yes (on Linux) | The cross-built test programs, copied to Windows: complete C suite (37 tests) passed. Python native-backend suites with the cross-built DLL (34 and 33 tests, none skipped): passed |
 | `windows-arm64` | yes (on Linux) | **Never executed.** Static checks only |
-| `macos-x86_64` | yes (on Linux) | **Never executed.** Static checks only |
-| `macos-arm64` | yes (on Linux) | **Never executed.** Static checks only |
+| `macos-x86_64` | yes (on Linux) | Not executed there. Static checks only |
+| `macos-arm64` | yes (on Linux) | Not executed there. Static checks only |
+
+`build.sh build-test linux-x86_64` with `NC_TEST_FILTER=faest`, the form the workflow uses
+for the separate FAEST job, was run once on that machine: it built the tree, ran the one test
+and wrote no archive and no build record.
 
 "Static checks" is `tools/release/check_dist.py`: archive layout, licences, relocatable CMake
 package, file format and CPU architecture of every object, exported symbols, dependencies,
@@ -143,62 +147,107 @@ The hardware AES code of `nc_aead` was selected at run time in every build that 
 (AES-NI and PCLMULQDQ on both x86_64 platforms, AES and PMULL for the arm64 library under
 qemu). The path an arm64 processor without these instructions takes was not executed.
 
-Only a run of the workflow can show:
+### The dry runs on GitHub
 
-- that the three platforms above work at all (first execution of their binaries);
-- that zig, CMake, Ninja and Python behave on the Windows and macOS runners as they do on
-  Linux: `build.sh` has only ever run on Linux. On Windows it runs in Git Bash and depends on
-  `cygpath` and on CMake starting `zig.exe` with an argument (`zig cc`);
-- how long the FAEST test takes on `linux-arm64` and `macos-arm64`, and whether it passes
-  there. FAEST has no hardware AES on these two platforms: the upstream code has AES-NI code
-  for x86 and nothing for ARM, and runs a bit-level generic AES. With AES-NI the whole test
-  takes half a minute. On the generic code one signature takes from 0.75 s (128f) to 47 s
-  (256s) on an x86_64 core instead of 0.04 s to 0.27 s, and the test, which makes about
-  fourteen signatures and verifications per parameter set, was not run to its end: under qemu
-  four of twelve sets passed in 50 minutes; the whole test is estimated (not measured) at one
-  to two and a half hours on a native core. This is why the workflow keeps `faest` out of the
-  blocking test run of these two platforms and runs it in a separate job that does not block
-  the release, see "Rules the workflow enforces". (`NC_TEST_FILTER` and
-  `run_tests.py --filter` take shell-style patterns for test names, separated by commas, with
-  a leading `!` to exclude; it is not a regular expression.) The slowness is not only a test
-  problem: a user of FAEST on these platforms waits that long for every signature;
-- that the runner labels still exist and that the release job assembles notes and checksums
-  from the six artifacts (its shell steps were tried locally with made-up build records).
+The workflow was started by hand, with publishing off, on commit `2d6e3b9` and on commit
+`cc7e61f` (2026-12-19 and 2026-12-20, runs 50525354314 and 50550202445). Nothing was
+published. In both runs:
 
-Expect to fix the workflow in the first dry run. Do the dry run before the first tag.
+- The `build` job passed on `ubuntu-24.04` (`linux-x86_64`), `ubuntu-24.04-arm`
+  (`linux-arm64`), `macos-15-intel` (`macos-x86_64`) and `macos-15` (`macos-arm64`). It runs
+  the complete C suite (on the two arm64 platforms without `faest`) and the Python native
+  suites; the build records are attached to the runs. This was the first native execution of
+  the `linux-arm64`, `macos-x86_64` and `macos-arm64` binaries.
+- The separate `faest` job, which does not block a release, passed on `linux-arm64` in 76 to
+  77 minutes and on `macos-arm64` in 89 to 93 minutes.
+- Both Windows jobs failed before the build started. First the SHA-256 comparison in
+  `fetch-zig.sh` failed: `sha256sum` puts a backslash in front of its output line for a file
+  name that contains one. Then Git Bash on the runner had no `unzip`. Both are fixed in the
+  scripts (commit `7581b6a`).
+- A third dry run on commit `7581b6a` (run 50591644513, 2026-12-20): `windows-x86_64` passed
+  on `windows-2022`, which is the first execution of the build script on a Windows runner;
+  the other four platforms and both `faest` jobs passed again. `windows-arm64` failed before
+  the build: Git Bash on the `windows-11-arm` runner is an emulated x86_64 program, the
+  scripts read the processor architecture from its environment, took the machine for x86_64
+  and fetched the x86_64 zig. The scripts now read the architecture of the machine from the
+  registry. @@WINCI2@@
+- In the second run the actions were the pinned Node.js 24 releases.
+
+So `windows-arm64` has still never been executed anywhere, and `windows-x86_64` only on the
+development machine, with binaries cross-built on Linux.
+
+Still open after these runs:
+
+- the two Windows platforms on their runners, see above. `build.sh` runs there in Git Bash
+  and depends on `cygpath` and on CMake starting `zig.exe` with an argument (`zig cc`);
+- the release job itself, which assembles notes and checksums from the six artifacts and
+  publishes: it has only run with publishing off, and never with all six artifacts present
+  (its shell steps were tried locally with made-up build records).
+
+Do a complete dry run with six passing platforms before the first tag.
+
+FAEST on `linux-arm64` and `macos-arm64`: FAEST has no hardware AES on these two platforms.
+The upstream code has AES-NI code for x86 and nothing for ARM, and runs a bit-level generic
+AES. With AES-NI the whole test takes half a minute. Measured on the tree of 2026-12-19,
+15:38 CET (the FAEST sources have not changed since): on the generic code one signature
+takes from 0.75 s (128f) to 47 s (256s) on an x86_64 core instead of 0.04 s to 0.27 s, and
+under qemu four of the twelve parameter sets passed in 50 minutes before the test was
+stopped. On the native runners the test took the 76 to 93 minutes given above. This is why
+the workflow keeps `faest` out of the blocking test run of these two platforms and runs it
+in a separate job that does not block the release, see "Rules the workflow enforces".
+(`NC_TEST_FILTER` and `run_tests.py --filter` take shell-style patterns for test names,
+separated by commas, with a leading `!` to exclude; it is not a regular expression.) The
+slowness is not only a test problem: a user of FAEST on these platforms waits that long for
+every signature.
+
+### Constant-time checks on the release compiler
 
 The constant-time checks were repeated on zig-built binaries of the same tree, with the
 commands of `tools/release/README.md`. Valgrind on `linux-x86_64`, all 77 targets of
 `ct_check`, normal mode: 0 findings on 76 targets, SQIsign lvl1 9,491 contexts (the known
 residual), every target finished with exit code 0. Strict mode and the marking audit were not
-run with this compiler. dudect, level `normal`, all 56 targets, on the `windows-x86_64` binary
-(pinned to one performance core, and unpinned) and on the `linux-x86_64` binary, on a machine
-that was running other jobs: no evidence on 50 targets (largest |t| 3.2). Six targets were
-flagged in all three runs: the two ML-KEM targets that vary public key material, as
-`docs/CT_EVIDENCE.md` explains, and the four targets that contain an ML-KEM-768
-decapsulation with a fresh key pair per sample (`hpke_mlkem_768_open`,
-`hybrid_xwing_decaps`, `hybrid_xwing_decaps_valid`, `hybrid_x25519mlkem768_decaps_valid`,
-|t| between 4.9 and 30). In that run no target varied their secret alone. Secret-only
-variants were added afterwards and measured with MinGW GCC: with all public values fixed
-they show nothing, and a control that varies only public key data is flagged. The numbers
-and the one remaining gap are in `docs/CT_EVIDENCE.md`, section 5.
+run with this compiler.
+
+dudect, level `normal`, all 62 targets, on the `windows-x86_64` binary (pinned to one
+performance core; background services of the machine were busy) and on the `linux-x86_64`
+binary: no evidence on 54 targets on Windows and 55 on Linux (largest |t| 3.6). Seven targets
+were flagged on both: the two ML-KEM targets that vary public key material and the control
+that varies only public key data (`mlkem_768_decaps_public`, |t| 91 and 69), and the four
+targets that contain an ML-KEM-768 decapsulation with a fresh key pair per sample
+(`hpke_mlkem_768_open`, `hybrid_xwing_decaps`, `hybrid_xwing_decaps_valid`,
+`hybrid_x25519mlkem768_decaps_valid`, |t| between 19 and 33). Their secret-only variants show
+nothing on either binary (|t| at most 3.0). One more target was flagged on Windows only:
+`hpke_mlkem1024_p384_open`, the default suite of `nc_keys` with a fresh key pair per sample,
+|t| 4.9 at 1,000 samples and 5.7 at 5,000 (2.6 on Linux). Its secret-only variant shows
+nothing (1.1 at 1,000, 0.3 at 5,000 samples); controls that vary only its public data were added
+afterwards and measured on 2026-12-20. On the MinGW binary `mlkem_1024_decaps_public` is
+flagged (max|t| 365 and 624) and `hpke_mlkem1024_p384_open_public` reads 26.1, 7.0 and 7.0 in
+three runs, while the secret-only variants stay below 2. Run on the zig-built
+`windows-x86_64` and `linux-x86_64` binaries at the level `extreme`, the public-only controls
+are flagged as well (`hpke_mlkem1024_p384_open_public` |t| 13 to 32,
+`mlkem_1024_decaps_public` 359 to 500) and the secret-only variants are not (at most 2.1), so
+the flag on `hpke_mlkem1024_p384_open` is an effect of public data on the release compiler
+too; at 50,000 samples that target reads 39 to 41 on Windows. The rebuilt `ct_dudect` links
+the libraries of commit `cc7e61f`; only the harness file changed. The numbers are in `docs/CT_EVIDENCE.md`, section 5.
 
 The flag on `ascon_aead128` reported earlier was a defect of the measurement loop, not of the
-library. The loop chose the key of a sample with a jump on the class bit, just before the
-timed call. On a performance core of this processor the zig Windows binary then showed |t|
+library (measured on the tree of 2026-12-19, 15:38 CET). The loop chose the key of a sample
+with a jump on the class bit, just before the timed call. On a performance core of this processor the zig Windows binary then showed |t|
 from 8.6 to 16.6 at 100,000 samples (23.5 at 1,000,000), and it showed the same (4.5 to 10.3)
 when both classes were given the identical key and plaintext; with the jump removed it showed
 0.8 to 1.5. `tests/ct/dudect.c` now selects without a jump; the release binary gives 0.96 to
 2.24 at 100,000 samples and 0.95 at 1,000,000. MinGW GCC compiles the old line to the same
 jump; there the effect did not appear (1.5 to 3.7), and it did not appear on efficiency cores.
+On the binary of commit `cc7e61f`: 1.7 at 20,000 and 0.93 at 100,000 samples.
 
 There is no timing measurement of any kind for the arm64 binaries (Linux, Windows, macOS) and
 none for the macOS x86_64 binary. The instrumented Valgrind build is `-O2 -g`; zig compiles
 the release (`-O3` from CMake) with clang's `-O2` as well, but the instrumented build is not
 the shipped object code.
 
-A release is public only as far as the repository is: while the repository is private, the
-release and its files are visible only to people with access. Private repositories also have
-a limited number of free Actions minutes; one run builds the library twice per platform on six
-runners, and macOS and Windows minutes are charged at a higher rate than Linux minutes (see
-GitHub's billing documentation for the current multipliers).
+The repository is public since 2026-12-20, so a release and its files are visible to
+everyone. One run of the workflow builds the library twice per platform on six runners and
+runs FAEST for more than an hour on two of them. If the repository is made private again, a
+release is visible only to people with access, and the run counts against a limited number
+of Actions minutes, with macOS and Windows minutes charged at a higher rate than Linux
+minutes (see GitHub's billing documentation for the current multipliers).

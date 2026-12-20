@@ -21,6 +21,18 @@ ZIG_VERSION="0.17.1"
 dir="${1:?usage: fetch-zig.sh <dir> [<host>]}"
 host="${2:-}"
 
+# The CPU architecture of a Windows machine. The environment variables PROCESSOR_ARCHITECTURE
+# and PROCESSOR_ARCHITEW6432 describe the PROCESS: Git Bash on an arm64 machine is an emulated
+# x86_64 program and sees AMD64 in both (seen on the windows-11-arm runner of GitHub). The
+# registry value is the machine's; RUNNER_ARCH is what a GitHub runner says about itself.
+win_machine_arch() {
+  local a
+  a="$(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' reg.exe query \
+        'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' \
+        /v PROCESSOR_ARCHITECTURE 2>/dev/null | tr -d '\r' | awk '/PROCESSOR_ARCHITECTURE/ {print $NF}')" || a=""
+  echo "${a:-${RUNNER_ARCH:-${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}}}"
+}
+
 if [ -z "$host" ]; then
   case "$(uname -s)" in
     Linux) os=linux ;;
@@ -30,9 +42,9 @@ if [ -z "$host" ]; then
   esac
   arch="$(uname -m)"
   if [ "$os" = windows ]; then
-    case "${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-$arch}}" in
-      ARM64|arm64) arch=aarch64 ;;
-      AMD64|amd64) arch=x86_64 ;;
+    case "$(win_machine_arch)" in
+      ARM64|arm64|aarch64) arch=aarch64 ;;
+      AMD64|amd64|X64|x64|x86_64) arch=x86_64 ;;
     esac
   fi
   case "$arch" in

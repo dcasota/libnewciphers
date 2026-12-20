@@ -92,6 +92,18 @@ remove_tree() {
   if [ -e "$d" ]; then rm -rf -- "$d"; fi
 }
 
+# The CPU architecture of a Windows machine. The environment variables PROCESSOR_ARCHITECTURE
+# and PROCESSOR_ARCHITEW6432 describe the PROCESS: Git Bash on an arm64 machine is an emulated
+# x86_64 program and sees AMD64 in both (seen on the windows-11-arm runner of GitHub). The
+# registry value is the machine's; RUNNER_ARCH is what a GitHub runner says about itself.
+win_machine_arch() {
+  local a
+  a="$(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' reg.exe query \
+        'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' \
+        /v PROCESSOR_ARCHITECTURE 2>/dev/null | tr -d '\r' | awk '/PROCESSOR_ARCHITECTURE/ {print $NF}')" || a=""
+  echo "${a:-${RUNNER_ARCH:-${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}}}"
+}
+
 host_platform() {
   local os arch
   case "$(uname -s)" in
@@ -102,10 +114,10 @@ host_platform() {
   esac
   arch="$(uname -m)"
   if [ "$os" = windows ]; then
-    # uname -m describes the (possibly emulated) shell; these variables describe the machine.
-    case "${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-$arch}}" in
-      ARM64|arm64) arch=arm64 ;;
-      AMD64|amd64|x86_64) arch=x86_64 ;;
+    # uname -m describes the (possibly emulated) shell, not the machine.
+    case "$(win_machine_arch)" in
+      ARM64|arm64|aarch64) arch=arm64 ;;
+      AMD64|amd64|X64|x64|x86_64) arch=x86_64 ;;
     esac
   fi
   case "$arch" in

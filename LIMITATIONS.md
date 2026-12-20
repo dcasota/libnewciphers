@@ -136,11 +136,12 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   beyond the 128f sets, and most of the multivariate variants.
 - **dudect** (statistical timing measurement) with MinGW GCC was repeated after the audit for
   14 of the then 27 targets only, with small sample sizes and on a machine that was running
-  other jobs. The other 13 targets were measured before the audit. All 56 targets of the
-  harness of 2026-12-19, 15:38 CET (two of them for P-521, which has since been removed) were run once at the level `normal` on binaries of the
-  release compiler, also on a busy machine: 50 show nothing, six are flagged (see
-  [Release binaries](#release-binaries)). No run was made on a quiet machine or at the
-  level `thorough`.
+  other jobs. The other 13 targets were measured before the audit. All 62 targets of the
+  harness of commit `cc7e61f` were run once at the level `normal` on binaries of the
+  release compiler, with busy background services on the Windows machine: on the Windows
+  binary 54 show nothing and eight are flagged, on the Linux binary 55 and seven (see
+  [Release binaries](#release-binaries)). No run of all targets was made on a quiet machine
+  or at the level `thorough`.
 - **Flagged dudect targets with ML-KEM: the public-data explanation is now measured, with one
   gap.** On 2026-12-19 (MinGW GCC 13.2, one pinned performance core, 50,000 measurements per
   target, two runs, Windows background services running) `hpke_mlkem_768_open`,
@@ -316,9 +317,11 @@ has the details and the sources.
   is where the evidence for this backend ends.
 - **Hardware AES, state of the tests.** The backend is chosen at run time from `CPUID` on x86-64 and from the
   operating system on AArch64. The x86-64 backend passed every vector on real hardware. The
-  AArch64 backend was compiled with clang only and tested only under emulation
-  (qemu-aarch64), never on real ARM hardware; its macOS and Windows detection paths were
-  compiled but never executed. The automatic fall-back on a processor without the
+  AArch64 backend was compiled with clang only. On the development machine it was tested
+  only under emulation (qemu-aarch64). On real ARM hardware its test ran only inside the dry
+  runs of the release workflow, on GitHub's arm64 Linux and macOS runners: the jobs passed,
+  but their logs were not read to confirm that the test selected the hardware backend there.
+  Its Windows detection path was compiled but never executed. The automatic fall-back on a processor without the
   instructions was not tested (no such machine was available); the forced portable path is
   tested on both architectures. No hardware backend exists for 32-bit targets, for compilers
   other than GCC and clang, or for ChaCha20-Poly1305.
@@ -462,9 +465,11 @@ What this does not solve:
 - **Developed and tested on Windows with MinGW-w64 GCC 13.2.** The release tooling built
   `newciphers_native` for linux-x86_64 and ran both native test suites there, ran them on
   Windows with the cross-built DLL as well, and cross-built the library for the other four
-  platforms, all on the tree of 2026-12-19, 15:38 CET, which still contained P-521 (see
-  [Release binaries](#release-binaries)). The linux-arm64 library was not run from Python;
-  the windows-arm64 and the two macOS libraries were never executed.
+  platforms, all on the tree of commit `cc7e61f` (see
+  [Release binaries](#release-binaries)). On the development machine the linux-arm64 library
+  was not run from Python. The linux-arm64 and the two macOS libraries were run from Python
+  only in the dry runs of the release workflow on GitHub runners (the jobs passed); the
+  windows-arm64 library was never executed.
 - **No Valgrind run through the binding.** The timing evidence was gathered on the static C
   library. Through Python, timing was measured for two operations only (ML-KEM-768
   decapsulation and ML-DSA-44 signing); nothing was detected.
@@ -590,14 +595,13 @@ and the certificate validation. Details and the exact versions tested:
 
 ## Release binaries
 
-**These statements describe the source tree of 2026-12-19, 15:38 CET, with 24
-libraries** (the sixteen original schemes and `nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`,
-`nc_ecdh`, `nc_hybrid`, `nc_hpke`, `nc_keys`). That tree still contained ECDH on P-521 and
-DHKEM(P-521) in HPKE, which have since been removed, so binaries built from it export
-`nc_ecdh_p521_*` and accept HPKE KEM 0x0012, and the current tree does not. The new default
-suite of `nc_keys` (MLKEM1024-P384) and the later changes to the tests were not part of
-the build or of any check below. The complete re-run on the final tree had not been done when this was
-written.
+**These statements describe the source tree of commit `cc7e61f` (snapshot of 2026-12-19,
+23:55 CET; builds and checks in the following night), with 24 libraries** (the sixteen
+original schemes and `nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`, `nc_ecdh`, `nc_hybrid`,
+`nc_hpke`, `nc_keys`). P-521 and Ed25519 are not in this tree; the default suite of `nc_keys`
+(MLKEM1024-P384) is. A later commit that only changes `tools/release/fetch-zig.sh` was not
+part of the local run. Two measurements below are older and say so: the Ascon experiments
+and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
 
 - **The release compiler is not the compiler of the timing evidence.** The downloadable
   binaries of all six platforms are built with zig 0.17.1 (clang 22.1.8, optimisation level
@@ -605,38 +609,64 @@ written.
   gathered with GCC 12.5 and clang 22.1 on Linux and with MinGW GCC 13.2 on Windows. A
   compiler can turn constant-time source code into machine code that is not constant-time.
 - **Valgrind on a zig-built library.** The Valgrind check was repeated on a zig-built x86_64
-  Linux library (all 77 targets of that day, normal mode): no finding on 76 targets, and 9,491 contexts
+  Linux library (all 77 targets, normal mode): no finding on 76 targets, and 9,491 contexts
   for SQIsign, the known residual leak. This was an instrumented `-O2 -g` build, not the
   shipped files. Strict mode and the marking audit were not run with this compiler.
-- **dudect on the zig-built binaries.** All 56 targets of that day at level `normal` on the Windows and
-  the Linux x86_64 binary, on a machine that was running other jobs: no evidence for 50
-  targets. Flagged: the two ML-KEM targets with the documented public-data effect, and four
-  HPKE and hybrid targets that contain an ML-KEM-768 decapsulation with a fresh key pair per
-  sample. For these four the same explanation is likely but was not isolated in that run. The
-  sample sizes are small (200 to 20,000). Details: `docs/CT_EVIDENCE.md`, section 5.
+- **dudect on the zig-built binaries.** All 62 targets at level `normal` on the Windows
+  x86_64 binary (pinned to one performance core) and on the Linux x86_64 binary; the Windows
+  machine had busy background services. No evidence for 54 targets on Windows and 55 on
+  Linux (largest |t| 3.6). Flagged on both: the three ML-KEM-768 targets that vary public key
+  data (one of them varies nothing else) and four HPKE and hybrid targets that contain an
+  ML-KEM-768 decapsulation with a fresh key pair per sample; the variants of these targets
+  that vary only the secret show nothing. Flagged on Windows only: `hpke_mlkem1024_p384_open`
+  (fresh key pair per sample), |t| 4.9 at 1,000 samples and 5.7 at 5,000; its secret-only
+  variant shows nothing (1.1 and 0.3). That was a small sample. Controls that vary only public data were
+  then added and measured on 2026-12-20, on the MinGW binary and on the zig-built Windows and
+  Linux binaries at the level `extreme`: with all secrets fixed and only the public seed ρ of
+  the ML-KEM-1024 key varying, ML-KEM-1024 decapsulation is flagged as strongly as with fresh
+  key pairs (`mlkem_1024_decaps_public` |t| 359 to 624 at 500,000 samples), and so are the
+  HPKE steps of MLKEM1024-P384 (`hpke_mlkem1024_p384_open_public` 13 to 32 on the zig
+  binaries, 7 to 26 on MinGW, at 50,000 samples), while the secret-only variants show nothing
+  (at most 2.1). The flag is therefore an effect of public data. What cannot be isolated this
+  way is the expansion of the 32-byte private seed, from which ρ and the secrets are derived
+  together; for it the evidence is the Valgrind check. The sample sizes are small (200 to 20,000). Details:
+  `docs/CT_EVIDENCE.md`, section 5.
 - **The earlier Ascon finding was a defect of the test.** The flag on Ascon-AEAD128
   encryption on the Windows binary came from a jump on the class bit in the measurement loop;
   it appeared with identical inputs in both classes and disappeared when the jump was
-  removed. The loop is fixed; the release binary shows nothing at 1,000,000 samples.
+  removed (measured on the tree of 2026-12-19, 15:38 CET). The loop is fixed; the release
+  binary of that tree shows nothing at 1,000,000 samples, the one of commit `cc7e61f`
+  nothing at 100,000.
 - **No timing measurement on arm64 or on macOS.** There is no timing measurement of any kind
   for the arm64 binaries (Linux, Windows, macOS) and none for the macOS x86_64 binary.
-- **Three platforms were never executed.** The windows-arm64, macos-x86_64 and macos-arm64
-  binaries were cross-built and passed the static checks only. linux-arm64 ran under
-  emulation: 36 of 37 tests passed, the FAEST test was not run to its end. The build record
+- **What was executed where.** linux-x86_64: complete C suite and Python native suites on the
+  development machine and on a GitHub runner. windows-x86_64: complete C suite and Python
+  native suites on the development machine, with binaries cross-built on Linux. linux-arm64:
+  on the development machine under emulation, 36 of 37 tests (FAEST left out); natively on a
+  GitHub runner. macos-x86_64 and macos-arm64: only on GitHub runners. On the runners the
+  build jobs passed (C suite, on the two arm64 platforms without `faest`, and the Python
+  native suites), and the separate FAEST job passed on both arm64 platforms. **windows-arm64
+  has never been executed**; it passed the static checks only; windows-x86_64 has also passed on a GitHub runner (run 50591644513). @@WINCI2@@ The build record
   next to each download says which tests ran on it.
 - **FAEST without hardware AES.** The FAEST code has AES-NI code for x86 and no accelerated
   AES for ARM. On arm64 Linux and arm64 macOS it runs a bit-level generic AES: by a
-  measurement of the same code on x86_64, one signature or verification takes 0.75 s
-  (FAEST-128f) to 47 s (FAEST-256s) instead of 0.04 s to 0.27 s. On arm64 Windows it uses the
-  AES of the operating system. The release workflow therefore keeps the test `faest` out of
-  the blocking test run on linux-arm64 and macos-arm64 and runs it in a separate job that
-  does not block the release; the binaries of these two platforms can be published without a
-  completed FAEST test.
+  measurement of the same code on x86_64 (tree of 2026-12-19, 15:38 CET; the FAEST sources
+  have not changed since), one signature or verification takes 0.75 s (FAEST-128f) to 47 s
+  (FAEST-256s) instead of 0.04 s to 0.27 s. On arm64 Windows it uses the AES of the operating
+  system. The release workflow therefore keeps the test `faest` out of the blocking test run
+  on linux-arm64 and macos-arm64 and runs it in a separate job that does not block the
+  release; the binaries of these two platforms can be published without a completed FAEST
+  test. In the two dry runs that job passed, in 76 to 77 minutes on linux-arm64 and 89 to 93
+  minutes on macos-arm64.
 - **`nc_aead` on arm64 processors without AES instructions** falls back to the portable code;
   that selection was not executed (the portable code itself is tested on every platform that
   was run).
-- **The release workflow** (`.github/workflows/release.yml`) has never run. The procedure and
-  what was tried by hand are in [`docs/RELEASING.md`](docs/RELEASING.md).
+- **The release workflow** (`.github/workflows/release.yml`) has run twice as a dry run that
+  publishes nothing (commits `2d6e3b9` and `cc7e61f`, 2026-12-19 and 2026-12-20). The four
+  Linux and macOS build jobs passed in both runs; both Windows jobs failed before the build
+  started, on two defects of the download script that are fixed since (see above for the
+  state of Windows). No release has been published by it. The procedure, the runs and what
+  was tried by hand are in [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Static analysis
 
@@ -683,7 +713,7 @@ written.
   run on a processor without the AES instructions with the hardware backend enabled.
 - **Valgrind on the tree with the new libraries:** with GCC 12.5 and clang 22.1 only the then 22
   new targets were run; the 55 targets of the sixteen schemes were not run again with these
-  compilers. All 77 targets of that day were run once with zig 0.17.1 in normal mode (see
+  compilers. All 77 targets were run with zig 0.17.1 in normal mode on commit `cc7e61f` (see
   [Release binaries](#release-binaries)). Neither the strict mode nor the marking audit was
   run on the new targets, and dudect only at the level `normal` on the zig-built binaries.
 
