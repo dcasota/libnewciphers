@@ -474,6 +474,12 @@ has the details and the sources.
   `nc_keys_pkcs8_parse`) and is refused by the typed decoders as unsupported (C
   `NC_KEYS_ERR_UNSUPPORTED`, Rust `NcError::Unsupported`, Python `KeysError` with the code
   `"unsupported"`); the example keys of the RFC are test cases for exactly that.
+- **A PKCS#8 file with version 1 (v2) and no public key is refused**, as RFC 5958 section 2
+  requires ("If publicKey is present, then version is set to v2 else version is set to v1"),
+  in C, Rust and Python. OpenSSL 3.5 and later read such a file, so a key written that way by
+  another tool loads there and not here. This is kept on purpose. To convert the file:
+  `openssl pkey -in key.pem -out key-v1.pem` writes it again with version 0
+  (`src/keys/README.md`, "Version and public key").
 - **The core decoder checks the encoding only.** Whether seed, expanded key and public key
   belong together is checked by the optional import functions (`nc_keys_mlkem_import`,
   `nc_keys_mldsa_import`, `nc_keys_slhdsa_import`). Nothing checks an X25519 key, or the

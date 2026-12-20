@@ -89,6 +89,15 @@ The decoder accepts version 0 or 1 and enforces "version 1 if and only if public
 (RFC 5958 section 2; RFC 8410 appendix A). `attributes` are accepted, checked to be well-formed
 DER and otherwise ignored (`has_attributes` is set); the encoder never writes attributes.
 
+**Stricter than OpenSSL, on purpose.** A file with version 1 (v2) and no `publicKey` is refused
+(`NC_KEYS_ERR_FORMAT`; Rust `NcError::InvalidInput`, Python `KeysError("format")`), in all three
+languages. RFC 5958 section 2 says: "If publicKey is present, then version is set to v2 else
+version is set to v1." OpenSSL 3.5 and later read such a file all the same, so a key written
+that way by another tool loads in OpenSSL and not here. To convert it, let OpenSSL write it
+again, which sets version 0: `openssl pkey -in key.pem -out key-v1.pem` (checked with OpenSSL
+3.5.8; for ML-KEM and ML-DSA the result holds seed and expanded key, which this decoder
+reads). The opposite case, version 0 with a `publicKey`, is refused here and by OpenSSL.
+
 ### What is checked, and where
 
 The core decoder (`nc_keys_pkcs8_decode`, `nc_keys_spki_decode`) checks **encoding only**:

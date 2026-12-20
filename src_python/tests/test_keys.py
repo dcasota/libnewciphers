@@ -326,6 +326,46 @@ class RoundTrips(unittest.TestCase):
                         keys.pkcs8_encode(wrong)
                     self.assertEqual(cm.exception.code, "arg")
 
+    def test_pkcs8_version_strict(self):
+        """RFC 5958 section 2: the version is v2 (1) if publicKey is present, otherwise v1 (0).
+        The decoder enforces both directions. This is deliberately stricter than OpenSSL, which
+        reads a version-1 structure without publicKey (LIMITATIONS.md, src/keys/README.md). Do
+        not relax one of these checks without that decision being changed."""
+        done = 0
+        for a in keys.ALGS:
+            if a.oid is None:
+                continue
+            pub, key, seed = fill(a.pk_len, 1), fill(a.sk_len, 2), fill(a.seed_len, 3)
+            choice = a.sk_format == keys.SKFMT_SEED_CHOICE
+            for with_pub in (False, True):
+                with self.subTest(alg=a.name, with_pub=with_pub):
+                    k = PrivateKey(a.alg, keys.SEED if choice else keys.RAW, seed if choice else None,
+                                   None if choice else key, pub if with_pub else None)
+                    data = bytearray(keys.pkcs8_encode(k))
+                    v = (2 if data[1] < 0x80 else 2 + (data[1] & 0x7F)) + 2  # SEQUENCE header, then 02 01 vv
+                    self.assertEqual(bytes(data[v - 2:v + 1]), bytes([2, 1, int(with_pub)]))
+                    raw = keys.pkcs8_parse(bytes(data))
+                    self.assertEqual((raw.version, raw.public_key is not None), (int(with_pub), with_pub))
+                    keys.pkcs8_decode(bytes(data))
+                    data[v] ^= 1  # version 1 without publicKey; version 0 with publicKey
+                    for fn in (keys.pkcs8_parse, keys.pkcs8_decode):
+                        with self.assertRaises(KeysError) as cm:
+                            fn(bytes(data))
+                        self.assertEqual(cm.exception.code, "format")
+                    done += 1
+        self.assertGreaterEqual(done, 2 * 10)
+
+        # the vector file, and the conversion the documentation describes: version 0, nothing else changed
+        data = bytearray(pem.decode(pem.PRIVATE, kat("negative/p8_v2_without_public.pem")))
+        self.assertEqual(bytes(data[2:5]), b"\x02\x01\x01")
+        for fn in (keys.pkcs8_parse, keys.pkcs8_decode):
+            with self.assertRaises(KeysError) as cm:
+                fn(bytes(data))
+            self.assertEqual(cm.exception.code, "format")
+        data[4] = 0
+        d = keys.pkcs8_decode(bytes(data))
+        self.assertEqual((d.alg, d.form, len(d.seed), d.public), (keys.alg_from_name("mlkem_512"), keys.SEED, 64, None))
+
     def test_arguments(self):
         for fn in (keys.pkcs8_decode, keys.spki_decode, keys.pkcs8_parse, keys.spki_parse, keys.raw_decode):
             with self.assertRaises(KeysError):
