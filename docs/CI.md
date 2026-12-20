@@ -55,7 +55,7 @@ everything".
 | `C library / MinGW gcc, windows-x86_64` | C library | `windows-2022` | yes |
 | `C library / AddressSanitizer, clang, linux-x86_64` | C library, memory errors and leaks | `ubuntu-24.04` | yes |
 | `C library / UndefinedBehaviorSanitizer (uov, qruov_spec_kat), ...` | C library, undefined behaviour, the two slowest tests | `ubuntu-24.04` | yes |
-| `C library / UndefinedBehaviorSanitizer (all other tests), ...` | C library, undefined behaviour, the other 33 tests | `ubuntu-24.04` | yes |
+| `C library / UndefinedBehaviorSanitizer (all other tests), ...` | C library, undefined behaviour, the other tests (39 in pull request #9) | `ubuntu-24.04` | yes |
 | `Rust port / workspace, Rust 1.100.1 (stable)` | Rust port, every crate of the workspace | `ubuntu-24.04` | yes |
 | `Rust port / workspace, Rust 1.83.0 (minimum version)` | Rust port, every crate of the workspace | `ubuntu-24.04` | yes |
 | `rustls integration / Rust 1.100.1 (stable)` | `integrations/rustls` | `ubuntu-24.04` | yes |
@@ -159,10 +159,14 @@ date before merging prevents it (see
 ### C library
 
 Covers: the whole tree with `-DNC_BUILD_SHARED=ON` and the default options otherwise,
-built with Ninja, and the complete suite of `ctest` (37 tests; on arm64 36, see below), with
+built with Ninja, and the complete suite of `ctest` (37 tests in the measured run below; 43,
+on arm64 42, since the ML-KEM native build, pull request #9; see below), with
 four compilers: GCC and clang on Linux x86_64 (the two compilers of the README), GCC on
 Linux arm64, MinGW-w64 GCC on Windows x86_64. The compilers and CMake are those of the
-runner images; the job writes their versions on the page of the run.
+runner images; the job writes their versions on the page of the run. The ML-KEM test runs every
+vector on the native (assembly) build and on the portable build of `nc_mlkem` where the runner's
+processor has AVX2 or Neon; `ctest` shows a test's output only when it fails, so the log of a
+passing job does not say which builds ran (the release dry run keeps every test's output).
 
 Does not cover:
 
@@ -182,8 +186,8 @@ Does not cover:
 
 ### C library under the sanitizers
 
-Covers: the complete suite (35 tests: without the shared library there are no `*_shared`
-tests) built with clang, `-O2 -g`, once with `-fsanitize=address` (memory errors; leak
+Covers: the complete suite (35 tests in the measured run, 41 since pull request #9: without
+the shared library there are no `*_shared` tests) built with clang, `-O2 -g`, once with `-fsanitize=address` (memory errors; leak
 detection on) and once with `-fsanitize=undefined`. Nothing is left out. The suite under
 UndefinedBehaviorSanitizer is spread over two runners, because the tests `uov` and
 `qruov_spec_kat` took 17 to 18 minutes each while they shared a runner with the other tests.

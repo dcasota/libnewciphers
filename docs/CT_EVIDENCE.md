@@ -812,6 +812,136 @@ the x86 time-stamp counter).
   reader (`docs/CT_DECLASSIFICATIONS.md`).
 - **dudect** on the zig-built binaries, at the level `thorough`, or on a quiet machine.
 
+## 9. The native ML-KEM build (mlkem-native's x86_64 AVX2 assembly; 2026-12-20)
+
+`nc_mlkem` contains two builds of mlkem-native since 2026-12-20 (`src/mlkem/README.md`,
+"Native backends"): the portable C build that sections 1 to 6 measured, and a native build with
+upstream's assembly, which every public function selects at run time where the processor has
+AVX2, SSE4.1, BMI2 and POPCNT (x86_64) or Advanced SIMD (AArch64). On such a processor the
+native build is what runs by default, also inside `nc_hybrid`, `nc_hpke` and `nc_keys`.
+
+`ct_check` therefore has three more targets (80 in all when the runs below were made, 99 with
+the FAEST targets of section 8a): `mlkem512_native`, `mlkem768_native`
+and `mlkem1024_native` run the steps of `mlkem512` / `768` / `1024` (key generation,
+encapsulation, decapsulation of the valid and of a modified ciphertext) on the native build and
+fail with exit code 2 where it cannot run. The three old targets now remove the native build's
+CPU features with the test mask first, so they still measure the portable build. Every other
+target that contains ML-KEM runs whatever the library selects; `NC_CPU_DISABLE=avx2` selects
+the portable build for them.
+
+Everything below ran on x86_64 only: WSL, Photon OS 5, Valgrind 3.20.0, Core i9-13905H, tree of
+commit `765f302` (the first version of the pull request that added the native build, before it
+was rebased onto `main`; `src/mlkem`, `src/common` and `tests/ct` are unchanged since, apart
+from documentation and the build rule of a test).
+The AArch64 kernels have **no timing evidence of their own** in this repository (see the end of
+this section).
+
+**Can Valgrind run the native build?** The kernels use AVX2, BMI1/BMI2 (`pext`), POPCNT and
+SSE4.1 instructions; Valgrind 3.20 implements all of them on amd64. Checked by running, not
+only by reading the release notes: `test_mlkem` (every ACVP vector, the round trips and the
+differential test, on the native build and then on the portable one) under memcheck without
+markings: native build selected under Valgrind (its synthetic CPUID reports AVX2, BMI2 and
+POPCNT), all tests passed, `ERROR SUMMARY: 0 errors`, no "unhandled instruction" in any log of
+this section.
+
+**Normal mode** (`tools/ct/ct_build.sh`, `-O2 -g`; contexts, every target with exit code 0):
+
+| Targets | GCC 12.5 | clang 22.1 |
+|---|---|---|
+| `mlkem512_native`, `mlkem768_native`, `mlkem1024_native` | 0, 0, 0 | 0, 0, 0 |
+| `mlkem512`, `mlkem768`, `mlkem1024` (portable, forced) | 0, 0, 0 | 0, 0, 0 |
+| `hybrid_xwing`, `hybrid_x25519mlkem768`, `hybrid_secp256r1mlkem768`, `hybrid_secp384r1mlkem1024`, `hpke_mlkem_768`, `hpke_xwing`, `hpke_mlkem1024_p384`, `keys`, `keys_env` on the native build (automatic selection) | 0 on each | 0 on each |
+| the same nine with `NC_CPU_DISABLE=avx2` (portable build) | 0 on each | 0 on each |
+
+**Strict mode** (all `NC_CT_DECLASSIFY` ignored; GCC 12.5):
+
+| Target | Contexts | Where |
+|---|---|---|
+| `mlkem512_native` / `768_native` / `1024_native` | 30 / 68 / 42 | all in key generation, in `gen_matrix` (the matrix A): the AVX2 rejection sampler `mlkem_rej_uniform_avx2_asm.S` (lines 91, 104, 106, 110, 113, 122; branches and table lookups), its C caller `sampling.c:131/132/187/237` and the C fallback `mlk_rej_uniform_c` for the last coefficients (`sampling.c:54/71/73/75`) |
+| `mlkem512` / `768` / `1024` (portable) | 12 / 27 / 12 | all in `gen_matrix`, `mlk_rej_uniform_c` (the numbers of section 2, unchanged) |
+
+Every strict-mode context of both builds has `indcpa_keypair_derand` and `gen_matrix` in its
+call stack (checked per context in the logs): it is the rejection sampling of the public
+matrix A from ρ, which upstream declassifies in `indcpa.c` (the marking listed in
+`docs/CT_DECLASSIFICATIONS.md`), and which disappears with it. The native build has more
+contexts because its sampler is assembly with branches and table lookups of its own; upstream's
+`SOUNDNESS.md` (A2) states that the rejection-sampling kernels are "safely variable-time as they
+operate on public data only" and are proved correct and safe, not constant-time. Encapsulation
+and both decapsulations: 0 contexts in strict mode on both builds. The marking audit
+(`ct_audit`) was not run for the native build.
+
+**dudect** (`tests/ct/dudect.c`, which now prints the CPU features in use; built with clang 22.1,
+`-O3` (Release), in WSL; one process pinned to one logical CPU with `taskset -c 2`; level
+`normal`; each target once on the native build and directly after it with `NC_CPU_DISABLE=avx2`
+on the portable build of the same binary). max|t|, and the median time of one operation in
+cycles:
+
+| Target | What varies | n | native: max\|t\| (median) | portable: max\|t\| (median) |
+|---|---|---|---|---|
+| `mlkem_768_decaps` | fresh key pair per sample | 10,000 | 11.97 (53,750) | 70.08 (139,676) |
+| `mlkem_768_decaps_valid` | fresh key pair per sample | 10,000 | 12.46 (54,874) | 52.68 (140,112) |
+| `mlkem_768_decaps_public` | only ρ and H(ek) | 10,000 | 5.40 (51,154) | 52.74 (151,472) |
+| `mlkem_768_decaps_secret` | secrets only | 10,000 | 1.10 (59,712) | 1.93 (145,110) |
+| `mlkem_768_decaps_reject` | valid vs. rejected ciphertext | 10,000 | 0.37 (50,470) | 1.51 (132,508) |
+| `mlkem_1024_decaps` | fresh key pair | 10,000 | 16.36 (67,128) | 38.19 (215,212) |
+| `mlkem_1024_decaps_public` | only ρ and H(ek) | 10,000 | 13.10 (70,056) | 65.38 (212,168) |
+| `mlkem_1024_decaps_secret` | secrets only | 10,000 | 0.58 (78,646) | 1.33 (188,058) |
+| `hpke_mlkem_768_open` | fresh key pair | 1,000 | 43.48 (119,260) | 5.72 (275,990) |
+| `hpke_mlkem_768_open_secret` | secrets only | 1,000 | 1.38 (81,910) | 1.36 (160,398) |
+| `hpke_mlkem_768_open_secret_z` | z only | 1,000 | 0.92 (127,690) | 1.63 (277,674) |
+| `hybrid_xwing_decaps` | fresh key pair | 1,000 | 1.86 (381,686) | 16.57 (499,214) |
+| `hybrid_xwing_decaps_valid` | fresh key pair | 1,000 | 2.08 (336,784) | 21.43 (468,850) |
+| `hybrid_xwing_decaps_secret` | secrets only | 1,000 | 1.32 (189,682) | 0.78 (272,704) |
+| `hybrid_xwing_decaps_valid_secret` | secrets only | 1,000 | 0.90 (196,402) | 1.00 (283,398) |
+| `hybrid_x25519mlkem768_decaps_valid` | fresh key pair | 1,000 | 2.87 (167,674) | 24.28 (243,628) |
+| `hybrid_x25519mlkem768_decaps_valid_secret` | secrets only | 1,000 | 1.22 (180,430) | 0.78 (259,520) |
+| `hpke_mlkem1024_p384_open` | fresh key pair | 1,000 | 2.82 (3,897,736) | 1.68 (4,381,276) |
+| `hpke_mlkem1024_p384_open_secret` | secrets only | 1,000 | 2.49 (2,122,140) | 2.46 (2,352,690) |
+| `hpke_mlkem1024_p384_open_public` | only ρ | 1,000 | 2.63 (2,023,888) | 4.02 (2,146,580) |
+
+Reading: the same picture as in section 5a for the portable build. Every target that holds the
+public values fixed and varies only secrets shows nothing on the native build (largest max|t|
+2.49); the flagged targets are those that draw a fresh key pair per sample, and the controls that
+vary only the public seed ρ are flagged as well (5.40 and 13.10 on the native build). The native
+build is flagged more weakly than the portable one on most of them, and not at all on the
+X-Wing and X25519MLKEM768 targets at 1,000 samples; `hpke_mlkem_768_open` is the exception
+(43.48 native, 5.72 portable), with its two secret-only variants at 1.38 and 0.92. The machine
+was a developer laptop with Windows background services, not a quiet machine.
+
+The secret-only targets and the public-only control again at the level `extreme` (500,000
+measurements), same binary, same pinning, native build then portable build:
+
+| Target | native: max\|t\| (median) | portable: max\|t\| (median) |
+|---|---|---|
+| `mlkem_768_decaps_secret` | 2.02 (46,518) | 1.61 (116,088) |
+| `mlkem_1024_decaps_secret` | 1.06 (64,364) | 1.03 (170,976) |
+| `mlkem_768_decaps_reject` | 1.93 (47,370) | 1.31 (116,384) |
+| `mlkem_1024_decaps_public` (only ρ varies) | 36.75 (63,990) | 504.31 (176,930) |
+
+At half a million measurements the native build shows no dependence on the secret key or on the
+validity of the ciphertext, and the public-seed effect is still there (smaller than with the
+portable build, as at the level `normal`). For comparison, section 5a measured the portable build
+of the release compiler on `mlkem_1024_decaps_public` at 365 to 624 and on
+`mlkem_1024_decaps_secret` at 0.60 to 2.14 at the same level.
+
+**What is missing.**
+- **AArch64 (the Neon kernels): no timing evidence of their own.** No Valgrind run and no dudect
+  run on an ARM processor exists in this repository; the arm64 evidence workflow is still an open
+  pull request (#2, not merged when the native build was added). For the AArch64 kernels the
+  constant-time property rests on upstream's HOL Light proofs (`SOUNDNESS.md`, A2: functional
+  correctness, memory safety and secret-independent timing, at the object-code level), which
+  this repository cites and does not re-check, on upstream's own Valgrind runs on arm64 Linux
+  (`.github/workflows/ct-tests.yml` of the tag: `ubuntu-26.04-arm`), and on the check in
+  `test_mlkem` that the kernels in the binary are the proved bytes. What runs on the arm64
+  runners here is functional: every vector on both builds, the differential test and that
+  byte check.
+- x86_64: Valgrind with GCC 12.5 and clang 22.1 only, not with the release compiler (zig) and
+  not with the GCC of the CI runners; dudect with clang 22.1 only, on one machine. Strict mode
+  with GCC only; no `ct_audit`.
+- The instrumented build is not the shipped object code, as everywhere in this file. For the
+  assembly itself this matters less: `test_mlkem` shows that the kernels in the binaries of the
+  CI jobs and of the release dry run are byte for byte the code of the proofs.
+
 ## Residual leakage (known, documented)
 
 | Item | Status |

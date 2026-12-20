@@ -833,9 +833,11 @@ static void prng(uint8_t *out, size_t n) {
     }
 }
 
-/* One run's results, for the comparison of the two builds. */
+/* One run's results, for the comparison of the two builds. `pad` puts every byte array at an odd
+ * address: the API takes byte buffers of any alignment, and the kernels must not assume one. */
 typedef struct {
     int rc[9];
+    uint8_t pad;
     uint8_t pk[MAXPK], sk[MAXSK], ct[MAXCT], ss[5][SSB];
 } dres_t;
 

@@ -35,7 +35,7 @@ excluded. "Active" = compiled into the default build with `NC_CT_TESTING`.
 | B | Ascon | 2 | `nc_ascon.c:57`, `nc_ascon.c:247` |
 | B | wGCM | 1 | `nc_wgcm.c:255` |
 | B | Accordion, Rijndael-256 | 0 | no markings |
-| – | ML-KEM | 6 | `indcpa.c:495/573`, `kem.c:98/100/184/253` |
+| – | ML-KEM | 6 | `indcpa.c:495/573`, `kem.c:98/100/184/253`. Since 2026-12-20 the same six lines are compiled twice, in the portable and in the native build of `nc_mlkem` (`src/mlkem/README.md`, "Native backends"); the imported assembly backends contain no marking |
 | – | ML-DSA | 19 | `poly.c:1003`, `poly_kl.c:242/250/259/266`, `sign.c` 13, `nc_mldsa.c:98` (added 2026-12-20, see "ML-DSA" below) |
 | – | SLH-DSA | 7 | `nc_slhdsa_api.c:107`, `upstream/slh_dsa.c:323/531/566/630/675/727` |
 | new | `nc_aead` | 5 | `nc_aead.c:368/719/832/920/928` |
