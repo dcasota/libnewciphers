@@ -230,7 +230,7 @@ Parameters:
 |---|---|---|
 | key (get, import, export) | `pub`, `priv` | raw public key; raw private key in the library's format (expanded key for ML-KEM / ML-DSA) |
 | key (get, import, export, keygen) | `seed` | ML-KEM (64 bytes, d\|\|z) and ML-DSA (32 bytes, xi) only; a key generated here always has it |
-| key (get, set) | `encoded-pub-key` | KEMs: the public key / TLS key share; setting it validates the peer's share |
+| key (get, set) | `encoded-pub-key` | KEMs: the public key / TLS key share; setting it validates the peer's share. It can be set on an empty key only (see "Keys are immutable") |
 | key (get) | `bits`, `security-bits`, `max-size`, `mandatory-digest` (`""` for signature keys) | |
 | signature context | `context-string` (0..255 bytes), `deterministic` (int) | FIPS 204 / FIPS 205 context string; deterministic variant instead of the hedged default |
 | signature context (get) | `algorithm-id` | DER AlgorithmIdentifier for X.509 |
@@ -254,6 +254,36 @@ provider decodes (tested with 3.0.22, 3.2.6, 3.4.8 and 3.5.9).
 
 `openssl pkey -text` of a key of this provider prints the public key only, never private key
 bytes.
+
+### Keys are immutable
+
+A key object is written once. As soon as it holds a public or a private key, no call replaces,
+frees or adds key material in it:
+
+- A call that brings **another value** fails (`EVP_PKEY_set1_encoded_public_key` with another
+  key share, and the key management's import, set-parameters and generate functions on a
+  filled key). The error is `PROV_R_KEY_IMMUTABLE_ONCE_SET` where the OpenSSL headers the
+  module was built with have that code (OpenSSL 4.1), otherwise
+  `PROV_R_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE`; in both cases with the text
+  "ncprovider: keys are immutable once key material has been set".
+- A call that brings **exactly what the key already holds** succeeds. The value is compared
+  in place; nothing is written, freed or allocated.
+- Nothing is added either: a public key does not get a private key afterwards, a private key
+  without a public key (HQC and the three TLS groups imported from the raw private key alone)
+  does not get one, and a key imported in its expanded form does not get a seed.
+
+The reason: operation contexts and other threads hold references to the same key object and
+read it without a lock. Up to and including the state of 2026-12-19 a second
+`EVP_PKEY_set1_encoded_public_key()` on a public key replaced and freed the buffer, and an
+import into a key pair cleared it; another thread that was using the key at that moment read
+freed memory, and without threads an existing context silently continued with the new key.
+OpenSSL closed the same gap for its own post-quantum keys in the commits 2fabd5d274
+(2026-06-25) and 6c59c6c0e7 (2026-11-16); it refuses every import into a filled key, this
+provider additionally accepts the identical value. libssl is not affected by the change: it
+creates a new key object for every key share it receives.
+
+An **empty** key that is still being filled must not be shared between threads; the check and
+the first write are not one atomic step. The EVP layer and libssl do not share such keys.
 
 ## Python
 
@@ -312,7 +342,7 @@ line starting with `SKIP:` that says what was skipped and why.
 
 | Test | Content |
 |---|---|
-| `evp` (`tests/test_evp.c`) | provider parameters and the `overlap` switch; for all 10 KEMs: generate, encapsulate, decapsulate, raw import / export, seed import, wrong lengths, small buffers, modified ciphertext; key shares through `encoded-pub-key` incl. invalid ML-KEM keys and points; ML-KEM against OpenSSL's ML-KEM in both directions (raw keys, seeds, PKCS#8, SPKI); the three TLS groups against OpenSSL's at the EVP level in both role assignments; for 15 signature parameter sets: sign, verify, tampering, context string, deterministic and hedged, update/final, PEM round trips, and against OpenSSL's ML-DSA / SLH-DSA in both directions; 8 threads on shared keys. About 2 minutes (the SLH-DSA "s" sets); `test_evp <dir> quick` shortens it. |
+| `evp` (`tests/test_evp.c`) | provider parameters and the `overlap` switch; for all 10 KEMs: generate, encapsulate, decapsulate, raw import / export, seed import, wrong lengths, small buffers, modified ciphertext; key shares through `encoded-pub-key` incl. invalid ML-KEM keys and points; ML-KEM against OpenSSL's ML-KEM in both directions (raw keys, seeds, PKCS#8, SPKI); the three TLS groups against OpenSSL's at the EVP level in both role assignments; for 15 signature parameter sets: sign, verify, tampering, context string, deterministic and hedged, update/final, PEM round trips, and against OpenSSL's ML-DSA / SLH-DSA in both directions; 8 threads on shared keys; immutability of filled keys: a second key share on all 10 KEMs through EVP, the key management's import and generate functions called directly for all 25 algorithms (another value refused, the identical value accepted, nothing added), and 6 threads using a key while a seventh keeps trying to set it. About 2 minutes (the SLH-DSA "s" sets); `test_evp <dir> quick` shortens it. |
 | `tls` (`tests/test_tls.c`) | TLS 1.3 handshakes in one process over memory BIOs between a library context with only OpenSSL's default provider and one that prefers ncprovider: the three RFC 10024 groups with an ECDSA P-256 certificate, in both role assignments and ncprovider on both sides, with HelloRetryRequest; application data in both directions; the negotiated group; the provider's counters; tampered key shares with the resulting alerts; OpenSSL's pure MLKEM groups on this provider's ML-KEM; ML-DSA-44/65/87 certificates in both role assignments. |
 | `cli` (`tests/test_cli.sh`) | the `openssl` command: loading with `-provider` and through a configuration file, the `overlap` switch through the environment, `genpkey`, `pkey`, `req -x509`, `verify`, `pkeyutl`, and `s_server` / `s_client` connections where one side uses ncprovider and the other the stock configuration, for the three groups and with ML-DSA certificates. |
 | `python` (`tests/test_python_tls.py`) | see "Python". |
@@ -320,26 +350,44 @@ line starting with `SKIP:` that says what was skipped and why.
 ### Results
 
 OpenSSL versions the provider was **built against and tested with** (Linux x86_64, Photon OS 5
-in WSL 2; GCC 12.5 and clang 22; no compiler warnings with `-Wall -Wextra -Wpedantic -Wshadow`
+in WSL 2; GCC 12.5, and clang 22 for the versions up to 3.5.9; no compiler warnings with `-Wall -Wextra -Wpedantic -Wshadow`
 and with `-DNCPROV_EXTRA_WARNINGS=ON`):
 
 | OpenSSL | Where from | `evp` | `tls` | `cli` | `python` |
 |---|---|---|---|---|---|
-| **3.5.9** | system package (Photon OS 5) | pass, 1120 checks, nothing skipped | pass, 239 checks, nothing skipped | pass, 35 checks, nothing skipped | pass, all parts (Python 3.14.10 uses this OpenSSL) |
-| **3.4.8** | built from the release tarball | pass, 884 checks | pass, 107 checks | pass, 26 checks | stock part only |
-| **3.2.6** | built from the release tarball | pass, 884 checks | pass, 107 checks | pass, 26 checks | stock part only |
-| **3.0.22** | built from the release tarball | pass, 862 checks | pass, 86 checks | pass, 25 checks | stock part only |
+| **4.1.1** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 239 checks, nothing skipped | pass, 35 checks, nothing skipped | stock part only |
+| **4.0.4** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 239 checks, nothing skipped | pass, 35 checks, nothing skipped | stock part only |
+| **3.6.5** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 239 checks, nothing skipped | pass, 35 checks, nothing skipped | stock part only |
+| **3.5.9** | system package (Photon OS 5) | pass, 1962 checks, nothing skipped | pass, 239 checks, nothing skipped | pass, 35 checks, nothing skipped | pass, all parts (Python 3.14.10 uses this OpenSSL) |
+| **3.4.8** | built from the release tarball | pass, 1726 checks | pass, 107 checks | pass, 26 checks | stock part only |
+| **3.2.6** | built from the release tarball | pass, 1726 checks | pass, 107 checks | pass, 26 checks | stock part only |
+| **3.0.22** | built from the release tarball | pass, 1704 checks | pass, 86 checks | pass, 25 checks | stock part only |
 
-The three older versions were downloaded from github.com/openssl/openssl (releases), checked
-against the published SHA-256 files and built locally. With them the tests skip, as they
+The numbers are those of the run of 2026-12-20 with GCC 12.5. OpenSSL 3.6.5, 4.0.4 and 4.1.1
+were added on that day and were built and run **with GCC only** (not with clang); the
+provider needed no source change for them. With the headers of 4.0 and 4.1 the test program
+`test_tls.c` compiled with one warning (`X509_get_subject_name()` returns a pointer to const
+there); the provider itself compiled without warnings on all seven versions.
+
+The versions other than the system one were downloaded from github.com/openssl/openssl
+(releases), checked against the published SHA-256 files and built locally. With the versions
+older than 3.5 the tests skip, as they
 announce: everything that needs OpenSSL's own post-quantum implementation as the other side
 (ML-KEM, ML-DSA, SLH-DSA, hybrid groups: needs 3.5), so that TLS runs ncprovider against
-ncprovider there; with 3.0.22 also ML-DSA certificates in TLS (needs 3.2); and the provider
-part of the Python test, because the system Python uses OpenSSL 3.5.9 and a module built for
-another version must not be loaded into it.
+ncprovider there; with 3.0.22 also ML-DSA certificates in TLS (needs 3.2). With every version
+other than 3.5.9 the provider part of the Python test is skipped, because the system Python
+uses OpenSSL 3.5.9 and a module built for another version must not be loaded into it.
 
-The same tests (`evp` in its quick form, `tls`) run clean under AddressSanitizer and
-UndefinedBehaviorSanitizer (GCC, OpenSSL 3.5.9; libcrypto itself not instrumented).
+Sanitizers (GCC, OpenSSL 3.5.9; libcrypto itself not instrumented), `evp` in its quick form
+(1722 checks), 2026-12-20: clean under AddressSanitizer with UndefinedBehaviorSanitizer, and
+clean under ThreadSanitizer. The same test program with the provider sources as they were
+before keys became immutable reported, in the thread test: AddressSanitizer one
+heap-use-after-free (an encapsulation reading the public key that `ncprov_key_set_public`
+had freed on behalf of another thread's `EVP_PKEY_set1_encoded_public_key`), ThreadSanitizer
+18 data races and one heap-use-after-free; 345 of the 1722 checks failed, all of them checks
+of the immutability tests. The `tls` test ran clean under AddressSanitizer and
+UndefinedBehaviorSanitizer on 2026-12-19 and was not repeated under a sanitizer for this
+change.
 
 Windows 11, MinGW-w64 GCC 13.2, with the OpenSSL 3.5.8 DLLs of Git for Windows:
 `ncprovider.dll` builds without warnings, `openssl list -providers` of that OpenSSL shows it,
@@ -348,7 +396,8 @@ not a supported build recipe**: the machine has no development headers for that 
 so the public headers of OpenSSL 3.5.9 from the Linux system were used (with the word-size
 macro of `configuration.h` corrected) and the DLLs were linked directly. A regular Windows
 build needs the headers and import libraries of the OpenSSL that will load the module. The
-`cli` test and the provider part of the `python` test were not run on Windows.
+`cli` test and the provider part of the `python` test were not run on Windows. This is the
+state of 2026-12-19; the Windows cross-check was not repeated for the changes of 2026-12-20.
 
 Handshake results with OpenSSL 3.5.9 (`tls` test; "native" = OpenSSL's default provider only):
 
@@ -376,7 +425,8 @@ native, the reverse, and both on ncprovider; the peer signature type reported by
 
 ### What was not tested
 
-- OpenSSL 3.1, 3.3, 3.6 and later; LibreSSL, BoringSSL, AWS-LC (they have no provider interface).
+- OpenSSL 3.1 and 3.3; OpenSSL 3.6, 4.0 and 4.1 with clang (GCC only); LibreSSL, BoringSSL,
+  AWS-LC (they have no provider interface).
 - macOS; MSVC. Windows only as described under "Results".
 - `-DNCPROV_USE_INSTALLED_NEWCIPHERS=ON` (building against an installed libnewciphers).
 - Interoperability with other TLS implementations (only OpenSSL on the other side) and with
@@ -414,8 +464,9 @@ native, the reverse, and both on ncprovider; the peer signature type reported by
   `RAND` method or `RAND` provider configured in OpenSSL has no effect on keys, encapsulations
   and hedged signatures made by this provider.
 - **Threads**: no global mutable state. Keys are reference counted with atomic operations and
-  not modified after creation, except through `EVP_PKEY_set1_encoded_public_key` / `fromdata`
-  on a key that nothing else uses yet, as with OpenSSL's own keys.
+  are immutable once they hold key material (see "Keys are immutable"): a filled key can be
+  used by any number of threads at the same time, also while another thread tries to set it.
+  An empty key must be filled by one thread before it is shared.
 - **FIPS**: ncprovider is **not a FIPS 140 module** and makes no such claim. Its algorithms
   have the property `provider=ncprovider` and no `fips=yes`; a process that requires
   `fips=yes` will not fetch them.

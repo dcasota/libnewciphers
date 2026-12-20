@@ -1,14 +1,18 @@
 /* ncprovider tests - provider loading, key management, KEM and signatures through EVP,
  * key encodings, and interoperability with OpenSSL's own ML-KEM / ML-DSA / SLH-DSA / hybrid
- * implementations (OpenSSL >= 3.5; skipped with a message on older versions).
+ * implementations (OpenSSL >= 3.5; skipped with a message on older versions); keys are
+ * immutable once they hold key material (EVP level, the key management functions called
+ * directly, and under concurrency).
  *
  * usage: test_evp <directory containing ncprovider.so> [quick]
  */
 #include "test_common.h"
 
+#include <openssl/core_dispatch.h>
 #include <openssl/decoder.h>
 #include <openssl/encoder.h>
 #include <openssl/pem.h>
+#include <openssl/proverr.h>
 
 #ifdef _WIN32
 # include <windows.h>
@@ -933,6 +937,490 @@ static void test_threads(void)
     CRYPTO_THREAD_lock_free(thread_lock);
 }
 
+/* ---- 5. keys are immutable once they hold key material ----
+ * A second "set public key" / import on a key that is already filled must not replace
+ * anything (operation contexts and other threads read the same object): another value is
+ * refused, the identical value is accepted and changes nothing. */
+
+/* 1 if the error queue holds the provider's refusal "key is immutable"; empties the queue. */
+static int immutable_error(void)
+{
+#ifdef PROV_R_KEY_IMMUTABLE_ONCE_SET
+    const int reason = PROV_R_KEY_IMMUTABLE_ONCE_SET;
+#else
+    const int reason = PROV_R_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE;
+#endif
+    unsigned long e;
+    int found = 0;
+
+    while ((e = ERR_get_error()) != 0) {
+        if (ERR_GET_LIB(e) == ERR_LIB_PROV && ERR_GET_REASON(e) == reason)
+            found = 1;
+    }
+    return found;
+}
+
+static int same_secret(EVP_PKEY *pub, EVP_PKEY *priv)
+{
+    unsigned char *ct = NULL, *ss = NULL, *ss2 = NULL;
+    size_t ctlen = 0, sslen = 0, ss2len = 0;
+    int ok = encaps(pub, NC_PROP, &ct, &ctlen, &ss, &sslen)
+             && decaps(priv, NC_PROP, ct, ctlen, &ss2, &ss2len)
+             && sslen == ss2len && memcmp(ss, ss2, sslen) == 0;
+
+    OPENSSL_free(ct);
+    OPENSSL_free(ss);
+    OPENSSL_free(ss2);
+    return ok;
+}
+
+/* EVP level: EVP_PKEY_set1_encoded_public_key (the TLS key-share path) on a filled key. */
+static void test_immutable_shares(void)
+{
+    size_t i;
+
+    for (i = 0; i < N_KEMS; i++) {
+        const struct kem_info *k = &kems[i];
+        EVP_PKEY *a = t_keygen(libctx, k->name, NC_PROP), *b = t_keygen(libctx, k->name, NC_PROP);
+        EVP_PKEY *peer = param_key(k->name, NC_PROP);
+        unsigned char *sa = NULL, *sb = NULL;
+        size_t la = 0, lb = 0;
+        int rc;
+
+        CHECK(a != NULL && b != NULL && peer != NULL);
+        if (a == NULL || b == NULL || peer == NULL)
+            goto next;
+        la = EVP_PKEY_get1_encoded_public_key(a, &sa);
+        lb = EVP_PKEY_get1_encoded_public_key(b, &sb);
+        CHECK(sa != NULL && sb != NULL && la == k->pk && lb == k->pk);
+        if (sa == NULL || sb == NULL || la != lb)
+            goto next;
+        CHECK(memcmp(sa, sb, la) != 0);
+        CHECK(EVP_PKEY_set1_encoded_public_key(peer, sa, la) > 0);
+        /* another value: refused, the key keeps the first one */
+        rc = EVP_PKEY_set1_encoded_public_key(peer, sb, lb);
+        CHECK(rc <= 0 && immutable_error());
+        CHECK(EVP_PKEY_eq(peer, a) == 1 && EVP_PKEY_eq(peer, b) != 1);
+        /* the identical value: accepted, and the key still works */
+        CHECK(EVP_PKEY_set1_encoded_public_key(peer, sa, la) > 0);
+        CHECK(EVP_PKEY_eq(peer, a) == 1);
+        CHECK(same_secret(peer, a));
+        /* a key pair: its own public key is accepted, another one is refused */
+        CHECK(EVP_PKEY_set1_encoded_public_key(a, sa, la) > 0);
+        rc = EVP_PKEY_set1_encoded_public_key(a, sb, lb);
+        CHECK(rc <= 0 && immutable_error());
+        CHECK(same_secret(a, a) && same_secret(peer, a));
+ next:
+        OPENSSL_free(sa);
+        OPENSSL_free(sb);
+        EVP_PKEY_free(a);
+        EVP_PKEY_free(b);
+        EVP_PKEY_free(peer);
+    }
+}
+
+/* The key management functions of the provider, called directly: EVP_PKEY_fromdata() always
+ * makes a new key object, so an import into a filled one can only be reached this way. */
+struct km_fns {
+    void *provctx;
+    OSSL_FUNC_keymgmt_new_fn *new_key;
+    OSSL_FUNC_keymgmt_free_fn *free_key;
+    OSSL_FUNC_keymgmt_has_fn *has;
+    OSSL_FUNC_keymgmt_import_fn *import;
+    OSSL_FUNC_keymgmt_get_params_fn *get_params;
+    OSSL_FUNC_keymgmt_gen_init_fn *gen_init;
+    OSSL_FUNC_keymgmt_gen_fn *gen;
+    OSSL_FUNC_keymgmt_gen_cleanup_fn *gen_cleanup;
+};
+
+static int km_lookup(const char *name, struct km_fns *f)
+{
+    int no_cache = 0;
+    const OSSL_ALGORITHM *algs = OSSL_PROVIDER_query_operation(ncprov, OSSL_OP_KEYMGMT,
+                                                               &no_cache);
+    const OSSL_ALGORITHM *a;
+    const OSSL_DISPATCH *d;
+    size_t n = strlen(name);
+
+    memset(f, 0, sizeof(*f));
+    f->provctx = OSSL_PROVIDER_get0_provider_ctx(ncprov);
+    for (a = algs; a != NULL && a->algorithm_names != NULL; a++) {
+        if (strncmp(a->algorithm_names, name, n) != 0
+            || (a->algorithm_names[n] != '\0' && a->algorithm_names[n] != ':'))
+            continue;
+        for (d = a->implementation; d->function_id != 0; d++) {
+            switch (d->function_id) {
+            case OSSL_FUNC_KEYMGMT_NEW:
+                f->new_key = OSSL_FUNC_keymgmt_new(d);
+                break;
+            case OSSL_FUNC_KEYMGMT_FREE:
+                f->free_key = OSSL_FUNC_keymgmt_free(d);
+                break;
+            case OSSL_FUNC_KEYMGMT_HAS:
+                f->has = OSSL_FUNC_keymgmt_has(d);
+                break;
+            case OSSL_FUNC_KEYMGMT_IMPORT:
+                f->import = OSSL_FUNC_keymgmt_import(d);
+                break;
+            case OSSL_FUNC_KEYMGMT_GET_PARAMS:
+                f->get_params = OSSL_FUNC_keymgmt_get_params(d);
+                break;
+            case OSSL_FUNC_KEYMGMT_GEN_INIT:
+                f->gen_init = OSSL_FUNC_keymgmt_gen_init(d);
+                break;
+            case OSSL_FUNC_KEYMGMT_GEN:
+                f->gen = OSSL_FUNC_keymgmt_gen(d);
+                break;
+            case OSSL_FUNC_KEYMGMT_GEN_CLEANUP:
+                f->gen_cleanup = OSSL_FUNC_keymgmt_gen_cleanup(d);
+                break;
+            default:
+                break;
+            }
+        }
+        break;
+    }
+    OSSL_PROVIDER_unquery_operation(ncprov, OSSL_OP_KEYMGMT, algs);
+    return f->provctx != NULL && f->new_key != NULL && f->free_key != NULL && f->has != NULL
+           && f->import != NULL && f->get_params != NULL && f->gen_init != NULL
+           && f->gen != NULL && f->gen_cleanup != NULL;
+}
+
+struct raw_key {
+    unsigned char *pub, *priv, *seed;
+    size_t publen, privlen, seedlen;
+};
+
+static int km_import(const struct km_fns *f, void *kd, const unsigned char *pub, size_t publen,
+                     const unsigned char *priv, size_t privlen, const unsigned char *seed,
+                     size_t seedlen)
+{
+    OSSL_PARAM params[4];
+    int n = 0;
+
+    if (pub != NULL)
+        params[n++] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, (void *)pub,
+                                                        publen);
+    if (priv != NULL)
+        params[n++] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, (void *)priv,
+                                                        privlen);
+    if (seed != NULL)
+        params[n++] = OSSL_PARAM_construct_octet_string("seed", (void *)seed, seedlen);
+    params[n] = OSSL_PARAM_construct_end();
+    return f->import(kd, (priv != NULL || seed != NULL) ? OSSL_KEYMGMT_SELECT_KEYPAIR
+                                                        : OSSL_KEYMGMT_SELECT_PUBLIC_KEY,
+                     params);
+}
+
+/* The import fails and the reason is "immutable". */
+static int km_refused(const struct km_fns *f, void *kd, const unsigned char *pub, size_t publen,
+                      const unsigned char *priv, size_t privlen, const unsigned char *seed,
+                      size_t seedlen)
+{
+    ERR_clear_error();
+    return !km_import(f, kd, pub, publen, priv, privlen, seed, seedlen) && immutable_error();
+}
+
+/* Does the key hold exactly this value under the parameter name? */
+static int km_holds(const struct km_fns *f, void *kd, const char *name,
+                    const unsigned char *want, size_t wantlen)
+{
+    unsigned char buf[8192];
+    OSSL_PARAM params[2];
+
+    params[0] = OSSL_PARAM_construct_octet_string(name, buf, sizeof(buf));
+    params[1] = OSSL_PARAM_construct_end();
+    return wantlen <= sizeof(buf) && f->get_params(kd, params)
+           && params[0].return_size == wantlen && memcmp(buf, want, wantlen) == 0;
+}
+
+static int raw_key_get(EVP_PKEY *pkey, int has_seed, struct raw_key *r)
+{
+    memset(r, 0, sizeof(*r));
+    if (pkey == NULL)
+        return 0;
+    r->pub = get_raw(pkey, OSSL_PKEY_PARAM_PUB_KEY, &r->publen);
+    r->priv = get_raw(pkey, OSSL_PKEY_PARAM_PRIV_KEY, &r->privlen);
+    if (has_seed)
+        r->seed = get_raw(pkey, "seed", &r->seedlen);
+    return r->pub != NULL && r->priv != NULL && (!has_seed || r->seed != NULL);
+}
+
+static void raw_key_free(struct raw_key *r)
+{
+    OPENSSL_free(r->pub);
+    OPENSSL_clear_free(r->priv, r->privlen);
+    OPENSSL_clear_free(r->seed, r->seedlen);
+}
+
+static void test_immutable_keymgmt_one(const char *name, int has_seed)
+{
+    EVP_PKEY *pa = t_keygen(libctx, name, NC_PROP), *pb = t_keygen(libctx, name, NC_PROP);
+    struct raw_key a, b;
+    struct km_fns f;
+    void *kd, *gctx;
+    int ok, has_pub;
+
+    ok = raw_key_get(pa, has_seed, &a);
+    ok = raw_key_get(pb, has_seed, &b) && ok;
+    ok = km_lookup(name, &f) && ok;
+    CHECK(ok);
+    if (!ok)
+        goto end;
+
+    /* 1. a public key: no other public key, and no private key afterwards */
+    kd = f.new_key(f.provctx);
+    CHECK(kd != NULL);
+    if (kd != NULL) {
+        CHECK(km_import(&f, kd, a.pub, a.publen, NULL, 0, NULL, 0));
+        CHECK(km_refused(&f, kd, b.pub, b.publen, NULL, 0, NULL, 0));
+        CHECK(km_refused(&f, kd, NULL, 0, a.priv, a.privlen, NULL, 0));
+        CHECK(km_refused(&f, kd, a.pub, a.publen, a.priv, a.privlen, NULL, 0));
+        CHECK(km_refused(&f, kd, NULL, 0, b.priv, b.privlen, NULL, 0));
+        CHECK(km_import(&f, kd, a.pub, a.publen, NULL, 0, NULL, 0)); /* the identical value */
+        CHECK(km_holds(&f, kd, OSSL_PKEY_PARAM_PUB_KEY, a.pub, a.publen));
+        CHECK(!f.has(kd, OSSL_KEYMGMT_SELECT_PRIVATE_KEY));
+        f.free_key(kd);
+    }
+
+    /* 2. a key pair imported as a private key (expanded form): no other private key, no
+     * other public key */
+    kd = f.new_key(f.provctx);
+    CHECK(kd != NULL);
+    if (kd != NULL) {
+        CHECK(km_import(&f, kd, NULL, 0, a.priv, a.privlen, NULL, 0));
+        /* HQC and the TLS groups cannot derive the public key from the private key */
+        has_pub = f.has(kd, OSSL_KEYMGMT_SELECT_PUBLIC_KEY);
+        CHECK(km_refused(&f, kd, NULL, 0, b.priv, b.privlen, NULL, 0));
+        CHECK(km_refused(&f, kd, b.pub, b.publen, NULL, 0, NULL, 0));
+        CHECK(km_refused(&f, kd, b.pub, b.publen, b.priv, b.privlen, NULL, 0));
+        CHECK(km_import(&f, kd, NULL, 0, a.priv, a.privlen, NULL, 0)); /* identical */
+        if (has_pub) {
+            CHECK(km_import(&f, kd, a.pub, a.publen, NULL, 0, NULL, 0));
+            CHECK(km_import(&f, kd, a.pub, a.publen, a.priv, a.privlen, NULL, 0));
+            CHECK(km_holds(&f, kd, OSSL_PKEY_PARAM_PUB_KEY, a.pub, a.publen));
+        } else {
+            /* nothing is added to a filled key either */
+            CHECK(km_refused(&f, kd, a.pub, a.publen, NULL, 0, NULL, 0));
+            CHECK(km_refused(&f, kd, a.pub, a.publen, a.priv, a.privlen, NULL, 0));
+            CHECK(!f.has(kd, OSSL_KEYMGMT_SELECT_PUBLIC_KEY));
+        }
+        if (has_seed)
+            CHECK(km_refused(&f, kd, NULL, 0, NULL, 0, a.seed, a.seedlen)); /* would add it */
+        CHECK(km_holds(&f, kd, OSSL_PKEY_PARAM_PRIV_KEY, a.priv, a.privlen));
+        f.free_key(kd);
+    }
+
+    /* 3. a private key in the seed form */
+    if (has_seed && (kd = f.new_key(f.provctx)) != NULL) {
+        CHECK(km_import(&f, kd, NULL, 0, NULL, 0, a.seed, a.seedlen));
+        CHECK(km_refused(&f, kd, NULL, 0, NULL, 0, b.seed, b.seedlen));
+        CHECK(km_refused(&f, kd, NULL, 0, b.priv, b.privlen, NULL, 0));
+        CHECK(km_refused(&f, kd, b.pub, b.publen, NULL, 0, NULL, 0));
+        CHECK(km_import(&f, kd, NULL, 0, NULL, 0, a.seed, a.seedlen));
+        CHECK(km_import(&f, kd, NULL, 0, a.priv, a.privlen, NULL, 0));
+        CHECK(km_import(&f, kd, a.pub, a.publen, NULL, 0, NULL, 0));
+        CHECK(km_import(&f, kd, a.pub, a.publen, a.priv, a.privlen, a.seed, a.seedlen));
+        CHECK(km_holds(&f, kd, OSSL_PKEY_PARAM_PUB_KEY, a.pub, a.publen)
+              && km_holds(&f, kd, OSSL_PKEY_PARAM_PRIV_KEY, a.priv, a.privlen)
+              && km_holds(&f, kd, "seed", a.seed, a.seedlen));
+        f.free_key(kd);
+    }
+
+    /* 4. a generated key pair */
+    gctx = f.gen_init(f.provctx, OSSL_KEYMGMT_SELECT_KEYPAIR, NULL);
+    kd = gctx != NULL ? f.gen(gctx, NULL, NULL) : NULL;
+    if (gctx != NULL)
+        f.gen_cleanup(gctx);
+    CHECK(kd != NULL);
+    if (kd != NULL) {
+        unsigned char own[8192];
+        OSSL_PARAM params[2];
+
+        params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, own, sizeof(own));
+        params[1] = OSSL_PARAM_construct_end();
+        CHECK(f.get_params(kd, params) && params[0].return_size == a.publen);
+        CHECK(km_refused(&f, kd, a.pub, a.publen, NULL, 0, NULL, 0));
+        CHECK(km_refused(&f, kd, NULL, 0, a.priv, a.privlen, NULL, 0));
+        if (has_seed)
+            CHECK(km_refused(&f, kd, NULL, 0, NULL, 0, a.seed, a.seedlen));
+        CHECK(km_import(&f, kd, own, a.publen, NULL, 0, NULL, 0));
+        CHECK(km_holds(&f, kd, OSSL_PKEY_PARAM_PUB_KEY, own, a.publen));
+        f.free_key(kd);
+    }
+ end:
+    raw_key_free(&a);
+    raw_key_free(&b);
+    EVP_PKEY_free(pa);
+    EVP_PKEY_free(pb);
+}
+
+static void test_immutable_keymgmt(void)
+{
+    size_t i;
+
+    for (i = 0; i < N_KEMS; i++)
+        test_immutable_keymgmt_one(kems[i].name, kems[i].has_seed);
+    for (i = 0; i < N_SIGS; i++) {
+        if (!sigs[i].slow || !quick)
+            test_immutable_keymgmt_one(sigs[i].name, strncmp(sigs[i].name, "ML-DSA", 6) == 0);
+    }
+}
+
+/* Threads: several use a public key (encapsulation through EVP; reading it through the key
+ * management) while another one keeps trying to set it, alternating between another value
+ * (must fail) and the identical value (must succeed). Before the keys were immutable the first
+ * of the two replaced and freed the buffer the other threads were reading. */
+enum { IMM_USERS = 6 };
+static EVP_PKEY *imm_peer, *imm_owner;
+static unsigned char *imm_share_a, *imm_share_b;
+static size_t imm_sharelen;
+static struct km_fns imm_f;
+static void *imm_kd;
+static struct raw_key imm_a, imm_b;
+static int imm_errors, imm_users_left, imm_set_rounds, imm_rounds;
+
+static void imm_user_body(void)
+{
+    int i, bad = 0, r;
+
+    for (i = 0; i < imm_rounds; i++) {
+        if (!same_secret(imm_peer, imm_owner))
+            bad++;
+        if (!km_holds(&imm_f, imm_kd, OSSL_PKEY_PARAM_PUB_KEY, imm_a.pub, imm_a.publen))
+            bad++;
+    }
+    CRYPTO_atomic_add(&imm_errors, bad, &r, thread_lock);
+    CRYPTO_atomic_add(&imm_users_left, -1, &r, thread_lock);
+}
+
+static void imm_setter_body(void)
+{
+    int bad = 0, n = 0, left = 1, r;
+
+    do {
+        if (EVP_PKEY_set1_encoded_public_key(imm_peer, imm_share_b, imm_sharelen) > 0)
+            bad++;
+        if (EVP_PKEY_set1_encoded_public_key(imm_peer, imm_share_a, imm_sharelen) <= 0)
+            bad++;
+        if (km_import(&imm_f, imm_kd, imm_b.pub, imm_b.publen, NULL, 0, NULL, 0))
+            bad++;
+        if (!km_import(&imm_f, imm_kd, imm_a.pub, imm_a.publen, NULL, 0, NULL, 0))
+            bad++;
+        ERR_clear_error();
+        n++;
+        CRYPTO_atomic_add(&imm_users_left, 0, &left, thread_lock);
+    } while (left > 0);
+    CRYPTO_atomic_add(&imm_errors, bad, &r, thread_lock);
+    CRYPTO_atomic_add(&imm_set_rounds, n, &r, thread_lock);
+}
+
+#ifdef _WIN32
+static DWORD WINAPI imm_thread_main(LPVOID arg)
+{
+    if (arg != NULL)
+        imm_setter_body();
+    else
+        imm_user_body();
+    return 0;
+}
+#else
+static void *imm_thread_main(void *arg)
+{
+    if (arg != NULL)
+        imm_setter_body();
+    else
+        imm_user_body();
+    return NULL;
+}
+#endif
+
+static void test_immutable_threads(void)
+{
+    enum { N = IMM_USERS + 1 }; /* the last one is the setter */
+    static int setter_tag;
+    EVP_PKEY *sa = NULL, *sb = NULL;
+    size_t lb = 0;
+    int i, ok, r;
+#ifdef _WIN32
+    HANDLE th[N];
+#else
+    pthread_t th[N];
+#endif
+    int started[N];
+
+    imm_rounds = quick ? 100 : 400;
+    imm_users_left = IMM_USERS;
+    thread_lock = CRYPTO_THREAD_lock_new();
+    /* a peer's key share (public only) for the EVP path */
+    imm_owner = t_keygen(libctx, "X25519MLKEM768", NC_PROP);
+    sb = t_keygen(libctx, "X25519MLKEM768", NC_PROP);
+    imm_peer = param_key("X25519MLKEM768", NC_PROP);
+    ok = thread_lock != NULL && imm_owner != NULL && sb != NULL && imm_peer != NULL;
+    if (ok) {
+        imm_sharelen = EVP_PKEY_get1_encoded_public_key(imm_owner, &imm_share_a);
+        lb = EVP_PKEY_get1_encoded_public_key(sb, &imm_share_b);
+        ok = imm_share_a != NULL && imm_share_b != NULL && lb == imm_sharelen
+             && EVP_PKEY_set1_encoded_public_key(imm_peer, imm_share_a, imm_sharelen) > 0;
+    }
+    EVP_PKEY_free(sb);
+    /* a public signature key held by the key management directly, for the import path */
+    sa = t_keygen(libctx, "ML-DSA-44", NC_PROP);
+    sb = t_keygen(libctx, "ML-DSA-44", NC_PROP);
+    ok = raw_key_get(sa, 0, &imm_a) && ok;
+    ok = raw_key_get(sb, 0, &imm_b) && ok;
+    ok = km_lookup("ML-DSA-44", &imm_f) && ok;
+    imm_kd = ok ? imm_f.new_key(imm_f.provctx) : NULL;
+    ok = ok && imm_kd != NULL
+         && km_import(&imm_f, imm_kd, imm_a.pub, imm_a.publen, NULL, 0, NULL, 0);
+    CHECK(ok);
+    if (ok) {
+        for (i = 0; i < N; i++) {
+            void *arg = i == N - 1 ? &setter_tag : NULL;
+
+#ifdef _WIN32
+            th[i] = CreateThread(NULL, 0, imm_thread_main, arg, 0, NULL);
+            started[i] = th[i] != NULL;
+#else
+            started[i] = pthread_create(&th[i], NULL, imm_thread_main, arg) == 0;
+#endif
+            /* a user that did not start must not keep the setter waiting */
+            if (!started[i] && i < N - 1)
+                CRYPTO_atomic_add(&imm_users_left, -1, &r, thread_lock);
+        }
+        for (i = 0; i < N; i++) {
+            if (!started[i])
+                continue;
+#ifdef _WIN32
+            WaitForSingleObject(th[i], INFINITE);
+            CloseHandle(th[i]);
+#else
+            pthread_join(th[i], NULL);
+#endif
+        }
+        CHECK(started[0] && started[N - 1]);
+        printf("info: immutability under concurrency: %d users x %d rounds, %d set attempts "
+               "of each kind\n", IMM_USERS, imm_rounds, imm_set_rounds);
+        CHECK(imm_errors == 0);
+        CHECK(imm_set_rounds > 0);
+        /* the keys are what they were */
+        CHECK(EVP_PKEY_eq(imm_peer, imm_owner) == 1 && same_secret(imm_peer, imm_owner));
+        CHECK(km_holds(&imm_f, imm_kd, OSSL_PKEY_PARAM_PUB_KEY, imm_a.pub, imm_a.publen));
+    }
+    if (imm_kd != NULL)
+        imm_f.free_key(imm_kd);
+    raw_key_free(&imm_a);
+    raw_key_free(&imm_b);
+    OPENSSL_free(imm_share_a);
+    OPENSSL_free(imm_share_b);
+    EVP_PKEY_free(sa);
+    EVP_PKEY_free(sb);
+    EVP_PKEY_free(imm_peer);
+    EVP_PKEY_free(imm_owner);
+    CRYPTO_THREAD_lock_free(thread_lock);
+    thread_lock = NULL;
+}
+
 int main(int argc, char **argv)
 {
     size_t i;
@@ -957,6 +1445,9 @@ int main(int argc, char **argv)
     for (i = 0; i < N_SIGS; i++)
         test_sig_one(&sigs[i]);
     test_threads();
+    test_immutable_shares();
+    test_immutable_keymgmt();
+    test_immutable_threads();
     t_libctx_free(libctx);
     return t_summary("test_evp");
 }

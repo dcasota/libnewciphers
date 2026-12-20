@@ -613,7 +613,8 @@ and the certificate validation. Details and the exact versions tested:
 **OpenSSL provider (`ncprovider`)**
 
 - **Tested against OpenSSL 3.0.22, 3.2.6, 3.4.8 and 3.5.9 on Linux x86_64** (GCC 12.5 and
-  clang 22), as recorded in its page. Not tested: OpenSSL 3.1, 3.3, 3.6 and later, macOS,
+  clang 22), **and against 3.6.5, 4.0.4 and 4.1.1** (GCC 12.5 only, 2026-12-20), as recorded
+  in its page. Not tested: OpenSSL 3.1, 3.3, macOS,
   MSVC, a build against an installed libnewciphers, other TLS implementations on the other
   side, other post-quantum providers loaded at the same time, client certificates with
   ML-DSA, certificate chains longer than a self-signed certificate, DTLS, QUIC, the FIPS
@@ -622,6 +623,15 @@ and the certificate validation. Details and the exact versions tested:
 - **The module must be loaded by the libcrypto it was built for** (same major.minor
   version). It was not loaded into the Windows build of Python, which ships its own
   libcrypto.
+- **Keys of the provider are immutable once they hold key material** (since 2026-12-20).
+  A second `EVP_PKEY_set1_encoded_public_key()` or an import with another value fails; the
+  identical value is accepted and changes nothing; nothing is added to a filled key (no
+  private key to a public key, no public key or seed afterwards). Before that change a
+  second "set public key" freed a buffer that another thread could be reading: reproduced
+  with AddressSanitizer (heap-use-after-free) and ThreadSanitizer on the old code, clean on
+  the new code. An empty key that is still being filled must not be shared between threads.
+  Applications that reused one key object for several peer key shares must create a new one
+  per share (libssl already does).
 - **OpenSSL 3.0 and 3.1 have no provider signature algorithms in TLS.** ML-DSA certificates
   work there for X.509 and EVP, not in a handshake. The hybrid groups work from 3.0 on.
 - **With OpenSSL 3.5 and later and `overlap = on`, a fetch without a property query is not

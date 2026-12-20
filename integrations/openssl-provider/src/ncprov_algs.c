@@ -209,12 +209,33 @@ void ncprov_key_free(NCPROV_KEY *key)
     OPENSSL_free(key);
 }
 
+/* ---- immutability ----
+ * A key object is written once. As soon as it holds a public or a private key, nothing in it
+ * is replaced, freed or added any more: operation contexts and other threads hold references
+ * to the same object and read key->pk / key->sk without a lock. A later call that brings
+ * exactly the material that is already there succeeds and writes nothing; every other call
+ * fails. (An empty key that is still being filled must not be shared between threads; libssl
+ * and the EVP layer do not do that.) */
+static int key_is_set(const NCPROV_KEY *key)
+{
+    return key->pk != NULL || key->sk != NULL;
+}
+
+static int key_immutable(void)
+{
+    ERR_raise_data(ERR_LIB_PROV, NCPROV_R_KEY_IMMUTABLE,
+                   "ncprovider: keys are immutable once key material has been set");
+    return 0;
+}
+
 int ncprov_key_generate(NCPROV_KEY *key, const uint8_t *seed_in)
 {
     const NCPROV_ALG *alg = key->alg;
     uint8_t *pk = NULL, *sk = NULL, *seed = NULL;
     int rc;
 
+    if (key_is_set(key))
+        return key_immutable();
     pk = OPENSSL_malloc(alg->pk_len);
     sk = OPENSSL_secure_malloc(alg->sk_len);
     if (pk == NULL || sk == NULL)
@@ -238,7 +259,6 @@ int ncprov_key_generate(NCPROV_KEY *key, const uint8_t *seed_in)
         ERR_raise(ERR_LIB_PROV, PROV_R_FAILED_TO_GENERATE_KEY);
         goto err;
     }
-    key_clear(key);
     key->pk = pk;
     key->sk = sk;
     key->seed = seed;
@@ -260,22 +280,21 @@ int ncprov_key_set_public(NCPROV_KEY *key, const uint8_t *pk, size_t pklen)
         ERR_raise(ERR_LIB_PROV, PROV_R_INVALID_KEY_LENGTH);
         return 0;
     }
+    if (key_is_set(key)) {
+        /* Only the value that is already there is accepted; it is compared in place and
+         * nothing is written, freed or allocated. A private key without a public key does
+         * not get one afterwards either. */
+        if (key->pk != NULL && CRYPTO_memcmp(key->pk, pk, pklen) == 0)
+            return 1;
+        return key_immutable();
+    }
     if (alg->check_pk != NULL && alg->check_pk(pk) != 0) {
         ERR_raise(ERR_LIB_PROV, PROV_R_INVALID_KEY);
         return 0;
     }
-    if (key->sk != NULL) {
-        /* a key pair is immutable: the public key must be the one that is already there */
-        if (key->pk == NULL || CRYPTO_memcmp(key->pk, pk, pklen) != 0) {
-            ERR_raise(ERR_LIB_PROV, PROV_R_INVALID_KEY);
-            return 0;
-        }
-        return 1;
-    }
     copy = OPENSSL_memdup(pk, pklen);
     if (copy == NULL)
         return 0;
-    OPENSSL_free(key->pk);
     key->pk = copy;
     return 1;
 }
@@ -298,6 +317,9 @@ int ncprov_key_set_private(NCPROV_KEY *key, const uint8_t *seed, size_t seedlen,
         ERR_raise(ERR_LIB_PROV, PROV_R_INVALID_KEY_LENGTH);
         return 0;
     }
+    /* A public key does not get a private key afterwards. */
+    if (key->sk == NULL && key->pk != NULL)
+        return key_immutable();
     pk = OPENSSL_zalloc(alg->pk_len);
     sk = OPENSSL_secure_malloc(alg->sk_len);
     if (pk == NULL || sk == NULL)
@@ -338,7 +360,22 @@ int ncprov_key_set_private(NCPROV_KEY *key, const uint8_t *seed, size_t seedlen,
             have_pk = 1;
         }
     }
-    key_clear(key);
+    if (key->sk != NULL) {
+        /* The key already has a private key: the call succeeds only if every part it brings
+         * (private key, public key, seed) is present in the key with the same value. The
+         * comparisons are constant-time, their verdict is public. The key is only read. */
+        int same = CRYPTO_memcmp(key->sk, sk, alg->sk_len) == 0;
+
+        if (have_pk)
+            same = same && key->pk != NULL && CRYPTO_memcmp(key->pk, pk, alg->pk_len) == 0;
+        if (sd != NULL)
+            same = same && key->seed != NULL
+                   && CRYPTO_memcmp(key->seed, sd, alg->seed_len) == 0;
+        OPENSSL_free(pk);
+        OPENSSL_secure_clear_free(sk, alg->sk_len);
+        OPENSSL_secure_clear_free(sd, alg->seed_len);
+        return same ? 1 : key_immutable();
+    }
     if (have_pk) {
         key->pk = pk;
     } else {
