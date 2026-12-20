@@ -613,9 +613,8 @@ and the certificate validation. Details and the exact versions tested:
 **OpenSSL provider (`ncprovider`)**
 
 - **Tested against OpenSSL 3.0.22, 3.2.6, 3.4.8, 3.5.9, 3.6.5, 4.0.4 and 4.1.1 on Linux
-  x86_64** with GCC 12.5 (2026-12-20); with clang 22 on that day against 3.5.9 and 4.1.1
-  only (3.6.5 and 4.0.4 never with clang; 3.0.22, 3.2.6 and 3.4.8 with clang on 2026-12-19,
-  before the changes below), as recorded in its page. Not tested: OpenSSL 3.1, 3.3, macOS,
+  x86_64**, each with GCC 12.5 and with clang 22 (complete suite, 2026-12-20), as recorded
+  with the numbers in its page. Not tested: OpenSSL 3.1, 3.3, macOS,
   MSVC, a build against an installed libnewciphers, other TLS implementations on the other
   side, other post-quantum providers loaded at the same time, client certificates with
   ML-DSA or SLH-DSA, certificate chains longer than a self-signed certificate, QUIC, the FIPS
@@ -658,6 +657,12 @@ and the certificate validation. Details and the exact versions tested:
   that uses the provider offers these schemes in its ClientHello without being asked. A
   handshake carries two SLH-DSA signatures (certificate and CertificateVerify), 16 to 100
   kilobytes in all; the "s" sets sign slowly.
+- **The key parameter `security-category` exists only in a module built for OpenSSL 3.6 or
+  later** (since 2026-12-20). The values are those of FIPS 203, FIPS 204 and FIPS 205, of
+  the HQC specification and of the X-Wing draft (1: "NIST PQC level 1"); the three TLS groups
+  report the category of their ML-KEM part, which is OpenSSL's convention for its own and
+  not a statement of RFC 10024. HQC and X-Wing are not final standards, and OpenSSL has no
+  value to compare theirs with.
 - **OpenSSL 3.0 and 3.1 have no provider signature algorithms in TLS.** ML-DSA and SLH-DSA
   certificates work there for X.509 and EVP, not in a handshake. The hybrid groups work
   from 3.0 on.
@@ -665,7 +670,10 @@ and the certificate validation. Details and the exact versions tested:
   defined by OpenSSL.** Always give `?provider=ncprovider`.
 - **Wrong alert for an invalid server key share.** RFC 10024 wants `illegal_parameter`;
   libssl sends `internal_error` for every failed decapsulation, and a provider cannot choose
-  the alert. The handshake is aborted in any case.
+  the alert. The handshake is aborted in any case. Checked on 2026-12-20 with OpenSSL
+  3.0.22, 3.2.6, 3.4.8, 3.5.9, 3.6.5, 4.0.4 and 4.1.1: all seven send `internal_error` for a
+  failed decapsulation (client side) and `illegal_parameter` for a client share that fails
+  validation or the server's encapsulation; no release up to 4.1.1 changed either alert.
 - **Randomness does not come from OpenSSL's DRBG** but from `nc_randombytes()`. A `RAND`
   method or provider configured in OpenSSL has no effect on this provider.
 - **The provider does not encrypt key files,** and refuses a request to do so. An SLH-DSA

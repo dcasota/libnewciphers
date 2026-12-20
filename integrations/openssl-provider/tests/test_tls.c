@@ -75,6 +75,7 @@ enum {
     TAMPER_NONE = 0,
     TAMPER_CLIENT_MLKEM,  /* client share: ML-KEM encapsulation key with a coefficient >= q */
     TAMPER_CLIENT_POINT,  /* client share: EC point not on the curve (SecP groups) */
+    TAMPER_CLIENT_X25519, /* client share: X25519 value with an all-zero result */
     TAMPER_SERVER_CT,     /* server share: one bit of the ML-KEM ciphertext */
     TAMPER_SERVER_ECDH    /* server share: invalid point / all-zero X25519 value */
 };
@@ -318,6 +319,11 @@ static void tamper_flight(unsigned char *buf, size_t len, int from_server, int t
         break;
     case TAMPER_CLIENT_POINT:
         ks[ec - 1] ^= 0x01;
+        break;
+    case TAMPER_CLIENT_X25519:
+        /* X25519MLKEM768: the last 32 bytes of the share. A value of order 1 passes the
+         * validation of the share (that checks the ML-KEM key) and fails the encapsulation. */
+        memset(ks + kslen - 32, 0, 32);
         break;
     case TAMPER_SERVER_CT:
         ks[ec + 17] ^= 0x20;
@@ -584,6 +590,13 @@ static void test_groups(void)
             if (g->id != 0x11EC)
                 run_kex(g, other, SIDE_NC, g->name, TAMPER_CLIENT_POINT,
                         SSL_AD_ILLEGAL_PARAMETER, "client share, point not on curve");
+            /* The share passes the validation and the server's encapsulation fails. libssl
+             * answers a failed encapsulation with illegal_parameter (ssl_encapsulate() in
+             * ssl/s3_lib.c, in every version from 3.0.22 to 4.1.1), which is what RFC 10024
+             * Sec. 4.3 asks for. Only the decapsulation side gets internal_error, below. */
+            if (g->id == 0x11EC)
+                run_kex(g, other, SIDE_NC, g->name, TAMPER_CLIENT_X25519,
+                        SSL_AD_ILLEGAL_PARAMETER, "client share, X25519 value invalid");
             /* ML-KEM rejects implicitly: the secrets differ and the client cannot decrypt
              * the server's handshake messages */
             run_kex(g, SIDE_NC, other, g->name, TAMPER_SERVER_CT, SSL_AD_BAD_RECORD_MAC,
