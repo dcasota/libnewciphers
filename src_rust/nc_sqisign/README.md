@@ -39,7 +39,9 @@ public key, secret key and signature.
 | `precomp` (constants per level) | `src/precomp/*.rs` | generated, see below |
 
 `src/lvlx` is level-generic and is compiled once per level (like the C `lvlx` sources), with the constants of
-the level in `params`.
+the level in `params`. `src/lvl1.rs`, `src/lvl3.rs` and `src/lvl5.rs` are the three level modules: each
+loads its constants (`precomp/<variant>.rs`, `gf/fp_<variant>.rs`) and `lvlx/mod.rs` with `#[path]` and
+gets its public items from the macro `level_api!` in `lib.rs`.
 
 **Precomputed constants** are not typed by hand: `python tools/gen_precomp.py` (run from the crate
 directory) converts the C tables in `src/sqisign/upstream/src/precomp/ref/<variant>` and the modarith
@@ -116,6 +118,14 @@ isogeny kernel does not see); see "Verification strictness" in `../../src/sqisig
   search, where upstream calls `abort()`) are returned as errors; nothing in the library panics on them.
 - A dependent crate must keep the default features: with `default-features = false` only the selected
   layers are compiled and the level modules lack `keypair` / `sign` / `verify`.
+- The crate as published in v0.1.0 compiles on Windows only. Its `lib.rs` declared the level modules as
+  inline blocks (`pub mod lvl1 { #[path = "../precomp/p324_3.rs"] mod params; ... }`). A `#[path]` inside
+  an inline block of `lib.rs` is relative to `src/lvl1/` (The Rust Reference, "Modules", "The `path`
+  attribute"), a directory that does not exist; Windows removes `lvl1/..` from the path before it opens
+  the file, Linux and macOS do not and report "No such file or directory". Since the fix each level is a
+  file of its own, where `#[path]` is relative to `src/`, and no path contains `..`. Keep it that way: a
+  `#[path]` must not go through a directory that does not exist. Tested since then on Linux x86_64 with
+  Rust 1.83.0 and 1.100.1 by the pull-request checks (`../../docs/CI.md`); macOS was not run.
 - On Windows with the GNU toolchain (`x86_64-pc-windows-gnu`) the test binary fails to link when the path
   of the target directory contains non-ASCII characters (MinGW `ld` cannot open the object files listed in
   the linker response file). Either set `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` or use a `CARGO_TARGET_DIR`
