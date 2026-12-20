@@ -86,11 +86,13 @@ Not ported: the optional key-generation pairwise consistency test of the C build
 
 ## Tests
 
-`python -m unittest tests.test_mldsa` (from `src_python`), 14 tests. The 11 tests without
-Project Wycheproof take about 80 s with the pure backend. The three Wycheproof tests,
-measured on 2026-12-20 on the loaded development machine with the pure backend: 223 s
-(sign_seed), 238 s (sign_noseed) and 26 s (verify). With the native backend the whole file
-ran in 3.6 s.
+`python -m unittest tests.test_mldsa` (from `src_python`), 15 tests. The round-trip
+and ACVP tests of this file (11 tests) ran in 91 s with the pure backend, together with the
+10 tests of `tests.test_mlkem`. The Wycheproof signing tests,
+measured on 2026-12-20 on the loaded development machine with the pure backend: 289 s
+(sign_seed) and 256 s (sign_noseed); the verify test took 26 s in an earlier run of the same
+day. On a GitHub runner the whole file took 316 s with Python 3.14 and 273 s with 3.11
+(`../../../docs/CI.md`). With the native backend the whole file runs in 2 to 4 s.
 
 - NIST ACVP vectors from `../tests/kat/mldsa/`, **all 228, all pass**:
   - `mldsa_siggen_ext.txt`: 66 vectors of the ACVP preHash (HashML-DSA, all 12 hash functions
