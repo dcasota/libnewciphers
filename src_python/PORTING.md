@@ -41,6 +41,11 @@ Inputs and outputs are `bytes`.
 - Pure Python is slow. Where the full KAT set would take more than about 2 minutes per parameter set, test
   the first N vectors by default and the full set when the environment variable `NC_FULL_KAT=1` is set.
   State N and the measured time in the scheme README.
+  This rule is for the known-answer files of a scheme. It does not apply to an external conformance
+  suite (Project Wycheproof, NIST ACVP) whose purpose is that every vector is run: such a suite runs
+  completely by default, in both backends, whatever it takes, and is never put behind `NC_FULL_KAT`.
+  State the measured time in the scheme README. In use: the Wycheproof tests of ML-KEM and ML-DSA
+  (`tests/test_mlkem.py`, `tests/test_mldsa.py`).
 - Also test: round trip, a modified ciphertext/signature/tag is rejected, wrong key lengths raise `NcError`.
   A signature of the wrong length is simply invalid: `verify` returns `False`, as the C functions do.
 - Port every parameter set the C header exposes. If one cannot be finished, say so in the README and in
