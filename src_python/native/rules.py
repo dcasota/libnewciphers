@@ -272,4 +272,4 @@ SKIP_MACROS = {
 
 # Functions of nc_common.h: bound by hand in newciphers/_native/_lib.py, not through the table
 # of scheme functions.
-COMMON_FUNCTIONS = ("nc_randombytes", "nc_randombytes_set_hook", "nc_memzero")
+COMMON_FUNCTIONS = ("nc_randombytes", "nc_randombytes_set_hook", "nc_memzero", "nc_cpu_features")

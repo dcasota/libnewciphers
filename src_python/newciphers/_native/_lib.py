@@ -162,9 +162,19 @@ class Library:
         self.memzero = self.function("nc_memzero", None, (ctypes.c_void_p, ctypes.c_size_t))
         self.randombytes = self.function("nc_randombytes", ctypes.c_int, (ctypes.c_void_p, ctypes.c_size_t))
         self.randombytes_set_hook = self.function("nc_randombytes_set_hook", None, (ctypes.c_void_p,))
+        self._cpu_features = self.function("nc_cpu_features", ctypes.c_size_t, (ctypes.c_void_p, ctypes.c_size_t))
         self._callers = {}
         self._callers_lock = threading.Lock()
         self.trace = None   # tests set this to a set(): names of the C functions that were called
+
+    def cpu_features(self):
+        """The CPU features the C library uses in this process (``nc_cpu_features()``): a tuple of
+        names such as ``("sse2", ..., "aes", "avx2")``, empty if it uses none."""
+        buf = ctypes.create_string_buffer(256)      # "256 bytes are always enough" (nc_common.h)
+        n = self._cpu_features(buf, len(buf))
+        if n >= len(buf):
+            raise NativeLoadError("%s: nc_cpu_features() wants %d bytes" % (self.path, n + 1))
+        return tuple(buf.value.decode("ascii").split())
 
     def function(self, name, restype, argtypes):
         """A foreign function for table entry ``name``. CFUNCTYPE releases the GIL during the call."""

@@ -28,8 +28,8 @@ Structure fields: (name, type, array length or 0, role). Pointer fields have the
 "ptr" and a role: ("buf", length field), ("fix", size), ("cstr",), ("static", length field).
 """
 
-GENERATOR_VERSION = 2
-API_HASH = "17597e900f6e8a3df65943d244b94efbbd3a63407580f03cdb2570e546dc71d5"
+GENERATOR_VERSION = 3
+API_HASH = "9f434633ba05603a396511c8069d99a2ce355f07bb7a36a551cc5e10b4405895"
 
 SCHEMES = ('mlkem', 'mldsa', 'slhdsa', 'hqc', 'faest', 'mayo', 'uov', 'qruov', 'snova', 'mqom', 'sdith', 'sqisign',
  'ascon', 'rijndael256', 'wgcm', 'accordion', 'hash', 'kdf', 'aead', 'x25519', 'ecdh', 'hybrid', 'hpke',

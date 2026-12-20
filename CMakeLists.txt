@@ -59,9 +59,18 @@ if(NC_CT_TESTING)
   endif()
 endif()
 
-# Shared core: randombytes + secure wiping. The declassification audit log is test
-# instrumentation and is only part of the library in an NC_CT_TESTING build.
-add_library(nc_common STATIC src/common/nc_randombytes.c)
+# Run-time CPU feature detection (src/common/nc_cpu.c) reads the environment variable
+# NC_CPU_DISABLE once per process: a list of CPU features the library must not use (it can only
+# remove features, i.e. select the portable code; it is ignored in set-user-ID programs).
+# OFF compiles the lookup out: the library then never reads its environment.
+option(NC_CPU_ENV "Honour the environment variable NC_CPU_DISABLE (can only switch accelerated code paths off)" ON)
+
+# Shared core: randombytes + secure wiping + CPU feature detection. The declassification audit
+# log is test instrumentation and is only part of the library in an NC_CT_TESTING build.
+add_library(nc_common STATIC src/common/nc_randombytes.c src/common/nc_cpu.c)
+if(NOT NC_CPU_ENV)
+  target_compile_definitions(nc_common PRIVATE NC_CPU_NO_ENV)
+endif()
 if(NC_CT_TESTING)
   target_sources(nc_common PRIVATE src/common/nc_ct_audit.c)
 endif()
@@ -294,6 +303,22 @@ if(NC_BUILD_TESTS)
   add_executable(test_common tests/test_common.c)
   target_link_libraries(test_common PRIVATE nc_common)
   add_test(NAME common COMMAND test_common)
+  # CPU feature detection (always built). The program prints what it found on the machine it
+  # runs on: on the CI runners that output is the record of what each platform detected. It
+  # uses the private header src/common/nc_cpu.h. NC_CPU_DISABLE is read once per process, so
+  # each setting of it is a run of its own; the program puts the variable into its own
+  # environment before the first use of the library (no ctest ENVIRONMENT property, which
+  # tools/release/run_tests.py does not implement).
+  add_executable(test_cpu tests/test_cpu.c)
+  target_link_libraries(test_cpu PRIVATE nc_common)
+  target_include_directories(test_cpu PRIVATE ${NC_ROOT_DIR}/src/common)
+  if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(test_cpu PRIVATE Threads::Threads)
+  endif()
+  add_test(NAME cpu COMMAND test_cpu)
+  add_test(NAME cpu_env_list COMMAND test_cpu env-list)
+  add_test(NAME cpu_env_invalid COMMAND test_cpu env-invalid)
   if(NC_BUILD_SHARED)
     add_executable(test_common_shared tests/test_common.c)
     target_link_libraries(test_common_shared PRIVATE newciphers)

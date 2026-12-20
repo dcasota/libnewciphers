@@ -19,6 +19,7 @@
 #include "nc_aead.h"
 #include "nc_ct.h"
 #include "nc_aead_internal.h"
+#include "nc_cpu.h"              /* nc_common, private: run-time CPU features */
 #include "aead_aes_ct64.h"
 #include "aead_ghash.h"
 #include "aead_hw.h"
@@ -65,33 +66,30 @@ static unsigned aead_ct_equal(const uint8_t *a, const uint8_t *b, size_t n)
 /* ============================== AES and GHASH primitives ==============================
  * The only code that knows about backends. */
 
-/* Backend selection.  Two small integers, read and written atomically:
- *   aead_forced    set only by nc_aead_internal_set_backend() (test programs, the constant-time
- *                  harness); NC_AEAD_BACKEND_AUTO in production
- *   aead_detected  cache of the CPU feature check: 0 = not asked yet, 1 = absent, 2 = present.
- *                  Idempotent: every thread that finds 0 computes the same answer and stores it,
- *                  so a race only repeats the check.
- * No other global state exists in this library. */
+/* Backend selection.
+ *   aead_forced    one small integer, read and written atomically; set only by
+ *                  nc_aead_internal_set_backend() (test programs, the constant-time harness);
+ *                  NC_AEAD_BACKEND_AUTO in production.  The only global state of this library.
+ *   the CPU        asked from the shared detection module of nc_common (src/common/nc_cpu.h),
+ *                  which caches the answer for the process, honours the environment variable
+ *                  NC_CPU_DISABLE and has the test mask nc_cpu_internal_set_mask().  A feature
+ *                  that is masked there is absent here: the portable code runs, and
+ *                  NC_AEAD_BACKEND_HW is refused. */
 #if defined(AEAD_HW)
 #if !defined(__STDC_NO_ATOMICS__)
 #include <stdatomic.h>
-static atomic_int aead_forced, aead_detected;
+static atomic_int aead_forced;
 #define AEAD_SEL_LOAD(v)     atomic_load_explicit(&(v), memory_order_relaxed)
 #define AEAD_SEL_STORE(v, x) atomic_store_explicit(&(v), (x), memory_order_relaxed)
 #else
-static volatile int aead_forced, aead_detected;
+static volatile int aead_forced;
 #define AEAD_SEL_LOAD(v)     (v)
 #define AEAD_SEL_STORE(v, x) ((v) = (x))
 #endif
 
 static int aead_hw_available(void)
 {
-    int d = AEAD_SEL_LOAD(aead_detected);
-    if (d == 0) {
-        d = aead_hw_detect() ? 2 : 1;
-        AEAD_SEL_STORE(aead_detected, d);
-    }
-    return d == 2;
+    return nc_cpu_has(AEAD_HW_NEED);
 }
 
 static int aead_use_hw(void)

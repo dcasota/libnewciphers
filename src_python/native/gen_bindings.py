@@ -29,7 +29,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import rules  # noqa: E402
 
-GENERATOR_VERSION = 2
+# Part of the API hash. Raise it whenever the generated files change for a reason the parsed
+# scheme headers do not show. 3: nc_cpu_features() joined the nc_common.h functions of the export
+# table, which newciphers/_native/_lib.py binds by hand; a library without it must not load.
+GENERATOR_VERSION = 3
 SCHEMES = ("mlkem", "mldsa", "slhdsa", "hqc", "faest", "mayo", "uov", "qruov", "snova", "mqom",
            "sdith", "sqisign", "ascon", "rijndael256", "wgcm", "accordion",
            "hash", "kdf", "aead", "x25519", "ecdh", "hybrid", "hpke", "keys")
@@ -729,7 +732,8 @@ def render_c(functions, structs, enums, macros, digest):
           "static void ncn_typecheck(void) {"]
     allf = [("nc_randombytes", "int", ("uint8_t *", "size_t")),
             ("nc_randombytes_set_hook", "void", ("nc_randombytes_fn",)),
-            ("nc_memzero", "void", ("void *", "size_t"))]
+            ("nc_memzero", "void", ("void *", "size_t")),
+            ("nc_cpu_features", "size_t", ("char *", "size_t"))]
     allf += [(n, functions[n]["ret"], functions[n]["ctypes"]) for n in sorted(functions)]
     for i, (name, ret, ctypes) in enumerate(allf):
         L.append("    %s (*p%d)(%s) = %s; (void)p%d;" % (ret, i, ", ".join(ctypes) or "void", name, i))

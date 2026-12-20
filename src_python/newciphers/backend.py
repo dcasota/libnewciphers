@@ -173,6 +173,9 @@ def info():
         "library_origin": lib.origin if lib else None,
         "library_api_hash": lib.api_hash if lib else None,
         "package_api_hash": _spec.API_HASH,
+        # What the C library found on this machine and may use (after NC_CPU_DISABLE); None while
+        # no library is loaded. The pure-Python code uses no CPU features.
+        "cpu_features": lib.cpu_features() if lib else None,
         "candidate_paths": [p for _, p in _lib.candidate_paths()],
         "rng": "python hook (test mode)" if _rng.hook_active() else "C library OS RNG",
         "wired": {k: {"native": dict(v["native"]), "reference_only": list(v["reference_only"]),
