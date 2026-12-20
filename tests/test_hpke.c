@@ -972,6 +972,179 @@ static void test_xwing_cross(void)
     printf("0x647a cross-checked against nc_hybrid X-Wing\n");
 }
 
+/* ------------------------------------------------------------------ length of ikm
+ * RFC 9180 section 7.1.3: "the ikm parameter given to DeriveKeyPair() SHOULD have length at
+ * least Nsk". The library enforces it for the DHKEMs, in DeriveKeyPair and in the
+ * deterministic encapsulation (ikmE is the ikm of the ephemeral key pair). */
+static void test_ikm_length(void)
+{
+    static uint8_t ikm[256], pk[NC_HPKE_MAX_NPK], pk2[NC_HPKE_MAX_NPK], enc[NC_HPKE_MAX_NENC];
+    uint8_t sk[NC_HPKE_MAX_NSK], sk2[NC_HPKE_MAX_NSK], ss[NC_HPKE_MAX_NSECRET];
+    nc_hpke_ctx cx;
+    size_t ki, i, n;
+    int ndh = 0;
+    for (i = 0; i < sizeof ikm; i++) ikm[i] = (uint8_t)(i * 11 + 5);
+    for (ki = 0; ki < NKEMS; ki++) {
+        const keys_t *k = &KEYS[ki];
+        uint16_t kem = KEMS[ki];
+        size_t nsk = k->nsk, nrand = nc_hpke_kem_nrandom(kem), nsec = nc_hpke_kem_nsecret(kem);
+        nc_hpke_suite su;
+        int dh = kem == 0x0010 || kem == 0x0011 || kem == 0x0020;
+        su.kem = kem; su.kdf = 1; su.aead = 1;
+        if (dh) {
+            static const int SHORT[] = { 0, 1, -1 };   /* -1: Nsk - 1 */
+            ndh++;
+            CHECK(nrand == nsk && nsk == (kem == 0x0011 ? 48u : 32u), "Nsk of DHKEM %04x", kem);
+            for (i = 0; i < 3; i++) {
+                n = SHORT[i] < 0 ? nsk - 1 : (size_t)SHORT[i];
+                memset(pk, 0x33, sizeof pk); memset(sk, 0x33, sizeof sk);
+                CHECK(nc_hpke_derive_key_pair(kem, pk, sk, ikm, n) == NC_HPKE_ERR_FAIL
+                      && all_zero(pk, k->npk) && all_zero(sk, nsk), "DeriveKeyPair %04x, ikm of %u bytes", kem, (unsigned)n);
+                memset(enc, 0x33, sizeof enc); memset(ss, 0x33, sizeof ss);
+                CHECK(nc_hpke_kem_encap_derand(kem, ss, enc, k->pk, k->npk, NULL, 0, ikm, n) == NC_HPKE_ERR_FAIL
+                      && all_zero(enc, k->nenc) && all_zero(ss, nsec), "Encap %04x, ikmE of %u bytes", kem, (unsigned)n);
+                memset(enc, 0x33, sizeof enc);
+                CHECK(nc_hpke_kem_encap_derand(kem, ss, enc, k->pk, k->npk, k->skS, nsk, ikm, n) == NC_HPKE_ERR_FAIL
+                      && all_zero(enc, k->nenc), "AuthEncap %04x, ikmE of %u bytes", kem, (unsigned)n);
+                memset(enc, 0x33, sizeof enc);
+                CHECK(nc_hpke_setup_sender_derand(&cx, enc, &su, 0, k->pk, k->npk, NULL, 0, NULL, 0, NULL, 0, NULL, 0,
+                                                  ikm, n) == NC_HPKE_ERR_FAIL
+                      && cx.role == 0 && all_zero(enc, k->nenc), "SetupBaseS %04x, ikmE of %u bytes", kem, (unsigned)n);
+            }
+            memset(pk, 0x33, sizeof pk); memset(sk, 0x33, sizeof sk);
+            CHECK(nc_hpke_derive_key_pair(kem, pk, sk, NULL, 0) == NC_HPKE_ERR_FAIL
+                  && all_zero(pk, k->npk) && all_zero(sk, nsk), "DeriveKeyPair %04x, no ikm", kem);
+            /* Nsk and longer are accepted, and every length gives another key */
+            memset(sk2, 0, sizeof sk2);
+            for (n = nsk; n <= 2 * nsk + 1; n += (n == nsk ? 1 : nsk)) {
+                CHECK(nc_hpke_derive_key_pair(kem, pk, sk, ikm, n) == 0
+                      && nc_hpke_public_from_private(kem, pk2, sk, nsk) == 0 && memcmp(pk, pk2, k->npk) == 0
+                      && memcmp(sk, sk2, nsk) != 0, "DeriveKeyPair %04x, ikm of %u bytes", kem, (unsigned)n);
+                memcpy(sk2, sk, nsk);
+                CHECK(nc_hpke_kem_encap_derand(kem, ss, enc, k->pk, k->npk, NULL, 0, ikm, n) == 0
+                      && memcmp(enc, pk, k->npk) == 0, "Encap %04x, ikmE of %u bytes: enc = pk(DeriveKeyPair(ikmE))",
+                      kem, (unsigned)n);
+                CHECK(nc_hpke_setup_sender_derand(&cx, enc, &su, 0, k->pk, k->npk, NULL, 0, NULL, 0, NULL, 0, NULL, 0,
+                                                  ikm, n) == 0 && cx.role == NC_HPKE_ROLE_SENDER,
+                      "SetupBaseS %04x, ikmE of %u bytes", kem, (unsigned)n);
+            }
+        } else {
+            /* ML-KEM and hybrid KEMs. DeriveKeyPair: no minimum is enforced (the drafts have
+             * none that binds; the hybrid one says SHOULD); this pins what the library does
+             * today. Encapsulation: ikmE has exactly Nrandom bytes. */
+            static const int LENS[] = { 0, 1, -1, -2, -3 };   /* -1: Nsk - 1, -2: Nsk, -3: Nsk + 1 */
+            memset(sk2, 0, sizeof sk2);
+            for (i = 0; i < 5; i++) {
+                n = LENS[i] == -1 ? nsk - 1 : LENS[i] == -2 ? nsk : LENS[i] == -3 ? nsk + 1 : (size_t)LENS[i];
+                CHECK(nc_hpke_derive_key_pair(kem, pk, sk, ikm, n) == 0
+                      && nc_hpke_public_from_private(kem, pk2, sk, nsk) == 0 && memcmp(pk, pk2, k->npk) == 0
+                      && memcmp(sk, sk2, nsk) != 0, "DeriveKeyPair %04x, ikm of %u bytes", kem, (unsigned)n);
+                memcpy(sk2, sk, nsk);
+            }
+            CHECK(nc_hpke_kem_encap_derand(kem, ss, enc, k->pk, k->npk, NULL, 0, ikm, nrand) == 0,
+                  "Encap %04x, ikmE of Nrandom bytes", kem);
+            for (i = 0; i < 3; i++) {
+                n = i == 0 ? 0 : i == 1 ? nrand - 1 : nrand + 1;
+                memset(enc, 0x33, sizeof enc); memset(ss, 0x33, sizeof ss);
+                CHECK(nc_hpke_kem_encap_derand(kem, ss, enc, k->pk, k->npk, NULL, 0, ikm, n) == NC_HPKE_ERR_FAIL
+                      && all_zero(enc, k->nenc) && all_zero(ss, nsec), "Encap %04x, ikmE of %u bytes", kem, (unsigned)n);
+                memset(enc, 0x33, sizeof enc);
+                CHECK(nc_hpke_setup_sender_derand(&cx, enc, &su, 0, k->pk, k->npk, NULL, 0, NULL, 0, NULL, 0, NULL, 0,
+                                                  ikm, n) == NC_HPKE_ERR_FAIL
+                      && cx.role == 0 && all_zero(enc, k->nenc), "SetupBaseS %04x, ikmE of %u bytes", kem, (unsigned)n);
+            }
+        }
+    }
+    CHECK(ndh == 3, "three DHKEMs");
+    /* Parity: the same table is in src_rust/nc_hpke/tests/kat.rs (ikm_length_parity) and in
+     * src_python/tests/test_hpke.py (IKM_PARITY). ikm[i] = 11 * i + 5 mod 256; DeriveKeyPair
+     * with the first Nsk and Nsk + 1 bytes gives these private keys in every language. */
+    {
+        static const struct { uint16_t kem; uint8_t n; const char *sk; } P[] = {
+            { 0x0010, 32, "5651747b7a092a1e7d643afee8a2937a613a2513bf68840875d013b46baf8d3e" },
+            { 0x0010, 33, "3d06f7813667fe3afda150d1c5fb3d90438ccae4039a71343cde0a1b6dd90df6" },
+            { 0x0011, 48, "988acb285cc68b9421db361c1be1888439173f9b964f5f1d73ba748f679438e9"
+                          "2023d75d5fff75505a18d61163042331" },
+            { 0x0011, 49, "2486babe299cb08ecebdf1e2c0cf09601c89a2f22ea6265563fe042643755c7a"
+                          "da51fd5ff55c560d85e79679fc9f3dbd" },
+            { 0x0020, 32, "ab9bfbcfe9d0f218e4c5f8c62d565a4c0e774b02d04f8a60d97e56ab398e65ca" },
+            { 0x0020, 33, "5fea43537c411cd8452d22ddff948938284abc328e63528d54d9da41c36384a4" },
+        };
+        static field want;
+        for (i = 0; i < sizeof P / sizeof P[0]; i++) {
+            sethex(&want, P[i].sk);
+            CHECK(nc_hpke_derive_key_pair(P[i].kem, pk, sk, ikm, P[i].n) == 0 && want.n == nc_hpke_kem_nsk(P[i].kem)
+                  && eq(&want, sk, want.n), "DeriveKeyPair parity value, kem %04x, %u bytes", P[i].kem, P[i].n);
+        }
+    }
+    printf("ikm length: DHKEM DeriveKeyPair and ikmE below Nsk refused; other KEMs: ikmE of exactly Nrandom bytes\n");
+}
+
+/* ------------------------------------------------------------------ empty plaintext
+ * A plaintext of length zero is a valid message (RFC 9180 section 5.2 has no minimum): the
+ * ciphertext is the 16-byte tag, and it authenticates aad, key and sequence number. */
+static void test_empty_plaintext(void)
+{
+    static uint8_t msg[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    uint8_t ct[8 + 16], back[8 + 16], tag2[16];
+    nc_hpke_ctx cs, cr;
+    size_t ki, ai, a;
+    int mode, n = 0, r;
+    for (ki = 0; ki < NKEMS; ki++) for (ai = 0; ai < 3; ai++) for (mode = 0; mode < 2; mode++) for (a = 0; a < 2; a++) {
+        const keys_t *k = &KEYS[ki];
+        const uint8_t *aad = a ? AAD : NULL;
+        size_t aadlen = a ? sizeof AAD : 0;
+        nc_hpke_suite su;
+        su.kem = KEMS[ki]; su.kdf = KDFS[(ki + ai) % NKDFS]; su.aead = AEADS[ai];
+        n++;
+        /* single-shot, pt = NULL */
+        memset(ct, 0x33, sizeof ct);
+        if (mode == 0)
+            r = nc_hpke_seal(&su, g_enc, ct, k->pk, k->npk, INFO, sizeof INFO, aad, aadlen, NULL, 0);
+        else
+            r = nc_hpke_seal_psk(&su, g_enc, ct, k->pk, k->npk, INFO, sizeof INFO, aad, aadlen, NULL, 0,
+                                 PSK, sizeof PSK, PSK_ID, sizeof PSK_ID);
+        CHECK(r == 0 && !all_zero(ct, 16) && ct[16] == 0x33, "seal, empty plaintext: kem %04x aead %04x mode %d aad %u: %d",
+              su.kem, su.aead, mode, (unsigned)aadlen, r);
+        memset(back, 0xEE, sizeof back);
+        if (mode == 0)
+            r = nc_hpke_open(&su, back, g_enc, k->nenc, k->sk, k->nsk, INFO, sizeof INFO, aad, aadlen, ct, 16);
+        else
+            r = nc_hpke_open_psk(&su, back, g_enc, k->nenc, k->sk, k->nsk, INFO, sizeof INFO, aad, aadlen, ct, 16,
+                                 PSK, sizeof PSK, PSK_ID, sizeof PSK_ID);
+        CHECK(r == 0 && back[0] == 0xEE, "open, empty plaintext: kem %04x aead %04x mode %d aad %u: %d",
+              su.kem, su.aead, mode, (unsigned)aadlen, r);
+        /* the tag is checked: other aad, modified tag, truncated tag */
+        if (mode == 0) {
+            CHECK(nc_hpke_open(&su, back, g_enc, k->nenc, k->sk, k->nsk, INFO, sizeof INFO, AAD, a ? 2 : 3, ct, 16)
+                  == NC_HPKE_ERR_OPEN, "open, empty plaintext, other aad: kem %04x aead %04x", su.kem, su.aead);
+            ct[15] ^= 1;
+            CHECK(nc_hpke_open(&su, back, g_enc, k->nenc, k->sk, k->nsk, INFO, sizeof INFO, aad, aadlen, ct, 16)
+                  == NC_HPKE_ERR_OPEN, "open, empty plaintext, modified tag: kem %04x aead %04x", su.kem, su.aead);
+            ct[15] ^= 1;
+            CHECK(nc_hpke_open(&su, back, g_enc, k->nenc, k->sk, k->nsk, INFO, sizeof INFO, aad, aadlen, ct, 15)
+                  == NC_HPKE_ERR_OPEN, "open, 15 bytes: kem %04x aead %04x", su.kem, su.aead);
+        }
+        /* context: empty, empty again (another nonce: another tag), then a message */
+        r = setup_pair(&cs, &cr, &su, mode, k, g_enc);
+        CHECK(r == 0, "setup kem %04x aead %04x mode %d: %d", su.kem, su.aead, mode, r);
+        if (r != 0) continue;
+        CHECK(nc_hpke_context_seal(&cs, aad, aadlen, msg, 0, ct) == 0 && cs.seq == 1
+              && nc_hpke_context_open(&cr, aad, aadlen, ct, 16, back) == 0 && cr.seq == 1,
+              "context, empty plaintext: kem %04x aead %04x", su.kem, su.aead);
+        CHECK(nc_hpke_context_seal(&cs, aad, aadlen, NULL, 0, tag2) == 0 && cs.seq == 2 && memcmp(tag2, ct, 16) != 0
+              && nc_hpke_context_open(&cr, aad, aadlen, ct, 16, back) == NC_HPKE_ERR_OPEN && cr.seq == 1
+              && nc_hpke_context_open(&cr, aad, aadlen, tag2, 16, back) == 0 && cr.seq == 2,
+              "context, second empty plaintext: kem %04x aead %04x", su.kem, su.aead);
+        CHECK(nc_hpke_context_seal(&cs, aad, aadlen, msg, 8, ct) == 0
+              && nc_hpke_context_open(&cr, aad, aadlen, ct, 24, back) == 0 && memcmp(back, msg, 8) == 0 && cr.seq == 3,
+              "context, message after the empty ones: kem %04x aead %04x", su.kem, su.aead);
+        nc_hpke_context_clear(&cs);
+        nc_hpke_context_clear(&cr);
+    }
+    printf("empty plaintext: %d suite/mode/aad combinations (single-shot and context)\n", n);
+}
+
 /* ------------------------------------------------------------------ RNG */
 
 static int rng_calls, rng_fail_at;
@@ -1092,6 +1265,8 @@ int main(void)
     test_arguments();
     test_invalid_keys();
     test_xwing_cross();
+    test_ikm_length();
+    test_empty_plaintext();
     test_rng();
     CHECK(small_stack() == 0, "small-stack thread could not be started");
     printf("small-stack run done\n");

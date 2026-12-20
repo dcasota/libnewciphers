@@ -153,7 +153,11 @@ int    nc_hpke_suite_is_provisional(const nc_hpke_suite *suite);
 int nc_hpke_generate_key_pair(uint16_t kem, uint8_t *pk, uint8_t *sk);
 
 /* DeriveKeyPair(ikm) (RFC 9180 section 7.1.3; draft-ietf-hpke-pq-05 sections 3 and 4).
- * ikm is secret and should have at least Nsk bytes of entropy. For P-256/384 this is
+ * ikm is secret and should have at least Nsk bytes of entropy. RFC 9180 section 7.1.3: "the
+ * ikm parameter given to DeriveKeyPair() SHOULD have length at least Nsk, and SHOULD have at
+ * least Nsk bytes of entropy." For the DHKEMs (Nsk = 32 for P-256 and X25519, 48 for P-384)
+ * this library enforces the length: ikmlen < Nsk is NC_HPKE_ERR_FAIL. The ML-KEM and hybrid
+ * KEMs accept every length (see src/hpke/README.md). For P-256/384 this is
  * rejection sampling: NC_HPKE_ERR_KEY after 256 rejected candidates (never happens in
  * practice); that a candidate was rejected is the only thing the timing reveals. */
 int nc_hpke_derive_key_pair(uint16_t kem, uint8_t *pk, uint8_t *sk,
@@ -211,8 +215,8 @@ int nc_hpke_setup_sender(nc_hpke_ctx *ctx, uint8_t *enc, const nc_hpke_suite *su
 /* The same with caller-supplied encapsulation randomness ikmE (the EncapDerand of the
  * specifications). FOR KNOWN-ANSWER TESTS, and for callers with their own approved random
  * bit generator: ikmE must be fresh, uniformly random and secret for every call - a repeated
- * ikmE repeats key and nonces. DHKEM: (skE, pkE) = DeriveKeyPair(ikmE), any length, at least
- * Nsk bytes recommended; other KEMs: exactly nc_hpke_kem_nrandom(kem) bytes (ML-KEM: m;
+ * ikmE repeats key and nonces. DHKEM: (skE, pkE) = DeriveKeyPair(ikmE), at least Nsk bytes
+ * (shorter: NC_HPKE_ERR_FAIL); other KEMs: exactly nc_hpke_kem_nrandom(kem) bytes (ML-KEM: m;
  * hybrid: ML-KEM m (32) || seed of the ephemeral group scalar). */
 int nc_hpke_setup_sender_derand(nc_hpke_ctx *ctx, uint8_t *enc, const nc_hpke_suite *suite,
                                 int mode,

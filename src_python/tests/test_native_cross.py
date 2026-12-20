@@ -1206,6 +1206,58 @@ class Hpke(unittest.TestCase):
             with self.subTest(case=i):
                 self.same_code(fn, expect)
 
+    def test_ikm_length(self):
+        """DeriveKeyPair and the deterministic encapsulation for every KEM and ikm lengths around
+        Nsk and Nrandom: the C library and the pure port accept and refuse the same inputs, with
+        the same error code and the same keys. DHKEM: at least Nsk bytes (RFC 9180 section 7.1.3,
+        enforced); ML-KEM and hybrid KEMs: every length for DeriveKeyPair, exactly Nrandom
+        bytes of ikmE."""
+        from newciphers import hpke
+        ikm = bytes((i * 11 + 5) & 0xFF for i in range(256))
+
+        def outcome(fn):
+            try:
+                return ("value", fn())
+            except hpke.HpkeError as e:
+                return ("HpkeError", e.code)
+
+        for kem in (0x10, 0x11, 0x20, 0x40, 0x41, 0x42, 0x50, 0x51, 0x647A):
+            dh = kem in (0x10, 0x11, 0x20)
+            nsk, nrand = hpke.hpke_kem_nsk(kem), hpke.hpke_kem_nrandom(kem)
+            pk, _sk = self.both(lambda: hpke.hpke_derive_key_pair(kem, ikm[:nsk]))
+            for n in (0, 1, nsk - 1, nsk, nsk + 1, 2 * nsk + 1):
+                with self.subTest(kem=kem, ikm=n):
+                    r = self.both(lambda: outcome(lambda: hpke.hpke_derive_key_pair(kem, ikm[:n])))
+                    self.assertEqual(r[0] == "value", n >= nsk or not dh)
+                    if r[0] != "value":
+                        self.assertEqual(r[1], hpke.ERR_FAIL)
+            for n in (0, nrand - 1, nrand, nrand + 1):
+                with self.subTest(kem=kem, ikmE=n):
+                    r = self.both(lambda: outcome(lambda: hpke.hpke_kem_encap_derand(kem, pk, None, ikm[:n])))
+                    self.assertEqual(r[0] == "value", n >= nrand if dh else n == nrand)
+                    r2 = self.both(lambda: outcome(lambda: hpke.hpke_setup_sender_derand(
+                        (kem, 1, 1), 0, pk, b"", b"", b"", None, ikm[:n])[0]))
+                    self.assertEqual(r2[0], r[0])
+                    if r[0] != "value":
+                        self.assertEqual((r[1], r2[1]), (hpke.ERR_FAIL, hpke.ERR_FAIL))
+
+    def test_empty_plaintext(self):
+        """Seal and open of a zero-length plaintext, with and without aad: both backends give
+        the same 16-byte ciphertext from the same encapsulation randomness, and open it."""
+        from newciphers import hpke
+        for kem, kdf, aead_id in self.suites():
+            if aead_id == hpke.AEAD_EXPORT_ONLY:
+                continue
+            su = hpke.HpkeSuite(kem, kdf, aead_id)
+            pk, sk = self.both(lambda: hpke.hpke_generate_key_pair(kem))
+            for aad in (b"", b"aad"):
+                with self.subTest(suite=su, aad=aad):
+                    enc, ct = self.both(lambda: hpke.hpke_seal(su, pk, b"info", aad, b""))
+                    self.assertEqual(len(ct), 16)
+                    self.assertEqual(self.both(lambda: hpke.hpke_open(su, enc, sk, b"info", aad, ct)), b"")
+                    self.same_code(lambda: hpke.hpke_open(su, enc, sk, b"info", aad + b"x", ct), hpke.ERR_OPEN)
+                    self.same_code(lambda: hpke.hpke_open(su, enc, sk, b"info", aad, ct[:15]), hpke.ERR_OPEN)
+
 
 class Keys(unittest.TestCase):
     """Key encodings, import checks, wrapped keys and the key hierarchy in both backends."""

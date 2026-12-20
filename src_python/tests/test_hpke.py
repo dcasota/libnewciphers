@@ -268,6 +268,118 @@ class TestRoundTrips(unittest.TestCase):
                         self.assertNotEqual(e1, cr.export(b"ctx2", 32), ident)
         self.assertEqual(n, 3 * 7 * 4 * 4 + 6 * 7 * 4 * 2)  # 3 DHKEMs with 4 modes, 6 KEMs with 2
 
+    def test_empty_plaintext(self):
+        """A plaintext of length zero is a valid message (RFC 9180 section 5.2 has no minimum):
+        the ciphertext is the 16-byte tag, and it authenticates aad, key and sequence number."""
+        msg, n = b"8 bytes.", 0
+        for ki, kem in enumerate(KEMS):
+            k = Keys.of(kem)
+            for ai, aead in enumerate(AEADS[:3]):
+                # pure Python is slow: Base and PSK mode alternate (both with NC_FULL_KAT=1)
+                for mode in ((0, 1) if FULL else ((ki + ai) % 2,)):
+                    for aad in (b"", AAD):
+                        su = HpkeSuite(kem, KDFS[(ki + ai) % len(KDFS)], aead)
+                        ident = "kem %#06x aead %#06x mode %d aad %d" % (kem, aead, mode, len(aad))
+                        psk, psk_id = (PSK, PSK_ID) if mode else (b"", b"")
+                        n += 1
+                        # single-shot
+                        if mode == 0:
+                            enc, ct = hpke.hpke_seal(su, k.pk, INFO, aad, b"")
+                            self.assertEqual(hpke.hpke_open(su, enc, k.sk, INFO, aad, ct), b"", ident)
+                            # the tag is checked: other aad, modified tag, truncated tag
+                            bad = ct[:15] + bytes([ct[15] ^ 1])
+                            self.assertEqual(code(hpke.hpke_open, su, enc, k.sk, INFO, b"aa", ct), hpke.ERR_OPEN, ident)
+                            self.assertEqual(code(hpke.hpke_open, su, enc, k.sk, INFO, aad, bad), hpke.ERR_OPEN, ident)
+                            self.assertEqual(code(hpke.hpke_open, su, enc, k.sk, INFO, aad, ct[:15]), hpke.ERR_OPEN, ident)
+                        else:
+                            enc, ct = hpke.hpke_seal_psk(su, k.pk, INFO, aad, b"", psk, psk_id)
+                            self.assertEqual(hpke.hpke_open_psk(su, enc, k.sk, INFO, aad, ct, psk, psk_id), b"", ident)
+                        self.assertEqual(len(ct), 16, ident)
+                        # context: empty, empty again (another nonce: another tag), then a message
+                        enc, cs = hpke.hpke_setup_sender(su, mode, k.pk, INFO, psk, psk_id)
+                        cr = hpke.hpke_setup_receiver(su, mode, enc, k.sk, INFO, psk, psk_id)
+                        t1 = cs.seal(aad, b"")
+                        self.assertEqual((len(t1), cs.seq), (16, 1), ident)
+                        self.assertEqual((cr.open(aad, t1), cr.seq), (b"", 1), ident)
+                        t2 = cs.seal(aad, b"")
+                        self.assertEqual((len(t2), cs.seq), (16, 2), ident)
+                        self.assertNotEqual(t1, t2, ident)
+                        self.assertEqual(code(cr.open, aad, t1), hpke.ERR_OPEN, ident)
+                        self.assertEqual(cr.seq, 1, ident)
+                        self.assertEqual((cr.open(aad, t2), cr.seq), (b"", 2), ident)
+                        self.assertEqual((cr.open(aad, cs.seal(aad, msg)), cr.seq), (msg, 3), ident)
+        self.assertEqual(n, 9 * 3 * (2 if FULL else 1) * 2)
+
+
+# ikm[i] = 11 * i + 5 mod 256; DeriveKeyPair with the first n bytes gives this private key.
+# The same table is in ../tests/test_hpke.c (test_ikm_length) and in
+# ../src_rust/nc_hpke/tests/kat.rs (ikm_length_parity): the three languages agree.
+IKM = bytes((i * 11 + 5) & 0xFF for i in range(256))
+IKM_PARITY = (
+    (0x0010, 32, "5651747b7a092a1e7d643afee8a2937a613a2513bf68840875d013b46baf8d3e"),
+    (0x0010, 33, "3d06f7813667fe3afda150d1c5fb3d90438ccae4039a71343cde0a1b6dd90df6"),
+    (0x0011, 48, "988acb285cc68b9421db361c1be1888439173f9b964f5f1d73ba748f679438e92023d75d5fff75505a18d61163042331"),
+    (0x0011, 49, "2486babe299cb08ecebdf1e2c0cf09601c89a2f22ea6265563fe042643755c7ada51fd5ff55c560d85e79679fc9f3dbd"),
+    (0x0020, 32, "ab9bfbcfe9d0f218e4c5f8c62d565a4c0e774b02d04f8a60d97e56ab398e65ca"),
+    (0x0020, 33, "5fea43537c411cd8452d22ddff948938284abc328e63528d54d9da41c36384a4"),
+)
+
+
+class TestIkmLength(unittest.TestCase):
+    """RFC 9180 section 7.1.3: "the ikm parameter given to DeriveKeyPair() SHOULD have length at
+    least Nsk". The library enforces it for the DHKEMs, in DeriveKeyPair and in the
+    deterministic encapsulation (ikmE is the ikm of the ephemeral key pair)."""
+
+    def test_dhkem(self):
+        for kem in (0x0010, 0x0011, 0x0020):
+            k, nsk, su = Keys.of(kem), hpke.hpke_kem_nsk(kem), HpkeSuite(kem, 1, 1)
+            self.assertEqual((nsk, hpke.hpke_kem_nrandom(kem)), (48, 48) if kem == 0x0011 else (32, 32))
+            for n in (0, 1, nsk - 1):
+                for ikm in (IKM[:n], bytearray(IKM[:n])):
+                    with self.subTest(kem=kem, n=n, type=type(ikm).__name__):
+                        self.assertEqual(code(hpke.hpke_derive_key_pair, kem, ikm), hpke.ERR_FAIL)
+                        self.assertEqual(code(hpke.hpke_kem_encap_derand, kem, k.pk, None, ikm), hpke.ERR_FAIL)
+                        self.assertEqual(code(hpke.hpke_kem_encap_derand, kem, k.pk, k.skS, ikm), hpke.ERR_FAIL)
+                        self.assertEqual(code(hpke.hpke_setup_sender_derand, su, 0, k.pk, b"", b"", b"", None, ikm),
+                                         hpke.ERR_FAIL)
+            last = None
+            for n in (nsk, nsk + 1, 2 * nsk + 1):  # accepted, and every length gives another key
+                with self.subTest(kem=kem, n=n):
+                    pk, sk = hpke.hpke_derive_key_pair(kem, IKM[:n])
+                    self.assertEqual(hpke.hpke_public_from_private(kem, sk), pk)
+                    self.assertNotEqual(sk, last)
+                    self.assertEqual(hpke.hpke_kem_encap_derand(kem, k.pk, None, IKM[:n])[1], pk)  # enc = pkE
+                    enc, cs = hpke.hpke_setup_sender_derand(su, 0, k.pk, b"", b"", b"", None, IKM[:n])
+                    self.assertEqual((enc, cs.role), (pk, hpke.ROLE_SENDER))
+                    last = sk
+
+    def test_other_kems(self):
+        """ML-KEM and hybrid KEMs. DeriveKeyPair: no minimum is enforced (this pins what the
+        library does today). Encapsulation: ikmE has exactly Nrandom bytes."""
+        for kem in KEMS[3:]:
+            k, nsk, nrand, su = Keys.of(kem), hpke.hpke_kem_nsk(kem), hpke.hpke_kem_nrandom(kem), HpkeSuite(kem, 1, 1)
+            last = None
+            for n in (0, 1, nsk - 1, nsk, nsk + 1):
+                with self.subTest(kem=kem, n=n):
+                    pk, sk = hpke.hpke_derive_key_pair(kem, IKM[:n])
+                    self.assertEqual(hpke.hpke_public_from_private(kem, sk), pk)
+                    self.assertNotEqual(sk, last)
+                    last = sk
+            self.assertEqual(len(hpke.hpke_kem_encap_derand(kem, k.pk, None, IKM[:nrand])[1]), hpke.hpke_kem_nenc(kem))
+            for n in (0, nrand - 1, nrand + 1):
+                with self.subTest(kem=kem, ikmE=n):
+                    self.assertEqual(code(hpke.hpke_kem_encap_derand, kem, k.pk, None, IKM[:n]), hpke.ERR_FAIL)
+                    self.assertEqual(code(hpke.hpke_setup_sender_derand, su, 0, k.pk, b"", b"", b"", None, IKM[:n]),
+                                     hpke.ERR_FAIL)
+
+    def test_parity_with_c_and_rust(self):
+        for kem, n, sk in IKM_PARITY:
+            with self.subTest(kem=kem, n=n):
+                self.assertEqual(hpke.hpke_derive_key_pair(kem, IKM[:n])[1].hex(), sk)
+        for kem in (0x0010, 0x0011, 0x0020):
+            for n in (0, hpke.hpke_kem_nsk(kem) - 1):
+                self.assertEqual(code(hpke.hpke_derive_key_pair, kem, IKM[:n]), -1)
+
 
 class TestNegative(unittest.TestCase):
     def test_tampering_and_confusion(self):

@@ -71,4 +71,15 @@ the licence of the code they are based on. Every archive contains all of them: `
 `THIRD_PARTY_LICENSES.txt` and one directory per scheme, under `share/licenses/newciphers/`
 in the C archives and under `licenses/` in the Python archives.
 
+## Behaviour changes since v0.1.0
+
+Remove an entry once a release that contains it is published.
+
+- **HPKE, DeriveKeyPair of the DHKEMs (P-256, P-384, X25519):** an `ikm` shorter than Nsk (32,
+  48, 32 bytes) is now refused with `NC_HPKE_ERR_FAIL` (`HpkeError::Fail`, `ERR_FAIL`), in C,
+  Rust and Python. The same applies to `ikmE` of `nc_hpke_setup_sender_derand` and
+  `nc_hpke_kem_encap_derand`. Before, every length was accepted, also zero. RFC 9180 section
+  7.1.3 recommends this length; the library now enforces it. Callers that derive keys from a
+  shorter input get an error; keys derived from Nsk bytes or more are unchanged.
+
 ## Changes
