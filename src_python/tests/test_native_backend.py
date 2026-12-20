@@ -73,7 +73,7 @@ class Selection(unittest.TestCase):
 
     # the names nc_cpu_features() can print (src/common/nc_cpu.c)
     CPU_NAMES = {"sse2", "ssse3", "sse4_1", "aes", "pclmulqdq", "avx", "avx2", "bmi1", "bmi2", "adx",
-                 "sha_ni", "vaes", "vpclmulqdq", "rdrand", "rdseed",
+                 "sha_ni", "vaes", "vpclmulqdq", "rdrand", "rdseed", "popcnt",
                  "asimd", "pmull", "sha2", "sha512", "sha3", "dit"}
 
     def test_cpu_features_follow_nc_cpu_disable(self):

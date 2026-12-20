@@ -36,6 +36,20 @@ endif()
 
 include(GNUInstallDirs)
 
+# Assembly sources. A scheme directory may assemble upstream .S files (assembly that goes through
+# the C preprocessor) for an optional native backend that is selected at run time; src/mlkem does.
+# The language is enabled here, once, because CMake wants enable_language() in the top directory
+# of every target that uses it, also through link dependencies. Only GCC and clang (zig cc
+# included) assemble .S files with the C compiler driver and the same preprocessor; with them
+# CMake takes the C compiler as the assembler. With any other compiler NC_ASM_ENABLED is OFF and
+# a scheme builds its portable code only. A scheme directory that adds .S files checks
+# NC_ASM_ENABLED first.
+set(NC_ASM_ENABLED OFF)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  enable_language(ASM)
+  set(NC_ASM_ENABLED ON)
+endif()
+
 # Constant-time verification build (Linux + Valgrind). Adds NC_CT_TESTING to every target and
 # builds tests/ct/ct_check. Run: valgrind --error-exitcode=1 ./ct_check <target>
 option(NC_CT_TESTING "Enable Valgrind constant-time annotations and the ct_check tool" OFF)

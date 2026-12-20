@@ -70,6 +70,15 @@ endif()
 # "zig cc" is clang with zig's own driver. CMake accepts a compiler with one leading argument.
 set(CMAKE_C_COMPILER "${NC_ZIG}" cc)
 set(CMAKE_C_COMPILER_TARGET "${NC_ZIG_TARGET}")   # passed as --target=<zig target> to every call
+# Assembly (.S files, enabled by the root CMakeLists.txt): the same driver and target. Without
+# these lines CMake would take the C compiler's executable alone ("zig", without "cc") as the
+# assembler. CMake identifies an assembler by running it with --version only, without the "cc";
+# "zig --version" prints a bare version number that CMake does not recognise, and without an
+# identification CMake loads no rules for the assembler and drops --target (the objects would be
+# built for the build machine). The identification is therefore stated: zig cc is clang.
+set(CMAKE_ASM_COMPILER "${NC_ZIG}" cc)
+set(CMAKE_ASM_COMPILER_ID Clang)
+set(CMAKE_ASM_COMPILER_TARGET "${NC_ZIG_TARGET}")
 
 # Archiver: "zig ar" / "zig ranlib" (llvm-ar). CMake wants one executable in CMAKE_AR, so the
 # archive rules are spelled out instead; this needs no wrapper script and works on every host.
@@ -82,6 +91,7 @@ set(CMAKE_C_ARCHIVE_FINISH "\"${NC_ZIG}\" ranlib <TARGET>")
 # of the build machine. -g0 gives what "Release" means with every other compiler. It comes
 # before CMake's own flags on the command line, so a RelWithDebInfo build still gets its -g.
 set(CMAKE_C_FLAGS_INIT "-g0")
+set(CMAKE_ASM_FLAGS_INIT "-g0")
 
 # zig 0.17.1 defect, for whoever adds code: on x86_64 Linux __builtin_cpu_supports() is always 0
 # (zig's compiler-rt never fills __cpu_model; checked with "aes", "avx2", "sse2", also after

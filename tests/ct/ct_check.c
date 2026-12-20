@@ -31,6 +31,16 @@
  *                         not have the implementation. Any faest_ target takes a suffix.
  *   ascon_aead128_ex      Ascon-AEAD128 options: nonce masking (32-byte key) and truncated tag
  *   ascon_hash_inc        incremental Ascon-Hash256 / XOF128 / CXOF128 on secret input
+ *   mlkem512, mlkem768, mlkem1024
+ *                         ML-KEM keygen + encaps + decaps + decaps of a modified ciphertext on the
+ *                         PORTABLE build of nc_mlkem (the native build's CPU features are masked)
+ *   mlkem512_native, mlkem768_native, mlkem1024_native
+ *                         the same on the NATIVE build (x86_64 AVX2 / AArch64 Neon assembly of
+ *                         mlkem-native); exit code 2 if this machine cannot run it. Every other
+ *                         target that uses ML-KEM (hybrid_*, hpke_mlkem*, hpke_xwing, keys,
+ *                         keys_env) runs the build the library selects automatically: the native
+ *                         one where the CPU has it. NC_CPU_DISABLE=avx2,asimd selects the
+ *                         portable build for all of them.
  *   aead_aes_gcm          nc_aead AES-GCM encrypt / decrypt (accept and reject), three key sizes,
  *                         96-bit nonce and GHASH-derived J0, truncated tag, combined form
  *   aead_chacha20_poly1305  nc_aead ChaCha20-Poly1305 encrypt / decrypt (accept and reject), raw
@@ -193,7 +203,18 @@ static const struct sigt {
 /* ML-KEM (FIPS 203): keygen, encaps, decaps of the valid ciphertext and decaps of a modified
  * ciphertext (implicit-rejection path). dk = dk_PKE || ek || H(ek) || z: only dk_PKE and z
  * are secret; the embedded ek || H(ek) is the public key and its hash, so the harness marks
- * that slice public exactly like pk itself. */
+ * that slice public exactly like pk itself.
+ *
+ * Build: nc_mlkem chooses per operation between its portable build and its native build
+ * (src/mlkem/nc_mlkem_internal.h) by the CPU feature set of nc_common. "mlkem<n>" removes the
+ * native build's features with the test mask, "mlkem<n>_native" requires the native build. The
+ * three functions are private test entry points of the library (src/common/nc_cpu.h,
+ * src/mlkem/nc_mlkem_internal.h), declared here because those headers are not on this program's
+ * include path. memcheck has to model the AVX2 / Neon instructions of the native build; Valgrind
+ * implements AVX2, BMI2 and POPCNT on amd64 and Advanced SIMD on arm64. */
+uint32_t nc_cpu_internal_set_mask(uint32_t disable);
+uint32_t nc_mlkem_internal_native_need(void);
+int nc_mlkem_internal_native_selected(void);
 static const struct kemt {
     const char *name;
     int (*kp)(uint8_t *, uint8_t *);
@@ -209,10 +230,20 @@ static const struct kemt {
      NC_MLKEM_1024_PUBLICKEYBYTES, NC_MLKEM_1024_SECRETKEYBYTES, NC_MLKEM_1024_CIPHERTEXTBYTES},
 };
 
-static int run_mlkem(const struct kemt *k) {
+static int run_mlkem(const struct kemt *k, int native) {
     uint8_t *pk = malloc(k->pk), *sk = malloc(k->sk), *ct = malloc(k->ct), ss1[32], ss2[32], ss3[32];
     int r = 2, r1, r2;
     if (!pk || !sk || !ct) goto out;
+    if (native) {
+        if (!nc_mlkem_internal_native_selected()) {
+            fprintf(stderr, "no nc_mlkem native build on this machine (or it is switched off)\n");
+            goto out;
+        }
+    } else {
+        nc_cpu_internal_set_mask(nc_mlkem_internal_native_need());
+        if (nc_mlkem_internal_native_selected()) goto out;
+    }
+    fprintf(stderr, "[ct] nc_mlkem build: %s\n", native ? "native" : "portable");
     fprintf(stderr, "[ct] keypair\n");
     r = k->kp(pk, sk);
     PUBLIC(pk, k->pk); PUBLIC(&r, sizeof r);
@@ -1310,6 +1341,7 @@ int main(int argc, char **argv) {
         printf("hash\nkdf_hmac\nkdf_hkdf\n");
         for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++) printf("%s\n", HQCS[i].name);
         for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++) printf("%s\n", MLKEMS[i].name);
+        for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++) printf("%s_native\n", MLKEMS[i].name);
         for (size_t i = 0; i < sizeof SYM / sizeof *SYM; i++) printf("%s\n", SYM[i]);
         return 0;
     }
@@ -1341,8 +1373,11 @@ int main(int argc, char **argv) {
         int hk = run_hashkdf(argv[1]);
         if (hk >= 0) return hk;
     }
-    for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++)
-        if (!strcmp(argv[1], MLKEMS[i].name)) return run_mlkem(&MLKEMS[i]);
+    for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++) {
+        size_t n = strlen(MLKEMS[i].name);
+        if (!strcmp(argv[1], MLKEMS[i].name)) return run_mlkem(&MLKEMS[i], 0);
+        if (!strncmp(argv[1], MLKEMS[i].name, n) && !strcmp(argv[1] + n, "_native")) return run_mlkem(&MLKEMS[i], 1);
+    }
     for (size_t i = 0; i < sizeof SIGS / sizeof *SIGS; i++)
         if (!strcmp(argv[1], SIGS[i].name))
             return run_sig(SIGS[i].kp, SIGS[i].sg, SIGS[i].vf, SIGS[i].pk, SIGS[i].sk, SIGS[i].sig, phase);

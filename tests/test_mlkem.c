@@ -1,4 +1,18 @@
 /* libnewciphers - ML-KEM (FIPS 203) tests
+ *
+ *   test_mlkem            everything below, on every build of the library this machine can run
+ *   test_mlkem cpu-env    puts NC_CPU_DISABLE=avx2,asimd into its own environment before the first
+ *                         call into the library: the variable must select the portable build,
+ *                         and everything must pass there
+ *   test_mlkem bench      running times of key generation, encapsulation and decapsulation on
+ *                         both builds (no time limit is checked)
+ *
+ * The library contains up to two builds of mlkem-native (src/mlkem/nc_mlkem_internal.h): the
+ * portable C code and, on x86_64 and AArch64, the native build with upstream's assembly. Parts 1 to
+ * 3 run once per build: first as the automatic selection chooses, then with the CPU features
+ * of the native build removed by the test mask (src/common/nc_cpu.h), which selects the portable
+ * build. Part 5 compares the two builds with each other. The program prints which builds ran.
+ *
  *  1. NIST ACVP vectors (usnistgov/ACVP-Server gen-val/json-files ML-KEM-keyGen-FIPS203 and
  *     ML-KEM-encapDecap-FIPS203, converted to the line format of tests/kat/mlkem/acvp_mlkem.txt,
  *     opened relative to the cwd):
@@ -14,12 +28,36 @@
  *     whose key, seed or ciphertext has a wrong length are counted as not applicable, because
  *     the C API has no length arguments (the Rust and Python tests run them).
  *  3. random round trips, tampered ciphertext / keys, RNG failure propagation.
+ *  4. the selection: the test mask and NC_CPU_DISABLE select the portable build; on AArch64
+ *     (Advanced SIMD is part of every supported system) the native build must be selected.
+ *  5. differential test of the two builds: pseudo-random seeds, messages, ciphertexts and keys
+ *     (valid, modified, invalid) through both, every output byte and return code compared.
+ *  6. the machine code of every assembly kernel of the native build, as it is in this program,
+ *     against the bytes upstream's HOL Light proofs are about (tests/kat/mlkem/
+ *     hol_light_kernels.txt, written by src/mlkem/hol_light_kernels.py). The proofs cover those
+ *     bytes; this shows that the assembler of this build produced them (upstream SOUNDNESS.md,
+ *     "Reassembly risk").
  */
+#if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE 1 /* setenv(), clock_gettime() */
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#if defined(_WIN32)
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#endif
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+#include <cpuid.h>
+#endif
 
 #include "nc_mlkem.h"
+#include "nc_cpu.h"            /* private (nc_common): CPU features and their test mask */
+#include "nc_mlkem_internal.h" /* private: which builds the library has */
 
 static int g_fail = 0;
 #define CHECK(c, ...)                                            \
@@ -142,12 +180,13 @@ static const char *const cname[C_N] = {"keygen", "encaps", "decaps(valid)", "dec
 #define LINE_MAX_LEN 16384
 static void acvp(void) {
     static char line[LINE_MAX_LEN];
-    static unsigned counts[3][C_N];
+    unsigned counts[3][C_N];
     tok_t tok[MAXTOK];
     unsigned lineno = 0, total = 0;
     size_t i;
     int k;
     FILE *f = fopen("acvp_mlkem.txt", "r");
+    memset(counts, 0, sizeof counts);
     CHECK(f != NULL, "cannot open acvp_mlkem.txt");
     if (f == NULL) return;
     while (fgets(line, sizeof line, f) != NULL) {
@@ -653,12 +692,398 @@ static void roundtrip(const ps_t *p, int iters) {
     printf("%s: %d round trips + tamper/RNG-failure checks done\n", p->name, iters);
 }
 
-int main(void) {
+/* ======================= 6. the proved machine code ======================= */
+#if defined(NC_MLKEM_NATIVE)
+/* The kernels are assembly functions; only their addresses are used here (the declared type is
+ * not theirs, so they are never called through these declarations). */
+#define NC_KERNELS(X)                                                                            \
+    X(ntt_avx2_asm) X(invntt_avx2_asm) X(nttunpack_avx2_asm) X(nttfrombytes_avx2_asm)            \
+    X(ntttobytes_avx2_asm) X(reduce_avx2_asm) X(tomont_avx2_asm) X(rej_uniform_avx2_asm)         \
+    X(poly_mulcache_compute_avx2_asm) X(polyvec_basemul_acc_montgomery_cached_k2_avx2_asm)       \
+    X(polyvec_basemul_acc_montgomery_cached_k3_avx2_asm)                                         \
+    X(polyvec_basemul_acc_montgomery_cached_k4_avx2_asm) X(poly_compress_d4_avx2_asm)            \
+    X(poly_compress_d5_avx2_asm) X(poly_compress_d10_avx2_asm) X(poly_compress_d11_avx2_asm)     \
+    X(poly_decompress_d4_avx2_asm) X(poly_decompress_d5_avx2_asm)                                \
+    X(poly_decompress_d10_avx2_asm) X(poly_decompress_d11_avx2_asm) X(keccak_f1600_x4_avx2_asm)
+#define NC_KERNELS_A64(X)                                                                        \
+    X(ntt_aarch64_asm) X(intt_aarch64_asm) X(poly_reduce_aarch64_asm) X(poly_tomont_aarch64_asm) \
+    X(poly_mulcache_compute_aarch64_asm) X(polyvec_basemul_acc_montgomery_cached_k2_aarch64_asm) \
+    X(polyvec_basemul_acc_montgomery_cached_k3_aarch64_asm)                                      \
+    X(polyvec_basemul_acc_montgomery_cached_k4_aarch64_asm) X(poly_tobytes_aarch64_asm)          \
+    X(poly_frombytes_aarch64_asm) X(rej_uniform_aarch64_asm) X(poly_compress_d4_aarch64_asm)     \
+    X(poly_compress_d5_aarch64_asm) X(poly_compress_d10_aarch64_asm)                             \
+    X(poly_compress_d11_aarch64_asm) X(poly_decompress_d4_aarch64_asm)                           \
+    X(poly_decompress_d5_aarch64_asm) X(poly_decompress_d10_aarch64_asm)                         \
+    X(poly_decompress_d11_aarch64_asm) X(keccak_f1600_x1_scalar_aarch64_asm)                     \
+    X(keccak_f1600_x4_v8a_scalar_hybrid_aarch64_asm)
+#if defined(NC_MLKEM_NATIVE_X86_64)
+#define KERNEL_ARCH "x86_64"
+#define KERNEL_LIST NC_KERNELS
+#else
+#define KERNEL_ARCH "aarch64"
+#define KERNEL_LIST NC_KERNELS_A64
+#endif
+#define KERNEL_DECL(n) extern void nc_mlkem_native_##n(void);
+KERNEL_LIST(KERNEL_DECL)
+#define KERNEL_ENTRY(n) {#n, nc_mlkem_native_##n},
+static const struct {
+    const char *name;
+    void (*fn)(void);
+} kernels[] = {KERNEL_LIST(KERNEL_ENTRY)};
+#define NKERNELS (sizeof kernels / sizeof kernels[0])
+
+/* 1 if the n bytes at code are exactly want; stops at the first difference, so it never reads
+ * past a kernel that is shorter than expected by more than one byte. */
+static int code_equal(const unsigned char *code, const uint8_t *want, size_t n) {
     size_t i;
-    hex_tab_init();
+    for (i = 0; i < n; i++)
+        if (code[i] != want[i]) return 0;
+    return 1;
+}
+
+static void proved_code(void) {
+    static char line[12000];
+    static uint8_t want[5000];
+    static const uint8_t endbr64[4] = {0xf3, 0x0f, 0x1e, 0xfa};
+    unsigned seen[NKERNELS], with_endbr = 0, same = 0, lines = 0;
+    size_t i;
+    FILE *f = fopen("hol_light_kernels.txt", "r");
+    memset(seen, 0, sizeof seen);
+    CHECK(f != NULL, "cannot open hol_light_kernels.txt");
+    if (f == NULL) return;
+    while (fgets(line, sizeof line, f) != NULL) {
+        char name[96], arch[16];
+        unsigned long len;
+        int off = 0;
+        tok_t hex;
+        size_t l = strlen(line);
+        if (l > 0 && line[l - 1] == '\n') line[--l] = '\0';
+        else if (!feof(f)) { CHECK(0, "hol_light_kernels.txt: line too long"); break; }
+        if (l > 0 && line[l - 1] == '\r') line[--l] = '\0';
+        if (l == 0 || line[0] == '#') continue;
+        if (sscanf(line, "%95s %15s %lu %n", name, arch, &len, &off) != 3 || off <= 0 || len < 8 ||
+            len > sizeof want) {
+            CHECK(0, "hol_light_kernels.txt: malformed line");
+            continue;
+        }
+        if (strcmp(arch, KERNEL_ARCH) != 0) continue;
+        lines++;
+        hex.p = line + off;
+        hex.len = l - (size_t)off;
+        if (hex_decode(want, sizeof want, &hex, len) != 0) {
+            CHECK(0, "hol_light_kernels.txt: %s: bad hex", name);
+            continue;
+        }
+        for (i = 0; i < NKERNELS && strcmp(kernels[i].name, name) != 0; i++) { }
+        if (i == NKERNELS) {
+            CHECK(0, "hol_light_kernels.txt: %s is not a kernel of this build", name);
+            continue;
+        }
+        seen[i]++;
+        {
+            const unsigned char *code = (const unsigned char *)(uintptr_t)kernels[i].fn;
+            int ok;
+#if defined(NC_MLKEM_NATIVE_X86_64)
+            /* Built with CET (-fcf-protection): the code begins with ENDBR64 as in the proof;
+             * otherwise it is the proof's code without those 4 bytes. */
+            if (code_equal(code, endbr64, 4)) {
+                ok = code_equal(code, want, len);
+                with_endbr++;
+            } else {
+                ok = code_equal(code, want + 4, len - 4);
+            }
+#else
+            (void)endbr64;
+            ok = code_equal(code, want, len);
+#endif
+            CHECK(ok, "nc_mlkem_native_%s: the machine code in this program is NOT the proved code", name);
+            if (ok) same++;
+        }
+    }
+    fclose(f);
+    for (i = 0; i < NKERNELS; i++) CHECK(seen[i] == 1, "hol_light_kernels.txt: %s listed %u times", kernels[i].name, seen[i]);
+    printf("proved machine code (%s): %u of %u kernels identical to the bytes of the HOL Light proofs"
+           " (%u with ENDBR64, %u without)\n", KERNEL_ARCH, same, (unsigned)NKERNELS, with_endbr, same - with_endbr);
+    CHECK(lines == NKERNELS && same == NKERNELS, "proved machine code: %u lines, %u identical", lines, same);
+}
+#endif /* NC_MLKEM_NATIVE */
+
+/* ======================= the two builds ======================= */
+
+/* Parts 1, 2 and 3 on the build the dispatcher selects now. */
+static void suite(const char *build) {
+    size_t i;
+    int before = g_fail;
+    printf("==== %s build\n", build);
     for (i = 0; i < NSETS; i++) roundtrip(&sets[i], 10);
     acvp();
     wycheproof();
+    printf("==== %s build: %s\n", build, g_fail == before ? "passed" : "FAILED");
+}
+
+/* Deterministic test data (xorshift64*); test code only, not a cryptographic generator. */
+static uint64_t prng_state = 0x6a09e667f3bcc909ull;
+static void prng(uint8_t *out, size_t n) {
+    size_t i;
+    for (i = 0; i < n; i++) {
+        prng_state ^= prng_state >> 12;
+        prng_state ^= prng_state << 25;
+        prng_state ^= prng_state >> 27;
+        out[i] = (uint8_t)((prng_state * 0x2545f4914f6cdd1dull) >> 56);
+    }
+}
+
+/* One run's results, for the comparison of the two builds. */
+typedef struct {
+    int rc[9];
+    uint8_t pk[MAXPK], sk[MAXSK], ct[MAXCT], ss[5][SSB];
+} dres_t;
+
+/* The same inputs through the build the dispatcher selects now. */
+static void diff_run(const ps_t *p, const uint8_t seed[64], const uint8_t m[32], const uint8_t *rnd_ct,
+                     const uint8_t *rnd_pk, dres_t *r) {
+    static uint8_t ct2[MAXCT], sk2[MAXSK];
+    memset(r, 0, sizeof *r);
+    r->rc[0] = p->keypair_derand(r->pk, r->sk, seed);
+    r->rc[1] = p->encaps_derand(r->ct, r->ss[0], r->pk, m);
+    r->rc[2] = p->decaps(r->ss[1], r->ct, r->sk);                  /* valid ciphertext */
+    memcpy(ct2, r->ct, p->ctlen);
+    ct2[(size_t)seed[0] * 7 % p->ctlen] ^= (uint8_t)(1u << (seed[1] & 7));
+    r->rc[3] = p->decaps(r->ss[2], ct2, r->sk);                    /* modified: implicit rejection */
+    r->rc[4] = p->decaps(r->ss[3], rnd_ct, r->sk);                 /* unrelated ciphertext */
+    r->rc[5] = p->check_pk(rnd_pk);
+    r->rc[6] = p->encaps_derand(ct2, r->ss[4], rnd_pk, m);
+    if (r->rc[6] != 0) memset(r->ss[4], 0, SSB);                   /* not defined after a failure */
+    memcpy(sk2, r->sk, p->sklen);
+    sk2[p->sklen - 64 + (size_t)(seed[2] & 31)] ^= 1;              /* H(ek) inside dk */
+    r->rc[7] = p->check_sk(sk2);
+    r->rc[8] = p->check_sk(r->sk);
+}
+
+/* Part 5. Called with the native build selected; `need` are its CPU features. */
+static void differential(uint32_t need) {
+    static dres_t a, b;
+    static uint8_t last_pk[MAXPK];
+    uint8_t seed[64], m[32], rnd_ct[MAXCT], rnd_pk[MAXPK];
+    size_t i;
+    int it, before = g_fail, valid_pk = 0;
+    const int iters = 50;
+    for (i = 0; i < NSETS; i++) {
+        const ps_t *p = &sets[i];
+        for (it = 0; it < iters; it++) {
+            uint32_t prev;
+            prng(seed, sizeof seed);
+            prng(m, sizeof m);
+            prng(rnd_ct, p->ctlen);
+            prng(rnd_pk, p->pklen);
+            if (it % 5 == 1) memcpy(rnd_pk, last_pk, p->pklen); /* now and then the valid key of the last run */
+            CHECK(nc_mlkem_internal_native_selected(), "differential: native build not selected");
+            diff_run(p, seed, m, rnd_ct, rnd_pk, &a);
+            prev = nc_cpu_internal_set_mask(need);
+            CHECK(!nc_mlkem_internal_native_selected(), "differential: the mask did not select the portable build");
+            diff_run(p, seed, m, rnd_ct, rnd_pk, &b);
+            nc_cpu_internal_set_mask(prev);
+            CHECK(memcmp(a.rc, b.rc, sizeof a.rc) == 0, "%s differential %d: return codes differ", p->name, it);
+            CHECK(a.rc[0] == 0 && a.rc[1] == 0 && a.rc[2] == 0 && a.rc[3] == 0 && a.rc[4] == 0 &&
+                      a.rc[7] == NC_MLKEM_ERR_INVALID_SK && a.rc[8] == 0,
+                  "%s differential %d: unexpected return codes", p->name, it);
+            CHECK(a.rc[5] == a.rc[6], "%s differential %d: check_pk and encaps disagree", p->name, it);
+            if (a.rc[5] == 0) valid_pk++;
+            CHECK(memcmp(a.pk, b.pk, p->pklen) == 0, "%s differential %d: ek differs", p->name, it);
+            CHECK(memcmp(a.sk, b.sk, p->sklen) == 0, "%s differential %d: dk differs", p->name, it);
+            CHECK(memcmp(a.ct, b.ct, p->ctlen) == 0, "%s differential %d: c differs", p->name, it);
+            CHECK(memcmp(a.ss, b.ss, sizeof a.ss) == 0, "%s differential %d: a shared secret differs", p->name, it);
+            CHECK(memcmp(a.ss[0], a.ss[1], SSB) == 0 && memcmp(a.ss[0], a.ss[2], SSB) != 0,
+                  "%s differential %d: round trip or implicit rejection wrong", p->name, it);
+            memcpy(last_pk, a.pk, p->pklen);
+        }
+    }
+    printf("differential test: %d inputs per parameter set through both builds (%d with a valid other ek), "
+           "outputs %s\n", iters, valid_pk, g_fail == before ? "identical" : "DIFFERENT");
+}
+
+/* ======================= running times ======================= */
+
+static double now_s(void) {
+#if defined(_WIN32)
+    LARGE_INTEGER f, c;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart / (double)f.QuadPart;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#endif
+}
+
+/* What the processor calls itself, for the record (best effort, test code only). */
+static void print_cpu_model(void) {
+    char name[256] = "";
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+    unsigned r[12], i;
+    if (__get_cpuid_max(0x80000000u, NULL) >= 0x80000004u) {
+        for (i = 0; i < 3; i++) __cpuid(0x80000002u + i, r[4 * i], r[4 * i + 1], r[4 * i + 2], r[4 * i + 3]);
+        memcpy(name, r, 48);
+        name[48] = '\0';
+    }
+#elif defined(__APPLE__)
+    size_t n = sizeof name - 1;
+    if (sysctlbyname("machdep.cpu.brand_string", name, &n, NULL, 0) != 0) name[0] = '\0';
+#elif defined(__linux__)
+    /* AArch64 Linux has no model name; implementer, variant, part and revision identify the core. */
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    char line[256];
+    size_t len = 0;
+    if (f != NULL) {
+        while (fgets(line, sizeof line, f) != NULL && len < sizeof name - 80) {
+            if (!strncmp(line, "CPU implementer", 15) || !strncmp(line, "CPU part", 8) ||
+                !strncmp(line, "CPU variant", 11) || !strncmp(line, "CPU revision", 12)) {
+                char *nl = strchr(line, '\n');
+                int w;
+                if (nl != NULL) *nl = '\0';
+                w = snprintf(name + len, sizeof name - len, "%s%s", len ? "; " : "", line);
+                if (w > 0) len += (size_t)w;
+            }
+            if (!strncmp(line, "CPU revision", 12)) break; /* the first processor is enough */
+        }
+        fclose(f);
+    }
+#elif defined(_WIN32)
+    DWORD n = GetEnvironmentVariableA("PROCESSOR_IDENTIFIER", name, (DWORD)sizeof name);
+    if (n == 0 || n >= sizeof name) name[0] = '\0';
+#endif
+    printf("processor: %s\n", name[0] ? name : "(not known to this program)");
+}
+
+/* Seconds per call: the median of 15 batches of at least 10 ms each. */
+#define BENCH_BATCHES 15
+static int cmp_double(const void *x, const void *y) {
+    double a = *(const double *)x, b = *(const double *)y;
+    return (a > b) - (a < b);
+}
+enum { OP_KEYGEN, OP_ENCAPS, OP_DECAPS, OP_N };
+static const char *const op_name[OP_N] = {"keygen", "encaps", "decaps"};
+static int bench_call(const ps_t *p, int op, uint8_t *bpk, uint8_t *bsk, uint8_t *bct, uint8_t *bss,
+                      const uint8_t *seed) {
+    if (op == OP_KEYGEN) return p->keypair_derand(bpk, bsk, seed);
+    if (op == OP_ENCAPS) return p->encaps_derand(bct, bss, bpk, seed);
+    return p->decaps(bss, bct, bsk);
+}
+static double bench_op(const ps_t *p, int op) {
+    static uint8_t bpk[MAXPK], bsk[MAXSK], bct[MAXCT], bss[SSB], seed[64];
+    double t[BENCH_BATCHES], t0, dt;
+    long n = 1, k;
+    int b, rc = 0;
+    prng(seed, sizeof seed);
+    rc |= p->keypair_derand(bpk, bsk, seed);
+    rc |= p->encaps_derand(bct, bss, bpk, seed + 32);
+    for (;;) { /* calibration: n calls take at least 10 ms */
+        t0 = now_s();
+        for (k = 0; k < n; k++) rc |= bench_call(p, op, bpk, bsk, bct, bss, seed);
+        dt = now_s() - t0;
+        if (dt >= 0.01 || n >= (1L << 24)) break;
+        n *= 2;
+    }
+    for (b = 0; b < BENCH_BATCHES; b++) {
+        t0 = now_s();
+        for (k = 0; k < n; k++) rc |= bench_call(p, op, bpk, bsk, bct, bss, seed);
+        t[b] = (now_s() - t0) / (double)n;
+    }
+    CHECK(rc == 0, "%s %s failed in the benchmark", p->name, op_name[op]);
+    qsort(t, BENCH_BATCHES, sizeof t[0], cmp_double);
+    return t[BENCH_BATCHES / 2];
+}
+
+static void bench(int have_native, uint32_t need) {
+    double us[2][NSETS][OP_N];
+    size_t i;
+    int op, path;
+    print_cpu_model();
+    printf("method: keypair_derand, encaps_derand, decaps; wall-clock time per call, median of %d batches "
+           "of at least 10 ms each\n", BENCH_BATCHES);
+    for (path = have_native ? 0 : 1; path < 2; path++) {
+        uint32_t prev = path == 1 ? nc_cpu_internal_set_mask(need) : 0;
+        CHECK(nc_mlkem_internal_native_selected() == (path == 0), "bench: wrong build selected");
+        for (i = 0; i < NSETS; i++)
+            for (op = 0; op < OP_N; op++) us[path][i][op] = bench_op(&sets[i], op) * 1e6;
+        if (path == 1) nc_cpu_internal_set_mask(prev);
+    }
+    printf("%-12s %-7s %12s %12s %9s\n", "set", "op", "native us", "portable us", "speed-up");
+    for (i = 0; i < NSETS; i++)
+        for (op = 0; op < OP_N; op++) {
+            if (have_native)
+                printf("%-12s %-7s %12.2f %12.2f %8.2fx\n", sets[i].name, op_name[op], us[0][i][op], us[1][i][op],
+                       us[1][i][op] / us[0][i][op]);
+            else
+                printf("%-12s %-7s %12s %12.2f %9s\n", sets[i].name, op_name[op], "-", us[1][i][op], "-");
+        }
+}
+
+/* ======================= main ======================= */
+
+int main(int argc, char **argv) {
+    const char *mode = argc > 1 ? argv[1] : "";
+    int cpu_env = !strcmp(mode, "cpu-env"), selected;
+    uint32_t need;
+    char cpu[256];
+    if (cpu_env) { /* before the first call into the library: the variable is read once */
+#if defined(_WIN32)
+        CHECK(SetEnvironmentVariableA("NC_CPU_DISABLE", "avx2,asimd") != 0, "cannot set NC_CPU_DISABLE");
+#else
+        CHECK(setenv("NC_CPU_DISABLE", "avx2,asimd", 1) == 0, "cannot set NC_CPU_DISABLE");
+#endif
+    } else if (*mode != '\0' && strcmp(mode, "bench") != 0) {
+        fprintf(stderr, "usage: test_mlkem [cpu-env | bench]\n");
+        return 2;
+    }
+    hex_tab_init();
+    need = nc_mlkem_internal_native_need();
+    selected = nc_mlkem_internal_native_selected();
+    nc_cpu_features(cpu, sizeof cpu);
+    printf("cpu features in use: %s\n", cpu[0] ? cpu : "(none)");
+    printf("native build: %s; %s\n", nc_mlkem_internal_native_name(),
+           !nc_mlkem_internal_native_built() ? "not part of this library"
+           : selected                         ? "selected (the CPU has every feature it needs)"
+                                              : "NOT selected (a feature it needs is missing or switched off)");
+
+    if (!strcmp(mode, "bench")) {
+        bench(selected, need);
+        return g_fail ? 1 : 0;
+    }
+
+    /* 4. the selection */
+    CHECK(nc_mlkem_internal_native_built() == (need != 0), "native build and its features disagree");
+    if (need != 0) {
+        uint32_t prev = nc_cpu_internal_set_mask(need);
+        CHECK(!nc_mlkem_internal_native_selected(), "the test mask did not select the portable build");
+        nc_cpu_internal_set_mask(prev);
+        CHECK(nc_mlkem_internal_native_selected() == selected, "the selection did not come back");
+    }
+    if (cpu_env && nc_cpu_internal_env_mode() == 1)
+        CHECK(!selected, "NC_CPU_DISABLE=avx2,asimd did not select the portable build");
+    if (!cpu_env && nc_mlkem_internal_native_built() && !strcmp(nc_mlkem_internal_native_name(), "AArch64 Neon") &&
+        getenv("NC_CPU_DISABLE") == NULL)
+        CHECK(selected, "AArch64: the native build is not selected although Advanced SIMD is mandatory");
+
+#if defined(NC_MLKEM_NATIVE)
+    /* 6. needs no particular CPU: only the bytes are read */
+    proved_code();
+#endif
+
+    /* 1. to 3. on every build this machine can run, 5. between them */
+    if (selected) {
+        uint32_t prev;
+        suite(nc_mlkem_internal_native_name());
+        prev = nc_cpu_internal_set_mask(need);
+        suite("portable (native features masked)");
+        nc_cpu_internal_set_mask(prev);
+        differential(need);
+    } else {
+        suite(cpu_env ? "portable (NC_CPU_DISABLE)" : "portable");
+        printf("native build: NOT TESTED in this run\n");
+    }
+
     if (g_fail) {
         printf("mlkem: %d FAILURES\n", g_fail);
         return 1;
