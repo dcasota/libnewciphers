@@ -80,7 +80,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
         # opt: O2 is the instrumented build the scripts make by default (-O2 -g), the one all
         # earlier evidence used. O3 is the same build with the optimisation level of the
         # release archives (-O3 -DNDEBUG, plus -g for the line numbers): compilers make
