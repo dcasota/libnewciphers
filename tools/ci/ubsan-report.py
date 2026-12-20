@@ -19,9 +19,9 @@ message. Known findings are shown in every run and do not fail it. Exit status:
     0   no finding, or known findings only
     1   at least one finding that is not known: new undefined behaviour
 
-A line of the known-findings file that no finding matched any more is reported as stale: the
-defect is gone, the line has to be deleted (not a failure, because the entry point of a test
-may simply not have run in a selection of tests).
+A line of the known-findings file that no finding matched is listed as stale: if the run was
+the complete suite, the defect is gone and the line has to be deleted. With ``--selection``
+(the log is from a part of the suite) such lines are not listed.
 
 Known-findings file: one finding per line, ``<path relative to the checkout><TAB><part of the
 message>``; empty lines and lines starting with ``#`` are ignored. Standard library only.
@@ -54,6 +54,8 @@ def main(argv=None):
     ap.add_argument("--log", required=True, help="LastTest.log of ctest")
     ap.add_argument("--source-dir", required=True, help="the checkout the tests were built from")
     ap.add_argument("--known", required=True, help="file with the known findings")
+    ap.add_argument("--selection", action="store_true",
+                    help="the log is from a part of the suite: do not list unmatched known findings")
     a = ap.parse_args(argv)
 
     src = os.path.realpath(a.source_dir)
@@ -88,7 +90,7 @@ def main(argv=None):
             status = "**NEW**"
         where = ", ".join(str(n) for n in sorted(lines)[:12]) + (", ..." if len(lines) > 12 else "")
         rows.append("| %s | `%s` | %s | %s | %d |" % (status, path, where, kind.replace("|", "/"), count))
-    stale = [k for k in known if k not in used]
+    stale = [] if a.selection else [k for k in known if k not in used]
 
     out = ["### Reports of UndefinedBehaviorSanitizer", ""]
     if not findings:
