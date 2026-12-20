@@ -5,6 +5,10 @@ A release is a git tag `vX.Y.Z`. Pushing the tag starts the workflow
 (Linux, Windows and macOS, each for x86_64 and arm64) and publishes a GitHub release with the
 archives attached. Nothing is built by hand.
 
+Changes reach `main` through pull requests, which are checked by another workflow,
+`.github/workflows/ci.yml`; what it covers is in [`CI.md`](CI.md). It does not test macOS,
+Windows on arm64 or the release compiler: that is what the dry run below is for.
+
 Every platform is built by the same script, `tools/release/build.sh`, with the same pinned
 compiler (zig 0.17.1, which is clang 22.1.8), on a GitHub runner of that platform. The script,
 the compiler pin and everything about running it on your own machine are described in
