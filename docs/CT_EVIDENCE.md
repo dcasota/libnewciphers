@@ -1397,8 +1397,8 @@ Reported as they are; none of these was explained away, and none was confirmed a
 
 ##### The repetition on the current `main`, with null controls for the symmetric targets
 
-Run 50648117602 repeated everything on the tree that a merge of this work produces today:
-head `740731f` merged into `main` at `364b38a`, which has the shared CPU detection module
+Run 50648117602 repeated everything on the tree that a merge of this work produced when it
+ran: head `740731f` merged into `main` at `364b38a`, which has the shared CPU detection module
 (`nc_aead` now selects its backend through it). The harness has 78 targets there: the five
 null controls of the symmetric targets are new, and the analysis passes include them and
 the six targets they belong to, at 1,000,000 samples each. GitHub assigned other machines:

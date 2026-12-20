@@ -125,8 +125,12 @@ Why the dependencies are what they are:
 
 `tools/release/` and `tools/ct/` are executed by no job here. When a pull request changes
 them, the page of the run says so; start the workflow `release` by hand on the branch (a dry
-run, [`RELEASING.md`](RELEASING.md)), or repeat the constant-time runs of
-[`CT_EVIDENCE.md`](CT_EVIDENCE.md).
+run, [`RELEASING.md`](RELEASING.md)). A pull request that changes `tests/ct/`, `tools/ct/`
+or `.github/workflows/ct-evidence.yml` also starts the separate workflow `ct-evidence`,
+which runs the constant-time checks on runners of the release platforms; what it does and
+what its results mean is in [`CT_EVIDENCE.md`](CT_EVIDENCE.md), sections 1a and 5e. It is
+not part of **PR CI result**, and one of its jobs is expected to fail at present (section
+1a).
 
 ## Which pull requests can go through together
 
@@ -288,7 +292,9 @@ formatting of C, Python or Rust code; spelling; links in the documentation.
 ## What no job covers
 
 - macOS, Windows on arm64 and the release compiler: the dry run of the release workflow.
-- Timing side channels: Valgrind and dudect are run by hand, see
+- Timing side channels: Valgrind and dudect are not part of this workflow. They are run by
+  hand or by the workflow `ct-evidence` (`.github/workflows/ct-evidence.yml`, started by
+  hand, and by pull requests that change the timing harness), see
   [`CT_EVIDENCE.md`](CT_EVIDENCE.md).
 - `tools/release/` and `tools/ct/` themselves.
 - Performance.
