@@ -26,8 +26,11 @@
 # - pull_request, restricted to the harness, its scripts and this file: a change to the
 #   measuring tools is the one change that must be shown to still build and run on all six
 #   platforms before it is merged, and arm64 cannot be run on a developer machine. No other
-#   pull request starts these jobs. The event runs with a read-only token and without
-#   secrets also for a pull request from a fork; this workflow uses neither.
+#   pull request starts these jobs. (GitHub compares the paths with everything the pull
+#   request changes, so a pull request that touches these files runs the workflow on each
+#   of its pushes, also on one that changes other files only.) The event runs with a
+#   read-only token and without secrets also for a pull request from a fork; this workflow
+#   uses neither.
 name: ct-evidence
 
 on:
@@ -251,7 +254,13 @@ jobs:
       SECOND: ${{ matrix.second }}
       PIN: ${{ matrix.pin }}
       LEVEL: ${{ inputs.level || 'normal' }}
-      FOCUS_LEVEL: ${{ inputs.focus_level || 'extreme' }}
+      # The analysis passes of a pull-request run use the level thorough: such a run has to
+      # show that the tools still build and work on all six platforms, and it starts on
+      # every push to a pull request that touches them. Evidence for the documents is made
+      # with "Run workflow", where the default is extreme. (The runs recorded in
+      # docs/CT_EVIDENCE.md, section 5e, were pull-request runs of earlier versions of this
+      # file, which used extreme there.)
+      FOCUS_LEVEL: ${{ inputs.focus_level || 'thorough' }}
       # The targets that take part in the analysis of a flag (docs/CT_EVIDENCE.md, section 5):
       # for ML-KEM decapsulation the null controls and the mixed, secret-only, public-only,
       # both-reject and both-accept targets; uov_ip_sign with its null control; and the

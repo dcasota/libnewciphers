@@ -164,8 +164,43 @@ is therefore a measurement of the tree before these changes, not of the present 
 
 Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 
-- **Compilers:** after the audit, only GCC 12.5 and clang 22 were measured. GCC 13 and GCC 15
-  were measured before the audit and not again.
+- **arm64 has timing evidence since 2026-12-20, from shared machines only.** Until then
+  every measurement was made on x86_64. Now `ct_check` has run under Valgrind 3.28.1 on a
+  linux-arm64 machine, and `ct_dudect` on linux-arm64, macos-arm64 and windows-arm64, all on
+  GitHub-hosted runners (`docs/CT_EVIDENCE.md`, sections 1a and 5e; the workflow is
+  `.github/workflows/ct-evidence.yml`). **Not done on arm64:** the strict mode, the marking
+  audit, any compiler other than zig 0.17.1 and GCC 13.3, and any run on a quiet, dedicated
+  machine. A runner is a virtual machine on a shared host, and the processor it gets
+  changes from job to job (Neoverse-N2 and Neoverse-V3 for the same label in these runs).
+- **Valgrind on arm64: clean with the release compiler, six findings with GCC.** With zig
+  0.17.1 the result is the x86_64 result: 0 contexts on 76 of 77 targets, SQIsign as the
+  known exception (8,289 contexts). With GCC 13.3 on arm64, `aead_aes_gcm`, `hqc_1`, `hqc_3`,
+  `hqc_5`, `sdith_cat1_fast` and `sdith_cat1_short` have findings that GCC 13.3 on x86_64
+  and zig on both architectures do not have. In the machine code all of them are one
+  pattern: GCC runs a loop on a variable that contains a secret (a block counter derived
+  from the hash key, two bits of a field element, a counter of a pseudo-random generator)
+  and ends it by comparing two such values; in one function it also addresses three small
+  arrays through that variable. The number of iterations and the addresses do not depend on
+  the secret, but Valgrind cannot see that, so a GCC build for arm64 cannot be shown clean
+  by this check. **Not fixed:** the fix belongs in `src/aead/nc_aead.c`,
+  `src/hqc/upstream/ref/gf.c` and `src/sdith/ct/ct_rijndael.c`. The first of them is a
+  finding this library had before with GCC 12 on x86_64 and restructured a loop for; GCC
+  13.3 on arm64 brings it back in the restructured loop.
+- **Valgrind cannot check everything an arm64 backend might use.** Measured on the runner:
+  Valgrind 3.28.1 executes the AES, PMULL, SHA-256, SHA-512 and EOR3 instructions, and
+  raises SIGILL on RAX1, XAR and BCAX (the rest of the SHA-3 extension) and on reads and
+  writes of the DIT bit. It also hides `HWCAP_SHA3` and `HWCAP_DIT` from the program. The
+  Valgrind of Ubuntu 24.04 (3.22.0) lacks SHA-512 and EOR3 as well. A backend built on the
+  SHA-3 instructions can therefore not be checked with memcheck at all today, and one that
+  is selected from `AT_HWCAP` would silently not run under it. The same probe shows why the
+  Linux arm64 runner reports no `dit`: natively the processor executes `msr dit`, but the
+  `AT_HWCAP` the virtual machine presents has the DIT bit clear. The instruction is there;
+  the feature bit is not shown (whether setting the bit has an effect there was not
+  measured).
+- **Compilers:** after the audit, only GCC 12.5 and clang 22 were measured in all modes. GCC
+  13 and GCC 15 were measured before the audit and not again, except that GCC 13.3 was run in
+  normal mode on 2026-12-20 on both Linux architectures (section 1a: clean on x86_64 apart
+  from SQIsign, the six findings above on arm64).
 - **Parameter sets:** Valgrind covers one or two parameter sets per scheme, not all of them.
   Not covered: the FAEST "s" sets of levels 3 and 5, SDitH categories 3 and 5, SQIsign levels 3
   and 5, SLH-DSA beyond the 128f sets, and most of the multivariate variants.
@@ -248,6 +283,11 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   measurement on any ARM processor. The same holds for the native backends of ML-DSA: their
   x86-64 AVX2 code was run under Valgrind and dudect (`docs/CT_EVIDENCE.md` section 10), their
   AArch64 Neon code has no timing measurement of its own.
+  their own. The hardware backend of `nc_aead` was measured on x86-64 only until 2026-12-20.
+  Since then its arm64 code (AES and PMULL instructions) has run under Valgrind on
+  linux-arm64 (`aead_aes_gcm_hw`, `aead_aes_kw_hw`: 0 contexts with zig and with GCC 13.3)
+  and in dudect on the three arm64 platforms, on shared runners (see the first item of this
+  list).
 - **MLKEM1024-P384 inside HPKE (KEM 0x0051) got a Valgrind target of its own only now.** It
   is the KEM of the default wrapping suite of `nc_keys`; until it became the default, no
   timing target ran it inside HPKE (the TLS group built from the same two components has the
@@ -938,9 +978,18 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
 - **Valgrind on a zig-built library.** The Valgrind check was repeated on a zig-built x86_64
   Linux library (all 77 targets, normal mode): no finding on 76 targets, and 9,491 contexts
   for SQIsign, the known residual leak. This was an instrumented `-O2 -g` build, not the
-  shipped files. Strict mode and the marking audit were not run with this compiler.
+  shipped files. Strict mode and the marking audit were not run with this compiler. On
+  2026-12-20 the same check was run on GitHub runners with Valgrind 3.28.1, on linux-x86_64
+  (76 clean, SQIsign 9,459 contexts) and for the first time on linux-arm64 (76 clean, SQIsign
+  8,289 contexts). The optimisation level of that build is the level of the release: `zig
+  cc` compiles C at one level whatever `-O1`, `-O2` or `-O3` it is given (measured: the
+  three object files of `src/mlkem/nc_mlkem.c` are byte-identical on both architectures, and
+  the whole test program built with `-O2` and with `-O3` had the same section sizes and
+  results). What differs from the shipped files is the instrumentation and the debug
+  information.
 - **dudect on the zig-built binaries.** All 62 targets of the harness of commit `cc7e61f`
-  (the harness has 66 since commit `71982d7`) at level `normal` on the Windows
+  (the harness has 78 now; the count per commit is in `docs/CT_EVIDENCE.md`, section 5) at
+  level `normal` on the Windows
   x86_64 binary (pinned to one performance core) and on the Linux x86_64 binary; the Windows
   machine had busy background services. No evidence for 54 targets on Windows and 55 on
   Linux (largest |t| 3.6). Flagged on both: the three ML-KEM-768 targets that vary public key
@@ -965,8 +1014,55 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
   removed (measured on the tree of 2026-12-19, 15:38 CET). The loop is fixed; the release
   binary of that tree shows nothing at 1,000,000 samples, the one of commit `cc7e61f`
   nothing at 100,000.
-- **No timing measurement on arm64 or on macOS.** There is no timing measurement of any kind
-  for the arm64 binaries (Linux, Windows, macOS) and none for the macOS x86_64 binary.
+- **Timing measurements on arm64 and on macOS: made on shared runners, none on dedicated
+  hardware.** Until 2026-12-20 there was no timing measurement of any kind for the arm64
+  binaries and none for the macOS x86_64 binary. Since then `ct_dudect`, built with the
+  release compiler and the release options, has run on GitHub-hosted runners of all six
+  platforms (`docs/CT_EVIDENCE.md`, section 5e), and `ct_check` under Valgrind on
+  linux-arm64 (section 1a). What that gives and what it does not:
+  - The machines are virtual machines on shared hosts. A result from them can show a gross
+    timing difference and whether a flag repeats; it cannot show that a small difference is
+    absent, and a flag from them is not by itself a finding.
+  - On arm64 the harness reads a counter with steps of 8 ns (Linux), 41.67 ns (macOS) and
+    100 ns (Windows), against a fraction of a nanosecond on x86. Short operations are
+    measured in batches there, which keeps a difference in the amount of work visible and
+    dilutes one that exists only on the first call after the secret changed.
+  - The public-data effect of ML-KEM decapsulation is as visible on arm64 as on x86_64.
+  - With the option `prime=1` of the harness (see the next item), every ML-KEM decapsulation
+    target that holds the public key material fixed (13 targets, alone and inside HPKE,
+    X-Wing and X25519MLKEM768) and both ML-KEM null controls are below the threshold on all
+    six machines of run 50640696661, at 500,000 measurements for ML-KEM and 50,000 for the
+    HPKE and hybrid targets (largest |t| 4.04 for a null control, 3.49 for a target). In
+    the repetition on the current `main` (run 50648117602) one of the 180 values was above
+    the threshold: 4.62 for `mlkem_1024_decaps_secret` in one pass on the Linux x86_64
+    runner, 1.59 in the next pass on the same input.
+  - Nothing here is a measurement on a quiet machine, and there is no arm64 measurement on
+    dedicated hardware at all.
+- **The dudect harness produces flags of its own on some machines.** The first arm64 runs
+  flagged the secret-only ML-KEM targets on the Neoverse-N2 runners. Null controls, added
+  because of that, showed that the same machines flag a target whose two classes get
+  byte-identical input (|t| up to 71 at 500,000 measurements): the harness copies the
+  secret of a sample from pool entry 0 for one class and from one of 16 other entries for
+  the other, and on these machines that alone changes the time of the call that follows.
+  `prime=1` makes both classes read the same two pool entries and removes the effect for the
+  ML-KEM targets on every machine measured. It does not remove it for UOV signing (278,087
+  byte keys) on the Neoverse-N2 runners. The option is not the default, and **no dudect
+  number measured before 2026-12-20 had a null control next to it**; on the machine those
+  numbers come from, the secret-only targets were not flagged.
+- **Three dudect observations from the runners are not resolved** (`docs/CT_EVIDENCE.md`,
+  section 5e, "What is not resolved"):
+  - `uov_ip_sign` is flagged on the two Neoverse-N2 runners with and without priming; its
+    null control is flagged there as well, and the target varies a whole key pair. Whether
+    UOV signing has a key-dependent running time on that processor is not known.
+  - `qruov_q7_sign` and `qruov_sign` were each flagged in 2 of 10 runs on the Linux arm64
+    runner at 400 measurements (|t| 4.56 to 5.98), and on no other platform.
+  - On the Windows x86_64 runner a family of symmetric targets of `nc_aead` and `nc_kdf`
+    (AES-GCM, ChaCha20-Poly1305, key wrap, HMAC, HKDF) was flagged in some runs and not in
+    others, with values such as 33.3 and 1.86 for the same target in two runs on identical
+    input. On one of the two processors behind that label (EPYC 9V45) the null controls show
+    it to be the defect of the previous item: the null control is flagged like its target,
+    and `prime=1` removes both. On the other (EPYC 7763) the flags also hit encryption
+    targets and stayed with `prime=1`, and no null control has run there.
 - **What was executed where.** linux-x86_64: complete C suite and Python native suites on the
   development machine and on a GitHub runner. windows-x86_64: complete C suite and Python
   native suites on the development machine, with binaries cross-built on Linux. linux-arm64:

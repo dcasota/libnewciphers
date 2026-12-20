@@ -1,4 +1,5 @@
 # Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code; section 9 the same day for the native ML-KEM build and section 10 for the ML-DSA native backends)
+# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 1a and 5e added 2026-12-20: arm64, and all six platforms on GitHub-hosted runners; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code)
 
 **FAEST:** the FAEST code was replaced on 2026-12-20 (faest-ref 3.1.0). Everything that sections
 1 to 6 say about FAEST was measured on the code before that and is superseded by section 8,
@@ -11,7 +12,15 @@ Binsec/Rel or ct-verif). Together they cover different failure modes, and for li
 depends on the "this value is public" markings.
 
 Tools: `tools/ct/` (Valgrind harness), `tests/ct/ct_check.c`, `tests/ct/ct_audit.c`, `tests/ct/dudect.c`;
-markings are switched centrally in `include/nc_ct.h` (modes normal / strict / audit).
+markings are switched centrally in `include/nc_ct.h` (modes normal / strict / audit). The
+workflow `.github/workflows/ct-evidence.yml` runs `ct_check` under a pinned Valgrind on
+`linux-arm64` and `linux-x86_64` and `ct_dudect` on all six release platforms (sections 1a
+and 5e).
+
+**Where the arm64 evidence is.** Sections 1 to 4, 5a to 5d and 6 were measured on x86_64
+only. Section 1a is `ct_check` under Valgrind on arm64, section 5e is dudect on arm64 and,
+for the same commit, on x86_64. Both were made on shared GitHub-hosted runners, not on
+dedicated hardware.
 
 **How to read the numbers.** The production-readiness audit changed secret-handling code in almost
 every scheme (fixed-draw sampler in HQC, constant-time sampler in QR-UOV, tag-before-keystream in
@@ -128,7 +137,187 @@ This is exactly why a single compiler is not enough: identical source, different
 Limits: memcheck does not see variable-latency instructions (division/modulo on secrets — covered
 by source review in every scheme's README), and it only covers the code paths the harness executes.
 
-## 2. Strict mode (all "public" markings ignored)
+## 1a. Valgrind on linux-arm64, with the same runs on linux-x86_64 (2026-12-20)
+
+Until 2026-12-20 every Valgrind run of this file was made on x86_64. This section is the first
+run of `ct_check` on an arm64 processor. It was made by the workflow
+`.github/workflows/ct-evidence.yml` on GitHub-hosted runners, together with the same runs on
+x86_64 for the same commit. All 77 targets, normal mode; the strict mode and the marking audit
+were **not** run on arm64.
+
+**Result in one paragraph.** With the release compiler (zig 0.17.1, clang 22.1.8) the arm64
+result is the x86_64 result: 0 contexts on 76 targets, SQIsign as the known residual. With
+the GCC of the runner image (13.3.0) on arm64, **six targets have findings that zig on arm64
+and both compilers on x86_64 do not show**: `aead_aes_gcm`, `hqc_1`, `hqc_3`, `hqc_5`,
+`sdith_cat1_fast` and `sdith_cat1_short`. In the machine code they
+are all the same thing: GCC replaced a loop counter by a value derived from secret data, so
+that the loop ends on a comparison of two secret-derived values whose outcome depends on the
+iteration count alone. No secret reaches the outcome of a branch or the value of an address,
+but for the checker these are jumps and addresses computed from secret data, and they are
+**not fixed**: this work item changes no library code. They are listed in the residual table.
+
+### Which Valgrind, and what it can execute on arm64
+
+On arm64 the set of instructions memcheck can execute grew release by release, and Valgrind
+hides from the program the processor features it does not implement, so the version decides
+which code is checked at all. From Valgrind's release notes (`NEWS` in the source tree, also
+at <https://valgrind.org/docs/manual/dist.news.html>) and from the source of 3.22.0, 3.24.0
+and 3.28.1 (`VEX/priv/guest_arm64_toIR.c`, `coregrind/m_initimg/initimg-linux.c`):
+
+| Valgrind | Released | arm64 instructions added (release notes) | Features left visible in `AT_HWCAP` |
+|---|---|---|---|
+| 3.22.0 (the package of Ubuntu 24.04: `1:3.22.0-0ubuntu3`) | 2023-10-31 | none in this release; AES, PMULL, SHA-1, SHA-256, CRC32 and the LSE atomics were already there | FP, ASIMD, AES, PMULL, SHA1, SHA2, CRC32, ATOMICS |
+| 3.23.0 | 2024-04-26 | "ARM64 now supports dotprod instructions (sdot/udot)" | the same and ASIMDDP |
+| 3.24.0 | 2024-10-31 | "447989 Support Armv8.2 SHA-512 instructions" | the same and SHA512 |
+| 3.25.0 to 3.27.1 | 2025-04-25 to 2026 | 3.26.0: "476465 AArch64 ARMv8.3 LDAPR/LDAPRH/LDAPRB instructions not supported" (fixed) | unchanged |
+| 3.28.0 | 2026-10-23 | "arm64: Add support for the EOR3 instruction" | unchanged: SHA3 is still hidden |
+| **3.28.1** (used here) | 2026-12-12 | bug fixes | unchanged |
+
+Not in 3.28.1: the other three instructions of the SHA-3 extension (RAX1, XAR, BCAX), reading
+or writing the DIT bit (`mrs`/`msr dit`), and SVE. This was measured, not only read: the
+program `tests/ct/vg_arm64_probe.c` executes one instruction of each group under a SIGILL
+handler. On the arm64 runner (Neoverse-N2; runs 50633281482, 50636325336 and 50640696661
+gave the same output):
+
+| Instruction (feature) | natively | Valgrind 3.28.1 | Valgrind 3.22.0 (Ubuntu package) |
+|---|---|---|---|
+| `aese` (AES), `pmull` (PMULL), `sha256h` (SHA-256) | executes | executes | executes |
+| `sha512h`, `sha512su0` (SHA-512) | executes | executes | SIGILL |
+| `eor3` (SHA-3) | executes | executes, but `HWCAP_SHA3` is hidden | SIGILL |
+| `rax1`, `xar`, `bcax` (SHA-3) | executes | **SIGILL** | SIGILL |
+| `mrs x9, dit`, `msr dit, #1` (DIT) | executes | **SIGILL** | SIGILL |
+| `AT_HWCAP` seen by the program | `0xeeffffff` | `0x3001fb` | `0x1fb` |
+
+What follows from the table:
+
+- The library as it is today needs nothing beyond 3.22.0 on arm64: its only arm64-specific
+  code is the AES and PMULL backend of `nc_aead`. The statement that 3.28 is *needed* is
+  therefore not true for the present code. 3.28.1 is used anyway, as a pinned build, so that
+  the same checker runs on both Linux platforms and on every runner image, and so that it is
+  in place when code arrives that needs it.
+- A backend with the SHA-512 instructions can be checked from 3.24.0 on.
+- A Keccak backend with the SHA-3 instructions **cannot be run under any released Valgrind**:
+  EOR3 alone is implemented, and `HWCAP_SHA3` is hidden, so a library that selects its backend
+  from `AT_HWCAP` silently runs its portable code under Valgrind. A clean memcheck run would
+  then say nothing about the SHA-3 code.
+- Code that sets the DIT bit cannot run under Valgrind 3.28.1. A library that tests
+  `HWCAP_DIT` first does not reach the instruction under Valgrind (the bit is hidden), and
+  does not reach it on this runner natively either: the virtual machine executes `msr dit`
+  but does not advertise `HWCAP_DIT` (first row of `AT_HWCAP` above, bit 24 is clear).
+- memcheck reports branches and addresses. Whether an instruction's latency depends on its
+  operands, which is what DIT is about, is outside what it can see on any architecture.
+
+**How the pinned Valgrind is obtained.** `tools/ct/fetch-valgrind.sh` downloads
+`valgrind-3.28.1.tar.bz2` from sourceware.org, compares its SHA-256 with the value pinned in
+the script (`7e3b7a78a2a98bb66152568307c6ada34fa792f5a284d4b684b8dabae508edcb`), builds it
+(`./configure --prefix=/usr --enable-only64bit`, `make install DESTDIR=<root>`) and checks
+that memcheck can run a program. The result has the layout `ct_build.sh` and `ct_run.sh`
+already accepted through `VG_ROOT`. The pinned value was computed on 2026-12-20 from a
+download whose MD5 and SHA-1 matched the values on valgrind.org and whose detached signature
+verified against the release key (fingerprint `28FF 4B30 A88D 5523 A7E2 CBA2 0376 A15C 6FFC
+11CD`); the script itself checks the SHA-256 only. In the workflow the built tree is kept in
+the Actions cache under a key that contains the hash of the script; download and build took
+57 to 81 seconds on the four runners that found the cache empty (run 50629804538). The only package taken from the distribution is
+`libc6-dbg` (memcheck needs the symbols of the dynamic loader); its version follows the
+runner image and is printed by the job. The alternative, `apt-get install valgrind`, gives
+3.22.0 on Ubuntu 24.04: enough for today's code, but tied to the image, different from the
+3.20 of the earlier sections, and without the SHA-512 instructions.
+
+### What ran, and the result
+
+Workflow run 50640696661, jobs "ct_check under Valgrind". A pull-request run builds the
+head commit merged into the base branch: here `5019d5e` merged into `169e56f`, which is the
+library of commit `169e56f` with the harness of this work. Every job: runner
+of the named image, 4 CPUs, Ubuntu 24.04.5, Valgrind 3.28.1 built as above, `libc6-dbg`
+2.39-0ubuntu8.13, instrumented build of the whole library (`NC_CT_TESTING`, `-O2 -g`, normal
+mode), all 77 targets with four memcheck processes at a time; the whole list took two to
+seven minutes. "CPU" is the model name `lscpu` printed; GitHub assigns the machine, and two
+jobs of one run can get different processors.
+
+| Platform | Runner image | CPU as reported | Compiler | Targets with 0 contexts and exit code 0 | `sqisign_lvl1` | Other targets with findings |
+|---|---|---|---|---|---|---|
+| `linux-arm64` | `ubuntu-24.04-arm` 20261213.212.1, kernel 7.0.0-1020-azure | Neoverse-N2 | zig 0.17.1 (clang 22.1.8) | 76 of 77 | 8,289 contexts | none |
+| `linux-arm64` | the same | Neoverse-N2 | GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) | 70 of 77 | 14,641 contexts | **6: `aead_aes_gcm` 2 contexts, `hqc_1`, `hqc_3`, `hqc_5` 50 each, `sdith_cat1_fast`, `sdith_cat1_short` 5 each** |
+| `linux-x86_64` | `ubuntu-24.04` 20261129.29.1, kernel 7.0.0-1020-azure | AMD EPYC 7763 64-Core Processor | zig 0.17.1 (clang 22.1.8) | 76 of 77 | 9,459 contexts | none |
+| `linux-x86_64` | the same | INTEL(R) XEON(R) PLATINUM 8573C | GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) | 76 of 77 | 14,404 contexts | none |
+
+Every target of every job ended with exit code 0 (the operations gave the right results), and
+no log has an instruction that Valgrind could not execute. The same four jobs gave the same
+numbers, context counts included, in the three earlier runs of the workflow on this branch
+(50629804538, 50633281482, 50636325336), on other machines: the arm64 zig job of the first
+run got a Neoverse-V3, the x86_64 jobs an EPYC 9V45, an EPYC 9V74 and two different Xeons.
+
+**Repeated on the current `main`.** While this work was under way `main` received the
+shared CPU detection module (`nc_cpu`, commits `048b3e3` and `364b38a`), which `nc_aead` now
+uses to choose its backend. Run 50648117602 (`740731f` merged into `364b38a`) repeated the
+four jobs on that tree: the same table, number for number (76 of 77, 8,289 and 14,641
+contexts on arm64, 9,459 and 14,404 on x86_64, the same six GCC findings with the same
+context counts), on a Neoverse-N2 (zig) and a Neoverse-V3 (GCC), an EPYC 9V74 and an EPYC
+9V45. `aead_aes_gcm_hw` and `aead_aes_kw_hw` still end with exit code 0 on arm64, so the
+hardware backend is still the one that runs under memcheck with the new detection. The
+instruction probe printed the same on the Neoverse-V3 as on the Neoverse-N2. The zig rows repeat, for the first time on arm64, the
+result of section 5a (9,491 contexts for SQIsign there, with Valgrind 3.20). GCC 13.3 on
+x86_64 was not measured after the audit until now (section 1 has GCC 12.5; 13.4 and 15.2 are
+carried over): it is clean on 76 targets as well.
+
+New on arm64, beyond the architecture itself:
+
+- **The arm64 hardware backend of `nc_aead` ran under memcheck for the first time.** The
+  targets `aead_aes_gcm_hw` and `aead_aes_kw_hw` force the hardware backend and end with exit
+  code 2 where there is none; on arm64 they ended with 0, so the ARMv8 AES and PMULL code
+  ran (Valgrind keeps `HWCAP_AES` and `HWCAP_PMULL` visible, table above). 0 contexts with
+  both compilers. This closes the item "the ARM hardware backend of `nc_aead`" of section 6
+  for memcheck.
+- **FAEST's generic AES**, which is what `linux-arm64` and `macos-arm64` run (section 5a):
+  the four FAEST targets report 0 contexts on arm64 with both compilers.
+
+**The instrumented build has the optimisation level of the release archives.** Earlier
+versions of this file and of `tools/release/README.md` said that the instrumented build uses
+`-O2` and the release `-O3`. For the release compiler that difference does not exist:
+`zig cc` 0.17.1 compiles C at one optimisation level whatever `-O1`, `-O2` or `-O3` it is
+given. Measured: `src/mlkem/nc_mlkem.c` compiled for `aarch64-linux-gnu.2.28` and for
+`x86_64-linux-gnu.2.28` with each of the three options gives byte-identical object files
+(equal SHA-256), and in run 50636325336 `ct_check` built with `-O2 -g` and with `-g -O3
+-DNDEBUG` had identical section sizes on both platforms (text 3,582,624 bytes on arm64,
+4,641,853 on x86_64) and identical results. What still separates the instrumented build
+from the shipped objects is the instrumentation itself (`NC_CT_TESTING`: the markings become
+Valgrind client requests) and `-g`. For GCC the level matters, and only `-O2` was run.
+
+### The six GCC findings on arm64
+
+All six targets report the same places in all five runs (at the same addresses in the four
+runs on the tree of `169e56f`). The machine code at the reported
+addresses was taken from the `ct_check` binary of the job (`tools/ct/ct_disasm.py`, artifact
+`ctlogs-linux-arm64-gcc-O2`, files `disasm/sites_code.txt` and one file per function):
+
+| Target | Reported at | What the source does | What GCC 13.3 made of it on arm64 |
+|---|---|---|---|
+| `aead_aes_gcm` (only with a 13-byte IV, where the first counter block is derived from the hash key) | `nc_aead.c:213` (`:211` on the current `main`), one conditional branch, in `aead_gcm_ctr32` | `for (b = 0; b < 4; b++)` writes four counter blocks with the counter `c + b` | the loop runs on the counter itself: `w13 = c + 4` before the loop, then `add w1, w1, #1; cmp w13, w1; b.ne` |
+| `hqc_1`, `hqc_3`, `hqc_5` | `gf.c:117` and `gf.c:130`, one conditional branch each, in `gf_carryless_mul` | `for (i = 0; i < 4; i++)` computes a mask from `tmp1 - i`, where `tmp1` is two bits of a secret field element | the loop counts `tmp1 - i` down and ends on `cmp w1, w4; b.ne`, where `w1 = (a & 3) - 4` was computed before the loop |
+| `sdith_cat1_fast`, `sdith_cat1_short` | `ct_rijndael.c:326` (one branch) and `:329`, `:330`, `:331` (three stores), in `aes128_nocarry_ct` | `for (b = 0; b < n; b++)` forms the counter `lo + i + b` and fills three small arrays at index `b` | the loop runs on the counter value: the arrays are addressed as `base - 8*lo` plus `8*counter` (`str x5, [x21, x26, lsl #3]`), and it ends on `cmp x24, x26; b.ne` with both registers holding counter values |
+
+In every case the compiler removed the loop index and kept a variable that the source
+derives from it and from a secret (an optimisation called induction-variable elimination).
+The branch then compares two values that both contain the secret, and the stores compute
+their address from two values that both contain it. Arithmetically the secret cancels: each
+loop runs exactly 4 (or `n`) times and each store goes to the same stack slot whatever the
+secret is. So these places do **not** make the running time or the memory access pattern
+depend on a secret. They are findings all the same, for two reasons: memcheck cannot see
+the cancellation, so a build with this compiler cannot be shown clean by this check; and
+the property rests on what one compiler version chose to do with a loop, not on the source.
+
+The first row is a finding this file has seen before. GCC 12 on x86_64 did the same to an
+earlier form of that loop, and the loop was restructured because of it (section 6); the
+comment above the loop in `src/aead/nc_aead.c` describes the fix. GCC 13.3 on arm64
+reintroduces the comparison in the restructured loop.
+
+Not done: the fix. It needs a change in three library files (an optimisation barrier on the
+loop index, or a loop written so that no secret-derived variable can serve as its counter),
+and this work item changes no library code. Until then the job "ct_check under Valgrind
+(linux-arm64, gcc, O2)" of the workflow fails, as it should, and builds of the library with
+GCC for arm64 are not covered by a clean memcheck run. The release binaries are built with
+zig, whose arm64 code is clean.
+
 
 Same harness, but `NC_CT_DECLASSIFY` does nothing. Non-zero exactly for the schemes that use
 markings.
@@ -301,10 +490,14 @@ control named in 5a were added and the two P-521 targets were removed with the c
 harness of commit `cc7e61f`, the one measured at the level `normal` in 5a, has 62 targets.
 Commit `71982d7` added four more, the controls for the default suite of `nc_keys` measured
 at the level `extreme` in 5a (`hpke_mlkem1024_p384_open_public`, `mlkem_1024_decaps`,
-`mlkem_1024_decaps_secret`, `mlkem_1024_decaps_public`). **The harness has 66 targets since
-then** (the entries of the table `TARGETS` in `tests/ct/dudect.c`; `ct_dudect list` prints
-them), and 66 is the number that the runs of section 5e measured. Where this file says 62,
-it describes a run of the harness of commit `cc7e61f`. A target prepares 17 secrets, one fixed (class 0) and a pool of 16 random ones
+`mlkem_1024_decaps_secret`, `mlkem_1024_decaps_public`), which made 66; an earlier version
+of this section still said 62 for the harness as a whole. On 2026-12-20 twelve controls
+were added with the arm64 work (section 5e): four for ML-KEM decapsulation that make both
+classes reject or both accept, and eight null controls (two for ML-KEM, one for UOV, five
+for the symmetric targets of `nc_aead` and `nc_kdf`). **The harness has 78 targets** (the
+entries of the table `TARGETS` in `tests/ct/dudect.c`; `ct_dudect list` prints them). Where
+this file says 62, it describes a run of the harness of commit `cc7e61f`; where it says 66,
+70 or 73, one of the runs of section 5e, which lists the count of each. A target prepares 17 secrets, one fixed (class 0) and a pool of 16 random ones
 (class 1). Before every measurement the selected secret is copied into one fixed working
 buffer outside the timed region, so both classes touch the same addresses.
 
@@ -464,8 +657,10 @@ The Valgrind check of section 1 was repeated with the same compiler on the same 
 clang 22.1 of the distribution). The instrumented build is not the shipped object code.
 
 Not done with this compiler: strict mode and `ct_audit`; dudect on a quiet machine; a run of
-all targets at the level `thorough`. **There is no timing measurement of any kind on arm64**
-(Linux, Windows, macOS) and none on macOS x86_64.
+all targets at the level `thorough`. When this section was written there was no timing
+measurement of any kind on arm64 (Linux, Windows, macOS) and none on macOS x86_64. Since
+2026-12-20 there is: Valgrind on `linux-arm64` in section 1a, dudect on the three arm64
+platforms and on `macos-x86_64` in section 5e, all on shared runners.
 
 **The next paragraph and its table describe faest-ref 3.0.0 and are superseded (section 8):
 since 2026-12-20 the library has ARMv8 AES and NEON code and selected it on all three arm64
@@ -483,9 +678,15 @@ code, measured on x86_64, per signature and per verification:
 | 256f | 0.12 / 0.076 s | 4.5 / 4.2 s |
 | 256s | 0.27 / 0.19 s | 47.1 / 45.9 s |
 
-These are running times, not a leakage measurement: the generic path has no dudect and no
-Valgrind run on ARM. Under qemu-aarch64 four of the twelve parameter sets of the FAEST test
-passed in 50 minutes before the run was stopped.
+These are running times, not a leakage measurement. Under qemu-aarch64 four of the twelve
+parameter sets of the FAEST test passed in 50 minutes before the run was stopped. Since
+2026-12-20 the generic path has been run on arm64 processors: the four FAEST targets of
+`ct_check` under Valgrind (0 contexts, section 1a) and `faest_128f_sign` in dudect (400
+samples per run, max|t| 0.68 to 1.71 on the three arm64 platforms in run 50640696661,
+section 5e). The medians of that run are the first measured FAEST-128f signing times on
+arm64 processors: 0.40 s on the Neoverse-N2 under Linux and 0.65 s on the M1, both with the
+generic AES, and 0.036 s on the Windows arm64 runner, which uses the AES of the operating
+system.
 
 ### 5b. The Ascon flag was an artefact of the measurement loop
 
@@ -591,6 +792,761 @@ The same kind of public-data effect is possible for the signature targets of sch
 public matrices by rejection sampling while signing (QR-UOV, see section 3); at 400 samples it did
 not show.
 
+### 5e. arm64, and all six platforms on GitHub-hosted runners (2026-12-20)
+
+Until 2026-12-20 `tests/ct/dudect.c` read time with `rdtscp` only and could not be built for
+arm64. It now has a time source for arm64 Linux, macOS and Windows, and the workflow
+`.github/workflows/ct-evidence.yml` builds `ct_dudect` with the release compiler and the
+release options for all six platforms (`tools/ct/dudect_build.sh`) and runs it on a runner
+of each. This section says which time source each platform uses and why, what the coarser
+arm64 counters do to the test, what a result from these machines can show, and what was
+measured.
+
+**The x86 measurement is unchanged.** The time source is `lfence; rdtscp; lfence` as before,
+and the default measurement loop is the same sequence of instructions. This was compared in
+the machine code, old source (commit `169e56f`) against new, for three compilers: with MinGW
+GCC 13.2 (`-O3 -DNDEBUG`) the loop is identical, operands included (48 instructions); with
+zig for `x86_64-linux-gnu` it is the same 47 instructions with other registers or stack
+slots in 5 of them, none inside the timed region; with zig for `x86_64-windows-gnu` the same
+46 instructions with other registers in 10 of them. (The compiler allocates registers for
+the whole of `main`, so any code added there can move them.) New on x86 are the sub-command
+`ct_dudect timer`, the option `prime=1` described below, which has a copy of the loop of
+its own, the targets added below, and one behaviour: an unknown word after the level is now
+an error (exit code 2) instead of being ignored. A short run of the new program on the
+development machine (Windows 11 x86_64, MinGW GCC 13.2, level `quick`, other builds running,
+so a check that it works and not a measurement) gave `ascon_aead128` 1.20 and 1.32 with
+`prime=1`, `mlkem_768_decaps_secret` 0.90, `mlkem_768_decaps_null` 2.52 with `prime=1`, and
+`mlkem_768_decaps_public` 23.15, flagged as it has to be.
+
+#### The time source per platform
+
+`ct_dudect timer` prints the frequency of the time source and measures it: one million
+consecutive readings, the greatest common divisor of the differences (the step the counter
+really advances by), the smallest difference, and the cost of one reading. On arm64
+`ct_dudect timer probe` also tries the alternatives, each under a fault handler. Measured in
+run 50640696661 (the machines are in the table further down):
+
+| Platform | Time source chosen | Frequency reported | Measured step | One reading | Alternatives, as measured on the runner |
+|---|---|---|---|---|---|
+| `linux-arm64` | `cntvct_el0`, read as `isb; mrs; isb` | `cntfrq_el0` = 1,000,000,000 | 8 ns: the counter is scaled to 1 GHz and advances in steps of 8 | 34.5 ns | `pmccntr_el0` (cycle counter) at EL0: SIGILL. `perf_event_open` for the cycle counter: refused for a normal user (the runner has `perf_event_paranoid` = 4 and `perf_user_access` = 0), available to root. `clock_gettime(CLOCK_MONOTONIC_RAW)`: the same counter behind a function call (clocksource `arch_sys_counter`), same step, 35.9 ns per reading |
+| `macos-arm64` | `mach_absolute_time()`, in its own ticks | 24,000,000 (`mach_timebase_info` 125/3) | 1 tick = 41.67 ns | 14.6 ns; 65 % of consecutive readings are equal | `mrs cntvct_el0` at EL0: readable, the same 24 MHz counter (`cntfrq_el0` = 24,000,000). `pmccntr_el0`: SIGILL. `clock_gettime(CLOCK_UPTIME_RAW)`: the same counter converted to nanoseconds, smallest step 41 ns, 27.6 ns per reading |
+| `windows-arm64` | `QueryPerformanceCounter()` | `QueryPerformanceFrequency` = 10,000,000 | 1 tick = 100 ns | 29.3 ns; 73 % of consecutive readings are equal | `mrs cntvct_el0` at EL0: readable (`cntfrq_el0` = 1,000,000,000). `mrs pmccntr_el0` at EL0: readable and counting |
+| x86_64, all three | `rdtscp` between two `lfence` | not determined (ticks of the time-stamp counter) | 1 or 2 ticks | 49 to 87 ticks | not probed |
+
+Why these, with the primary sources:
+
+- **Linux.** The kernel enables reads of the virtual counter at EL0 unless it has to work
+  around a counter erratum of the processor, and in that case it traps the read and
+  emulates it, so the instruction works either way (`arch_counter_set_user_access` in
+  `drivers/clocksource/arm_arch_timer.c`: "Enable user access to the virtual counter if it
+  doesn't need to be workaround"; `cntvct_read_handler` and `cntfrq_read_handler` in
+  `arch/arm64/kernel/traps.c`). The kernel's own vDSO reads the counter the same way. The
+  cycle counter of the PMU would be the closer counterpart of the TSC (it counts cycles: the
+  probe run as root saw about 3.4 cycles per nanosecond), but it is not available without
+  privilege: direct reads are refused, user-space access to the PMU needs
+  `kernel.perf_user_access=1` (`Documentation/arch/arm64/perf.rst`), and `perf_event_open`
+  fails with EACCES for a normal user on the runner, whose `perf_event_paranoid` is 4 (the
+  kernel documentation, `Documentation/admin-guide/sysctl/kernel.rst`, describes the values
+  −1 to 2; the distribution's kernel adds stricter ones).
+  A test that only works after changing system settings as root is not what a harness
+  should depend on, and through `read()` every reading would cost a system call.
+  `clock_gettime` adds a function call and a conversion to the same counter and gains
+  nothing.
+- **macOS.** `mach_absolute_time()` is the documented interface to the counter
+  (Apple, "Addressing architectural differences in your macOS code": "Always apply timebase
+  information to values you receive from `mach_absolute_time`"). Its implementation reads
+  `cntvct_el0` in user mode behind an `isb` of its own, or a self-synchronising variant of
+  the register, and adds an offset from the commpage (xnu,
+  `libsyscall/wrappers/mach_absolute_time.s`: "isb // Prevent speculation on CNTVCT across
+  calls"). Reading `cntvct_el0` directly works on the runner but is not a documented
+  interface on macOS, and it is the same counter. The ticks are used as they come: a sample
+  is an exact number of counter steps, with no conversion by 125/3 that would make the steps
+  uneven (41 and 42 ns).
+- **Windows.** Microsoft documents `QueryPerformanceCounter` as the interface for interval
+  measurement and discourages reading processor counters directly ("Acquiring
+  high-resolution time stamps"); on Arm it is based on the Generic Timer, and "when running
+  under a hypervisor that implements the hypervisor version 1.0 interface (or always in some
+  newer versions of Windows), the performance counter frequency is fixed to 10 MHz". That
+  is what the runner shows: 100 ns per step, the coarsest of the three. The alternative is
+  real and close, and it is an open choice: Microsoft's ARM64 ABI description says that
+  Windows configures the cycle counter `PMCCNTR_EL0` "to be readable at any exception level,
+  including user mode", the probe confirms it on the runner, and a cycle counter is what
+  this test wants. Against it: the same page says "you shouldn't be using the cycle counter"
+  for anything that needs a known frequency, the time-stamp page says "it is not advised to
+  use this register to obtain timestamps", it is a counter per processor (the program is not
+  pinned on Windows), and whether a given virtual machine exposes it is not guaranteed.
+  `cntvct_el0` is readable too, but nothing in Microsoft's documentation says a program may
+  rely on that.
+- **Barriers.** A read of `cntvct_el0` is not ordered with respect to the instructions
+  around it: without a barrier the processor may execute it early. The kernel's read is
+  `isb; mrs cntvct_el0` for that reason (`__arch_counter_get_cntvct` in
+  `arch/arm64/include/asm/arch_timer.h`; the vDSO source says "the isb is required to
+  prevent that the counter value is speculated"). The harness uses `isb; mrs cntvct_el0;
+  isb`: the first `isb` keeps the read from running ahead of the code before it, the second
+  keeps the timed code from starting before the read, which is what the two `lfence` around
+  `rdtscp` do. On macOS and Windows the barrier is inside the system's function. On
+  processors with the ECV extension the kernel uses the self-synchronising register
+  `CNTVCTSS_EL0` instead of the `isb`; the harness does not, the `isb` form works everywhere.
+
+#### What a coarse counter does to the test, and batching
+
+A TSC step is a fraction of a nanosecond. The arm64 steps above are tens of nanoseconds to
+100 ns, as long as tens to hundreds of instructions. The shortest targets (Ascon-AEAD128
+and ChaCha20-Poly1305: 0.34 to 0.60 microseconds per call) then last only a handful of
+steps, and a sample is a small integer.
+
+That does not make the statistics wrong. A sample is the difference of two readings; as
+long as the start of a sample is not locked to the counter, the rounding error of that
+difference has mean zero and a standard deviation of about 0.41 step, the same in both
+classes. Welch's test compares means, so the rounding adds noise and no bias. Two things
+are lost: sensitivity (the noise of a 4-step sample is dominated by rounding), and the
+percentile crops, which have almost nothing to separate when a sample takes one of three
+or four values.
+
+On arm64 a sample is therefore the time of `batch` consecutive calls of the operation with
+the same secret. `batch` is calibrated per target before the measurement, on the fixed
+secret only (so it is the same number for both classes): the smallest power of two for
+which the batch lasts at least 512 counter steps, which bounds the rounding error at 0.08 %
+of a sample. Targets that last 512 steps on their own run with `batch = 1`, exactly as on
+x86; that is the case for 43 to 56 of the 73 targets of run 50640696661, depending on the
+platform (table below). `ct_dudect <target> <level> batch=1` switches batching off.
+
+What batching does to the sensitivity, per sample of `batch` = N:
+
+- A difference of d per call becomes N·d per sample, the timing noise of the calls grows
+  with √N, and the cost of reading and rounding does not grow. A difference in the **amount
+  of work** (instructions executed, loop counts) is detected at least as well as with N
+  single samples.
+- Calls 2 to N of a batch repeat the call before them with the same secret, so caches and
+  branch predictors are already trained on that secret. A difference that exists only on
+  the **first call after the secret changed** (a misprediction or a cache miss caused by
+  the new value) is diluted by 1/N.
+- The sum of N calls hides differences in the **shape** of the distribution (same mean,
+  other spread) that the crops could otherwise pick up.
+- An interrupt hits a batch N times as often as a single call, so more samples fall into
+  the slow tail that the crops remove.
+
+Because of the second point the arm64 runs are made both ways: once with batching and once
+with `batch=1`, where the short targets are measured with a few steps per sample.
+
+#### What a result from a shared runner can and cannot show
+
+The runners are virtual machines on shared hosts. Other tenants use the same caches, memory
+bandwidth and, depending on the host, the sibling hardware threads; the hypervisor moves
+virtual CPUs; the processor model is not fixed (in the runs below the label `ubuntu-24.04`
+got five different processor models, `windows-2022` two and `ubuntu-24.04-arm` two). The
+program is pinned to one CPU on Linux only.
+
+- **It can show a gross difference**, of the size the public-data targets have (thousands
+  of nanoseconds on a 30-microsecond call, max|t| in the hundreds): those are flagged on
+  every platform in every run.
+- **It can show that a flag is reproducible or not**, because every run is repeated and the
+  inputs are deterministic (same keys, same class sequence in every run of a target).
+- **It cannot show the absence of a small difference.** A disturbance from outside lands on
+  both classes alike and mostly costs sensitivity, but the sample sizes of the level
+  `normal` are small to begin with (200 to 20,000).
+- **A flag on such a machine is not by itself a finding**, and the null controls below show
+  how large a flag these machines produce with no difference in the data at all. A flag has
+  to be read against the null control of its family from the same run.
+- **For these reasons the dudect jobs do not fail on a flag**, and the workflow must not be
+  made a required check. The Valgrind jobs of the same workflow are deterministic and do
+  fail on a finding.
+
+A run on a quiet, dedicated machine of each architecture is still owed: there is no arm64
+measurement on dedicated hardware.
+
+#### The runs
+
+The workflow ran on every push to the branch of this work, and the harness grew between the
+runs because of what they showed, which is why the target counts differ. A pull-request run
+builds the head commit merged into the base branch; the last column names that base.
+
+| Run | Head commit | Library tree | dudect targets | What was new | State |
+|---|---|---|---|---|---|
+| 50629804538 | `1e4a4bb` | base `169e56f` | 66 | first arm64 run; all targets at the level `normal`, twice | complete |
+| 50633281482 | `3ae72bf` | base `169e56f` | 70 | `mlkem_*_decaps_secret_rej` and `mlkem_*_decaps_ct`; two passes over the analysis targets at the level `extreme` | stopped by the next push before the `windows-arm64` and `macos-x86_64` jobs had finished |
+| 50636325336 | `c8bd6c8` | base `169e56f` | 73 | the ML-KEM and UOV null controls; a third pass and a third run with the first form of priming, on arm64 only | stopped by the next push before the `windows-arm64` job had finished |
+| 50640696661 | `5019d5e` | base `169e56f` | 73 | priming in its final form, on all six platforms | complete; **the tables of this section** |
+| 50648117602 | `740731f` | base `364b38a` (`main` with the CPU detection module, which `nc_aead` uses) | 78 | null controls for the symmetric targets | complete; see "The repetition on the current `main`" |
+
+(One more run, 50633140142, started no job: the workflow file of commit `0116b3d` had a
+duplicated key and GitHub rejected it; the next commit removed it.)
+
+#### The machines of run 50640696661
+
+All binaries: `ct_dudect` built on the runner by `tools/ct/dudect_build.sh` with zig 0.17.1
+(clang 22.1.8) and the options of the release build, from the head commit `5019d5e` merged
+into `169e56f`. "CPU" is what the system reported. Every runner is a virtual machine.
+
+| Platform | Runner label and image | CPU as reported | System | Pinned |
+|---|---|---|---|---|
+| `linux-arm64` | `ubuntu-24.04-arm`, 20261213.212.1 | Neoverse-N2, 4 CPUs | Ubuntu 24.04.5, Linux 7.0.0-1020-azure | `taskset -c 2` |
+| `macos-arm64` | `macos-15`, 20261215.0602.1 | Apple M1 (Virtual), 3 CPUs | macOS 15.8.3 | no |
+| `windows-arm64` | `windows-11-arm`, 20261213.244.1 | Cobalt 100, 4 cores | Windows 11 Enterprise 10.0.26200 | no |
+| `linux-x86_64` | `ubuntu-24.04`, 20261129.29.1 | Intel(R) Xeon(R) 6975P-C, 4 CPUs | Ubuntu 24.04.5, Linux 7.0.0-1018-aws | `taskset -c 2` |
+| `windows-x86_64` | `windows-2022`, 20261213.394.1 | AMD EPYC 7763 64-Core Processor, 4 logical processors | Windows Server 2022 Datacenter 10.0.20348 | no |
+| `macos-x86_64` | `macos-15-intel`, 20261215.0925.1 | Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz, 4 CPUs | macOS 15.8.3 | no |
+
+#### All 73 targets at the level `normal`
+
+max|t| of three runs per platform, in this order: run 1 with the defaults (on arm64 with
+batching); run 2 on arm64 with `batch=1`, on x86_64 a repetition of run 1; run 3 with
+`prime=1` (explained below). Bold: above 4.5. The samples per target are the same on every
+platform. Run 50640696661.
+
+| Target | Samples | `linux-arm64` | `macos-arm64` | `windows-arm64` | `linux-x86_64` | `windows-x86_64` | `macos-x86_64` |
+|---|---|---|---|---|---|---|---|
+| `aead_aes_gcm_encrypt` | 20,000 | 1.57 / 1.14 / 0.86 | 1.79 / 0.65 / 1.27 | 3.76 / 0.72 / 1.76 | 2.15 / 1.03 / 1.70 | **7.54** / **6.16** / 1.39 | 2.93 / 2.54 / 0.89 |
+| `aead_aes_gcm_decrypt` | 20,000 | 1.15 / 1.36 / 0.41 | 1.04 / 2.06 / 1.35 | 1.36 / 0.55 / 1.15 | 1.48 / 1.65 / 2.21 | **5.89** / **20.35** / **9.64** | 1.08 / 1.45 / 2.18 |
+| `aead_aes_gcm_reject` | 20,000 | 1.22 / 1.06 / 1.65 | 1.38 / 2.15 / 2.08 | 1.38 / 0.69 / 1.42 | 1.76 / 0.90 / 1.24 | **14.76** / **25.51** / 1.38 | 1.74 / 1.20 / 3.45 |
+| `aead_chacha20_poly1305_encrypt` | 20,000 | 1.64 / 0.93 / 1.91 | 3.56 / 1.25 / 0.82 | 3.31 / 1.83 / 1.31 | 1.21 / 1.43 / 1.60 | **8.94** / **7.36** / 2.79 | 1.16 / 1.28 / 1.60 |
+| `aead_chacha20_poly1305_decrypt` | 20,000 | 2.24 / 0.75 / 1.09 | 1.12 / 2.97 / 1.10 | 1.58 / 1.21 / 1.13 | 1.30 / 2.16 / 2.35 | 2.36 / 3.53 / 3.70 | 1.34 / 1.50 / 1.52 |
+| `aead_aes_kw_wrap` | 20,000 | 2.24 / **5.23** / 1.57 | 2.36 / 1.94 / 1.42 | 1.55 / 1.32 / 1.75 | 1.01 / 0.77 / 1.25 | **8.96** / 1.63 / **24.13** | 1.65 / 2.55 / 0.94 |
+| `aead_aes_kw_unwrap` | 20,000 | 1.68 / 1.59 / 0.86 | 2.05 / 1.45 / 0.97 | 1.80 / 2.32 / 1.66 | 1.70 / 2.33 / 2.46 | **8.20** / **12.21** / 2.83 | 2.26 / 2.22 / 0.53 |
+| `aead_aes_gcm_encrypt_hw` | 20,000 | 1.28 / 0.92 / 1.22 | 1.87 / 1.30 / 1.45 | 1.21 / 1.52 / 1.61 | 2.27 / 1.86 / 1.43 | 1.20 / 0.77 / 1.51 | 1.64 / 1.55 / 1.68 |
+| `aead_aes_gcm_decrypt_hw` | 20,000 | 0.96 / 0.98 / 1.32 | 0.46 / 1.82 / 2.24 | 2.12 / 0.93 / 1.88 | 3.58 / 1.14 / 0.72 | 3.29 / **4.56** / 0.84 | 1.63 / 1.79 / 1.56 |
+| `aead_aes_gcm_reject_hw` | 20,000 | 1.04 / 2.00 / 1.60 | 1.93 / 2.07 / 0.84 | 0.98 / 0.97 / 1.29 | 1.22 / 1.02 / 2.26 | **5.09** / **8.06** / 1.33 | 1.82 / 0.90 / 1.20 |
+| `aead_aes_kw_wrap_hw` | 20,000 | 1.97 / 1.67 / 0.96 | 1.11 / 1.38 / 2.85 | 1.07 / 0.53 / 1.12 | 1.54 / 0.61 / 1.44 | 1.37 / 0.26 / 1.40 | 1.93 / 0.63 / 1.11 |
+| `aead_aes_kw_unwrap_hw` | 20,000 | 1.95 / 1.11 / 1.13 | 2.15 / 1.14 / 2.12 | 1.92 / 0.79 / 0.82 | 1.56 / 1.66 / 2.31 | 1.27 / 1.88 / 2.51 | 0.83 / 2.60 / 0.89 |
+| `rijndael256` | 20,000 | 1.31 / 1.26 / 2.22 | 1.64 / 2.92 / 3.44 | 1.13 / 1.87 / 0.26 | 3.10 / 1.87 / 1.08 | 1.42 / 1.58 / 1.29 | 1.78 / 1.35 / 1.10 |
+| `hctr2_aes256` | 20,000 | 1.03 / 1.55 / 0.64 | 1.87 / 1.40 / 2.58 | 1.64 / 1.85 / 2.08 | 1.79 / 0.63 / 2.32 | 4.05 / 1.25 / **4.74** | 1.39 / 1.71 / 2.15 |
+| `wgcm` | 20,000 | 1.59 / 1.23 / 1.01 | 1.29 / 1.49 / 1.39 | 2.13 / 2.04 / 1.15 | 1.02 / 2.22 / 1.45 | 3.28 / 0.96 / 1.31 | 1.03 / 0.59 / 1.98 |
+| `ascon_aead128` | 20,000 | 0.99 / 1.47 / 0.52 | 2.09 / 0.88 / 2.04 | 0.66 / 1.52 / 1.35 | 0.63 / 0.35 / 1.66 | 1.86 / 1.38 / 0.92 | 1.53 / 2.28 / 1.41 |
+| `kdf_hmac_sha256` | 20,000 | 2.56 / 0.93 / 0.76 | 2.36 / 1.28 / 1.11 | 1.34 / 1.15 / 2.44 | 0.98 / 1.58 / 1.39 | 2.09 / 0.83 / 3.06 | 1.25 / 1.23 / 2.12 |
+| `kdf_hmac_sha3_256` | 20,000 | 2.40 / 2.34 / 1.07 | 1.06 / 1.03 / 1.42 | 0.81 / 2.33 / 1.28 | 1.73 / 0.71 / 0.41 | 1.99 / 0.99 / 1.65 | 1.33 / 0.99 / 2.44 |
+| `kdf_hmac_verify` | 20,000 | 2.50 / 1.37 / 1.31 | 1.40 / 1.19 / 1.62 | 1.08 / 0.77 / 1.26 | 1.84 / 1.41 / 1.57 | 1.48 / 1.68 / 2.13 | 1.62 / 1.18 / 1.62 |
+| `kdf_hkdf_sha256` | 20,000 | 2.33 / 1.52 / 1.46 | 1.74 / 0.83 / 1.29 | 2.24 / 1.41 / 1.13 | 1.82 / 1.32 / 0.77 | **11.57** / 1.16 / **10.04** | 1.92 / 1.48 / 2.35 |
+| `mlkem_768_decaps` | 10,000 | **148.2** / **148.5** / **147.9** | **71.17** / **89.40** / **89.77** | **117.2** / **158.1** / **117.4** | **89.96** / **86.96** / **90.85** | **127.7** / **127.0** / **125.0** | **186.5** / **56.33** / **155.9** |
+| `mlkem_768_decaps_valid` | 10,000 | **146.5** / **146.7** / **146.4** | **70.40** / **85.72** / **82.10** | **112.9** / **151.8** / **112.0** | **89.47** / **89.62** / **89.28** | **124.2** / **124.7** / **125.5** | **172.6** / **54.31** / **113.7** |
+| `mlkem_768_decaps_reject` | 10,000 | 0.49 / 2.01 / 1.57 | 1.62 / 1.00 / 1.27 | 2.67 / 2.84 / 1.73 | 0.90 / 1.04 / 1.18 | 1.39 / 1.46 / 2.28 | 1.67 / 1.50 / 0.97 |
+| `mlkem_768_decaps_secret` | 10,000 | **6.23** / **5.65** / 1.18 | 1.65 / 0.63 / 2.09 | 2.58 / 2.81 / 0.43 | 2.71 / 2.86 / 1.00 | 0.95 / 1.34 / 1.74 | 1.71 / 1.33 / 1.09 |
+| `mldsa_65_sign` | 2,000 | 1.51 / 1.55 / 1.51 | 1.08 / 1.43 / 1.54 | 1.44 / 1.56 / 1.49 | 1.53 / 1.54 / 1.51 | 1.58 / 1.66 / 1.58 | 1.23 / 1.12 / 1.05 |
+| `slhdsa_sha2_128f_sign` | 200 | 1.90 / 1.52 / 2.28 | 1.19 / 1.71 / 1.52 | 0.85 / 1.48 / 1.91 | 2.40 / 0.81 / 0.47 | 1.77 / 1.10 / 1.08 | 1.45 / 1.39 / 0.79 |
+| `hqc_1_decaps` | 2,000 | 2.37 / 0.91 / 1.28 | 1.11 / 1.70 / 1.40 | 1.45 / 0.97 / 1.42 | 1.58 / 2.68 / 2.23 | 1.10 / 2.38 / 0.98 | 1.95 / 1.62 / 1.49 |
+| `mayo_1_sign` | 2,000 | 1.39 / 1.17 / 0.95 | 1.98 / 1.23 / 1.25 | 1.56 / 2.12 / 1.99 | 1.07 / 1.90 / 1.09 | 1.32 / 0.62 / 1.95 | 1.34 / 1.02 / 1.55 |
+| `snova_i_k_sign` | 2,000 | 1.87 / 1.13 / 0.75 | 0.53 / 1.58 / 1.49 | 1.08 / 0.87 / 1.87 | 1.69 / 1.48 / 2.40 | 1.32 / 0.72 / 2.17 | 1.10 / 1.99 / 1.78 |
+| `uov_ip_sign` | 1,000 | 3.88 / 4.26 / 1.52 | 2.56 / 1.16 / 2.14 | **8.04** / **8.46** / 4.42 | 2.81 / 1.51 / 0.80 | 3.83 / 0.95 / 1.32 | 1.47 / 1.93 / 1.92 |
+| `qruov_sign` | 400 | **4.56** / 3.00 / 3.17 | 1.30 / 1.84 / 2.39 | 2.27 / 4.47 / 4.32 | 2.63 / 1.75 / 1.06 | 1.51 / 0.86 / 1.86 | 2.24 / 1.93 / 0.97 |
+| `faest_128f_sign` | 400 | 0.96 / 0.73 / 1.42 | 0.68 / 1.33 / 1.09 | 1.02 / 0.96 / 1.71 | 1.79 / 1.18 / 1.48 | 1.73 / 2.16 / 1.65 | 1.19 / 2.99 / 0.81 |
+| `mqom_sign` | 400 | 1.37 / 2.03 / 1.98 | 1.16 / 2.04 / 2.24 | 0.53 / 0.66 / 0.72 | 1.44 / 1.11 / 0.61 | 1.31 / 1.83 / 1.23 | 1.02 / 0.68 / 0.51 |
+| `sdith_sign` | 400 | 1.93 / 1.13 / 0.61 | 1.58 / 1.37 / 2.08 | 1.79 / 0.99 / 1.93 | 1.53 / 0.94 / 1.02 | 0.94 / 1.34 / 2.00 | 1.46 / 1.40 / 1.29 |
+| `sqisign_sign` | 200 | 0.92 / 1.85 / 0.92 | 1.67 / 0.99 / 0.97 | 1.20 / 1.97 / 1.12 | 1.86 / 1.73 / 1.75 | 1.80 / 1.80 / 1.99 | 0.90 / 1.35 / 1.34 |
+| `wgcm_decrypt` | 20,000 | 1.09 / 2.78 / 1.59 | 1.97 / 0.76 / 1.25 | 1.42 / 3.47 / 2.07 | 1.54 / 1.46 / 1.63 | 1.82 / 1.02 / 1.63 | 1.33 / 2.32 / 1.02 |
+| `ascon_aead128_ex_enc` | 20,000 | 0.93 / 1.74 / 1.11 | 1.33 / 1.85 / 1.57 | 1.50 / 1.37 / 1.66 | 1.61 / 1.56 / 1.42 | 0.93 / 1.33 / 1.71 | 2.86 / 0.86 / 1.66 |
+| `ascon_aead128_ex_dec` | 20,000 | 1.33 / 0.99 / 2.06 | 1.33 / 1.07 / 1.58 | 1.43 / 0.27 / 2.04 | 1.46 / 0.97 / 2.09 | 1.18 / 0.96 / 1.16 | 1.87 / 1.85 / 1.86 |
+| `hqc_1_keygen` | 2,000 | 1.13 / 0.56 / 1.95 | 1.25 / 1.60 / 0.87 | 1.31 / 1.72 / 0.98 | 1.73 / 1.82 / 1.78 | 0.66 / 1.03 / 2.13 | 1.62 / 1.63 / 1.62 |
+| `qruov_q7_sign` | 400 | 3.51 / 1.50 / **5.98** | 1.14 / 1.73 / 1.78 | 1.56 / 1.14 / 2.42 | 1.83 / 1.36 / 1.18 | 1.33 / 1.02 / 0.87 | 0.49 / 1.46 / 2.02 |
+| `mldsa_65_hash_sign_digest` | 2,000 | 1.27 / 1.50 / 1.28 | 1.82 / 1.58 / 1.26 | 1.24 / 1.63 / 1.25 | 1.57 / 1.54 / 1.48 | 1.57 / 1.45 / 1.48 | 1.49 / 1.49 / 1.51 |
+| `mldsa_65_sign_extmu` | 2,000 | 1.72 / 2.40 / 1.71 | 1.77 / 2.31 / 1.70 | 1.71 / 2.38 / 1.76 | 2.39 / 2.16 / 2.25 | 2.34 / 2.25 / 2.24 | 2.28 / 1.63 / 1.21 |
+| `mldsa_65_sign_ctx_det` | 2,000 | 1.37 / 0.94 / 1.25 | 1.20 / 1.04 / 1.29 | 1.18 / 0.99 / 1.17 | 1.08 / 0.91 / 0.98 | 1.14 / 1.00 / 0.88 | 0.72 / 1.19 / 1.19 |
+| `x25519_shared_secret` | 2,000 | 1.56 / 1.75 / 0.78 | 1.55 / 1.89 / 0.99 | 1.84 / 1.23 / 3.43 | 1.11 / 1.26 / 1.16 | 1.29 / 1.31 / 1.43 | 0.88 / 0.81 / 1.13 |
+| `x25519_public_from_private` | 2,000 | 1.42 / 2.38 / 2.60 | 2.21 / 2.35 / 1.33 | 2.12 / 0.93 / 1.58 | 1.08 / 0.85 / 2.52 | 0.63 / 1.05 / 1.46 | 1.63 / 2.71 / 1.40 |
+| `ecdh_p256_shared_secret` | 1,000 | 1.84 / 1.46 / 1.14 | 2.21 / 1.75 / 2.14 | 1.42 / 1.50 / 1.96 | 1.27 / 0.78 / 1.15 | 1.52 / 2.19 / 1.65 | 0.98 / 2.31 / 1.02 |
+| `ecdh_p256_public_from_private` | 1,000 | 1.46 / 0.86 / 1.04 | 1.82 / 0.89 / 1.74 | 1.51 / 1.28 / 1.19 | 1.10 / 1.04 / 1.36 | 1.25 / 1.34 / 2.12 | 3.04 / 2.23 / 1.70 |
+| `ecdh_p384_shared_secret` | 400 | 1.84 / 1.07 / 1.83 | 1.89 / 1.49 / 1.93 | 1.22 / 2.48 / 2.06 | 1.82 / 1.29 / 0.81 | 2.04 / 1.87 / 1.84 | 1.94 / 2.51 / 1.68 |
+| `ecdh_p384_public_from_private` | 400 | 0.55 / 1.88 / 0.92 | 1.73 / 1.52 / 1.11 | 1.34 / 0.68 / 1.39 | 0.72 / 0.71 / 2.25 | 1.42 / 2.68 / 0.97 | 1.02 / 1.70 / 0.65 |
+| `hpke_x25519_open` | 1,000 | 1.54 / 1.19 / 1.08 | 0.37 / 0.73 / 1.31 | 2.05 / 0.61 / 1.82 | 1.49 / 1.48 / 1.52 | 1.24 / 1.53 / 1.23 | 2.74 / 0.81 / 3.00 |
+| `hpke_mlkem_768_open` | 1,000 | **58.06** / **60.60** / **60.98** | **39.39** / **36.69** / **37.57** | **54.49** / **57.40** / **58.48** | **29.79** / **32.19** / **28.51** | **48.50** / **48.64** / **46.41** | **34.12** / **31.99** / **38.49** |
+| `hybrid_xwing_decaps` | 1,000 | **54.87** / **49.80** / **60.05** | **39.10** / **34.80** / **28.67** | **54.05** / **48.86** / **51.33** | **23.66** / **25.96** / **20.74** | **45.18** / **44.09** / **45.38** | **19.58** / **25.97** / **24.60** |
+| `hybrid_xwing_decaps_valid` | 1,000 | **25.46** / **53.14** / **27.23** | **15.42** / **34.17** / **15.42** | **23.43** / **51.60** / **27.03** | **26.75** / **25.22** / **21.11** | **48.18** / **45.15** / **47.89** | **31.29** / **14.54** / **34.05** |
+| `hybrid_x25519mlkem768_decaps_valid` | 1,000 | **35.61** / **41.84** / **34.07** | **27.64** / **35.24** / **29.58** | **38.23** / **47.28** / **39.11** | **24.29** / **26.40** / **23.00** | **39.97** / **40.53** / **38.65** | **33.28** / **17.19** / **44.44** |
+| `mlkem_768_decaps_public` | 10,000 | **140.9** / **142.9** / **138.4** | **89.74** / **94.02** / **89.71** | **113.7** / **150.7** / **113.0** | **91.44** / **90.05** / **85.07** | **128.5** / **125.3** / **128.8** | **200.1** / **106.3** / **157.1** |
+| `hpke_mlkem_768_open_secret` | 1,000 | 2.54 / 2.43 / 1.83 | 0.79 / 1.59 / 1.56 | 1.10 / 1.41 / 1.43 | 1.16 / 2.17 / 2.33 | 1.72 / 1.82 / 1.29 | 1.03 / 1.72 / 1.47 |
+| `hpke_mlkem_768_open_secret_z` | 1,000 | 2.45 / 2.03 / 0.62 | 1.30 / 0.66 / 1.00 | 1.71 / 1.55 / 1.68 | 1.56 / 1.42 / 1.13 | 2.41 / 1.35 / 2.04 | 2.09 / 1.47 / 1.60 |
+| `hybrid_xwing_decaps_secret` | 1,000 | 0.70 / 1.77 / 1.99 | 0.64 / 1.91 / 1.74 | 2.53 / 0.99 / 1.61 | 1.89 / 1.63 / 2.38 | 1.34 / 1.72 / 0.78 | 2.05 / 2.89 / 1.92 |
+| `hybrid_xwing_decaps_valid_secret` | 1,000 | 0.48 / 1.05 / 0.97 | 1.72 / 1.76 / 1.18 | 1.71 / 3.66 / 1.31 | 0.88 / 1.55 / 1.10 | 1.58 / 1.14 / 0.71 | 0.78 / 1.67 / 0.79 |
+| `hybrid_x25519mlkem768_decaps_valid_secret` | 1,000 | 2.16 / 0.75 / 2.29 | 1.67 / 1.64 / 0.77 | 0.28 / 0.97 / 1.35 | 1.68 / 1.39 / 1.27 | 0.80 / 1.23 / 2.18 | 1.56 / 1.07 / 0.65 |
+| `hpke_mlkem1024_p384_open` | 1,000 | **98.51** / **89.99** / **92.91** | **40.41** / **28.19** / **31.85** | **59.52** / **62.19** / **55.19** | **21.71** / **24.87** / **15.40** | **33.71** / **38.01** / **32.68** | 1.59 / **4.97** / **4.63** |
+| `hpke_mlkem1024_p384_open_secret` | 1,000 | 1.96 / 1.16 / 1.94 | 1.12 / 0.73 / 2.04 | 1.97 / 2.08 / 1.88 | 2.03 / 1.92 / 1.92 | 1.40 / 0.60 / 1.82 | 1.94 / 1.74 / 0.96 |
+| `hpke_mlkem1024_p384_open_public` | 1,000 | **52.73** / **50.60** / **48.72** | **26.51** / **26.20** / **17.88** | **39.98** / **40.84** / **32.94** | **13.70** / **16.65** / **10.01** | **37.30** / **32.31** / **37.39** | **4.66** / **6.08** / **5.15** |
+| `mlkem_1024_decaps` | 10,000 | **202.0** / **257.6** / **197.5** | **105.5** / **145.6** / **120.7** | **194.1** / **251.3** / **190.2** | **142.8** / **140.4** / **142.2** | **202.3** / **202.7** / **205.1** | **146.8** / **150.2** / **157.2** |
+| `mlkem_1024_decaps_secret` | 10,000 | **6.34** / **7.86** / 0.98 | 1.03 / 2.22 / 1.36 | **5.16** / **6.71** / 2.49 | 1.01 / 1.63 / 0.29 | 1.95 / 3.25 / 1.95 | 2.09 / 1.87 / 1.97 |
+| `mlkem_1024_decaps_public` | 10,000 | **252.8** / **183.9** / **255.8** | **155.3** / **124.0** / **153.8** | **250.8** / **178.7** / **246.2** | **111.1** / **115.2** / **110.8** | **142.2** / **139.2** / **142.5** | **110.5** / **110.4** / **116.4** |
+| `mlkem_768_decaps_secret_rej` | 10,000 | 3.69 / **4.92** / 1.10 | 1.94 / 1.94 / 1.29 | **7.13** / 3.28 / 1.62 | 0.88 / 2.23 / 1.53 | 1.37 / 2.42 / 1.47 | 2.11 / 0.96 / 0.77 |
+| `mlkem_768_decaps_ct` | 10,000 | 1.88 / 1.76 / 1.35 | 2.43 / 1.25 / 1.73 | 2.59 / 1.93 / 2.64 | 0.55 / 0.71 / 2.02 | 1.22 / 0.86 / 1.74 | 1.36 / 1.06 / 1.69 |
+| `mlkem_1024_decaps_secret_rej` | 10,000 | **5.93** / **9.23** / 1.72 | 1.80 / 1.54 / 1.65 | **6.30** / **5.30** / 2.47 | 1.18 / 1.97 / 0.96 | 1.96 / 2.91 / 1.37 | 1.46 / 1.33 / 0.56 |
+| `mlkem_1024_decaps_ct` | 10,000 | 1.18 / 1.63 / 1.75 | 1.33 / 1.49 / 0.59 | 3.69 / 3.60 / 2.17 | 1.61 / 1.27 / 1.01 | 1.49 / 1.68 / 2.39 | 1.34 / 1.47 / 1.64 |
+| `mlkem_768_decaps_null` | 10,000 | 3.77 / **7.01** / 1.44 | 1.73 / 2.18 / 1.59 | 3.48 / **4.91** / 0.70 | 1.16 / 1.36 / 0.86 | 2.82 / 1.11 / 1.75 | 1.34 / 1.47 / 2.41 |
+| `mlkem_1024_decaps_null` | 10,000 | **7.98** / **7.70** / 2.37 | 1.87 / 1.56 / 1.51 | **7.17** / **6.06** / 1.30 | 1.98 / 1.93 / 2.24 | 1.21 / 1.47 / 1.55 | 2.87 / 1.68 / 1.57 |
+| `uov_ip_sign_null` | 1,000 | **5.79** / **7.26** / 1.10 | 1.50 / 2.14 / 0.95 | **8.37** / **5.15** / 1.80 | 1.73 / 1.45 / 2.32 | 2.60 / 0.71 / 0.94 | 2.39 / 0.75 / 1.26 |
+
+The targets that ran with a batch larger than 1 on at least one arm64 platform in run 1,
+with the time of one call (the other targets ran with batch 1 on all three; batch 1 on
+56 of the 73 targets on Linux, 55 on macOS, 43 on Windows, where one step is 100 ns):
+
+| Target | `linux-arm64`: time per call, batch | `macos-arm64`: time per call, batch | `windows-arm64`: time per call, batch |
+|---|---|---|---|
+| `aead_aes_gcm_encrypt` | 3,324 ns, 2 | 3,052 ns, 4 | 4,050 ns, 16 |
+| `aead_aes_gcm_decrypt` | 3,340 ns, 2 | 3,052 ns, 8 | 4,050 ns, 16 |
+| `aead_aes_gcm_reject` | 2,348 ns, 2 | 2,117 ns, 16 | 3,016 ns, 32 |
+| `aead_chacha20_poly1305_encrypt` | 469 ns, 16 | 467 ns, 32 | 598 ns, 128 |
+| `aead_chacha20_poly1305_decrypt` | 472 ns, 16 | 471 ns, 64 | 603 ns, 128 |
+| `aead_aes_kw_wrap` | 15,496 ns, 1 | 14,708 ns, 1 | 16,950 ns, 4 |
+| `aead_aes_kw_unwrap` | 18,024 ns, 1 | 17,625 ns, 2 | 19,650 ns, 4 |
+| `aead_aes_gcm_encrypt_hw` | 960 ns, 8 | 914 ns, 16 | 1,570 ns, 64 |
+| `aead_aes_gcm_decrypt_hw` | 982 ns, 8 | 928 ns, 32 | 1,591 ns, 64 |
+| `aead_aes_gcm_reject_hw` | 915 ns, 8 | 898 ns, 32 | 1,534 ns, 64 |
+| `aead_aes_kw_wrap_hw` | 1,492 ns, 4 | 1,662 ns, 16 | 2,056 ns, 32 |
+| `aead_aes_kw_unwrap_hw` | 1,416 ns, 4 | 1,617 ns, 16 | 1,969 ns, 32 |
+| `rijndael256` | 31,944 ns, 1 | 33,500 ns, 1 | 32,300 ns, 2 |
+| `ascon_aead128` | 344 ns, 16 | 412 ns, 64 | 350 ns, 256 |
+| `kdf_hmac_sha256` | 1,312 ns, 4 | 1,789 ns, 16 | 2,484 ns, 32 |
+| `kdf_hmac_sha3_256` | 3,284 ns, 2 | 2,682 ns, 8 | 3,956 ns, 16 |
+| `kdf_hmac_verify` | 1,354 ns, 4 | 1,781 ns, 16 | 2,884 ns, 32 |
+| `kdf_hkdf_sha256` | 3,372 ns, 2 | 4,453 ns, 8 | 6,988 ns, 8 |
+| `mlkem_768_decaps` | 30,776 ns, 1 | 24,208 ns, 1 | 39,000 ns, 2 |
+| `mlkem_768_decaps_valid` | 30,712 ns, 1 | 24,125 ns, 1 | 39,000 ns, 2 |
+| `mlkem_768_decaps_reject` | 30,296 ns, 1 | 23,417 ns, 1 | 38,700 ns, 2 |
+| `mlkem_768_decaps_secret` | 30,320 ns, 1 | 23,417 ns, 1 | 38,700 ns, 2 |
+| `ascon_aead128_ex_enc` | 342 ns, 16 | 409 ns, 64 | 352 ns, 256 |
+| `ascon_aead128_ex_dec` | 342 ns, 16 | 411 ns, 64 | 353 ns, 256 |
+| `x25519_shared_secret` | 39,896 ns, 1 | 31,333 ns, 1 | 40,250 ns, 2 |
+| `x25519_public_from_private` | 39,864 ns, 1 | 31,333 ns, 1 | 40,250 ns, 2 |
+| `mlkem_768_decaps_public` | 30,648 ns, 1 | 23,375 ns, 1 | 39,000 ns, 2 |
+| `mlkem_768_decaps_secret_rej` | 30,288 ns, 1 | 23,167 ns, 1 | 38,700 ns, 2 |
+| `mlkem_768_decaps_ct` | 30,256 ns, 1 | 23,167 ns, 1 | 38,650 ns, 2 |
+| `mlkem_768_decaps_null` | 30,256 ns, 1 | 23,125 ns, 1 | 38,650 ns, 2 |
+
+**The eleven targets that vary public key material** (`mlkem_768_decaps`,
+`mlkem_768_decaps_valid`, `mlkem_768_decaps_public`, `mlkem_1024_decaps`,
+`mlkem_1024_decaps_public`, `hpke_mlkem_768_open`, `hpke_mlkem1024_p384_open`,
+`hpke_mlkem1024_p384_open_public`, `hybrid_xwing_decaps`, `hybrid_xwing_decaps_valid`,
+`hybrid_x25519mlkem768_decaps_valid`) are flagged on all three arm64 platforms in every
+run, with max|t| from 15 to 258, and on the x86_64 platforms with one exception
+(`hpke_mlkem1024_p384_open` in run 1 on `macos-x86_64`: 1.59; it reads 4.97 and 4.63 in the
+other two runs, and 11.6 to 24.2 for its public-only control at 50,000 samples). This is
+the public-data effect of 5a and 5d on six more machines and a second architecture: the
+controls that vary nothing but the public seed ρ are flagged as strongly as the targets
+with fresh key pairs, on arm64 as on x86_64. On the Neoverse-N2 the class with varying
+public material is slower in the median by 1.8 to 1.9 microseconds for ML-KEM-768 and by
+4.6 microseconds for ML-KEM-1024 (calls of 30 and 43 microseconds; level `extreme`).
+
+**The other 62 targets** at this level, per platform:
+
+| Platform | Run 1 | Run 2 | Run 3 (`prime=1`) |
+|---|---|---|---|
+| `linux-arm64` | 6 flagged: `mlkem_1024_decaps_null` 7.98, `mlkem_1024_decaps_secret` 6.34, `mlkem_768_decaps_secret` 6.23, `mlkem_1024_decaps_secret_rej` 5.93, `uov_ip_sign_null` 5.79, `qruov_sign` 4.56 | 8 flagged: `mlkem_1024_decaps_secret_rej` 9.23, `mlkem_1024_decaps_secret` 7.86, `mlkem_1024_decaps_null` 7.70, `uov_ip_sign_null` 7.26, `mlkem_768_decaps_null` 7.01, `mlkem_768_decaps_secret` 5.65, `aead_aes_kw_wrap` 5.23, `mlkem_768_decaps_secret_rej` 4.92 | 1 flagged: `qruov_q7_sign` 5.98; largest of the others 3.17 |
+| `macos-arm64` | none; largest 3.56 | none; largest 2.97 | none; largest 3.44 |
+| `windows-arm64` | 6 flagged: `uov_ip_sign_null` 8.37, `uov_ip_sign` 8.04, `mlkem_1024_decaps_null` 7.17, `mlkem_768_decaps_secret_rej` 7.13, `mlkem_1024_decaps_secret_rej` 6.30, `mlkem_1024_decaps_secret` 5.16 | 6 flagged: `uov_ip_sign` 8.46, `mlkem_1024_decaps_secret` 6.71, `mlkem_1024_decaps_null` 6.06, `mlkem_1024_decaps_secret_rej` 5.30, `uov_ip_sign_null` 5.15, `mlkem_768_decaps_null` 4.91 | none; largest 4.42 (`uov_ip_sign`) |
+| `linux-x86_64` | none; largest 3.58 | none; largest 2.86 | none; largest 2.52 |
+| `windows-x86_64` | 8 flagged: `aead_aes_gcm_reject` 14.76, `kdf_hkdf_sha256` 11.57, `aead_aes_kw_wrap` 8.96, `aead_chacha20_poly1305_encrypt` 8.94, `aead_aes_kw_unwrap` 8.20, `aead_aes_gcm_encrypt` 7.54, `aead_aes_gcm_decrypt` 5.89, `aead_aes_gcm_reject_hw` 5.09 | 7 flagged: `aead_aes_gcm_reject` 25.51, `aead_aes_gcm_decrypt` 20.35, `aead_aes_kw_unwrap` 12.21, `aead_aes_gcm_reject_hw` 8.06, `aead_chacha20_poly1305_encrypt` 7.36, `aead_aes_gcm_encrypt` 6.16, `aead_aes_gcm_decrypt_hw` 4.56 | 4 flagged: `aead_aes_kw_wrap` 24.13, `kdf_hkdf_sha256` 10.04, `aead_aes_gcm_decrypt` 9.64, `hctr2_aes256` 4.74 |
+| `macos-x86_64` | none; largest 3.04 | none; largest 2.99 | none; largest 3.45 |
+
+At this level three of the six machines show nothing but the public-data effect in any of
+their runs: the M1, the Xeon under Linux and the Core i7 under macOS. The other three show flags on targets
+that have nothing public to vary, and those flags are the subject of the rest of this
+section. They fall into three groups: the ML-KEM targets and their null controls on the two
+Neoverse-N2 machines, which the null controls and priming explain; the UOV and QR-UOV
+signing targets on the same two machines, which are **not** resolved; and a family of
+symmetric targets on the Windows x86_64 runner, which got null controls in the last run.
+
+#### The analysis targets at the level `extreme`
+
+The targets that take part in the analysis were measured four more times on every platform
+at the level `extreme`: 500,000 samples for the ML-KEM targets, 50,000 for the others.
+Passes 1 and 2 with the defaults, passes 3 and 4 with `prime=1`. All of them run with batch
+1 on Linux and macOS; on Windows arm64, where 512 steps are 51 microseconds, the eight
+ML-KEM-768 targets run with batch 2. Run 50640696661.
+
+| Target | Samples | `linux-arm64` | `macos-arm64` | `windows-arm64` | `linux-x86_64` | `windows-x86_64` | `macos-x86_64` |
+|---|---|---|---|---|---|---|---|
+| `mlkem_768_decaps_null` | 500,000 | **27.02** / **51.22** / 3.11 / 1.25 | 2.53 / 2.20 / 1.42 / 1.52 | **27.61** / **22.64** / 1.46 / 2.26 | 3.35 / 2.27 / 1.22 / 1.84 | **9.05** / **5.00** / 1.64 / 1.36 | 1.54 / 3.92 / 0.94 / 1.92 |
+| `mlkem_1024_decaps_null` | 500,000 | **64.02** / **50.78** / 2.94 / 1.35 | 2.49 / 2.22 / 1.69 / 1.88 | **47.16** / **42.34** / 1.58 / 0.52 | 1.02 / 1.30 / 2.69 / 1.02 | 3.28 / 1.55 / 4.04 / 1.97 | 2.77 / 1.54 / 1.22 / 2.32 |
+| `uov_ip_sign_null` | 50,000 | **37.50** / **37.37** / **8.53** / **9.65** | 4.14 / 3.63 / 1.83 / 1.10 | **21.58** / **34.43** / **17.77** / **32.20** | **6.11** / **9.42** / 2.90 / 2.14 | 3.76 / **8.31** / 1.86 / 2.21 | 3.12 / 0.75 / 1.99 / 1.48 |
+| `mlkem_768_decaps` | 500,000 | **1024.1** / **1030.6** / **1015.9** / **1034.1** | **581.4** / **567.8** / **590.5** / **614.8** | **821.6** / **820.5** / **825.3** / **826.5** | **631.4** / **630.3** / **631.9** / **621.6** | **879.1** / **907.2** / **899.0** / **900.0** | **699.4** / **795.6** / **613.2** / **481.4** |
+| `mlkem_768_decaps_valid` | 500,000 | **986.6** / **981.1** / **981.8** / **977.8** | **553.6** / **573.6** / **537.3** / **558.8** | **803.0** / **805.5** / **802.5** / **805.5** | **636.5** / **634.8** / **632.6** / **625.9** | **870.8** / **871.3** / **870.0** / **868.3** | **909.2** / **841.2** / **564.8** / **673.8** |
+| `mlkem_768_decaps_reject` | 500,000 | **11.59** / **17.65** / 2.71 / 2.12 | 1.43 / 1.72 / 1.25 / 1.18 | **11.78** / **15.82** / 1.57 / 3.28 | 2.17 / 2.25 / 1.27 / 1.58 | 3.65 / 2.76 / 1.75 / 1.30 | 2.14 / 2.83 / 1.70 / 1.14 |
+| `mlkem_768_decaps_secret` | 500,000 | **55.59** / **29.49** / 1.05 / 1.40 | 1.14 / 2.54 / 2.37 / 1.71 | **26.89** / **29.43** / 1.73 / 2.17 | 1.25 / 0.84 / 1.12 / 2.02 | 1.62 / **7.21** / 2.35 / 1.96 | 1.69 / 1.05 / 1.14 / 1.89 |
+| `mlkem_768_decaps_secret_rej` | 500,000 | **54.23** / **37.73** / 2.96 / 2.19 | 2.41 / 0.74 / 2.12 / 0.91 | **30.22** / **26.57** / 1.17 / 1.41 | 1.45 / 2.91 / 1.53 / 1.50 | 2.99 / 1.65 / 1.99 / 1.56 | 2.62 / 3.20 / 0.79 / 1.96 |
+| `mlkem_768_decaps_ct` | 500,000 | **13.53** / **4.62** / 0.47 / 1.75 | 1.47 / 1.84 / 1.87 / 1.74 | **11.65** / **13.03** / 0.90 / 1.74 | 1.68 / 1.45 / 0.44 / 2.03 | 3.05 / 1.04 / 0.67 / 1.59 | 1.13 / 3.13 / 2.74 / 1.38 |
+| `mlkem_768_decaps_public` | 500,000 | **1005.3** / **997.5** / **995.9** / **998.8** | **551.4** / **549.3** / **583.5** / **549.0** | **805.8** / **809.7** / **812.0** / **812.4** | **629.0** / **624.4** / **627.6** / **635.7** | **857.0** / **854.1** / **856.7** / **855.1** | **670.6** / **625.6** / **591.0** / **631.0** |
+| `mlkem_1024_decaps` | 500,000 | **1748.7** / **1749.0** / **1749.3** / **1754.3** | **1024.5** / **1027.3** / **1053.1** / **983.0** | **1681.6** / **1686.6** / **1684.2** / **1682.5** | **1025.4** / **1029.7** / **1016.0** / **1014.7** | **1373.2** / **1387.2** / **1373.7** / **1377.2** | **858.8** / **676.4** / **624.2** / **305.1** |
+| `mlkem_1024_decaps_secret` | 500,000 | **66.15** / **74.76** / 2.09 / 0.22 | 1.79 / 1.53 / 1.97 / 1.30 | **44.13** / **44.16** / 1.44 / 0.93 | 1.59 / 1.73 / 1.29 / 1.53 | 1.54 / 1.45 / 1.30 / 1.98 | 0.74 / 1.00 / 0.45 / 1.30 |
+| `mlkem_1024_decaps_secret_rej` | 500,000 | **57.75** / **73.24** / 1.42 / 1.35 | 1.93 / 1.54 / 2.32 / 1.61 | **41.78** / **45.18** / 0.77 / 2.60 | 0.91 / 2.84 / 0.84 / 1.04 | **5.66** / 4.30 / 1.00 / 3.49 | 2.58 / 1.69 / 1.79 / 1.69 |
+| `mlkem_1024_decaps_ct` | 500,000 | **22.89** / **18.92** / 0.66 / 1.60 | 1.10 / 1.17 / 1.36 / 2.18 | **16.14** / **17.04** / 0.94 / 1.17 | 2.20 / 1.55 / 0.77 / 1.66 | **5.02** / 1.52 / 1.20 / 1.13 | 1.43 / 0.87 / 2.35 / 1.76 |
+| `mlkem_1024_decaps_public` | 500,000 | **1765.2** / **1761.5** / **1774.5** / **1761.8** | **972.3** / **1083.9** / **1075.2** / **1076.3** | **1708.9** / **1712.5** / **1712.5** / **1704.0** | **1034.2** / **1035.7** / **1016.4** / **1022.8** | **1369.8** / **1374.1** / **1395.9** / **1369.8** | **764.0** / **659.1** / **608.0** / **621.2** |
+| `hpke_mlkem_768_open_secret` | 50,000 | **5.08** / **6.16** / 1.65 / 3.09 | 1.11 / 1.91 / 1.10 / 2.35 | 3.73 / 1.39 / 2.35 / 0.17 | 1.36 / 1.43 / 2.25 / 1.63 | 1.29 / 2.22 / 1.73 / 1.80 | 2.14 / 1.15 / 1.57 / 0.76 |
+| `hpke_mlkem_768_open_secret_z` | 50,000 | **5.23** / **5.60** / 1.57 / 1.22 | 1.58 / 3.47 / 1.21 / 0.99 | 3.10 / 1.77 / 2.57 / 1.57 | 1.88 / 1.05 / 1.74 / 1.25 | 1.91 / 1.94 / 1.38 / 1.05 | 1.37 / 1.84 / 0.59 / 0.99 |
+| `hybrid_xwing_decaps_secret` | 50,000 | **5.55** / 3.78 / 1.13 / 1.74 | 1.46 / 0.82 / 1.51 / 1.74 | 3.51 / **6.31** / 1.96 / 1.24 | 1.71 / 0.84 / 2.00 / 1.60 | 1.63 / 1.91 / 1.18 / 0.65 | 2.51 / 0.65 / 1.70 / 1.42 |
+| `hybrid_xwing_decaps_valid_secret` | 50,000 | 3.96 / 4.40 / 0.65 / 2.31 | 1.06 / 0.56 / 1.41 / 2.47 | 3.77 / 1.91 / 1.11 / 1.07 | 1.49 / 1.52 / 1.43 / 1.49 | 2.89 / 1.51 / 1.67 / 0.93 | 1.18 / 1.06 / 1.68 / 1.10 |
+| `hybrid_x25519mlkem768_decaps_valid_secret` | 50,000 | 2.07 / 3.53 / 1.93 / 1.68 | 1.26 / 2.22 / 1.04 / 1.02 | 1.05 / 1.30 / 2.83 / 1.10 | 1.06 / 1.01 / 1.42 / 1.46 | 1.84 / 2.14 / 1.41 / 1.82 | 0.85 / 1.80 / 1.22 / 0.94 |
+| `hpke_mlkem1024_p384_open_secret` | 50,000 | 1.08 / 3.28 / 0.91 / 0.76 | 1.77 / 1.70 / 1.59 / 2.67 | 1.88 / 1.39 / 1.53 / 1.15 | 1.45 / 1.94 / 0.95 / 0.95 | 1.31 / 1.31 / 1.33 / 1.65 | 0.92 / 2.09 / 1.49 / 1.17 |
+| `hpke_mlkem1024_p384_open_public` | 50,000 | **350.8** / **356.4** / **357.8** / **357.9** | **120.7** / **149.4** / **150.8** / **146.7** | **270.1** / **274.2** / **271.4** / **240.2** | **101.8** / **99.74** / **90.31** / **88.28** | **246.6** / **224.3** / **210.9** / **258.2** | **11.60** / **13.06** / **18.15** / **24.23** |
+| `uov_ip_sign` | 50,000 | **34.77** / **15.45** / **16.89** / **12.48** | 1.77 / 1.26 / 2.03 / 1.57 | **57.72** / **48.92** / **21.60** / **30.16** | **6.07** / 3.66 / 2.00 / 0.78 | 1.92 / **5.21** / **5.79** / 2.37 | 2.37 / 2.33 / 0.88 / 1.29 |
+
+##### What the first arm64 runs showed, and why it was not accepted as it stood
+
+In the first run (50629804538) the two secret-only ML-KEM targets and `uov_ip_sign` were
+flagged on the two arm64 runners with the same kind of processor (Linux reports
+Neoverse-N2, Windows reports Cobalt 100) and on no other. max|t| of run 1 / run 2:
+
+| Target | `linux-arm64` | `windows-arm64` | `macos-arm64` | the three x86_64 runners |
+|---|---|---|---|---|
+| `mlkem_768_decaps_secret` (10,000 samples) | **6.01** / **6.65** | 4.12 / 4.34 | 1.62 / 1.24 | 0.68 to 2.57 |
+| `mlkem_1024_decaps_secret` (10,000) | **8.40** / **15.06** | **4.82** / **9.26** | 1.66 / 0.90 | 0.87 to 2.02 |
+| `uov_ip_sign` (1,000) | **5.71** / **9.33** | **7.03** / 4.48 | 1.81 / 2.09 | 0.63 to 2.79 |
+
+A secret-only target that is flagged reproducibly, on two operating systems, on one kind of
+processor, is what a real leak on that processor would look like. It was treated as one
+until shown otherwise. Two things did not fit, in the second run at 500,000 samples:
+
+- On the `linux-arm64` runner **every** ML-KEM target of the analysis set was flagged, also
+  `mlkem_768_decaps_reject` (9.6 and 9.9), whose two classes differ in one bit of the
+  public ciphertext, and the new `_ct` and `_secret_rej` targets. The size of the flag
+  followed the number of bytes that `prep()` copies out of the pool for class 1, not what
+  those bytes mean: 10 to 16 where the 1,088-byte ciphertext of ML-KEM-768 comes from the
+  pool (`_reject`, `_ct`), 25 to 27 for the 1,568-byte ciphertext of ML-KEM-1024, 27 to 60
+  where a key of 2,400 or 3,168 bytes does.
+- The difference between the class medians was at most one step of the counter: 0 or 8 ns
+  on calls of 30,000 to 43,000 ns, at most 0.03 %, the class with the random secret being
+  the slower one.
+
+That pattern points at the measurement. The memcheck runs of section 1a had shown no branch
+and no address that depends on a secret in the same code built by the same compiler.
+
+##### The null controls
+
+`prep(i)` copies the secret of a sample into one fixed working buffer, so that the timed
+call reads the same addresses in both classes (the cache artefact of 5d was removed that
+way). What it copies **from** still differs: class 0 always reads pool entry 0, class 1 one
+of 16 other entries. Entry 0 is used by every second sample; each of the others once in 32
+samples. The timed call can then start from different cache contents although its input is
+in the same place.
+
+A null control makes that the only difference: all 17 pool entries hold the same bytes
+(one genuine ML-KEM key, or one UOV key pair), so the timed call gets identical input in
+every sample of both classes. Whatever it shows is produced by the harness on that machine.
+The third run (50636325336) was the first with null controls; 500,000 samples (50,000 for
+UOV), passes 1 / 2, no priming:
+
+| Target | `linux-arm64` (Neoverse-N2) | `macos-arm64` (M1) | `linux-x86_64` (EPYC 9V45) | `windows-x86_64` (EPYC 7763) | `macos-x86_64` (Core i7-8700B) |
+|---|---|---|---|---|---|
+| `mlkem_768_decaps_null` | **59.1** / **71.2** | 1.39 / 1.07 | 2.81 / 0.71 | 1.51 / **5.61** | 1.08 / 0.85 |
+| `mlkem_768_decaps_secret` | **68.0** / **29.4** | 0.79 / 1.32 | 0.88 / 1.29 | **18.3** / **8.63** | 2.48 / 1.40 |
+| `mlkem_768_decaps_reject` | **26.6** / **6.82** | 1.26 / 1.02 | 1.61 / 2.37 | **9.04** / **5.34** | 1.17 / 1.16 |
+| `mlkem_1024_decaps_null` | **59.8** / **54.1** | 1.20 / 2.85 | 3.65 / 2.06 | **6.49** / 3.25 | 1.58 / 1.95 |
+| `mlkem_1024_decaps_secret` | **58.6** / **80.0** | 1.18 / 0.83 | 1.65 / 1.32 | **14.3** / 1.02 | 3.14 / 1.25 |
+| `uov_ip_sign_null` | **10.9** / **51.9** | 1.36 / 2.36 | 2.35 / 2.13 | **11.5** / **12.2** | 0.98 / 1.01 |
+| `uov_ip_sign` | **68.2** / **30.8** | 2.22 / 1.18 | 2.37 / 0.91 | 2.90 / 3.93 | 1.21 / 2.71 |
+
+**With identical input in both classes the Neoverse-N2 runner gives max|t| of 54 to 71 for
+ML-KEM decapsulation, as much as for the secret-only targets on the same machine in the
+same run.** On the EPYC 7763 Windows runner the UOV null control is flagged in both passes
+and the two ML-KEM null controls in one pass each. On the M1, the EPYC 9V45 and the Core i7
+runners the null controls and every secret-only target are below 4.5. The table above
+(run 50640696661, passes 1 and 2) shows the same on other machines of the same labels:
+null controls of 21.6 to 64.0 on both Neoverse-N2 runners; on the Linux x86_64 runner the
+UOV null control (6.11 and 9.42); on the Windows x86_64 runner `mlkem_768_decaps_null`
+(9.05 and 5.00) and, in one pass, the UOV null control (8.31); nothing on the M1 and the
+Core i7. So:
+
+- The flags on the secret-only ML-KEM targets on these runners are **not evidence that the
+  running time depends on a secret**: the same machines produce them when nothing differs.
+- They are a defect of the measurement that the earlier sections had no control for. It
+  shows on some machines and not on others, and under the same runner label in one run and
+  not in another.
+- On a machine whose null control is flagged, the harness cannot see a real difference
+  smaller than its own artefact. On the Neoverse-N2 runners that is about one counter step
+  in the class medians (8 ns, 0.03 % of an ML-KEM decapsulation) at 500,000 samples.
+
+##### Priming
+
+`ct_dudect <target> <level> prime=1` makes the two classes read the same amount from the
+pool before the timed call. It changes nothing in what the timed call computes: the working
+buffers hold the same bytes as without it. A difference that is caused by the data
+survives priming (the public-data targets below are flagged as strongly with it as without
+it); a difference that disappears with it was caused by what happened before the call. Its first form (third run, arm64 only) copied the randomly
+drawn pool entry and then the entry of the class. Pass 3 of that run on the Neoverse-N2
+runner, next to the unprimed passes:
+
+| Target | unprimed, passes 1 / 2 | first form of priming, pass 3 | class medians, random minus fixed, passes 1 / 2 / 3 |
+|---|---|---|---|
+| `mlkem_768_decaps_null` | **59.1** / **71.2** | 3.20 | 0 / +8 / 0 ns |
+| `mlkem_1024_decaps_null` | **59.8** / **54.1** | **22.6** | +8 / +8 / −8 ns |
+| `uov_ip_sign_null` | **10.9** / **51.9** | **12.0** | +160 / +384 / −56 ns |
+| `mlkem_768_decaps_secret` | **68.0** / **29.4** | **19.2** | 0 / 0 / −8 ns |
+| `mlkem_1024_decaps_secret` | **58.6** / **80.0** | **11.5** | +8 / +8 / −8 ns |
+| `mlkem_768_decaps_reject` | **26.6** / **6.82** | 3.20 | 0 / 0 / 0 ns |
+| `mlkem_1024_decaps_ct` | **41.9** / **37.1** | 2.34 | +8 / +8 / 0 ns |
+| `hpke_mlkem_768_open_secret` | **18.4** / **14.6** | 0.76 | +8 / +8 / 0 ns |
+| `uov_ip_sign` | **68.2** / **30.8** | **9.65** | +472 / +328 / −64 ns |
+
+It removed most of the effect and turned the rest around: with that form class 0 read two
+different pool entries (the drawn one and entry 0) and class 1 the drawn one twice, so now
+the fixed class was the one with more to fetch, and the sign of the difference changed. At
+the level `normal` the same job showed no flag on any secret-only or null target with
+priming (largest 4.43, `mlkem_1024_decaps_null`), against 7 and 11 such flags without it in
+its runs 1 and 2.
+
+The final form copies the drawn entry, then entry 0, then the entry of the class: both
+classes read the same two entries, and only the order of the last two copies differs. It
+is an option on all six platforms and not the default, because every dudect number of
+sections 5a to 5d was measured without it. Its effect in run 50640696661, largest max|t|
+over the group, passes 1 and 2 (unprimed) against passes 3 and 4 (primed):
+
+| Platform | the two ML-KEM null controls, unprimed | primed | the 13 ML-KEM targets without a public difference, unprimed | primed | `uov_ip_sign_null`, unprimed | primed | `uov_ip_sign`, unprimed | primed |
+|---|---|---|---|---|---|---|---|---|
+| `linux-arm64` | **64.0** / **51.2** | 3.11 / 1.35 | **66.2** / **74.8** | 2.96 / 3.09 | **37.5** / **37.4** | **8.53** / **9.65** | **34.8** / **15.5** | **16.9** / **12.5** |
+| `windows-arm64` | **47.2** / **42.3** | 1.58 / 2.26 | **44.1** / **45.2** | 2.83 / 3.28 | **21.6** / **34.4** | **17.8** / **32.2** | **57.7** / **48.9** | **21.6** / **30.2** |
+| `macos-arm64` | 2.53 / 2.22 | 1.69 / 1.88 | 2.41 / 3.47 | 2.37 / 2.67 | 4.14 / 3.63 | 1.83 / 1.10 | 1.77 / 1.26 | 2.03 / 1.57 |
+| `linux-x86_64` | 3.35 / 2.27 | 2.69 / 1.84 | 2.20 / 2.91 | 2.25 / 2.03 | **6.11** / **9.42** | 2.90 / 2.14 | **6.07** / 3.66 | 2.00 / 0.78 |
+| `windows-x86_64` | **9.05** / **5.00** | 4.04 / 1.97 | **5.66** / **7.21** | 2.35 / 3.49 | 3.76 / **8.31** | 1.86 / 2.21 | 1.92 / **5.21** | **5.79** / 2.37 |
+| `macos-x86_64` | 2.77 / 3.92 | 1.22 / 2.32 | 2.62 / 3.20 | 2.74 / 1.96 | 3.12 / 0.75 | 1.99 / 1.48 | 2.37 / 2.33 | 0.88 / 1.29 |
+
+(The 13 targets: `mlkem_768_decaps_reject`, `_secret`, `_secret_rej`, `_ct`,
+`mlkem_1024_decaps_secret`, `_secret_rej`, `_ct`, `hpke_mlkem_768_open_secret`,
+`hpke_mlkem_768_open_secret_z`, `hybrid_xwing_decaps_secret`,
+`hybrid_xwing_decaps_valid_secret`, `hybrid_x25519mlkem768_decaps_valid_secret`,
+`hpke_mlkem1024_p384_open_secret`. The two `_ct` targets vary a ciphertext, which is
+public, and the message in it; `_reject` varies one ciphertext bit.)
+
+With priming, **on all six machines both ML-KEM null controls and all 13 targets are below
+4.5 in both passes** (largest value 4.04, a null control on the Windows x86_64 runner;
+largest of the 13 targets 3.49), at 500,000 samples for the ML-KEM targets and 50,000 for
+the HPKE and hybrid ones. At the level `normal` no ML-KEM target without a public
+difference is flagged with priming on any platform (run 3 of the table of all targets).
+The public-data targets are untouched by priming: on every machine they are flagged in the
+primed passes as in the unprimed ones (18 to 1,775).
+
+Priming does not repair everything:
+
+- **UOV.** On the two Neoverse-N2 runners `uov_ip_sign_null` stays flagged with priming
+  (8.5 to 32.2), so for a key of 278,087 bytes the harness still produces a difference on
+  these machines when nothing differs. `uov_ip_sign` is flagged there too, at about the
+  same level as its null control on Windows (21.6 and 30.2 against 17.8 and 32.2) and above
+  it on Linux (16.9 and 12.5 against 8.5 and 9.7; medians +144 and +96 ns on a call of
+  309,000 ns against +88 and +24 ns). On the other four machines both are below 4.5 with
+  priming, with one exception (`uov_ip_sign` 5.79 in pass 3 on the Windows x86_64 runner,
+  2.37 in pass 4).
+- It is a patch on the measurement loop, not a different design: the two classes still
+  read from different places, only equally much. A pool in which the fixed secret is
+  stored 16 times as well, so that both classes draw an entry the same way, would remove
+  the asymmetry at the root. That changes every target's set-up and all earlier numbers
+  with it, and was not done here.
+
+##### What is not resolved
+
+Reported as they are; none of these was explained away, and none was confirmed as a leak.
+
+1. **`uov_ip_sign` on the Neoverse-N2 runners.** Flagged with and without priming, more
+   strongly than its null control in the two primed passes on Linux, level with it on
+   Windows. The target is a mixed one: every pool entry is a fresh key pair, so public key
+   material varies with the secret (as in `mlkem_768_decaps`), and there is no secret-only
+   and no public-only variant of it. On the other four machines it shows nothing with
+   priming. What the runs can say: on these two machines the harness cannot measure this
+   target (its null control is flagged). What they cannot say: whether UOV signing has a
+   key-dependent running time on this processor. Memcheck on arm64 reports 0 contexts for
+   all five UOV targets (section 1a). To settle it: a pool design whose null control is
+   clean for keys of this size, variants that hold the public part fixed, and a dedicated
+   machine of this kind.
+2. **`qruov_q7_sign` and `qruov_sign` on the Neoverse-N2 runners.** 400 samples each. Over
+   all five workflow runs, on the Linux arm64 runner (13 runs of all targets):
+   `qruov_q7_sign` 4.91 and 5.98 in two runs, 1.12 to 4.05 in the others; `qruov_sign` 5.90
+   and 4.56 in two runs, 1.23 to 4.40 in the others. On the Windows arm64 runner (8 runs):
+   `qruov_sign` 5.29 in one run and 4.47 and 4.32 in two more, `qruov_q7_sign` at most 2.42.
+   On the other four platforms neither target is above 3.96 in any run. Two of the five
+   flags are from primed runs. Both targets use a fresh key pair per sample, and section 5d
+   names this scheme as one where a public-data effect is possible (signing re-expands
+   public matrices by rejection sampling; q = 7 has the highest rejection rate). No variant
+   isolates it, and 400 samples on a shared machine do not decide it.
+3. **Symmetric targets of `nc_aead` and `nc_kdf` on the Windows x86_64 runner.** The label
+   `windows-2022` ran `ct_dudect all normal` nine times in the four workflow runs (twice in
+   each of the first three, three times in the fourth, the last of them with priming). A
+   family of targets was flagged in some of these runs and not in others:
+
+   | Target | Flagged in … of 9 runs | The values above 4.5 |
+   |---|---|---|
+   | `aead_aes_gcm_decrypt` | 6 | 9.44, 25.5, 17.4, 5.89, 20.4, 9.64 |
+   | `aead_chacha20_poly1305_encrypt` | 6 | 17.2, 16.2, 4.74, 8.99, 8.94, 7.36 |
+   | `aead_aes_gcm_reject` | 4 | 8.75, 33.3, 14.8, 25.5 |
+   | `aead_aes_kw_wrap` | 4 | 5.48, 25.5, 8.96, 24.1 |
+   | `aead_aes_gcm_decrypt_hw` | 4 | 6.42, 16.0, 7.00, 4.56 |
+   | `aead_aes_gcm_reject_hw` | 4 | 6.20, 5.80, 5.09, 8.06 |
+   | `aead_aes_gcm_encrypt` | 3 | 7.57, 7.54, 6.16 |
+   | `aead_chacha20_poly1305_decrypt` | 3 | 10.7, 16.1, 4.54 |
+   | `aead_aes_kw_unwrap` | 3 | 8.59, 8.20, 12.2 |
+   | `kdf_hkdf_sha256` | 3 | 8.31, 11.6, 10.0 |
+   | `kdf_hmac_verify` | 2 | 10.2, 9.73 |
+   | `kdf_hmac_sha256` | 2 | 4.57, 5.47 |
+   | `hctr2_aes256` | 2 | 4.74, 4.74 |
+   | `ascon_aead128_ex_dec` | 2 | 4.91, 4.89 |
+
+   Never flagged there in the nine runs: `aead_aes_gcm_encrypt_hw`, `aead_aes_kw_wrap_hw`,
+   `aead_aes_kw_unwrap_hw`, `rijndael256`, `wgcm`, `wgcm_decrypt`, `ascon_aead128`,
+   `ascon_aead128_ex_enc`, `kdf_hmac_sha3_256` (largest 3.28). The processor was an EPYC
+   7763 in the first, third and fourth workflow run and an EPYC 9V45 in the second, where
+   the only flags were `aead_aes_gcm_decrypt_hw` (6.42 and 16.0), `aead_aes_gcm_reject_hw`
+   (6.20) and `ascon_aead128_ex_dec` (4.89).
+
+   On the other machines, over all runs at this level: `linux-x86_64`, 9 runs:
+   `ascon_aead128_ex_dec` twice (11.1 and 8.60, in one job), `aead_aes_gcm_reject` once
+   (10.1), `aead_chacha20_poly1305_decrypt` once (6.79). `linux-arm64`, 10 runs:
+   `aead_aes_kw_wrap` once (5.23). `macos-x86_64` (7 runs), `macos-arm64` (10 runs) and
+   `windows-arm64` (5 runs): none of the 23 symmetric targets, ever.
+
+   What speaks for the machine and against the code: the same targets, built by the same
+   compiler for the same platform, show nothing of the kind on the development machine
+   (5a: largest 3.58 of 54 targets); the flags do not repeat on identical input (the harness
+   is deterministic: same keys, same class sequence in every run, and `aead_aes_gcm_decrypt`
+   gives 9.44 and 1.36, `aead_aes_gcm_reject` 33.3 and 1.86, in two runs minutes apart on
+   the same machine); the null controls that exist are flagged on this machine too; and
+   the Windows program is not pinned to a CPU. What speaks against dismissing it: the flags
+   keep to one family of targets and return in every run on that processor, priming does
+   not remove them, and these targets had no null control. They have one now, in the run
+   described next.
+
+##### The repetition on the current `main`, with null controls for the symmetric targets
+
+Run 50648117602 repeated everything on the tree that a merge of this work produces today:
+head `740731f` merged into `main` at `364b38a`, which has the shared CPU detection module
+(`nc_aead` now selects its backend through it). The harness has 78 targets there: the five
+null controls of the symmetric targets are new, and the analysis passes include them and
+the six targets they belong to, at 1,000,000 samples each. GitHub assigned other machines:
+
+| Platform | Runner label and image | CPU as reported | System | Pinned |
+|---|---|---|---|---|
+| `linux-arm64` | `ubuntu-24.04-arm`, 20261213.212.1 | Neoverse-N2, 4 CPUs | Ubuntu 24.04.5, Linux 7.0.0-1020-azure | `taskset -c 2` |
+| `macos-arm64` | `macos-15`, 20261215.0602.1 | Apple M1 (Virtual), 3 CPUs | macOS 15.8.3 | no |
+| `windows-arm64` | `windows-11-arm`, 20261213.244.1 | Cobalt 100, 4 cores | Windows 11 Enterprise 10.0.26200 | no |
+| `linux-x86_64` | `ubuntu-24.04`, 20261129.29.1 | Intel(R) Xeon(R) 6975P-C, 4 CPUs | Ubuntu 24.04.5, Linux 7.0.0-1018-aws | `taskset -c 2` |
+| `windows-x86_64` | `windows-2022`, 20261213.394.1 | AMD EPYC 9V45 96-Core Processor, 4 logical processors | Windows Server 2022 Datacenter 10.0.20348 | no |
+| `macos-x86_64` | `macos-15-intel`, 20261215.0925.1 | Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz, 4 CPUs | macOS 15.8.3 | no |
+
+The eleven public-data targets are flagged on every platform in every run at the level
+`normal` (with four exceptions at 1,000 samples on the macOS runners: `hybrid_xwing_decaps_valid` 0.77 in one run on the M1, `hpke_mlkem1024_p384_open` 1.99 and its public-only control 2.49 in another, `hpke_mlkem1024_p384_open` 3.14 in one run on the Core i7; the control is flagged at 50,000 samples in every analysis pass). The other 67 targets at that level:
+
+| Platform | Run 1 | Run 2 | Run 3 (`prime=1`) |
+|---|---|---|---|
+| `linux-arm64` | 8 flagged: `mlkem_1024_decaps_secret_rej` 12.50, `mlkem_1024_decaps_secret` 11.90, `uov_ip_sign` 10.14, `mlkem_1024_decaps_null` 9.19, `mlkem_768_decaps_secret` 8.22, `mlkem_768_decaps_secret_rej` 6.49, `mlkem_768_decaps_null` 5.60, `uov_ip_sign_null` 5.11 | 10 flagged: `mlkem_1024_decaps_secret_rej` 11.00, `mlkem_1024_decaps_null` 10.99, `mlkem_1024_decaps_secret` 10.46, `uov_ip_sign` 8.59, `mlkem_768_decaps_null` 7.79, `mlkem_768_decaps_secret_rej` 7.49, `mlkem_768_decaps_secret` 5.38, `hpke_mlkem_768_open_secret` 4.88, `mlkem_768_decaps_ct` 4.64, `mlkem_1024_decaps_ct` 4.61 | none; largest 3.32 |
+| `macos-arm64` | none; largest 2.83 | none; largest 3.10 | none; largest 2.99 |
+| `windows-arm64` | 11 flagged: `uov_ip_sign_null` 17.03, `mlkem_1024_decaps_null` 7.71, `aead_aes_kw_unwrap` 7.71, `mlkem_1024_decaps_secret_rej` 7.56, `uov_ip_sign` 6.90, `mlkem_768_decaps_secret_rej` 6.63, `mlkem_1024_decaps_secret` 6.60, `mlkem_768_decaps_secret` 6.38, `mlkem_768_decaps_null` 6.18, `mlkem_768_decaps_reject` 5.69, `mlkem_768_decaps_ct` 4.86 | 8 flagged: `uov_ip_sign` 13.87, `uov_ip_sign_null` 9.50, `mlkem_1024_decaps_secret` 7.99, `mlkem_768_decaps_secret_rej` 6.50, `mlkem_1024_decaps_null` 6.50, `mlkem_1024_decaps_secret_rej` 5.90, `mlkem_768_decaps_secret` 5.01, `mlkem_768_decaps_reject` 4.60 | 2 flagged: `qruov_sign` 5.29, `uov_ip_sign_null` 4.62 |
+| `linux-x86_64` | none; largest 3.01 | none; largest 3.86 | none; largest 3.32 |
+| `windows-x86_64` | 5 flagged: `aead_aes_gcm_decrypt_hw` 28.11, `aead_aes_gcm_reject_hw` 20.37, `aead_aes_gcm_decrypt` 12.54, `aead_aes_gcm_reject` 8.32, `aead_aes_gcm_decrypt_null` 6.14 | 5 flagged: `aead_aes_gcm_reject_hw` 26.61, `aead_aes_gcm_decrypt_hw` 19.65, `aead_aes_gcm_decrypt` 16.21, `aead_aes_gcm_reject` 12.23, `aead_aes_gcm_decrypt_null` 6.26 | none; largest 2.92 |
+| `macos-x86_64` | none; largest 3.38 | none; largest 3.20 | none; largest 3.09 |
+
+The analysis targets at the level `extreme`, in the form of the priming table above
+(largest max|t| of the group; passes 1 / 2 unprimed, passes 3 / 4 with `prime=1`):
+
+| Platform | the two ML-KEM null controls, unprimed | primed | the 13 ML-KEM targets without a public difference, unprimed | primed | `uov_ip_sign_null`, unprimed | primed | `uov_ip_sign`, unprimed | primed |
+|---|---|---|---|---|---|---|---|---|
+| `linux-arm64` | **68.03** / **74.34** | 1.99 / 1.86 | **79.90** / **82.17** | 2.96 / 2.82 | **27.33** / **14.49** | **8.43** / **20.15** | **27.24** / **39.81** | **18.85** / **12.85** |
+| `macos-arm64` | 1.35 / 1.48 | 1.95 / 1.62 | 3.50 / 2.24 | 2.63 / 2.99 | 0.65 / 0.98 | 1.81 / 1.85 | 1.11 / 0.97 | 1.86 / 1.56 |
+| `windows-arm64` | **47.22** / **51.84** | 1.64 / 2.07 | **60.25** / **47.08** | 2.97 / 2.44 | **71.96** / **37.08** | **30.62** / **34.10** | **86.12** / **12.32** | **38.51** / **33.38** |
+| `linux-x86_64` | 2.83 / 1.41 | 1.78 / 1.85 | 2.14 / 2.98 | **4.62** / 2.22 | **11.33** / **6.72** | 2.64 / 1.82 | **4.77** / **9.16** | 1.09 / 1.71 |
+| `windows-x86_64` | 2.30 / 1.17 | 0.84 / 1.23 | 2.73 / 2.46 | 2.53 / 2.65 | **18.98** / 2.78 | 2.88 / 2.41 | 1.83 / 3.34 | 1.61 / 0.59 |
+| `macos-x86_64` | 3.44 / 1.75 | 1.40 / 1.77 | 3.43 / 3.56 | 2.55 / 3.86 | 1.10 / 1.55 | 2.36 / 1.74 | 2.14 / 1.37 | 2.03 / 2.79 |
+
+The symmetric targets and their null controls, 1,000,000 samples, passes 1 / 2 / 3 / 4
+(the first two with the defaults, the last two with `prime=1`):
+
+| Target | `linux-arm64` | `macos-arm64` | `windows-arm64` | `linux-x86_64` | `windows-x86_64` | `macos-x86_64` |
+|---|---|---|---|---|---|---|
+| `aead_aes_gcm_encrypt_null` | 1.62 / 0.98 / 3.08 / 2.08 | 2.33 / 1.61 / 1.66 / 2.05 | **7.09** / 3.85 / 0.76 / 0.61 | 1.45 / 1.51 / 1.76 / 1.31 | 0.65 / 1.27 / 1.25 / 1.02 | 0.67 / 1.15 / 1.54 / 2.16 |
+| `aead_aes_gcm_decrypt_null` | 2.96 / 1.33 / 0.80 / 1.87 | 1.46 / 2.30 / 1.33 / 0.89 | 2.55 / 2.76 / 2.34 / 0.49 | 0.67 / 1.63 / 1.91 / 1.52 | **13.80** / **28.37** / 1.80 / 2.20 | 0.69 / 0.71 / 0.88 / 1.03 |
+| `aead_chacha20_poly1305_encrypt_null` | 0.69 / 1.61 / 0.98 / 1.18 | 2.03 / 1.20 / 1.47 / 1.68 | 1.91 / 2.20 / 1.35 / 0.89 | 1.60 / 1.06 / 1.22 / 1.45 | 1.47 / 1.55 / 1.88 / 4.30 | 1.48 / 1.44 / 0.68 / 1.33 |
+| `aead_aes_kw_wrap_null` | **32.58** / **35.93** / 1.87 / 2.19 | 0.98 / 1.67 / 1.83 / 1.85 | 1.06 / **5.39** / 0.96 / 1.04 | 1.08 / 1.61 / 1.46 / 1.46 | 2.15 / 1.64 / 2.07 / 1.97 | 1.82 / 1.00 / 1.27 / 1.31 |
+| `kdf_hkdf_sha256_null` | 0.76 / 1.38 / 1.85 / 1.32 | 1.30 / 1.71 / 2.19 / 1.24 | 0.69 / 1.83 / 1.68 / 1.60 | 0.97 / 1.60 / 0.22 / 1.42 | 2.00 / 2.37 / 0.96 / 1.32 | 1.41 / 2.06 / 2.47 / 1.02 |
+| `aead_aes_gcm_encrypt` | 1.95 / 0.89 / 2.44 / 1.41 | 1.84 / 0.73 / 2.93 / 2.30 | 3.60 / 1.24 / 1.56 / 0.99 | 1.72 / 2.19 / 2.42 / 2.64 | 1.50 / 1.36 / 1.09 / 0.87 | 1.58 / 0.63 / 1.37 / 3.56 |
+| `aead_aes_gcm_decrypt` | 2.42 / **6.63** / 1.32 / 1.46 | 2.88 / 1.63 / 1.21 / 1.56 | **4.70** / **8.40** / 2.59 / 1.19 | 2.35 / 1.14 / 2.34 / 0.63 | **12.39** / **32.61** / 1.22 / 2.41 | 1.59 / 1.48 / 1.93 / 1.35 |
+| `aead_aes_gcm_reject` | 1.32 / 1.60 / 2.67 / 2.17 | 1.60 / 0.66 / 1.55 / 0.76 | **38.66** / **21.72** / 1.80 / 1.42 | 2.42 / 2.04 / 1.24 / 2.71 | **54.09** / **58.16** / 2.27 / 1.59 | 1.73 / 2.65 / 1.68 / 1.20 |
+| `aead_chacha20_poly1305_encrypt` | 1.23 / 1.87 / 2.42 / 1.88 | 1.68 / 0.60 / 1.55 / 1.73 | 0.73 / 1.63 / 0.95 / 1.19 | 1.38 / 0.98 / 1.78 / 2.01 | 3.82 / 1.32 / 2.32 / 0.72 | 1.69 / 2.61 / 1.15 / 1.70 |
+| `aead_aes_kw_wrap` | 2.77 / **32.34** / 1.35 / 1.63 | 0.95 / 1.32 / 1.08 / 1.67 | **12.95** / **9.44** / 0.46 / 2.59 | 1.04 / 0.95 / 1.72 / 0.70 | 0.85 / 1.02 / 1.30 / 1.40 | 2.45 / 1.04 / 2.07 / 0.90 |
+| `kdf_hkdf_sha256` | 1.08 / 0.52 / 1.12 / 1.61 | 1.80 / 0.92 / 1.11 / 0.73 | 1.14 / 1.77 / 1.44 / 1.23 | 1.74 / 0.88 / 1.79 / 1.42 | 1.29 / 0.32 / 0.89 / 1.00 | 2.32 / 2.22 / 1.13 / 1.89 |
+
+What the repetition adds:
+
+- **ML-KEM, again.** Without priming the two Neoverse-N2 runners flag the null controls
+  and the secret-only targets as before; with priming every one of the 13 targets and both
+  null controls is below the threshold on all six machines, with one exception: 4.62 for
+  `mlkem_1024_decaps_secret` in pass 3 on the Linux x86_64 runner (Xeon 6975P-C). The same
+  target on identical input gives 1.59 in pass 4 and 0.63 and 2.36 unprimed, and its null
+  control is at 0.81 and 1.85 in the primed passes. It is reported here and
+  not counted as cleared: one value above the threshold in 180 (15 targets, six machines,
+  two primed passes).
+- **The symmetric null controls are flagged where their targets are, and priming removes
+  both.** On the Windows x86_64 runner (an EPYC 9V45 this time) `aead_aes_gcm_decrypt_null`
+  gives 13.8 and 28.4 with the defaults, next to 12.4 and 32.6 for `aead_aes_gcm_decrypt`
+  and 54.1 and 58.2 for `aead_aes_gcm_reject`; with priming all three are between 1.2 and
+  2.4. At the level `normal` the same job flags `aead_aes_gcm_decrypt`, `_reject`, their
+  two hardware-backend variants and the null control in both unprimed runs (6.14 to 28.1)
+  and nothing in the primed run (largest 2.92). On the Neoverse-N2 Linux runner
+  `aead_aes_kw_wrap_null` gives 32.6 and 35.9 with the defaults and 1.87 and 2.19 with
+  priming; its target gives 2.77 and 32.3, then 1.35 and 1.63 (`aead_aes_gcm_decrypt` is
+  flagged once there as well, 6.63 in pass 2). So on these two machines the
+  flags on the symmetric targets are the same artefact as the ML-KEM ones: the decryption
+  targets copy a key, a ciphertext and a tag out of the pool, the key-wrap targets a key and
+  a plaintext, and identical bytes are enough to produce the flag. The Windows arm64 runner
+  fits: with the defaults `aead_aes_gcm_reject` (38.7 and 21.7), `aead_aes_kw_wrap` (13.0
+  and 9.44) and `aead_aes_gcm_decrypt` (4.70 and 8.40) are flagged and two null controls
+  once each (`aead_aes_gcm_encrypt_null` 7.09, `aead_aes_kw_wrap_null` 5.39); with priming
+  none of the eleven is above 2.59. Nothing is flagged in this group on the M1, the Xeon and
+  the Core i7.
+- **Not covered by this run:** the processor on which the symmetric flags were most frequent
+  and on which priming did not remove them, the EPYC 7763 under Windows (item 3 above; in
+  run 3 of that job in workflow run 50640696661, with priming, `aead_aes_kw_wrap` 24.1,
+  `kdf_hkdf_sha256` 10.0, `aead_aes_gcm_decrypt` 9.64). GitHub assigned an EPYC 9V45 to the
+  Windows job of this run, so there is no null-control result for the EPYC 7763. Item 3
+  stays open for that processor.
+- **UOV is unchanged.** On the two Neoverse-N2 runners `uov_ip_sign_null` and `uov_ip_sign`
+  are flagged with and without priming (Linux: null control 27.3 and 14.5, then 8.43 and
+  20.2 with priming; target 27.2 and 39.8, then 18.9 and 12.9. Windows: null control 72.0
+  and 37.1, then 30.6 and 34.1; target 86.1 and 12.3, then 38.5 and 33.4). On the x86_64 runners of this
+  run the UOV null control is flagged without priming (11.3 and 6.72 on Linux, where
+  `uov_ip_sign` reads 4.77 and 9.16; 19.0 in one pass on Windows) and not with it.
+- **Level `normal` with priming.** The primed run of all 78 targets flags nothing but the
+  public-data targets on five platforms. On the Windows arm64 runner it flags `qruov_sign`
+  (5.29) and `uov_ip_sign_null` (4.62), which belong to the open items 1 and 2.
+- **The CPU detection module changed nothing that these measurements see.** The `_hw`
+  targets run the hardware backend on all six platforms, as before (no fall-back message in
+  any log), and the comparison of the two runs is machine against machine of the same
+  label, not tree against tree.
+
+##### What this says about the library, and what it does not
+
+What it says:
+
+- **ML-KEM-768 and ML-KEM-1024 decapsulation**, alone and inside HPKE, X-Wing and
+  X25519MLKEM768, with the public key material held fixed: no evidence of a running time
+  that depends on the secret key, the implicit-rejection decision or the message, on any of
+  the six machines, at 500,000 samples (50,000 for the HPKE and hybrid targets) with a
+  measurement whose null control is clean on the same machine in the same run. On the M1,
+  the Core i7 and the Xeon that holds with and without priming; on the two Neoverse-N2
+  runners and the EPYC 7763 runner under Windows it holds with priming. In the repetition
+  one of 180 primed values was above the threshold (4.62, see above). This is the first such
+  result on arm64, and it agrees with the x86_64 results of 5a and 5d and with memcheck
+  (section 1a).
+- **The public-data effect** of ML-KEM decapsulation exists on arm64 as on x86_64 and is
+  reproduced there by the controls that vary nothing but ρ.
+- **The other targets**, at the level `normal` (200 to 20,000 samples, enough for a large
+  effect only): nothing but the public-data effect on the M1, on the Xeon under Linux and on
+  the Core i7 under macOS in any run. That includes the arm64 code that no earlier
+  measurement had run: the AES and PMULL backend of `nc_aead` (the five `_hw` targets: at
+  most 2.85 on the three arm64 platforms) and FAEST's generic AES (`faest_128f_sign`).
+- **The measurement itself**: the harness as it was produces class-dependent times on some
+  machines with identical input, and a null control is needed next to every secret-only
+  target before a flag, or the absence of one, means anything.
+
+What it does not say:
+
+- Nothing about a quiet machine. Every number of this section is from a shared virtual
+  machine; no arm64 run on dedicated hardware exists, and the three open items above can
+  only be settled on one.
+- Nothing about small effects. On the Neoverse-N2 runners the harness has an artefact of
+  its own of about one counter step; on arm64 in general the counter has steps of 8 to
+  100 ns; and the sample counts of the level `normal` are small.
+- Nothing about the dudect numbers of sections 5a to 5d beyond what they said: they were
+  measured without null controls. On the development machine the secret-only targets were
+  not flagged, so the artefact did not show there; whether a null control would have been
+  clean was not measured.
+- Nothing about the expansion of a private seed (5a), which cannot be measured with the
+  public part fixed, on any architecture.
+- Nothing about instruction latency under other operating conditions. The library does not
+  set the DIT bit; on the arm64 Linux runners the processor executes `msr dit` but the
+  system does not advertise the feature (section 1a).
+- The batched arm64 measurement dilutes a difference that exists only on the first call
+  after the secret changed; the `batch=1` runs do not, and they are the ones with few
+  counter steps per sample for the short targets.
+
 ## 6. The libraries added after the audit (Valgrind, normal mode only; 2026-12-19)
 
 Eight libraries were added after the audit. `ct_check` got 22 targets for them; the table lists
@@ -648,6 +1604,8 @@ secret-dependent branch for the checker until it is marked with that argument.
 - Any compiler other than GCC 12.5 and clang 22.1, and any optimisation level other than `-O2`.
 - The independent review (section 4) of the 16 new marking sites.
 - The ARM hardware backend of `nc_aead`, and any timing measurement on an ARM processor.
+  (Done on 2026-12-20 on shared runners: sections 1a and 5e. Still not done: the strict mode
+  and the marking audit on arm64, and any arm64 run on dedicated hardware.)
 - The Rust and Python ports, and the two TLS integrations.
 
 Limits that apply as in section 1: memcheck does not see instructions with variable latency. The
@@ -1067,11 +2025,19 @@ request 2 was not merged when this was measured).
 | Eight marking values added after the independent review | written argument and mechanical checks only (section 4) |
 | The marking of the ML-DSA secret-key range check (`nc_mldsa.c:98`, 2026-12-20) | written argument and Valgrind in normal and strict mode with GCC 12.5 only; no `ct_audit`, no dudect, no independent review (section 7) |
 | The 16 marking sites of the libraries added after the audit | written argument and Valgrind in normal mode only; no strict mode, no `ct_audit`, no independent review (section 6) |
-| The libraries added after the audit: dudect | level `normal` only, on zig-built binaries of commit `cc7e61f`, with busy background services on the Windows machine (section 5a) |
+| The libraries added after the audit: dudect | level `normal` only, on zig-built binaries of commit `cc7e61f`, with busy background services on the Windows machine (section 5a); since 2026-12-20 also at the level `normal` on shared runners of all six platforms (section 5e) |
 | `hpke_mlkem_768_open`, `hybrid_xwing_decaps`, `hybrid_xwing_decaps_valid`, `hybrid_x25519mlkem768_decaps_valid`, `hpke_mlkem1024_p384_open` in dudect | flagged (max\|t\| 19 to 132 at 50,000 measurements); their secret-only variants show nothing (max\|t\| at most 3.1) and the ρ-only control `mlkem_768_decaps_public` is flagged (415 / 426): effect of public data. Seed expansion cannot be isolated (section 5a) |
 | The libraries added after the audit: Valgrind with other compilers than GCC 12.5, clang 22.1 and zig 0.17.1 | not measured |
 | The 55 targets of the sixteen schemes on the tree with the new libraries | not run again with GCC 12.5 or clang 22.1; the numbers of sections 1–3 describe the tree before the libraries were added. All 77 targets were run with zig 0.17.1 in normal mode on commit `cc7e61f` (section 5a) |
 | Multiplier timing in portable GHASH, Poly1305, X25519, ECDH | assumed constant-time; true for the x86-64 and ARMv8-A processors whose vendors say so, not for some small or old cores; `-DNC_AEAD_GHASH_BITWISE=ON` removes the assumption for GHASH only |
+| GCC 13.3 on arm64: `aead_aes_gcm`, `hqc_1`, `hqc_3`, `hqc_5`, `sdith_cat1_fast`, `sdith_cat1_short` under Valgrind | **open.** 2, 50, 50, 50, 5 and 5 contexts: loops that GCC runs on a secret-derived variable and ends by comparing two secret-derived values (and, in SDitH, three stores addressed through it). Outcome and addresses do not depend on the secret; memcheck cannot see that. Needs a change in `src/aead/nc_aead.c`, `src/hqc/upstream/ref/gf.c` and `src/sdith/ct/ct_rijndael.c`. zig on arm64 and both compilers on x86_64 are clean (section 1a) |
+| arm64: strict mode, marking audit, compilers other than zig 0.17.1 and GCC 13.3 | not run |
+| arm64: any measurement on a dedicated machine | not done. Valgrind and dudect ran on shared GitHub-hosted runners only (sections 1a, 5e) |
+| Instructions Valgrind 3.28.1 cannot execute on arm64 | RAX1, XAR, BCAX (SHA-3 extension) and reads and writes of the DIT bit raise SIGILL; `HWCAP_SHA3` and `HWCAP_DIT` are hidden from the program. Code that uses them cannot get memcheck evidence (section 1a) |
+| dudect: class-dependent pool reads in the harness | **open, with a workaround.** `prep()` reads pool entry 0 for class 0 and one of 16 others for class 1. Null controls (identical input in both classes) are flagged on some machines: up to 71 on a Neoverse-N2 at 500,000 samples. The option `prime=1` removes the effect for the ML-KEM targets on all six machines measured, not for UOV on the Neoverse-N2. The default is unchanged, and no number of sections 5a to 5d was measured with a null control (section 5e) |
+| `uov_ip_sign` in dudect on the Neoverse-N2 runners | **not resolved.** Flagged with and without priming; its null control is flagged as well. Mixed target (fresh key pair per sample), no secret-only variant. Not flagged with priming on the other four machines (section 5e) |
+| `qruov_q7_sign`, `qruov_sign` in dudect on the Linux arm64 runner | **not resolved.** Each flagged in 2 of 10 runs at 400 samples (4.56 to 5.98); mixed targets of a scheme with a possible public-data effect; no isolating variant (section 5e) |
+| Symmetric targets of `nc_aead` and `nc_kdf` in dudect on the Windows x86_64 runner | **partly resolved.** Flagged in some of the runs on the label `windows-2022` and not in others (table in section 5e). On the EPYC 9V45 machine of run 50648117602 the null control `aead_aes_gcm_decrypt_null` is flagged as strongly as the decryption targets and priming removes both: the harness artefact of the row above. On the EPYC 7763 machines of the other runs the flags also hit encryption targets and stayed with priming, and no null control has run on that processor |
 | Parameter sets not run under Valgrind | FAEST 192s / 256s / EM-192s / EM-256s (the level-3 and level-5 "f" sets were added on 2026-12-20, section 8), SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
 | Valgrind does not model variable-latency instructions | division/modulo on secrets reviewed per scheme |
 | ML-DSA native build, AArch64 Neon code | no timing evidence of any kind (section 10); upstream's HOL Light claim only |

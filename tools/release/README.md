@@ -211,18 +211,27 @@ all of them take their test and target lists from the tree, so new schemes are i
 | dudect on the Windows binary | quiet Windows x86_64 | `win64\bin\ct_dudect.exe all normal` |
 | dudect on the Linux binary | quiet Linux x86_64 | `$NC_WORK/linux-x86_64/c/ct_dudect all normal` |
 | All six natively (the only way to run windows-arm64 and macOS) | GitHub | *Actions*, *release*, *Run workflow* (dry run) |
+| Valgrind on `linux-arm64` and `linux-x86_64`; dudect on all six | GitHub | *Actions*, *ct-evidence*, *Run workflow* (`.github/workflows/ct-evidence.yml`) |
 
 Notes:
 
 - `build.sh ct` writes a one-file compiler (`zig cc -target x86_64-linux-gnu.2.28`), runs
   `tools/ct/ct_build.sh <workdir>` with it as `CC` and then `tools/ct/ct_run.sh <workdir>`
   (all targets, or the ones named after the work directory). `NC_CT_MODE`, `CT_JOBS`,
-  `CT_KEEP` and `CT_CMAKE_ARGS` work as described in those scripts. The instrumented build uses
-  `-O2 -g`, as for the other compilers in `docs/CT_EVIDENCE.md`; the release uses `-O3`, so
-  this is evidence about the compiler, not a measurement of the shipped object code. The
-  measurement of the shipped code is dudect.
-- `ct_dudect` is built from `tests/ct/dudect.c` for the x86_64 platforms as part of the normal
-  build tree; it is not a ctest and not part of the archives. Its results depend on the load of
+  `CT_KEEP` and `CT_CMAKE_ARGS` work as described in those scripts. The instrumented build
+  passes `-O2 -g`, as for the other compilers in `docs/CT_EVIDENCE.md`, and the release
+  passes `-O3`. For zig that is no difference in the code: `zig cc` 0.17.1 compiles C at one
+  optimisation level whatever `-O1`, `-O2` or `-O3` it is given (measured, see section 1a of
+  `docs/CT_EVIDENCE.md`). The instrumented build still is not the shipped object code: it
+  contains the instrumentation (`NC_CT_TESTING`). The measurement of the shipped code is
+  dudect.
+- The same check runs on `linux-arm64` when the build machine is arm64
+  (`build.sh ct linux-arm64 <workdir>`); the workflow `ct-evidence` runs the same scripts on
+  a runner. It uses a pinned Valgrind (`tools/ct/fetch-valgrind.sh <root>`, then `VG_ROOT=<root>`): the
+  arm64 instructions memcheck can execute depend on its version.
+- `ct_dudect` is built from `tests/ct/dudect.c` for all six platforms as part of the normal
+  build tree (`tools/ct/dudect_build.sh <platform> <dir>` builds it alone, with the same
+  options); it is not a ctest and not part of the archives. Its results depend on the load of
   the machine; read section 5 of `docs/CT_EVIDENCE.md` before interpreting them. On a processor
   with performance and efficiency cores, also run it pinned to one performance core
   (`start /b /wait /high /affinity 4 win64\bin\ct_dudect.exe all normal` in `cmd`): the cores
@@ -230,8 +239,11 @@ Notes:
   defect of the measurement loop itself (a jump on the class bit before the timed call, which
   made `ascon_aead128` show max|t| up to 15 with identical inputs in both classes; fixed in
   `tests/ct/dudect.c`, see the comment in `run_target`).
-- There is no timing measurement for any arm64 platform: Valgrind and dudect (`rdtsc`) are
-  x86_64-only here, and emulation does not reproduce timing.
+- arm64 cannot be measured on an x86_64 developer machine (emulation does not reproduce
+  timing, and memcheck must run on the target architecture). The workflow `ct-evidence` runs
+  Valgrind on a `linux-arm64` runner and dudect on runners of all six platforms. Its dudect
+  results come from shared virtual machines: read section 5e of `docs/CT_EVIDENCE.md` for
+  what they can and cannot show. No arm64 run on a quiet, dedicated machine exists.
 
 ## What the static checks cover (platforms that are never run locally)
 
