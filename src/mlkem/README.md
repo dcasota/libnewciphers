@@ -238,6 +238,46 @@ selected. The release dry run keeps the output of every test.)
   tag), which are cited, not repeated.
 - Details and all numbers: `docs/CT_EVIDENCE.md`, section 9.
 
+### Performance
+Measured by `test_mlkem bench` (ctest `mlkem_bench`) in the release dry run
+[50650813873](https://github.com/dcasota/libnewciphers/actions/runs/50650813873) of
+2026-12-20 (commit `765f302`, the first commit of this change before it was rebased onto `main`; the code of `src/mlkem` and `src/common` is unchanged since), on the GitHub runner of each platform, binaries of the release
+compiler (zig 0.17.1, `-O3`). Method: `keypair_derand`, `encaps_derand` and `decaps` (no
+operating-system random generator in the loop), wall-clock time per call, median of 15
+batches of at least 10 ms each; both builds in the same process, the portable one selected
+with the test mask. The runners ran two tests at a time (`NC_TEST_JOBS=2`), so another test
+shared the machine during the measurement; single values are noisy (see windows-x86_64),
+ratios of neighbouring rows are the more reliable reading. Processor as the program read it.
+
+Microseconds per operation, native / portable (speed-up):
+
+| Platform (runner) | Processor | Set | keygen | encaps | decaps |
+|---|---|---|---|---|---|
+| linux-x86_64 (`ubuntu-24.04`) | Intel Xeon 6975P-C | 512 | 5.28 / 14.30 (2.71x) | 6.25 / 17.61 (2.82x) | 8.19 / 22.55 (2.75x) |
+| | | 768 | 8.92 / 23.17 (2.60x) | 9.73 / 26.73 (2.75x) | 12.59 / 33.41 (2.65x) |
+| | | 1024 | 12.60 / 34.52 (2.74x) | 13.73 / 38.24 (2.79x) | 17.69 / 47.01 (2.66x) |
+| windows-x86_64 (`windows-2022`) | AMD EPYC 9V74 | 512 | 5.56 / 22.32 (4.01x) | 6.60 / 19.85 (3.01x) | 8.96 / 25.14 (2.80x) |
+| | | 768 | 9.62 / 26.97 (2.80x) | 10.44 / 30.61 (2.93x) | 13.74 / 66.19 (4.82x) |
+| | | 1024 | 20.36 / 40.11 (1.97x) | 14.31 / 44.27 (3.09x) | 18.87 / 53.20 (2.82x) |
+| macos-x86_64 (`macos-15-intel`) | Intel Core i7-8700B | 512 | 6.74 / 19.96 (2.96x) | 8.18 / 25.36 (3.10x) | 10.71 / 30.49 (2.85x) |
+| | | 768 | 11.51 / 31.82 (2.76x) | 12.45 / 36.56 (2.94x) | 17.00 / 44.71 (2.63x) |
+| | | 1024 | 15.56 / 48.58 (3.12x) | 17.07 / 59.48 (3.49x) | 22.44 / 65.41 (2.92x) |
+| linux-arm64 (`ubuntu-24.04-arm`) | Arm Neoverse N2 (implementer 0x41, part 0xd49) | 512 | 6.84 / 12.77 (1.87x) | 7.81 / 15.49 (1.98x) | 9.86 / 19.72 (2.00x) |
+| | | 768 | 11.52 / 21.26 (1.85x) | 12.39 / 24.17 (1.95x) | 15.26 / 29.86 (1.96x) |
+| | | 1024 | 16.98 / 31.74 (1.87x) | 18.28 / 35.28 (1.93x) | 22.02 / 42.65 (1.94x) |
+| windows-arm64 (`windows-11-arm`) | "ARMv8 (64-bit) Family 8 Model D49" (part 0xd49, Neoverse N2) | 512 | 10.25 / 16.22 (1.58x) | 12.60 / 20.32 (1.61x) | 15.45 / 25.46 (1.65x) |
+| | | 768 | 17.79 / 27.62 (1.55x) | 20.30 / 34.30 (1.69x) | 24.18 / 39.00 (1.61x) |
+| | | 1024 | 26.32 / 41.31 (1.57x) | 29.72 / 47.30 (1.59x) | 34.78 / 56.29 (1.62x) |
+| macos-arm64 (`macos-15`) | Apple M1 (Virtual) | 512 | 9.97 / 15.26 (1.53x) | 10.79 / 18.05 (1.67x) | 14.79 / 20.43 (1.38x) |
+| | | 768 | 16.80 / 24.67 (1.47x) | 16.99 / 28.45 (1.67x) | 19.70 / 31.21 (1.58x) |
+| | | 1024 | 25.19 / 34.21 (1.36x) | 24.52 / 45.19 (1.84x) | 27.44 / 43.73 (1.59x) |
+
+Reading: x86_64 about 2.6x to 3.5x (the two windows-x86_64 extremes, 1.97x and 4.82x, come
+from single portable or native values that are out of line with their neighbours, which is the
+noise of the shared runner); arm64 1.4x to 2.0x. On Apple processors the Armv8.4-A SHA3 Keccak
+that this build leaves out would add more (not measured). The same program on the developer
+machine (Core i9-13905H, MinGW GCC 13.2, Windows with background load) gave 1.7x to 3.2x.
+
 ## Tests (`tests/test_mlkem.c`, ctest `mlkem`)
 - NIST ACVP vectors from https://github.com/usnistgov/ACVP-Server, `gen-val/json-files`
   (commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc`), files
@@ -271,10 +311,16 @@ selected. The release dry run keeps the output of every test.)
   coefficient q-1 accepted; randomized keypair/encaps equal the derand variants on the same
   RNG bytes; RNG failure -> `NC_MLKEM_ERR_RNG_FAIL` from keypair and encaps.
 - The vector parser validates every token length against the parameter set before decoding.
+- Since the native build: everything above runs on each build the machine can run, plus the
+  differential test and the check of the kernels' machine code (see "Native backends",
+  "Equivalence"); ctest `mlkem_cpu_env` (`NC_CPU_DISABLE=avx2,asimd`, portable build only) and
+  `mlkem_bench` (running times of both builds).
 
 ## Constant-time
 `tests/ct/ct_check mlkem512|mlkem768|mlkem1024`: keypair, encaps, decaps of the valid
-ciphertext and decaps of a modified ciphertext (implicit-rejection path). The harness marks
+ciphertext and decaps of a modified ciphertext (implicit-rejection path), on the portable build
+(the targets mask the native build's CPU features; the native build has the targets
+`mlkem512_native` etc., see "Native backends", "Constant time"). The harness marks
 the RNG output secret and pk, ct, return codes and the ek || H(ek) slice embedded in dk public.
 No NC_CT_DECLASSIFY was added by libnewciphers; upstream's own markings (now routed through
 NC_CT_DECLASSIFY) are: rho in keygen (`indcpa.c`, public seed of A, part of ek; needed for the
