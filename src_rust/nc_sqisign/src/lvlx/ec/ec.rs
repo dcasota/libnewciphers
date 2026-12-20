@@ -1,6 +1,5 @@
 //! C: `src/ec/ref/lvlx/ec.c` (point and curve arithmetic, ladders).
 
-use super::super::gf::*;
 use super::super::params::NWORDS_ORDER;
 use super::scalar::*;
 use super::*;

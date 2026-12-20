@@ -1,6 +1,5 @@
 //! C: `src/hd/ref/lvlx/hd.c` (couple points on a product of elliptic curves).
 
-use super::super::ec::*;
 use super::*;
 
 pub fn theta_DBL_couple_point(out: &mut ThetaCouplePoint, in_: &ThetaCouplePoint, E1E2: &ThetaCoupleCurve) {

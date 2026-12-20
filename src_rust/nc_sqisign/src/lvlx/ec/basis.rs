@@ -1,6 +1,5 @@
 //! C: `src/ec/ref/lvlx/basis.c` (deterministic 2^f-torsion bases with hints).
 
-use super::super::gf::*;
 use super::super::params::{p_cofactor_for_2f, P_COFACTOR_FOR_2F_BITLENGTH, TORSION_EVEN_POWER};
 use super::*;
 

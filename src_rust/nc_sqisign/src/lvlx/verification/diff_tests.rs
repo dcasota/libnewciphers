@@ -7,9 +7,6 @@
 //! same order of operations) and compares every line. Because all outputs are hashed through `fp_encode`
 //! in their projective form, any deviation in a formula, a sign/root choice or a branch is detected.
 
-use super::super::ec::*;
-use super::super::gf::*;
-use super::super::hd::*;
 use super::*;
 
 const NO: usize = NWORDS_ORDER;

@@ -1,6 +1,5 @@
 //! C: `src/hd/ref/lvlx/theta_structure.{h,c}` (theta points, Hadamard transform, doubling).
 
-use super::super::gf::*;
 use super::*;
 
 /*
