@@ -35,8 +35,8 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   1. the path is selected by run-time CPU detection through the shared module
      `src/common/nc_cpu.h` (rules in [CPU features](#cpu-features-how-an-accelerated-path-asks-for-them)
      below), and a portable constant-time implementation remains as the fallback (no global
-     `-maes` / `-mavx2`; the accelerated functions carry `target` attributes), so the binary
-     runs on every CPU;
+     `-maes` / `-mavx2`; the accelerated functions carry `target` attributes, or are assembly
+     that no compiler flag reaches), so the binary runs on every CPU;
   2. its output is bit-identical to that of the portable code;
   3. it is itself constant time: no secret-dependent branches and no secret-dependent table
      lookups;
@@ -62,6 +62,14 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   no `ct_check` target can execute the VAES code under Valgrind 3.20. Upstream's AVX-512 and
   GFNI code is not compiled at all, for the same reason. FAEST asks `nc_cpu.h` like every
   other accelerated path (`src/faest/nc_faest_cpu.c`; see the last rule of the next section).
+  `NC_MLKEM_NATIVE` (`src/mlkem`: mlkem-native's x86_64 AVX2 and AArch64 Neon assembly) is ON
+  by default under the same rule. Its accelerated code is upstream assembly, not intrinsics: the
+  upstream C source is built a second time with the assembly backends (`nc_mlkem_native.c`, no
+  ISA flag on any C file), each public function asks `nc_cpu_has()` once and runs the whole
+  operation in one of the two builds, `test_mlkem` runs every vector on both and compares them,
+  and `ct_check` has the targets `mlkem512_native`, `mlkem768_native` and `mlkem1024_native`.
+  What is missing for its AArch64 half (no timing measurement on an ARM processor) is stated in
+  `src/mlkem/README.md` and `LIMITATIONS.md`.
 - Build & test in your own dir: `cmake -S . -B build-<scheme> -G Ninja -DNC_ONLY=<scheme> && cmake --build build-<scheme> && ctest --test-dir build-<scheme> --output-on-failure`
   - `NC_ONLY` takes one scheme or a semicolon list (`-DNC_ONLY="mlkem;mldsa"`); an unknown name is a
     configuration error. `NC_EXCLUDE` (semicolon list) skips schemes. A scheme that another one needs
@@ -74,6 +82,14 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
     every scheme is built (the list is `NC_ALL_TEST_NEEDS` in the root `CMakeLists.txt`; it
     includes the libraries `hash`, `kdf`, `aead`, `x25519`, `ecdh`, `hybrid`, `hpke` and `keys`).
 - Must compile warning-clean enough to be sane with `-O2` (don't chase every upstream warning).
+- Assembly: the root `CMakeLists.txt` enables the language `ASM` for GCC and clang (zig cc
+  included) and sets `NC_ASM_ENABLED`; with any other compiler it is `OFF`. A scheme adds `.S`
+  files (assembly through the C preprocessor) only `if(NC_ASM_ENABLED)`, behind an option of its
+  own, and must still build its portable code without them. The release toolchain
+  (`tools/release/zig-toolchain.cmake`) gives the assembler the same driver and target as the C
+  compiler. Assembly symbols are global: they need the `nc_<scheme>_` prefix like every other
+  external symbol (`src/mlkem` uses upstream's namespace macro and marks its kernels hidden on
+  ELF and Mach-O).
 
 ## CPU features: how an accelerated path asks for them
 `nc_common` has one module that knows which instruction-set extensions the machine has:

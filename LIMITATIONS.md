@@ -270,12 +270,52 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   bits itself. It does not hold on some small or old cores (for example with the 32-bit
   field code on a core with an early-terminating multiplier). For GHASH,
   `-DNC_AEAD_GHASH_BITWISE=ON` avoids multiplications; for the others there is no workaround.
+- **ML-KEM's native build (mlkem-native's assembly, on by default since 2026-12-20) has timing
+  evidence on x86_64 only.** On x86_64: Valgrind 3.20 in normal mode with GCC 12.5 and clang
+  22.1 (0 contexts on the three `mlkem*_native` targets and on every target that contains
+  ML-KEM), strict mode with GCC 12.5 (all contexts in the rejection sampling of the public matrix
+  A in key generation), and dudect with clang 22.1 on one developer machine
+  (`docs/CT_EVIDENCE.md`, section 9). **On AArch64 (linux-arm64, macos-arm64, windows-arm64) the
+  Neon kernels have no timing measurement of their own**: neither Valgrind nor dudect has run on
+  an ARM processor in this repository (the arm64 evidence workflow is an open pull request). There
+  the constant-time claim rests on upstream's HOL Light proofs and upstream's own Valgrind runs
+  on arm64 Linux, which this repository cites and does not repeat. `NC_CPU_DISABLE=asimd` (or
+  `-DNC_MLKEM_NATIVE=OFF`) selects the portable build, whose evidence is that of the sections
+  above (also measured on x86_64 only).
 - **Optimisation barriers need GCC or clang.** The masks of `nc_aead`, `nc_x25519`,
   `nc_ecdh` and `nc_hybrid` pass through an empty `asm` statement; with another compiler the
   barrier is empty.
 - The checks are evidence, not a formal proof.
 
 ## C library
+
+- **ML-KEM native build: what is assumed and what is not covered.**
+  - The x86_64 and AArch64 kernels are upstream's assembly, proved in HOL Light by upstream
+    (functional correctness, memory safety, secret-independent timing; the rejection samplers
+    correctness and safety only). Nothing of that was re-checked here; the residual risks of
+    upstream's `SOUNDNESS.md` apply (hand-kept link between the CBMC contracts and the HOL Light
+    specifications, ISA models validated by s2n-bignum, sequential non-speculative model).
+    `test_mlkem` checks that the kernels in the test binary are byte for byte the proved code;
+    it does not check the binaries a user builds with another assembler, unless that user runs
+    the test.
+  - This library's glue (the second build, the dispatcher, the constant capability function,
+    the Keccak backend selection) is not covered by any proof; it is covered by the tests: all
+    ACVP vectors on both builds, a differential test of the two builds, and the forced-portable
+    run, on the four CI platforms and the six release platforms.
+  - On AArch64 only the Armv8.0-A kernels are used. Upstream's Armv8.4-A SHA3 Keccak, faster on
+    Apple processors, is left out because upstream selects it by compiler macro, which the rule
+    for default paths does not allow.
+  - No AVX-512 code is used (no feature bit, and Valgrind cannot run it).
+  - Windows: the assembly functions carry no Windows unwind information (`.pdata`/`.xdata`); a
+    debugger, profiler or crash dump that walks the stack while a kernel runs may lose the
+    trace. It does not affect results: the kernels raise no exceptions and call nothing.
+  - AArch64: the assembly has no BTI landing pads and no GNU property note. A program built
+    with `-mbranch-protection=standard` that links `nc_mlkem` statically loses BTI enforcement,
+    because the linker marks the program BTI-compatible only if every object is. The release
+    binaries are not built with BTI. x86_64 CET: upstream adds `endbr64` and the property note
+    when `__CET__` is defined, so a CET build of the library stays CET-compatible.
+  - The 21 kernel symbols of the architecture are global (prefix `nc_mlkem_native_`), hidden on
+    ELF and Mach-O; on Windows a DLL built with MinGW's export-all default exports them.
 
 - **SQIsign big-integer sizes are not proven sufficient at levels 3 and 5.** The largest
   values observed use about 70 % of the capacity. An overflow now makes the operation fail
