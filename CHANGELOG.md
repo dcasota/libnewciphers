@@ -46,8 +46,10 @@ The full list of commits is on the release page of each version.
   compiler) with GCC and clang (added with the ML-KEM backends, used by both). A project that includes the library with `add_subdirectory()`
   needs nothing else; with another compiler the assembly is left out.
 - Tests: `mldsa_cpu_env` (the ML-DSA test with `NC_CPU_DISABLE=avx2,asimd`), `mldsa_bench`
-  (running times of both code paths, never fails on a time), and on Linux `mldsa_asm_proved`
-  (the assembled routines are the machine code of upstream's proofs). `ct_check` and
+  (running times of both code paths, never fails on a time), on Linux `mldsa_asm_proved`
+  (the assembled routines are the machine code of upstream's proofs), and on Windows x86-64
+  `mldsa_win64_abi` (every callee-saved register of the Microsoft x64 convention survives the
+  calls into the SysV assembly). `ct_check` and
   `ct_dudect` have `_native` ML-DSA targets; their existing ML-DSA targets now always run the
   portable code.
 

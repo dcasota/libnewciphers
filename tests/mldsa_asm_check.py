@@ -21,9 +21,22 @@ and raises on anything else, so a changed file format fails the test instead of 
 Usage: mldsa_asm_check.py <check-binary> <libnc_mldsa.a>
 Exit status 0 = every routine matches its proof; 1 = otherwise. Needs Python 3 and readelf
 (GNU or LLVM).
+
+Second use, by hand, for the Mach-O and COFF objects that check-binary cannot read:
+
+    mldsa_asm_check.py --object <nc_mldsa_native_asm.S.o|.obj> <bind.yml>
+
+reads the object itself (64-bit Mach-O or COFF, x86-64 or AArch64). A routine's bytes run from
+its global symbol nc_mldsa_nup_*_asm (leading underscore on Mach-O) to the next such symbol in
+the same section or the end of the section; alignment padding after a routine is allowed for by
+also hashing that range shortened by up to 64 bytes. A routine passes if one of these prefixes
+has the SHA-256 of a byte list of its proof and its section has no relocation. Not a CTest: it
+is not run where the objects are built (Windows, macOS).
 """
 
+import hashlib
 import os
+import struct
 import re
 import runpy
 import shutil
@@ -96,7 +109,90 @@ def asm_symbols(readelf, lib):
     return syms
 
 
+def macho_symbols(d):
+    """(name, section index, file offset, section start, section end, relocations) per symbol."""
+    magic, _, _, _, ncmds, _, _, _ = struct.unpack_from("<IiiIIIII", d, 0)
+    if magic != 0xFEEDFACF:
+        raise ValueError("not a 64-bit little-endian Mach-O object")
+    off, sects, syms = 32, [], []
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<II", d, off)
+        if cmd == 0x19:  # LC_SEGMENT_64
+            for k in range(struct.unpack_from("<I", d, off + 64)[0]):
+                s = off + 72 + 80 * k
+                addr, ssize, soff, _, _, nreloc = struct.unpack_from("<QQIIII", d, s + 32)
+                sects.append((addr, ssize, soff, nreloc))
+        elif cmd == 0x2:  # LC_SYMTAB
+            symoff, nsyms, stroff, _ = struct.unpack_from("<IIII", d, off + 8)
+            for k in range(nsyms):
+                strx, _, nsect, _, value = struct.unpack_from("<IBBhQ", d, symoff + 16 * k)
+                syms.append((d[stroff + strx:d.index(b"\0", stroff + strx)].decode(), nsect, value))
+        off += size
+    out = []
+    for name, nsect, value in syms:
+        if nsect:
+            addr, ssize, soff, nreloc = sects[nsect - 1]
+            out.append((name, nsect, soff + value - addr, soff, soff + ssize, nreloc))
+    return out
+
+
+def coff_symbols(d):
+    """The same for a COFF object (x86-64 or AArch64)."""
+    _, nsec, _, symptr, nsym, optsize, _ = struct.unpack_from("<HHIIIHH", d, 0)
+    sects = []
+    for k in range(nsec):
+        _, _, rawsize, rawptr, _, _, nreloc, _, _ = struct.unpack_from("<IIIIIIHHI", d, 20 + optsize + 40 * k + 8)
+        sects.append((rawsize, rawptr, nreloc))
+    strtab, out, k = symptr + 18 * nsym, [], 0
+    while k < nsym:
+        s = symptr + 18 * k
+        raw = d[s:s + 8]
+        if raw[:4] == b"\0\0\0\0":
+            o = strtab + struct.unpack_from("<I", raw, 4)[0]
+            name = d[o:d.index(b"\0", o)].decode()
+        else:
+            name = raw.rstrip(b"\0").decode()
+        value, secno, _, _, naux = struct.unpack_from("<IhHBB", d, s + 8)
+        if secno > 0:
+            rawsize, rawptr, nreloc = sects[secno - 1]
+            out.append((name, secno, rawptr + value, rawptr, rawptr + rawsize, nreloc))
+        k += 1 + naux
+    return out
+
+
+def check_object(obj, bind_path):
+    bind = bind_safe_load(open(bind_path, encoding="utf-8").read())
+    d = open(obj, "rb").read()
+    syms = macho_symbols(d) if d[:4] == b"\xcf\xfa\xed\xfe" else coff_symbols(d)
+    pat = re.compile(r"_?nc_mldsa_nup_(\w+_asm)$")
+    routines = sorted((s for s in syms if pat.match(s[0])), key=lambda s: s[2])
+    if not routines:
+        print("FAIL: no assembly routine of the native build in %s" % obj)
+        return 1
+    fails = 0
+    for i, (name, sec, start, _, send, nreloc) in enumerate(routines):
+        end = next((r[2] for r in routines[i + 1:] if r[1] == sec), send)
+        entry = bind.get(pat.match(name).group(1))
+        hit = None
+        for cut in range(65):
+            if entry is None or end - cut <= start:
+                break
+            h = hashlib.sha256(d[start:end - cut]).hexdigest()
+            names = [c for c, v in entry["sha256"].items() if v == h]
+            if names:
+                hit = (end - cut - start, names[0])
+                break
+        ok = hit is not None and nreloc == 0
+        fails += not ok
+        print("%s %s: %s" % ("OK  " if ok else "FAIL", name, "%d bytes = %s" % hit if hit else
+                             ("no proof" if entry is None else "no match" if nreloc == 0 else "relocations")))
+    print("%d routines, %d failed" % (len(routines), fails))
+    return 1 if fails else 0
+
+
 def main(argv):
+    if len(argv) == 4 and argv[1] == "--object":
+        return check_object(argv[2], argv[3])
     if len(argv) == 4 and argv[1] == "--child":
         run_check_binary(argv[2], argv[3])
         return 0

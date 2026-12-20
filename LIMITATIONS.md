@@ -409,10 +409,12 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 - **ML-DSA native backends (mldsa-native's x86-64 AVX2 and AArch64 Neon assembly), what is
   not verified** (details: `src/mldsa/README.md`, `docs/CT_EVIDENCE.md` section 7):
   - The HOL Light proofs are upstream's; they were not re-run here. What this library checked
-    is that the assembled routines are byte for byte the proved code, with upstream's
-    `check-binary`, and only for ELF objects (Linux, GCC 12.5 and clang 22.1 locally, and the
-    Linux CI and release builds where the test `mldsa_asm_proved` ran). For the Mach-O and COFF
-    objects of macOS and Windows that comparison is not possible with the tool and was not made.
+    is that the assembled routines are byte for byte the proved code: for the objects of
+    zig 0.17.1 for all six release targets, GCC 12.5, clang 22.1 and MinGW GCC 13.2 by hand,
+    and in every Linux CI job by the test `mldsa_asm_proved` (table in `src/mldsa/README.md`).
+    The objects the release workflow builds on its own runners were not compared; for Mach-O
+    and COFF the comparison uses this library's own reader of those formats, not upstream's
+    tool.
   - The C around the assembly (both builds as compiled here, the selection, the CPU detection,
     the Windows calling-convention glue) is not covered by the proofs; it is covered by the
     tests (every vector on both builds, a differential test) and, on x86-64, by Valgrind and

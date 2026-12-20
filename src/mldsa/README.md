@@ -165,8 +165,18 @@ gets the portable build.
 left out with a compiler that is not GCC or clang (`NC_ASM_ENABLED` of the top-level
 `CMakeLists.txt`), and they compile to empty objects on other architectures and for the x32
 ABI. On Windows x86-64 the SysV assembly is called through `__attribute__((sysv_abi))`
-(upstream `sys.h`); the compiler saves the registers that differ between the two calling
-conventions around each call.
+(upstream `sys.h`); all 19 prototypes of the used routines carry it (`MLD_SYSV_ABI`), so the
+compiler saves the registers that are callee-saved for Microsoft x64 but not for System V
+(rdi, rsi, xmm6 to xmm15) around each call. CTest `mldsa_win64_abi`
+(`tests/test_mldsa_win64_abi.c` with the harness `tests/regcheck_win64.S`, Windows x86-64 only)
+checks the result: it fills all 18 callee-saved registers of the Microsoft convention with a
+pattern, calls key generation, signing, verification, HashML-DSA, external mu and `pk_from_sk`
+of each parameter set, on the native and on the portable build, and requires every register
+back; a negative control that clobbers xmm9 and xmm15 must be detected. Passed with MinGW-w64
+GCC 13.2 locally; the CI and release runs are listed in the pull request. Windows on AArch64
+needs no such glue: the routines follow AAPCS64, whose callee-saved set (x19 to x28, d8 to d15)
+the Windows ARM64 convention shares, and none of them uses x18, which Windows reserves (checked
+with a search of the `.S` files); there is no register test for it.
 
 Size: with MinGW-w64 GCC 13.2 (`-O3`) the portable object has 137 KB of code; the native build
 adds 120 KB (C) and 41 KB (assembly).
@@ -196,12 +206,27 @@ of each routine in an ELF file with the hash of the byte list in its proof (`bin
 `nc_mldsa_nup_*_asm` routine to match. It is registered on Linux when Python 3 and readelf are
 found at configure time; where PyYAML is missing, the wrapper reads `bind.yml` with a strict
 parser of its five line shapes (equal to PyYAML's result on all 48 entries; any other line fails
-the test), and a changed hash fails it (negative control run once by hand). Result with the
-assemblers of GCC 12.5 and clang 22.1 (Linux x86-64): all 19 routines byte-identical to the
-proved code (the `_tmc` form, without `endbr64`); the CI and release runs are listed in the pull
-request that added the backends and in `LIMITATIONS.md`. Mach-O (macOS)
-and COFF (Windows) objects cannot be read by the tool: on those four release platforms it is
-**not checked** that the assembler produced the proved bytes.
+the test), and a changed hash fails it (negative control run once by hand). Mach-O and COFF
+objects, which `check-binary` cannot read, are checked by hand with
+`tests/mldsa_asm_check.py --object <object> <bind.yml>` (own parser of the two formats; the
+routine's bytes from its symbol to the next, alignment padding allowed for; no relocation
+allowed).
+
+Results, 2026-12-20 (every routine of the object compared; x86-64 matched the `_tmc` byte lists,
+without `endbr64`, AArch64 the `_mc` lists):
+
+| Assembler | Targets | Routines identical to the proved code |
+|---|---|---|
+| zig 0.17.1 (the release compiler), objects built in WSL | `linux-x86_64`, `linux-arm64` (ELF, `check-binary`); `windows-x86_64`, `windows-arm64` (COFF), `macos-x86_64`, `macos-arm64` (Mach-O) (`--object`) | 19 of 19 on each of the six; on `macos-arm64` the two Keccak routines are the SHA3 forms (x1 and x2 v8.4-A) |
+| GCC 12.5 and clang 22.1, Linux x86-64 (WSL) | ELF | 19 of 19 |
+| GitHub CI, pull request run 50653628908: GCC 13 and clang 18 on `ubuntu-24.04` (also under ASan and UBSan), GCC on `ubuntu-24.04-arm` | ELF, CTest `mldsa_asm_proved` | passed in all five jobs (the test fails unless all 19 match) |
+| MinGW-w64 GCC 13.2, Windows x86-64 | COFF (`--object`) | 19 of 19 |
+
+What this does not cover: the release workflow builds the objects again on its own runners, and
+those objects were not compared (the zig version, the source and the targets are the same as
+above); other compilers and assembler versions. Which of the two byte lists matched in the CI
+jobs is not in their logs (CTest shows the output of passing tests only); Ubuntu's GCC enables
+`-fcf-protection` by default, so the GCC jobs probably built the `endbr64` form.
 
 **Registers, CET, BTI.** The x86-64 routines end with `vzeroupper`, which clears bits 128 to 255
 of the YMM registers; the low 128 bits of the registers they used keep their last values until
@@ -211,6 +236,40 @@ Built with `-fcf-protection` (`__CET__`), every x86-64 routine starts with `endb
 `common.h`, `MLD_ASM_FN_SYMBOL`); `bind.yml` holds the hash of both forms. The AArch64 routines
 carry no BTI landing pads and no GNU property note: a program linked with BTI enforcement loses
 it when it contains them (the release builds enable neither CET nor BTI).
+
+## Running times
+
+CTest `mldsa_bench` (`tests/bench_mldsa.c`), in the dry run 50651001732 of the release workflow
+(2026-12-20, commit `f7cbae9`, release compiler zig 0.17.1, `Release`, one job per platform on
+GitHub-hosted runners). Median microseconds per operation over 200 operations: key generation
+from a seed, `sign_ctx_deterministic` of a 32-byte message (200 different messages, so the
+median is over the rejection-round distribution), verification. Native = the automatic
+selection, portable = the native build's features masked, in the same process, right after.
+The processor is what the program read on the runner (CPUID brand string; on Linux arm64 the
+Arm part number, 0xd49 = Neoverse N2). These are shared virtual machines: a run on another day
+can differ, and some rows show disturbance (on `windows-x86_64`, ML-DSA-65 key generation takes
+longer than ML-DSA-87). The ratio is the column to read, not the absolute time.
+
+| Platform (runner) | Processor | Set | keygen native / portable (µs) | sign native / portable | verify native / portable | ratio keygen / sign / verify |
+|---|---|---|---|---|---|---|
+| linux-x86_64 (`ubuntu-24.04`) | Intel Xeon 6975P-C | 44 | 19.7 / 51.6 | 46.2 / 188.1 | 19.6 / 59.0 | 2.62 / 4.07 / 3.01 |
+| | | 65 | 34.3 / 98.4 | 73.7 / 291.7 | 32.9 / 92.1 | 2.87 / 3.96 / 2.80 |
+| | | 87 | 54.2 / 139.8 | 98.2 / 371.7 | 52.4 / 148.7 | 2.58 / 3.78 / 2.84 |
+| windows-x86_64 (`windows-2022`) | AMD EPYC 7763 | 44 | 24.0 / 73.2 | 56.8 / 248.0 | 24.7 / 81.2 | 3.05 / 4.37 / 3.29 |
+| | | 65 | 68.2 / 136.3 | 160.9 / 518.2 | 41.1 / 241.0 | 2.00 / 3.22 / 5.86 |
+| | | 87 | 64.4 / 377.4 | 113.9 / 589.6 | 62.8 / 206.9 | 5.86 / 5.18 / 3.29 |
+| linux-arm64 (`ubuntu-24.04-arm`) | Arm Neoverse N2 (part 0xd49) | 44 | 26.4 / 49.5 | 63.8 / 162.8 | 26.8 / 52.8 | 1.87 / 2.55 / 1.97 |
+| | | 65 | 45.3 / 89.9 | 101.3 / 255.1 | 44.5 / 85.1 | 1.98 / 2.52 / 1.91 |
+| | | 87 | 75.2 / 134.8 | 138.2 / 328.4 | 73.8 / 138.0 | 1.79 / 2.38 / 1.87 |
+| windows-arm64 (`windows-11-arm`) | "Cobalt 200" (Windows registry name) | 44 | 38.8 / 50.6 | 95.1 / 165.1 | 38.8 / 53.1 | 1.30 / 1.74 / 1.37 |
+| | | 65 | 66.9 / 93.9 | 151.9 / 259.2 | 67.7 / 86.1 | 1.40 / 1.71 / 1.27 |
+| | | 87 | 118.8 / 139.9 | 217.6 / 338.4 | 118.0 / 141.5 | 1.18 / 1.55 / 1.20 |
+| macos-x86_64 (`macos-15-intel`) | Intel Core i7-8700B | 44 | 23.0 / 75.0 | 55.0 / 242.0 | 24.0 / 82.0 | 3.26 / 4.40 / 3.42 |
+| | | 65 | 40.0 / 139.0 | 91.0 / 376.5 | 40.0 / 130.0 | 3.48 / 4.14 / 3.25 |
+| | | 87 | 62.0 / 204.0 | 110.5 / 499.0 | 60.0 / 211.0 | 3.29 / 4.52 / 3.52 |
+
+Why the Windows arm64 ratios are smaller than those of Linux arm64 was not investigated (another
+processor, another operating system; the same zig version and the same source).
 
 ## Tests (`tests/test_mldsa.c`, CTest `mldsa`)
 
