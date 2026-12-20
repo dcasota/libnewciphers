@@ -953,7 +953,7 @@ without rustls.
 
 | Directory | Stack | What it adds |
 |---|---|---|
-| [`integrations/openssl-provider/`](integrations/openssl-provider/README.md) | OpenSSL 3.0 and later (C, C++, Python's `ssl` module) | `ncprovider`, a loadable provider on the C library: ML-KEM, ML-DSA, SLH-DSA, HQC and X-Wing through the EVP API; the hybrid TLS 1.3 groups X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 (RFC 10024); ML-DSA certificates in TLS 1.3 (OpenSSL 3.2 and later). The examples of its page use the group list `SecP384r1MLKEM1024:X25519MLKEM768` and ML-DSA-87 keys |
+| [`integrations/openssl-provider/`](integrations/openssl-provider/README.md) | OpenSSL 3.0 and later (C, C++, Python's `ssl` module) | `ncprovider`, a loadable provider on the C library: ML-KEM, ML-DSA, SLH-DSA, HQC and X-Wing through the EVP API; the hybrid TLS 1.3 groups X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 (RFC 10024); ML-DSA certificates in TLS 1.3 (OpenSSL 3.2 and later); groups and ML-DSA also in DTLS 1.3 (OpenSSL 4.1 and later). The examples of its page use the group list `SecP384r1MLKEM1024:X25519MLKEM768` and ML-DSA-87 keys |
 | [`integrations/rustls/`](integrations/rustls/README.md) | rustls 0.23.49 (pinned exactly) | `nc_rustls`, a `CryptoProvider` on the Rust port. By default it offers the three hybrid groups only, strongest first (SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768), and the cipher suites TLS_AES_256_GCM_SHA384 and TLS_CHACHA20_POLY1305_SHA256. The classical groups and TLS_AES_128_GCM_SHA256 are implemented and exported, for explicit opt-in only. Verification of ML-DSA and SLH-DSA certificates, handshake signatures with ML-DSA keys |
 
 Good to know:

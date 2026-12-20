@@ -1,6 +1,7 @@
 #!/bin/bash
 # ncprovider tests - the openssl command line: loading through -provider and through an
-# openssl.cnf, key and certificate generation, and real TLS 1.3 connections between
+# openssl.cnf, key and certificate generation, and real TLS 1.3 (and, with OpenSSL >= 4.1,
+# DTLS 1.3) connections between
 # "openssl s_server" and "openssl s_client" where one side is configured to use ncprovider and
 # the other side is the stock OpenSSL (needs OpenSSL >= 3.5 for the stock side; with older
 # versions both sides use ncprovider and the skipped part is reported).
@@ -63,7 +64,14 @@ prompt = no
 [dn]
 CN = localhost
 EOF
+# ncfirst.cnf: as nc.cnf, with ncprovider activated before the default provider. Where both
+# providers describe a TLS group, libssl takes the protocol versions of the group from the
+# provider that was loaded first: with this file from ncprovider's TLS-GROUP entries.
+awk '$0 == "default = default_sect" { held = $0; next }
+     { print }
+     $0 == "ncprovider = ncprovider_sect" && held != "" { print held; held = "" }' nc.cnf > ncfirst.cnf
 NC="env OPENSSL_CONF=$WORK/nc.cnf $OPENSSL"
+NCFIRST="env OPENSSL_CONF=$WORK/ncfirst.cnf $OPENSSL"
 STOCK="env OPENSSL_CONF=$WORK/stock.cnf $OPENSSL"
 
 # ---- 1. loading ----
@@ -126,25 +134,57 @@ fi
 check "ECDSA P-256 certificate (default provider)" \
   "$STOCK req -x509 -new -config stock.cnf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ec.key -days 2 -out ec.crt"
 
-# ---- 3. TLS 1.3 connections ----
+# ---- 3. TLS 1.3 and DTLS 1.3 connections ----
 port=$((20000 + RANDOM % 20000))
-# tls <description> <server cmd> <client cmd> <cert> <key> <group> <expected text in client output>
+# tls <description> <server cmd> <client cmd> <cert> <key> <group> [protocol option] [more options for both sides]
+# protocol option: -tls1_3 (default) or -dtls1_3
 tls() {
-  local desc=$1 scmd=$2 ccmd=$3 cert=$4 key=$5 group=$6 i out spid
-  port=$((port+1))
-  $scmd s_server -accept $port -naccept 1 -tls1_3 -groups "$group" -cert "$cert" -key "$key" -rev > server.out 2>&1 &
-  spid=$!
-  out=""
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    out=$( (echo "ping"; sleep 1) | $ccmd s_client -connect 127.0.0.1:$port -tls1_3 -groups "$group" -CAfile "$cert" 2>&1)
-    echo "$out" | grep -q "CONNECTED" && break
-    sleep 0.3
+  local desc=$1 scmd=$2 ccmd=$3 cert=$4 key=$5 group=$6 proto=${7:--tls1_3} more=${8:-} i out spid data=0 try want
+  # The port is a guess. If another process holds it, s_server cannot bind: take another one
+  # (three attempts).
+  for try in 1 2 3; do
+    port=$((port+1))
+    if [ "$proto" = -dtls1_3 ]; then
+      # s_server refuses -rev (and -www) with DTLS. Plain mode: it prints what the client sends
+      # and sends what it reads from its standard input, here a FIFO that this shell holds
+      # open for reading and writing (no end-of-file, no blocking) with one line in it.
+      rm -f server.in; mkfifo server.in
+      exec 9<>server.in
+      echo "pong" >&9
+      $scmd s_server -accept $port -naccept 1 $proto -groups "$group" -cert "$cert" -key "$key" $more <&9 > server.out 2>&1 &
+      spid=$!
+      # UDP has no connection that could be refused: give the server time to open its socket
+      sleep 1
+    else
+      $scmd s_server -accept $port -naccept 1 $proto -groups "$group" -cert "$cert" -key "$key" $more -rev > server.out 2>&1 &
+      spid=$!
+    fi
+    out=""
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      grep -q "unable to bind" server.out && break
+      out=$( (echo "ping"; sleep 1) | $ccmd s_client -connect 127.0.0.1:$port $proto -groups "$group" -CAfile "$cert" $more 2>&1)
+      echo "$out" | grep -q "CONNECTED" && break
+      sleep 0.3
+    done
+    kill $spid 2>/dev/null; wait $spid 2>/dev/null
+    [ "$proto" = -dtls1_3 ] && exec 9<&-
+    grep -q "unable to bind" server.out || break
+    echo "info: port $port is in use, trying another one"
+    port=$((port + 100 + RANDOM % 100))
   done
-  kill $spid 2>/dev/null; wait $spid 2>/dev/null
   echo "$out" > client.out
-  # handshake complete, certificate verified, application data came back reversed
-  if echo "$out" | grep -q "Verify return code: 0 (ok)" && echo "$out" | grep -q "^gnip" \
-     && echo "$out" | grep -q "TLSv1.3"; then
+  # application data: TLS: came back reversed. DTLS: the client's line arrived at the server and
+  # the server's line at the client.
+  if [ "$proto" = -dtls1_3 ]; then
+    grep -q "^ping" server.out && echo "$out" | grep -q "^pong" && data=1
+    want=DTLSv1.3
+  else
+    echo "$out" | grep -q "^gnip" && data=1
+    want=TLSv1.3
+  fi
+  # handshake complete, certificate verified, application data exchanged
+  if echo "$out" | grep -q "Verify return code: 0 (ok)" && [ $data = 1 ] \
+     && echo "$out" | grep -q "$want"; then
     # newer s_client prints the group; if it does, it must be the expected one
     if echo "$out" | grep -qi "group:" && ! echo "$out" | grep -i "group:" | grep -qi "$group"; then
       bad "$desc: negotiated group is not $group"
@@ -174,6 +214,25 @@ if [ $tls_sigalg = 1 ]; then
   fi
 else
   skipm "ML-DSA certificates in TLS need provider signature algorithms, OpenSSL >= 3.2 (this is $VER)"
+fi
+
+# ---- 4. DTLS 1.3 (OpenSSL >= 4.1): the same groups and ML-DSA certificates over UDP ----
+if $STOCK s_client -help 2>&1 | grep -q -- '-dtls1_3'; then
+  for g in X25519MLKEM768 SecP256r1MLKEM768 SecP384r1MLKEM1024; do
+    tls "DTLS 1.3 $g: s_server=ncprovider, s_client=stock" "$NC" "$STOCK" ec.crt ec.key $g -dtls1_3
+    tls "DTLS 1.3 $g: s_server=stock, s_client=ncprovider" "$STOCK" "$NC" ec.crt ec.key $g -dtls1_3
+  done
+  tls "DTLS 1.3 SecP384r1MLKEM1024: both ncprovider, link MTU 576" "$NC" "$NC" ec.crt ec.key SecP384r1MLKEM1024 -dtls1_3 "-mtu 576"
+  # ncprovider's own TLS-GROUP entries in force (see ncfirst.cnf above; "openssl list
+  # -providers" sorts by name and does not show the order). With a provider that declares
+  # its groups as "not for DTLS" these three connections fail.
+  tls "DTLS 1.3 X25519MLKEM768: both ncprovider, loaded before the default provider" "$NCFIRST" "$NCFIRST" ec.crt ec.key X25519MLKEM768 -dtls1_3
+  tls "DTLS 1.3 SecP384r1MLKEM1024: s_server=ncprovider (loaded first), s_client=stock" "$NCFIRST" "$STOCK" ec.crt ec.key SecP384r1MLKEM1024 -dtls1_3
+  tls "DTLS 1.3 SecP256r1MLKEM768: s_server=stock, s_client=ncprovider (loaded first)" "$STOCK" "$NCFIRST" ec.crt ec.key SecP256r1MLKEM768 -dtls1_3
+  tls "DTLS 1.3 ML-DSA-65 certificate: s_server=ncprovider, s_client=stock" "$NC" "$STOCK" mldsa.crt mldsa.key X25519MLKEM768 -dtls1_3
+  tls "DTLS 1.3 ML-DSA-44 certificate: s_server=stock, s_client=ncprovider" "$STOCK" "$NC" n.crt n.key X25519MLKEM768 -dtls1_3
+else
+  skipm "DTLS 1.3 connections need OpenSSL >= 4.1 (this is $VER; its s_client has no -dtls1_3)"
 fi
 
 echo "test_cli: $n checks, $fail failed, $skip skipped parts (OpenSSL $VER)"

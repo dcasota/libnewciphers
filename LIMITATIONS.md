@@ -617,7 +617,7 @@ and the certificate validation. Details and the exact versions tested:
   in its page. Not tested: OpenSSL 3.1, 3.3, macOS,
   MSVC, a build against an installed libnewciphers, other TLS implementations on the other
   side, other post-quantum providers loaded at the same time, client certificates with
-  ML-DSA, certificate chains longer than a self-signed certificate, DTLS, QUIC, the FIPS
+  ML-DSA, certificate chains longer than a self-signed certificate, QUIC, the FIPS
   provider next to this one. On Windows there was one cross-check with borrowed headers,
   which is not a supported build recipe.
 - **The module must be loaded by the libcrypto it was built for** (same major.minor
@@ -632,6 +632,17 @@ and the certificate validation. Details and the exact versions tested:
   the new code. An empty key that is still being filled must not be shared between threads.
   Applications that reused one key object for several peer key shares must create a new one
   per share (libssl already does).
+- **DTLS 1.3 only with OpenSSL 4.1 and later** (since 2026-12-20). A module built for 4.1
+  declares its three groups and ML-DSA for DTLS 1.3, as OpenSSL does for its own; built for
+  3.0 to 4.0 it declares them as not usable in DTLS (those versions have no DTLS 1.3).
+  Tested with 4.1.1: handshakes over in-memory datagram pairs and over UDP on the loopback
+  interface, both role assignments against OpenSSL's own implementation, MTUs from 1472 down
+  to 256 bytes. Not tested: packet loss, reordering and retransmission, the cookie exchange,
+  a network path with a small MTU, SCTP. A handshake is 3 to 10 datagrams to the server and
+  6 to 29 to the client (key shares of 1.2 to 1.7 kilobytes, ML-DSA certificates of 8 to 14
+  kilobytes); fragmentation is done by libssl. With 4.1.1 the declaration changes behaviour
+  only where ncprovider is loaded before the default provider; in the other order the
+  handshakes ran on ncprovider before (details in its page).
 - **OpenSSL 3.0 and 3.1 have no provider signature algorithms in TLS.** ML-DSA certificates
   work there for X.509 and EVP, not in a handshake. The hybrid groups work from 3.0 on.
 - **With OpenSSL 3.5 and later and `overlap = on`, a fetch without a property query is not
