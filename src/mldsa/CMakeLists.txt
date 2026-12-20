@@ -59,21 +59,17 @@ if(NC_BUILD_TESTS)
   # The assembly in the library must be byte-identical to the machine code that upstream's
   # HOL Light proofs are about: upstream's scripts/check-binary with the hashes of
   # proofs/hol_light/bind.yml (tests/mldsa_asm_check.py also requires that every routine was
-  # found). It reads ELF files only, hence Linux; it needs readelf and Python 3 with PyYAML.
+  # found). It reads ELF files only, hence Linux; it needs Python 3 and readelf (PyYAML, which
+  # check-binary uses, is replaced by a strict parser of bind.yml where it is missing).
   if(NC_MLDSA_NATIVE AND NC_ASM_ENABLED AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Python3 COMPONENTS Interpreter)
     find_program(NC_MLDSA_READELF NAMES readelf llvm-readelf)
-    set(_nc_mldsa_yaml 1)
-    if(Python3_Interpreter_FOUND)
-      execute_process(COMMAND ${Python3_EXECUTABLE} -I -c "import yaml"
-                      RESULT_VARIABLE _nc_mldsa_yaml OUTPUT_QUIET ERROR_QUIET)
-    endif()
-    if(Python3_Interpreter_FOUND AND NC_MLDSA_READELF AND _nc_mldsa_yaml EQUAL 0)
+    if(Python3_Interpreter_FOUND AND NC_MLDSA_READELF)
       add_test(NAME mldsa_asm_proved
                COMMAND ${Python3_EXECUTABLE} -I ${NC_ROOT_DIR}/tests/mldsa_asm_check.py
                        ${CMAKE_CURRENT_SOURCE_DIR}/upstream/scripts/check-binary $<TARGET_FILE:nc_mldsa>)
     else()
-      message(STATUS "nc_mldsa: test mldsa_asm_proved not registered (needs Python 3 with PyYAML and readelf)")
+      message(STATUS "nc_mldsa: test mldsa_asm_proved not registered (needs Python 3 and readelf)")
     endif()
   endif()
 endif()

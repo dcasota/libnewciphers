@@ -36,7 +36,7 @@ excluded. "Active" = compiled into the default build with `NC_CT_TESTING`.
 | B | wGCM | 1 | `nc_wgcm.c:255` |
 | B | Accordion, Rijndael-256 | 0 | no markings |
 | – | ML-KEM | 6 | `indcpa.c:495/573`, `kem.c:98/100/184/253`. Since 2026-12-20 the same six lines are compiled twice, in the portable and in the native build of `nc_mlkem` (`src/mlkem/README.md`, "Native backends"); the imported assembly backends contain no marking |
-| – | ML-DSA | 19 | `poly.c:1003`, `poly_kl.c:242/250/259/266`, `sign.c` 13, `nc_mldsa.c:98` (added 2026-12-20, see "ML-DSA" below) |
+| – | ML-DSA | 19 (+2 in the native build) | `poly.c:1003`, `poly_kl.c:242/250/259/266`, `sign.c` 13, `nc_mldsa.c:98` (added 2026-12-20, see "ML-DSA" below); native build (since 2026-12-20, see below): `native/x86_64/meta.h:109/140` on x86-64, `native/aarch64/meta.h:101/132` on AArch64 |
 | – | SLH-DSA | 7 | `nc_slhdsa_api.c:107`, `upstream/slh_dsa.c:323/531/566/630/675/727` |
 | new | `nc_aead` | 5 | `nc_aead.c:368/719/832/920/928` |
 | new | `nc_ecdh` | 6 | `ecdh_curve.inc:304/308/344/379/421/434` (one template, compiled once per curve, P-256 and P-384: 12 in the object code) |
@@ -52,6 +52,19 @@ Counted per distinct value rather than per line, FAEST's 84 per-file sites are 7
 seven lines in each of the 12 generated parameter files), which gives 69 distinct markings in
 groups A + B (72 sites as 6 values, and 68, before the FAEST update). The 16 new sites are 14 distinct values: in `ecdh_curve.inc` the bits `valid` and
 `finite` are each marked in two functions.
+
+**ML-DSA native build (added 2026-12-20, not in the totals above).** The native backends of
+mldsa-native (`src/mldsa/README.md`) bring two upstream markings per architecture, compiled
+only into the native build of that architecture: in `upstream/src/native/x86_64/meta.h` and
+`upstream/src/native/aarch64/meta.h`, `rej_uniform_eta2_native` and `rej_uniform_eta4_native`
+mark the whole SHAKE256 output block of RejBoundedPoly (FIPS 204 Algorithm 31 / 15; 136 or 272
+bytes on x86-64) public before the assembly samples s1 / s2 from it, and mark the accepted
+coefficients secret again afterwards. The value marked public is secret: what the marking
+expresses is upstream's statement that the assembly's timing depends only on the
+accept/reject pattern, which its HOL Light proof is about (upstream `SOUNDNESS.md`, section
+"Rejection sampling"); the pattern itself is the same information the portable build releases
+with its per-nibble marking `t_valid`. memcheck therefore cannot check these two routines; each
+site has a `/* libnewciphers: ... */` comment saying so. Not reviewed independently.
 
 The numbers of the sixteen schemes were counted on 2026-12-18. The search was repeated on
 2026-12-19 on the tree with the new libraries: the same counts (after the inactive sites listed

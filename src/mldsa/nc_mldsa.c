@@ -2,16 +2,14 @@
  *
  * Single compilation unit: mldsa_native.c (upstream "monolithic" build) is included once per
  * parameter set, following upstream examples/monolithic_build_multilevel. The configuration
- * (nc_mldsa_config.h) makes every upstream function static. This is the PORTABLE build; where
- * the native build exists (nc_mldsa_native.c, x86-64 AVX2 / AArch64 Neon), every wrapper below
- * chooses between the two once per operation, by CPU features only (nc_mldsa_internal.h). */
+ * (nc_mldsa_config.h) makes every upstream function static. This is the PORTABLE build; the
+ * native build (nc_mldsa_native.c) and the choice between the two: see NC_MLDSA_IMPL below. */
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include "nc_common.h"
 #include "nc_ct.h"
 #include "nc_mldsa.h"
-#include "nc_mldsa_internal.h"
 
 #define MLD_CONFIG_FILE "nc_mldsa_config.h"
 
@@ -47,51 +45,6 @@ NC_MLDSA_ASSERT_SIZE(65);
 NC_MLDSA_ASSERT_SIZE(87);
 _Static_assert(NC_MLDSA_SEEDBYTES == MLDSA_SEEDBYTES, "seed size");
 _Static_assert(NC_MLDSA_RNDBYTES == MLDSA_RNDBYTES, "rnd size");
-
-/* ---- portable or native build: decided once per operation ----
- *
- * NC_MLDSA_IMPL(PS, fn) is the upstream function fn of parameter set PS in the build that runs
- * this operation: the native one (nc_mldsa_nat<PS>_<fn>) if it exists and the processor has the
- * features it needs, otherwise the portable one (nc_mldsa_up<PS>_<fn>, compiled above). Each
- * wrapper evaluates it exactly once and makes exactly one upstream call with the result, so an
- * operation never mixes the two builds (docs/CONVENTIONS.md, "CPU features", rule 3). The
- * condition is nc_cpu_has() alone - two atomic loads of the CPU feature word, the same for every
- * caller - and never depends on keys, messages or other data. Both builds compute the same
- * function (FIPS 204); tests/test_mldsa.c compares their outputs on every vector.
- * nc_mldsa_compute_mu below always uses the portable SHAKE256: it hashes public data only. */
-#if NC_MLDSA_HAVE_NATIVE
-#define NC_MLDSA_IMPL(PS, fn) \
-  (nc_cpu_has(NC_MLDSA_NATIVE_NEED) ? nc_mldsa_nat##PS##_##fn : nc_mldsa_up##PS##_##fn)
-#else
-#define NC_MLDSA_IMPL(PS, fn) nc_mldsa_up##PS##_##fn
-#endif
-
-int nc_mldsa_internal_native_built(void)
-{
-  return NC_MLDSA_HAVE_NATIVE;
-}
-
-uint32_t nc_mldsa_internal_native_need(void)
-{
-  return NC_MLDSA_NATIVE_NEED;
-}
-
-int nc_mldsa_internal_native_selected(void)
-{
-  return NC_MLDSA_HAVE_NATIVE && nc_cpu_has(NC_MLDSA_NATIVE_NEED);
-}
-
-const char *nc_mldsa_internal_backend_name(void)
-{
-  if (!nc_mldsa_internal_native_selected()) return "portable C";
-#if defined(NC_MLDSA_NATIVE_X86_64)
-  return "x86-64 AVX2";
-#elif defined(__ARM_FEATURE_SHA3)
-  return "AArch64 Neon + SHA3";
-#else
-  return "AArch64 Neon";
-#endif
-}
 
 /* Failure path of every signing wrapper: no partial signature is ever returned. */
 static int nc_mldsa_sign_fail(uint8_t *sig, size_t sigbytes, size_t *siglen)
@@ -178,6 +131,53 @@ static int nc_mldsa_keypair_fail(uint8_t *pk, size_t pkbytes, uint8_t *sk, size_
   nc_memzero(pk, pkbytes);
   nc_memzero(sk, skbytes);
   return NC_ERR;
+}
+
+/* ---- portable or native build: decided once per operation ----
+ *
+ * NC_MLDSA_IMPL(PS, fn) is the upstream function fn of parameter set PS in the build that runs
+ * this operation: the native one (nc_mldsa_nat<PS>_<fn>) if it exists and the processor has the
+ * features it needs, otherwise the portable one (nc_mldsa_up<PS>_<fn>, compiled above). Each
+ * wrapper evaluates it exactly once and makes exactly one upstream call with the result, so an
+ * operation never mixes the two builds (docs/CONVENTIONS.md, "CPU features", rule 3). The
+ * condition is nc_cpu_has() alone - two atomic loads of the CPU feature word, the same for every
+ * caller - and never depends on keys, messages or other data. Both builds compute the same
+ * function (FIPS 204); tests/test_mldsa.c compares their outputs on every vector.
+ * nc_mldsa_compute_mu below always uses the portable SHAKE256: it hashes public data only. */
+#include "nc_mldsa_internal.h" /* NC_MLDSA_HAVE_NATIVE, NC_MLDSA_NATIVE_NEED, the native build */
+
+#if NC_MLDSA_HAVE_NATIVE
+#define NC_MLDSA_IMPL(PS, fn) \
+  (nc_cpu_has(NC_MLDSA_NATIVE_NEED) ? nc_mldsa_nat##PS##_##fn : nc_mldsa_up##PS##_##fn)
+#else
+#define NC_MLDSA_IMPL(PS, fn) nc_mldsa_up##PS##_##fn
+#endif
+
+int nc_mldsa_internal_native_built(void)
+{
+  return NC_MLDSA_HAVE_NATIVE;
+}
+
+uint32_t nc_mldsa_internal_native_need(void)
+{
+  return NC_MLDSA_NATIVE_NEED;
+}
+
+int nc_mldsa_internal_native_selected(void)
+{
+  return NC_MLDSA_HAVE_NATIVE && nc_cpu_has(NC_MLDSA_NATIVE_NEED);
+}
+
+const char *nc_mldsa_internal_backend_name(void)
+{
+  if (!nc_mldsa_internal_native_selected()) return "portable C";
+#if defined(NC_MLDSA_NATIVE_X86_64)
+  return "x86-64 AVX2";
+#elif defined(__ARM_FEATURE_SHA3)
+  return "AArch64 Neon + SHA3";
+#else
+  return "AArch64 Neon";
+#endif
 }
 
 /* All length checks below are on public lengths and happen before any upstream call.
