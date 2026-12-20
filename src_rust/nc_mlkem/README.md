@@ -66,6 +66,18 @@ rely on `std::hint::black_box`, which is best effort.
   25 keyGen (`d`, `z` -> `ek`, `dk`), 25 encapsulation (`ek`, `m` -> `c`, `K`), 5 valid and
   5 modified-ciphertext decapsulations (implicit-rejection key), 10 decapsulation-key checks,
   10 encapsulation-key checks. **All pass.**
+- `tests/wycheproof.rs`: Project Wycheproof, the twelve files
+  `../../tests/kat/mlkem/wycheproof_*.txt` (1725 tests; source, commit, SHA-256 and format in
+  `../../tests/kat/mlkem/README.md`). Key generation from the seed (300 tests),
+  encapsulation with a given `m` (399 valid; 336 encapsulation keys that fail the modulus
+  check give `NcError::InvalidInput`, 60 of a wrong length `NcError::InvalidLength`), key
+  generation plus decapsulation (483 valid, 90 of them with the implicit-rejection key; 60
+  ciphertexts of a wrong length give `NcError::InvalidLength`), decapsulation with a given
+  `dk` (9 valid; 6 keys that fail the hash check, 6 keys and 6 ciphertexts of a wrong length).
+  **1665 tests are run and pass.** The other 60 are the seeds of a wrong length:
+  `keypair_derand` takes `&[u8; 64]`, so they cannot be passed and are counted as not
+  applicable (the Python tests run them). Each test function fails unless run + not
+  applicable equals `numberOfTests` of the file and the split is the expected one.
 - Per set 10 random round trips with tampered ciphertext, tampered `dk_PKE`, tampered `ek`
   copy / `H(ek)` / `z` in `dk`, `ek` coefficient `>= q` rejected and `q - 1` accepted, wrong
   lengths, and randomized `keypair` / `encaps` equal to the derandomized functions on the same

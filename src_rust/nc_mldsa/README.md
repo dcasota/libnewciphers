@@ -96,6 +96,25 @@ marked `// public: ...` in `src/sign.rs` and `src/poly.rs`:
     `sign_internal` on a locally formatted `M'`; every signature is byte-exact and verified.
   - `mldsa_sigver.txt`: 30 (10 per set; 6 valid, 24 invalid: modified message, commitment,
     `z`, hint).
+- `tests/wycheproof.rs`: Project Wycheproof, the nine files
+  `../../tests/kat/mldsa/wycheproof_*.txt` (1138 tests; source, commit, SHA-256, format and
+  the meaning of every check in `../../tests/kat/mldsa/README.md`), applied as `doc/mldsa.md`
+  of Wycheproof describes. sign_seed: `keypair_internal(xi)` must give the public key;
+  sign_noseed: `pk_from_sk(sk)` must give it. A test without `rnd` is signed with
+  `sign_ctx_deterministic` under a hook that panics if `randombytes` is called, the test with
+  `rnd` with the hedged `sign_ctx` and `rnd` from the hook; both also through `sign_internal`
+  on `M'`, and through `sign_extmu_deterministic` / `sign_extmu` on `mu`, which must equal
+  `compute_mu`. Every signature is byte-exact and verified. Contexts of 256 bytes give
+  `NcError::InvalidInput` (verification: `false`), secret keys of a wrong length
+  `NcError::InvalidLength`, public keys and signatures of a wrong length `false`. verify:
+  227 valid, 404 invalid. **1129 tests are run and pass.** The other 9 are the seeds of a
+  wrong length: `keypair_internal` takes `&[u8; 32]`, so they cannot be passed and are
+  counted as not applicable (the Python tests run them). Each test function fails unless run
+  + not applicable equals `numberOfTests` of the file and the split is the expected one.
+  A difference from what the vectors expect: the six `InvalidPrivateKey` tests (s1 or s2 out
+  of range) expect signing to fail. `pk_from_sk` gives `NcError::InvalidInput` for all six,
+  and the test requires that; the signing functions do not validate the secret key and return
+  a signature.
 - Per set 4 round trips with empty and 0/85/170/255-byte contexts, tamper rejection (message,
   message length, signature bytes including the hint area, signature length +-1, public key,
   context changed / dropped / shortened), hedged signatures differ, deterministic signatures

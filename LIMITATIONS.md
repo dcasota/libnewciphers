@@ -53,6 +53,24 @@ tree with 24 libraries (the sixteen schemes and the eight libraries named above)
 | Valgrind after the removal of Ed25519 and P-521: instrumented whole-tree build with GCC 12.5, Valgrind 3.20, normal mode, the seven targets whose code the removal touched: `keys`, `keys_env`, `ecdh_p256`, `ecdh_p384`, `hpke_p256`, `hpke_mlkem1024_p384`, `x25519` | 0 contexts and exit code 0 on each of the seven. `ct_check list`: 77 targets, none for Ed25519 or P-521. **Not run again:** the other targets, clang, the strict mode, the marking audit, dudect |
 | Snyk Code on the whole repository; `cargo audit` on both lock files | 1 note left; clean (see [Static analysis](#static-analysis)) |
 
+On 2026-12-20 the Project Wycheproof vectors for ML-KEM and ML-DSA were added to the three
+test suites: vector files, a conversion script and test code. No library source changed. The
+whole-tree rows were repeated on that tree, on the same machine:
+
+| Run | Result |
+|---|---|
+| C, whole tree in one build with `-DNC_BUILD_SHARED=ON` (Ninja, 1681 build steps), `ctest` | 0 compiler warnings, 37 of 37 tests passed. After that run one condition of `tests/test_mldsa.c` was written with explicit parentheses and a comment was extended; `mlkem` and `mldsa` were built and run again and passed, the other 35 tests were not repeated |
+| C, `mlkem` and `mldsa` alone with `-DNC_MLKEM_KEYGEN_PCT=ON -DNC_MLDSA_KEYGEN_PCT=ON` | passed |
+| Rust, whole workspace, `cargo test --workspace --release -j 1 -- --test-threads=1` | all 79 test binaries and doc-test groups ok: 724 tests passed, 0 failed, 12 ignored, 0 compiler warnings |
+| Python native library, built from this tree | 0 build warnings; `gen_bindings.py --check`: up to date, 757 functions, API hash `17597e900f6e8a3d` |
+| Python, `tests.test_native_backend` in the strict mode `native` | 34 tests passed |
+| Python through the C library, whole suite, `NEWCIPHERS_BACKEND=native+reference` | 604 tests passed, 8 skipped |
+| Python, pure port, whole suite, `NEWCIPHERS_BACKEND=pure` | 604 tests passed, 8 skipped |
+| Project Wycheproof, ML-KEM (1725 tests) and ML-DSA (1138 tests): tests run / not applicable | C 2644 / 219, Rust 2794 / 69, Python 2863 / 0 in each backend; every test that was run passed. What is not applicable and why: [C library](#c-library) |
+
+Not repeated on 2026-12-20: `integrations/rustls`, the Valgrind and dudect runs, Snyk and
+`cargo audit`. The change does not touch the code they cover.
+
 Carried over from the audit of the sixteen schemes (commit `42ab79c`), not repeated on the
 tree with the new libraries:
 
@@ -295,6 +313,21 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 - **Nonce uniqueness and per-key data limits** of wGCM and Ascon cannot be enforced by a
   stateless interface. The caller is responsible, or uses the wGCM IV generator.
 - **HashML-DSA takes the digest, not the message.** The caller hashes first.
+- **ML-DSA signing does not validate the secret key.** The check of an imported secret key
+  (s1 and s2 in range, t0 and tr consistent) is the function `pk_from_sk`; the signing
+  functions do not repeat it. Project Wycheproof has six tests (two per parameter set, flag
+  `InvalidPrivateKey`: s1 or s2 out of range) that expect signing to fail. `pk_from_sk`
+  refuses all six keys, in C, Rust and Python; the signing functions of all three accept
+  them and return a signature that verifies under the matching public key. Whoever imports
+  a secret key in the expanded encoding must call `pk_from_sk` first, or import through
+  `nc_keys`, which does. This holds for the Rust and Python ports as well
+  (`tests/kat/mldsa/README.md`).
+- **The C functions of ML-KEM and ML-DSA take no lengths for keys, seeds and ML-KEM
+  ciphertexts.** These are pointers to buffers of the fixed size of the parameter set, and
+  the length check that FIPS 203 Section 7 calls the type check is left to the caller. Of
+  the 2863 Project Wycheproof tests for the two schemes, the 219 that give such an input in
+  a wrong length can therefore not be run in C; the Rust tests run all of them except the
+  69 seeds (fixed-size arrays there too), the Python tests run all of them.
 - **No fault countermeasures** beyond SQIsign's verification of its own signatures. The
   pairwise consistency test after key generation is off by default
   (`NC_MLKEM_KEYGEN_PCT`, `NC_MLDSA_KEYGEN_PCT`): it draws extra random bytes and the Rust
@@ -864,6 +897,11 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
 ## Open decisions
 
 - **Rust wiping:** add the `zeroize` crate or keep the single-dependency rule.
+- **ML-DSA signing with a secret key whose s1 or s2 is out of range:** keep the split
+  (`pk_from_sk` validates, signing trusts the key), or let the signing functions refuse
+  such a key as the Project Wycheproof vectors expect. The range check alone is cheap; the
+  C code is mldsa-native's, so there it would be a change to vendored code or a check in the
+  wrapper (see [C library](#c-library)).
 - **Independent review of the 16 new marking sites** (`docs/CT_DECLASSIFICATIONS.md`): not
   done yet.
 - **BearSSL notice for `nc_aead`:** no BearSSL file was copied, but the S-box program and the

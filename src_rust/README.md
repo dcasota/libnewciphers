@@ -92,8 +92,8 @@ allocation fails, safe Rust aborts the process, where the C library returns an e
 | Crate | Status |
 |---|---|
 | `nc_common` | done; hashes checked for every length 0 to 600 and for long messages, 6000 AES key schedules |
-| `nc_mlkem` | complete: 512/768/1024, 240 ACVP vectors |
-| `nc_mldsa` | complete: 44/65/87 with HashML-DSA, external mu and secret-key validation, 228 ACVP vectors |
+| `nc_mlkem` | complete: 512/768/1024, 240 ACVP vectors, 1725 Wycheproof tests (1665 run; 60 seeds of a wrong length cannot be passed to `&[u8; 64]`) |
+| `nc_mldsa` | complete: 44/65/87 with HashML-DSA, external mu and secret-key validation, 228 ACVP vectors, 1138 Wycheproof tests (1129 run; 9 seeds of a wrong length cannot be passed to `&[u8; 32]`) |
 | `nc_slhdsa` | complete: all 12 sets and all 12 pre-hash functions, 199 ACVP vectors |
 | `nc_ascon` | complete: all official vectors, incremental hashing, truncated tags and nonce masking |
 | `nc_hqc` | complete: HQC-1/3/5, 100 vectors per set (5 field by field, the rest by checksum) |
@@ -119,6 +119,10 @@ allocation fails, safe Rust aborts the process, where the C library returns an e
 
 Whole workspace on 2026-12-19 (Windows 11, `cargo test --workspace --release`): all 77 test
 binaries and doc-test groups ok (717 tests passed, 12 ignored), 0 failed, no compiler warnings.
+Repeated on 2026-12-20 after the Project Wycheproof tests of `nc_mlkem` and `nc_mldsa` were
+added (two test binaries, seven test functions; `cargo test --workspace --release -j 1 --
+--test-threads=1`): all 79 test binaries and doc-test groups ok (724 tests passed, 12 ignored),
+0 failed, no compiler warnings.
 
 Linux x86_64 on 2026-12-20 (Ubuntu 24.04 runner of GitHub, `cargo test --workspace --release
 --locked`, run 50639150601 of the pull-request checks, see [`../docs/CI.md`](../docs/CI.md)):

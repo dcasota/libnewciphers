@@ -73,6 +73,23 @@ Return 0 on success, otherwise a negative `NC_MLKEM_ERR_*` code (= upstream `MLK
   (5 valid + 5 "modified ciphertext" -> implicit-rejection K), decapsulationKeyCheck 3x10
   ("modified H"), encapsulationKeyCheck 3x10 ("noisy linear system values too large").
   Encaps vectors omit the unused `dk` field. All pass.
+- Project Wycheproof, https://github.com/C2SP/wycheproof `testvectors_v1/`, commit
+  `cb2308fa39a7451e03405ef4796d62dc9924d82d`: all twelve ML-KEM files
+  (`mlkem_{512,768,1024}_{keygen_seed_,encaps_,,semi_expanded_decaps_}test.json`, 1725 tests),
+  converted by `tools/wycheproof/convert_mlkem_mldsa.py` to
+  `tests/kat/mlkem/wycheproof_*.txt` (8.2 MB; licence Apache-2.0, `LICENSE.wycheproof` there;
+  source files, SHA-256 and format in `tests/kat/mlkem/README.md`). Per parameter set:
+  key generation from the seed d || z (100 tests, ek and dk byte-exact); encapsulation with a
+  given m (133 valid; 108 / 112 / 116 encapsulation keys with a coefficient that is not reduced
+  must fail in `check_pk`, `encaps_derand` and `encaps` with `NC_MLKEM_ERR_INVALID_PK`, without
+  output); key generation plus decapsulation (160 / 161 / 162 valid, of which 29 / 30 / 31
+  expect the implicit-rejection key, among them the `Strcmp` and `MalleableCiphertext` cases);
+  decapsulation with a given dk (3 valid; 2 with a corrupted H(ek) or embedded ek must fail in
+  `check_sk` and `decaps` with `NC_MLKEM_ERR_INVALID_SK`). 1533 tests are run and pass. The
+  other 192 have a key, seed or ciphertext of a wrong length (per set 20 ek, 20 seeds, 22 c,
+  2 dk); the C functions have no length arguments, so these are counted as not applicable
+  (the Rust and Python tests run them). The test fails unless run + not applicable equals
+  `numberOfTests` of each file.
 - Per set 10 random round trips; tampered ciphertext (implicit rejection), tampered dk_PKE,
   tampered ek copy / H(ek) in dk (-> INVALID_SK), tampered z, ek coefficient >= q (-> INVALID_PK),
   coefficient q-1 accepted; randomized keypair/encaps equal the derand variants on the same
