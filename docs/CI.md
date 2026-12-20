@@ -56,9 +56,8 @@ everything".
 | `C library / AddressSanitizer, clang, linux-x86_64` | C library, memory errors and leaks | `ubuntu-24.04` | yes |
 | `C library / UndefinedBehaviorSanitizer (uov, qruov_spec_kat), ...` | C library, undefined behaviour, the two slowest tests | `ubuntu-24.04` | yes |
 | `C library / UndefinedBehaviorSanitizer (all other tests), ...` | C library, undefined behaviour, the other 33 tests | `ubuntu-24.04` | yes |
-| `Rust port / workspace without nc_sqisign, Rust 1.100.1 (stable)` | Rust port | `ubuntu-24.04` | yes |
-| `Rust port / workspace without nc_sqisign, Rust 1.83.0 (minimum version)` | Rust port | `ubuntu-24.04` | yes |
-| `Rust port / nc_sqisign, Rust 1.100.1 (stable, known defect, does not block)` | Rust port, the crate `nc_sqisign` | `ubuntu-24.04` | **no** |
+| `Rust port / workspace, Rust 1.100.1 (stable)` | Rust port, every crate of the workspace | `ubuntu-24.04` | yes |
+| `Rust port / workspace, Rust 1.83.0 (minimum version)` | Rust port, every crate of the workspace | `ubuntu-24.04` | yes |
 | `rustls integration / Rust 1.100.1 (stable)` | `integrations/rustls` | `ubuntu-24.04` | yes |
 | `rustls integration / Rust 1.85.0 (minimum version)` | `integrations/rustls` | `ubuntu-24.04` | yes |
 | `Python port / native backend, Python 3.14` and `3.11` | Python port through the C library | `ubuntu-24.04` | yes |
@@ -200,11 +199,10 @@ paths the tests do not reach.
 
 ### Rust port
 
-Covers: `cargo test --workspace --exclude nc_sqisign --release --locked` in `src_rust`,
-with Rust 1.100.1 (the stable release when the workflow was written) and with Rust 1.83.0
-(the minimum version three crates declare). `--locked` fails when `Cargo.lock` does not
-match the manifests. The crate `nc_sqisign` runs in an entry of its own that does not
-block, see [Known defects](#known-defects-found-by-this-workflow).
+Covers: `cargo test --workspace --release --locked` in `src_rust`, that is every crate of
+the workspace, with Rust 1.100.1 (the stable release when the workflow was written) and
+with Rust 1.83.0 (the minimum version three crates declare). `--locked` fails when
+`Cargo.lock` does not match the manifests.
 
 Does not cover: `cargo fmt --check` and clippy (the tree passes neither, see
 [Known defects](#known-defects-found-by-this-workflow)); the ignored tests (the FAEST tests
@@ -295,7 +293,7 @@ formatting of C, Python or Rust code; spelling; links in the documentation.
 The first runs of the workflow on the pull request that added it found the following on
 `main` (commit `169e56f`). None of them was changed by that pull request.
 
-### The Rust crate `nc_sqisign` does not compile on Linux
+### The Rust crate `nc_sqisign` did not compile on Linux (fixed)
 
 With Rust 1.83.0 (run 50625174266):
 
@@ -304,17 +302,28 @@ error: couldn't read nc_sqisign/src/lvl1/../precomp/p324_3.rs: No such file or d
   --> nc_sqisign/src/lib.rs:36:13
 ```
 
-`src_rust/nc_sqisign/src/lib.rs` declares the modules of each level inside an inline module
-(`pub mod lvl1 { #[path = "../precomp/p324_3.rs"] mod params; ... }`). Such a path is
-resolved from the directory `src/lvl1/`, which does not exist. Windows shortens
-`lvl1/../precomp` without looking at `lvl1`; Linux (and macOS) look it up and fail. So
-`cargo test --workspace` works on Windows, where the port was developed and tested, and
-fails on Linux with Rust 1.83.0 and 1.100.1 before any test runs.
+`src_rust/nc_sqisign/src/lib.rs` declared the modules of each level inside an inline module
+(`pub mod lvl1 { #[path = "../precomp/p324_3.rs"] mod params; ... }`). In `lib.rs` such a
+path is resolved from the directory of the file plus the names of the inline modules as
+directories (The Rust Reference, "Modules", "The `path` attribute"), here `src/lvl1/`, which
+does not exist. Windows shortens `lvl1/../precomp` without looking at `lvl1`; Linux looks
+every part of the path up and fails, and so does macOS by the same rule (not run there). So
+`cargo test --workspace` worked on Windows, where the port was developed and tested, and
+failed on Linux with Rust 1.83.0 and 1.100.1 before any test ran. The crate is part of
+v0.1.0 in this state.
 
-Consequence in the workflow: the two blocking Rust entries leave the crate out
-(`--exclude nc_sqisign`), and `Rust port / nc_sqisign` tests the crate alone and does not
-block. It is red on every pull request until the crate is fixed. Then delete that entry
-and the `--exclude nc_sqisign` of the other two.
+The fix: each level is a file of its own (`src/lvl1.rs`, `lvl3.rs`, `lvl5.rs`), where a
+`#[path]` is relative to the directory of that file, and the three paths per level
+(`precomp/...`, `gf/...`, `lvlx/mod.rs`) contain no `..`. The public interface of the crate
+is unchanged. The rest of the Rust workspace and `integrations/rustls` were searched for
+the same kind of assumption (`#[path]` and `include!` paths with `..`, backslashes in
+paths, file names that differ from their references in upper and lower case); nothing else
+was found.
+
+Consequence in the workflow: while the defect existed, the two blocking Rust entries left
+the crate out (`--exclude nc_sqisign`) and a third entry, which did not block, tested the
+crate alone and failed. Since the fix the two entries test the whole workspace, and the
+third entry is gone.
 
 ### Undefined behaviour in third-party scheme code
 
@@ -388,9 +397,9 @@ cache, in the first run, an entry that builds OpenSSL took between 2 min 35 s an
 | C library, AddressSanitizer | passed | 9:44 | 35 of 35 tests, no report |
 | C library, UndefinedBehaviorSanitizer, `uov` and `qruov_spec_kat` | passed | 9:20 | 2 of 2 tests; known findings only |
 | C library, UndefinedBehaviorSanitizer, all other tests | passed | 10:31 | 33 of 33 tests; known findings only |
-| Rust port, workspace without `nc_sqisign`, 1.100.1 | passed | 10:04 | 647 tests passed, 12 ignored, 0 compiler warnings |
-| Rust port, workspace without `nc_sqisign`, 1.83.0 | passed | 8:10 | 647 tests passed, 12 ignored, 0 compiler warnings |
-| Rust port, `nc_sqisign`, 1.100.1 (does not block) | **failed** | 0:24 | does not compile, see above |
+| Rust port, workspace without `nc_sqisign`, 1.100.1 (entry of that run, see below) | passed | 10:04 | 647 tests passed, 12 ignored, 0 compiler warnings |
+| Rust port, workspace without `nc_sqisign`, 1.83.0 (entry of that run, see below) | passed | 8:10 | 647 tests passed, 12 ignored, 0 compiler warnings |
+| Rust port, `nc_sqisign`, 1.100.1 (did not block; entry of that run, see below) | **failed** | 0:24 | did not compile, see above |
 | rustls integration, 1.100.1 | passed | 0:56 | 49 tests passed, 7 ignored |
 | rustls integration, 1.85.0 | passed | 0:45 | 49 tests passed, 7 ignored |
 | Python port, native, 3.14 | passed | 6:22 | 34 tests strict; 597 tests in 28 files, 8 skipped |
@@ -407,6 +416,29 @@ cache, in the first run, an entry that builds OpenSSL took between 2 min 35 s an
 The durations vary from run to run with the machine a job gets: in the run before
 (50627985153) the two pure-Python entries took 7:24 and 8:01, and the C library with clang
 5:35.
+
+### The Rust entries since the fix of `nc_sqisign`
+
+The three Rust rows above are the entries as they were in that run. Since the fix of
+`nc_sqisign` (see [Known defects](#known-defects-found-by-this-workflow)) there are two,
+and both test the whole workspace. Measured in run
+[50639150601](https://github.com/dcasota/libnewciphers/actions/runs/50639150601) of
+2026-12-20 on the pull request with the fix (commit `d29924a`; the later commit of that pull
+request changes documentation only):
+
+| Job | Result | Duration | What ran |
+|---|---|---|---|
+| Rust port, workspace, 1.100.1 | passed | 11:49 | 77 groups of tests: 717 tests passed, 12 ignored, 0 compiler warnings |
+| Rust port, workspace, 1.83.0 | passed | 8:49 | 77 groups of tests: 717 tests passed, 12 ignored, 0 compiler warnings |
+
+The 70 tests of `nc_sqisign` (42 unit tests, 27 in `tests/kat.rs`, 1 documentation test) are
+the difference to the 647 above; the two test programs of the crate ran for 33 s and 41 s
+with Rust 1.100.1 and for 28 s and 32 s with Rust 1.83.0. The run before on the same pull
+request (50636620053, commit `4b95434`, the same tests) took 7:38 and 7:29 for the two
+entries, so the difference between the two versions and to the durations in the table
+above is that of the machines, not of the crate. In both runs every other job passed as
+well, and the Rust entries were not the longest jobs: from start to verdict the runs took
+15 minutes 43 seconds and 15 minutes 8 seconds, each bounded by a job of the C library.
 
 The skipped parts of the provider tests are the ones the tests announce: with OpenSSL 3.0
 everything that needs OpenSSL's own post-quantum implementation as the other side (3.5 or

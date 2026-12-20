@@ -119,3 +119,15 @@ allocation fails, safe Rust aborts the process, where the C library returns an e
 
 Whole workspace on 2026-12-19 (Windows 11, `cargo test --workspace --release`): all 77 test
 binaries and doc-test groups ok (717 tests passed, 12 ignored), 0 failed, no compiler warnings.
+
+Linux x86_64 on 2026-12-20 (Ubuntu 24.04 runner of GitHub, `cargo test --workspace --release
+--locked`, run 50639150601 of the pull-request checks, see [`../docs/CI.md`](../docs/CI.md)):
+the same 77 groups and 717 tests passed, 12 ignored, 0 failed, no compiler warnings, with
+Rust 1.83.0 and with Rust 1.100.1.
+
+Until that day the port had been compiled on Windows only. **The crate `nc_sqisign` as
+published in v0.1.0 does not compile on Linux** (and, by the same rule, not on macOS, where
+it was not run): its `lib.rs` reached the files of each level through `#[path = "../..."]`
+inside an inline module, which only Windows resolves. The other crates of v0.1.0 are not
+affected. The fix came after v0.1.0; see [`nc_sqisign/README.md`](nc_sqisign/README.md),
+"Notes". Not run at all: macOS, arm64, 32-bit targets.
