@@ -193,8 +193,13 @@ adds 120 KB (C) and 41 KB (assembly).
 **Is the assembled code the proved code?** Upstream's `scripts/check-binary` compares the SHA-256
 of each routine in an ELF file with the hash of the byte list in its proof (`bind.yml`). CTest
 `mldsa_asm_proved` (`tests/mldsa_asm_check.py`) runs it on `libnc_mldsa.a` and requires every
-`nc_mldsa_nup_*_asm` routine to match. It is registered on Linux when Python 3 with PyYAML and
-readelf are found at configure time. Results are in the section "Tests" below. Mach-O (macOS)
+`nc_mldsa_nup_*_asm` routine to match. It is registered on Linux when Python 3 and readelf are
+found at configure time; where PyYAML is missing, the wrapper reads `bind.yml` with a strict
+parser of its five line shapes (equal to PyYAML's result on all 48 entries; any other line fails
+the test), and a changed hash fails it (negative control run once by hand). Result with the
+assemblers of GCC 12.5 and clang 22.1 (Linux x86-64): all 19 routines byte-identical to the
+proved code (the `_tmc` form, without `endbr64`); the CI and release runs are listed in the pull
+request that added the backends and in `LIMITATIONS.md`. Mach-O (macOS)
 and COFF (Windows) objects cannot be read by the tool: on those four release platforms it is
 **not checked** that the assembler produced the proved bytes.
 
@@ -276,6 +281,21 @@ it when it contains them (the release builds enable neither CET nor BTI).
    coefficient of s1 and of s2, are refused by all eight signing functions; 2*eta and 0 are
    accepted; a modified t0 is not refused by signing.
 5. The whole test also passes with `-DNC_MLDSA_KEYGEN_PCT=ON`.
+6. **Both builds.** Where the native build is selected, `test_mldsa` runs items 1 to 4 twice:
+   on the automatic selection (native) and with the native build's CPU features removed by the
+   test mask of `nc_common` (portable); every ACVP and Wycheproof vector must give its expected result on both.
+   Then a differential test feeds the same inputs to both builds, per parameter set 10 message
+   lengths around the SHAKE256 rate (0, 1, 135, 136, 137, 271, 272, 273, 1000, 4096 bytes) and
+   context lengths 0 to 255: key generation from a seed, five signing functions
+   (`sign_ctx_deterministic`, hedged `sign_ctx` and `hash_sign_digest` with a fixed rnd,
+   `sign_extmu_deterministic`, `sign_internal`) and `pk_from_sk` must give identical bytes, and
+   each build must accept the other build's signatures and reject a modified signature and a
+   modified public key. The program prints which build the automatic selection took and fails
+   if, with `NC_MLDSA_NATIVE` on, GCC or clang, x86-64 or AArch64, the native build is missing
+   from the library. CTest `mldsa_cpu_env` runs the program with `NC_CPU_DISABLE=avx2,asimd`:
+   the automatic selection must then be the portable build. CTest `mldsa_bench`
+   (`tests/bench_mldsa.c`) times both builds (section [Running times](#running-times)); CTest
+   `mldsa_asm_proved` checks the assembled bytes against the proofs (Linux, see above).
 
 ## Constant time (`tests/ct/ct_check mldsa44|mldsa65|mldsa87`, keygen + sign)
 
@@ -313,3 +333,17 @@ ExpandA rejection (`poly.c` rej_uniform, from ρ), RejBoundedPoly (`poly_kl.c` r
 SampleInBall (`poly_kl.c`, from c̃), the three reject branches in `sign.c` (z, r0, ct0) and
 hint packing (`packing.c` pack_sig_h / `rounding.h` make_hint, from w0/w1 of the accepted attempt),
 plus the return value derived from them — no finding outside the declassified values.
+These targets force the portable build since the native backends exist.
+
+**Native build** (`ct_check mldsa<nn>_native`, `mldsa<nn>_ext_native`; full record in
+`docs/CT_EVIDENCE.md` section 7). Two more upstream markings are active there:
+
+| Site | Value | Justification |
+|------|-------|---------------|
+| `native/x86_64/meta.h` (x86-64), `native/aarch64/meta.h` (AArch64): `rej_uniform_eta2_native`, `rej_uniform_eta4_native` | the SHAKE256 output block from which s1 / s2 are sampled (secret), for the duration of the assembly call; the accepted coefficients are marked secret again afterwards | upstream's HOL Light proof that the routine's event trace depends only on the public pointers and the accept/reject pattern (upstream `SOUNDNESS.md`, "Rejection sampling"); memcheck cannot check that, so these two routines are not covered by Valgrind |
+
+Results on x86-64 (Valgrind 3.20, `-O2 -g`): **normal mode 0 contexts** for the six native targets
+with GCC 12.5 and with clang 22.1. **Strict mode** (GCC 12.5): 123 / 128 / 131 contexts (`_ext`:
+138 / 143 / 146), all at the sites of the portable list above or in the three assembly rejection
+samplers; none in the other assembly routines. AArch64: not measured (no Valgrind or dudect run
+on ARM).

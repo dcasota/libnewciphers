@@ -1,4 +1,4 @@
-# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code)
+# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code; section 9 the same day for the ML-DSA native backends)
 
 **FAEST:** the FAEST code was replaced on 2026-12-20 (faest-ref 3.1.0). Everything that sections
 1 to 6 say about FAEST was measured on the code before that and is superseded by section 8,
@@ -942,6 +942,90 @@ of the release compiler on `mlkem_1024_decaps_public` at 365 to 624 and on
   assembly itself this matters less: `test_mlkem` shows that the kernels in the binaries of the
   CI jobs and of the release dry run are byte for byte the code of the proofs.
 
+## 10. ML-DSA native backends (mldsa-native x86-64 AVX2; 2026-12-20)
+
+Since 2026-12-20 ML-DSA runs mldsa-native's assembly where the processor allows it
+(`src/mldsa/README.md`, "Native backends"). `ct_check` runs the native build with the targets
+`mldsa44_native`, `mldsa65_native`, `mldsa87_native` (keygen + sign + verify) and
+`mldsa44_ext_native`, `mldsa65_ext_native`, `mldsa87_ext_native` (the functions of the `_ext`
+targets of section 1); the six targets without the suffix force the portable build with the
+CPU test mask and are the targets of sections 1 and 2. Each target prints which build ran
+(`[ct] ML-DSA build: ...`); every run below printed the build it was meant to run.
+
+Machine and tools: WSL 2, Photon OS 5, 13th Gen Intel Core i9-13905H, Valgrind 3.20.0; the
+whole library built by `tools/ct/ct_build.sh` (`-O2 -g`, `NC_CT_TESTING`) from the tree of
+commit `9783de1` with the comment lines that commit `f7cbae9` added to the two `meta.h` files.
+`f7cbae9` also replaced the text of the shared CPU-detection and CMake changes by that of the
+ML-KEM branch (same bit, same detection, same CMake switch); the ML-DSA code is the same.
+
+**Normal mode.** All twelve ML-DSA targets, with two compilers:
+
+| Targets | Build | GCC 12.5 | clang 22.1 |
+|---|---|---|---|
+| `mldsa44`, `mldsa65`, `mldsa87`, `mldsa44_ext`, `mldsa65_ext`, `mldsa87_ext` | portable (forced) | 0 | 0 |
+| `mldsa44_native`, `mldsa65_native`, `mldsa87_native`, `mldsa44_ext_native`, `mldsa65_ext_native`, `mldsa87_ext_native` | native, x86-64 AVX2 | 0 | 0 |
+
+"0" = `ERROR SUMMARY: 0 errors from 0 contexts` and exit code 0 for every target of the row.
+With GCC 12.5 also `keys` and `keys_env`, which contain ML-DSA through `nc_keys`, ran twice,
+with the automatic selection (native) and with `NC_CPU_DISABLE=avx2` (portable): 0 contexts and
+exit code 0 in all four runs.
+
+**Strict mode** (every marking ignored; GCC 12.5): the portable targets give the counts of
+section 2 exactly (47 / 55 / 71 contexts; `_ext` 82 / 92 / 101). The native targets give 123 /
+128 / 131 and `_ext` 138 / 143 / 146 contexts. Classified by the file of the first frame, they lie
+only in:
+
+- `mldsa_rej_uniform_eta2_avx2_asm.S` (ML-DSA-44, -87) and `mldsa_rej_uniform_eta4_avx2_asm.S`
+  (ML-DSA-65): the secret rejection samplers. In normal mode upstream marks their SHAKE256 input
+  public (`docs/CT_DECLASSIFICATIONS.md`), so these are the reports that marking suppresses: the
+  assembly's branches and table addresses follow the accept/reject pattern;
+- `mldsa_rej_uniform_avx2_asm.S`: expansion of the public matrix A (ρ is marked public in normal
+  mode; upstream proves this routine correct, not constant-time);
+- `poly_kl.c`, `poly.c`, `sign.c`, `packing.c`, `rounding.h`: the C sites of section 2
+  (rejection-loop control of RejBoundedPoly and ExpandA, SampleInBall, the three reject bits,
+  hint packing), in the native build also the loop around the assembly samplers.
+
+No report lies in any of the other 16 assembly routines (NTT, inverse NTT, pointwise
+arithmetic, decompose, use_hint, chknorm, caddq, polyz_unpack, the 4-way Keccak), which handle
+secret data in both modes. The difference in the number of contexts comes from the samplers:
+the assembly has more distinct branch and load sites than the C loop it replaces.
+
+**Instructions.** Valgrind 3.20 executed every assembly routine without an "unhandled
+instruction" message (none in any of the 40 memcheck logs or the 6 callgrind logs). The routines use AVX2, AVX and POPCNT
+instructions and general-purpose instructions only (`objdump` of the GCC object: 52 VEX
+mnemonics such as `vpmuldq`, `vpsubd`, `vmovdqa`, `vpblendd`, `vpshufb`, `vpermq`, and 25
+general-purpose ones including `popcnt` and the alignment padding; none of AVX-512, VAES, GFNI
+or BMI). Which routines Valgrind actually executed was recorded with callgrind on the six
+native targets (GCC 12.5 build): each target ran 13 of the 19 routines (those of its parameter
+set), and the six together ran all 19. Valgrind names the routines `???` in its reports: the
+upstream x86-64 labels carry no `.type` directive, so they are `NOTYPE` symbols; the source
+file and line of each report are given.
+
+**dudect.** `tests/ct/dudect.c` got `_native` variants of the four ML-DSA-65 targets; the four
+existing ones now force the portable build (test mask, reset before every target). Binary:
+`ct_dudect` built with GCC 12.5 (`Release`, `-O3`) from the tree of commit `f7cbae9` in the same
+WSL, run on one CPU (`taskset -c 3`, `nice -n -5`) of the Core i9-13905H; other build jobs were
+running on the machine. max|t| (class 0: one fixed secret key; class 1: one of 16 others):
+
+| Target | Level `normal` (2,000 samples) portable / native | Level `thorough` (10,000 samples) portable / native | Median cycles, portable / native |
+|---|---|---|---|
+| `mldsa_65_sign` | 0.86 / 1.36 | 1.22 / 1.48 | 1,176,654 / 371,478 |
+| `mldsa_65_hash_sign_digest` | 0.89 / 2.77 | 1.37 / 0.96 | 1,176,256 / 381,520 |
+| `mldsa_65_sign_extmu` | 1.14 / 1.10 | 1.86 / 2.17 | 1,220,592 / 377,434 |
+| `mldsa_65_sign_ctx_det` | 1.53 / 1.16 | 1.18 / 0.81 | 1,271,510 / 403,484 |
+
+(Medians from the `thorough` run.) No target reaches 4.5: no evidence of a timing difference
+on either build, at sample sizes that can only show large effects, the same reading as the
+ML-DSA rows of sections 5a and 5c. Not run: the release compiler, Windows, a quiet machine,
+the levels `extreme`, ML-DSA-44 and -87 (dudect has ML-DSA-65 targets only).
+
+**What the native targets cannot show.** In normal mode the two secret rejection samplers are
+not checked (their input is marked public); that their timing depends only on the
+accept/reject pattern is upstream's HOL Light claim. memcheck does not see instruction
+latency. And nothing in this section ran on an ARM processor: the AArch64 Neon code has **no
+timing evidence of its own** (no Valgrind, no dudect; the arm64 evidence workflow of pull
+request 2 was not merged when this was measured).
+
 ## Residual leakage (known, documented)
 
 | Item | Status |
@@ -962,4 +1046,6 @@ of the release compiler on `mlkem_1024_decaps_public` at 365 to 624 and on
 | Multiplier timing in portable GHASH, Poly1305, X25519, ECDH | assumed constant-time; true for the x86-64 and ARMv8-A processors whose vendors say so, not for some small or old cores; `-DNC_AEAD_GHASH_BITWISE=ON` removes the assumption for GHASH only |
 | Parameter sets not run under Valgrind | FAEST 192s / 256s / EM-192s / EM-256s (the level-3 and level-5 "f" sets were added on 2026-12-20, section 8), SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
 | Valgrind does not model variable-latency instructions | division/modulo on secrets reviewed per scheme |
+| ML-DSA native build, AArch64 Neon code | no timing evidence of any kind (section 7); upstream's HOL Light claim only |
+| ML-DSA native build, `rej_uniform_eta2` / `_eta4` assembly | not checked by Valgrind in normal mode (input marked public by upstream); upstream's proof claim; strict mode shows the expected reject-pattern-dependent branches and loads (section 7) |
 | Power / EM side channels | out of scope |

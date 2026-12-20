@@ -245,7 +245,9 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   (X25519, P-256, ML-KEM-768, X-Wing, MLKEM1024-P384); the wrapped-key target covers KWP and the suites
   X-Wing, ML-KEM-1024, P-384 and X25519. The import checks of `nc_keys` have no target of
   their own. The hardware backend was measured on x86-64 only; there is no timing
-  measurement on any ARM processor.
+  measurement on any ARM processor. The same holds for the native backends of ML-DSA: their
+  x86-64 AVX2 code was run under Valgrind and dudect (`docs/CT_EVIDENCE.md` section 7), their
+  AArch64 Neon code has no timing measurement of its own.
 - **MLKEM1024-P384 inside HPKE (KEM 0x0051) got a Valgrind target of its own only now.** It
   is the KEM of the default wrapping suite of `nc_keys`; until it became the default, no
   timing target ran it inside HPKE (the TLS group built from the same two components has the
@@ -404,6 +406,34 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
     another one: the variable was ignored; without the bit it was read). No automatic test
     covers it (it needs a set-user-ID binary), and the macOS and BSD branch (`issetugid()`)
     and the file-capability case were not executed.
+- **ML-DSA native backends (mldsa-native's x86-64 AVX2 and AArch64 Neon assembly), what is
+  not verified** (details: `src/mldsa/README.md`, `docs/CT_EVIDENCE.md` section 7):
+  - The HOL Light proofs are upstream's; they were not re-run here. What this library checked
+    is that the assembled routines are byte for byte the proved code, with upstream's
+    `check-binary`, and only for ELF objects (Linux, GCC 12.5 and clang 22.1 locally, and the
+    Linux CI and release builds where the test `mldsa_asm_proved` ran). For the Mach-O and COFF
+    objects of macOS and Windows that comparison is not possible with the tool and was not made.
+  - The C around the assembly (both builds as compiled here, the selection, the CPU detection,
+    the Windows calling-convention glue) is not covered by the proofs; it is covered by the
+    tests (every vector on both builds, a differential test) and, on x86-64, by Valgrind and
+    dudect.
+  - Valgrind does not check the two secret rejection samplers of the native build
+    (`rej_uniform_eta2` / `_eta4`): upstream marks their whole SHAKE256 input block public
+    before the assembly runs. That their timing depends only on the accept/reject pattern is
+    upstream's proof claim, not something measured here. In the portable build only the
+    per-nibble reject bit is marked public.
+  - **No timing evidence of any kind for the AArch64 code** (Linux, macOS, Windows): Valgrind
+    and dudect ran on x86-64 only. For AArch64 there is upstream's proof claim and the
+    functional tests on the GitHub arm64 runners, nothing else.
+  - A processor without AVX2 or POPCNT, and an operating system that does not save the YMM
+    registers, were not available: that the portable build is then selected was tested by
+    masking the features (`mldsa_cpu_env`, the test mask), not on such hardware.
+  - Registers: the x86-64 routines clear only the upper halves of the YMM registers
+    (`vzeroupper`), the AArch64 routines clear nothing; values derived from secrets can stay
+    in vector registers until other code overwrites them, as with compiled C. The AArch64
+    routines carry no BTI landing pads, so a program built with BTI enforcement loses it if it
+    links them (the release builds use neither CET nor BTI).
+  - The library is larger: the native build adds about 160 KB of code (MinGW GCC 13.2).
 - **SDitH:** two `abort()` calls remain in branches that no key, message or signature can
   reach. Little-endian targets only (a big-endian build is refused at compile time).
 - **MQOM:** unused upstream code paths are still compiled into the library. They are not
