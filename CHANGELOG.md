@@ -32,6 +32,12 @@ The full list of commits is on the release page of each version.
 - The pure-Python port refuses an `ikm` above the input limit of SHA-256 (2^61 - 84 bytes) for
   DHKEM(P-256) and DHKEM(X25519), as the C library and the Rust port already did.
 
+### Fixed
+
+- Rust port: the `nc_sqisign` crate did not compile on Linux and macOS (module paths through a
+  non-existent directory); fixed, and the whole Rust workspace is now tested on Linux in CI
+  (PR #4).
+
 ## [0.1.0] - 2026-12-20
 
 The first pre-release. What it contains, what is verified and what is not is described in
