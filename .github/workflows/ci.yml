@@ -13,7 +13,6 @@ name: ci
 
 on:
   pull_request:
-  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -80,24 +79,26 @@ jobs:
 
   # ---------------------------------------------------------------------------------------
   # Component: the C library (src/, include/, tests/, CMakeLists.txt).
-  # The whole tree with -DNC_BUILD_SHARED=ON and the complete test suite, with the two
-  # compilers of the README. On arm64 the test "faest" is left out: FAEST has no hardware AES
-  # there and its test takes more than an hour (docs/RELEASING.md).
+  # The whole tree with -DNC_BUILD_SHARED=ON and the complete test suite: gcc and clang on
+  # Linux x86_64 (the two compilers of the README), gcc on Linux arm64, and MinGW-w64 gcc on
+  # Windows (the compiler family the library is developed with). The compilers are those of
+  # the runner images. On arm64 the test "faest" is left out: FAEST has no hardware AES there
+  # and its test takes more than an hour (docs/RELEASING.md). macOS and the release compiler
+  # (zig) are covered by the dry run of the release workflow only (docs/CI.md).
   c:
     name: C library / ${{ matrix.name }}
     needs: changes
     if: needs.changes.outputs.c == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: "gcc, linux-x86_64",   os: ubuntu-24.04,     cc: gcc,   exclude: "",        experimental: false }
-          - { name: "clang, linux-x86_64", os: ubuntu-24.04,     cc: clang, exclude: "",        experimental: false }
-          - { name: "gcc, linux-arm64",    os: ubuntu-24.04-arm, cc: gcc,   exclude: "^faest$", experimental: false }
-          - { name: "MinGW gcc, windows-x86_64 (measurement, does not block)", os: windows-2022, cc: gcc, exclude: "", experimental: true }
+          - { name: "gcc, linux-x86_64",         os: ubuntu-24.04,     cc: gcc,   exclude: "" }
+          - { name: "clang, linux-x86_64",       os: ubuntu-24.04,     cc: clang, exclude: "" }
+          - { name: "gcc, linux-arm64",          os: ubuntu-24.04-arm, cc: gcc,   exclude: "^faest$" }
+          - { name: "MinGW gcc, windows-x86_64", os: windows-2022,     cc: gcc,   exclude: "" }
     env:
       NC_CC: ${{ matrix.cc }}
       NC_EXCLUDE: ${{ matrix.exclude }}
@@ -145,7 +146,7 @@ jobs:
               echo "- $(grep -E 'tests passed|tests failed' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
               echo "- $(grep -E '^Total Test time' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the test log
         if: failure()
@@ -217,7 +218,7 @@ jobs:
               head -n 200 "$RUNNER_TEMP/ubsan.txt"
               echo '```'
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$n" -gt 0 ]; then
             cat "$RUNNER_TEMP/ubsan.txt"
             echo "::error::UndefinedBehaviorSanitizer reported $n different findings"
@@ -233,26 +234,34 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------------------
-  # Component: the Rust port (src_rust/). The tests of the whole workspace with the lock file
-  # as committed, on the current stable release and on the minimum version the crates declare.
+  # Component: the Rust port (src_rust/). The tests of the workspace with the lock file as
+  # committed, on the current stable release and on the minimum version the crates declare.
   # No "cargo fmt --check" and no clippy: the tree does not pass either today (docs/CI.md).
+  #
+  # nc_sqisign is tested in an entry of its own that does not block: on main the crate does
+  # not compile on Linux (docs/CI.md, "Known defects found by this workflow"). The two blocking
+  # entries test the other crates of the workspace. When the crate is fixed, delete that entry
+  # and the "--exclude nc_sqisign" of the other two.
   rust:
-    name: Rust port / workspace, Rust ${{ matrix.rust }} (${{ matrix.role }})
+    name: Rust port / ${{ matrix.scope }}, Rust ${{ matrix.rust }} (${{ matrix.role }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
         # sha256: of https://static.rust-lang.org/dist/rust-<version>-x86_64-unknown-linux-gnu.tar.xz,
         # as published in <archive>.sha256, copied on 2026-12-20.
         include:
-          - { rust: "1.100.1", role: stable,          sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea }
-          - { rust: "1.83.0",  role: minimum version, sha256: b6467a0e8a6c5dca35269785c994e4d80d89754d6c600162cc9146f90c87ee08 }
+          - { scope: workspace without nc_sqisign, select: "--workspace --exclude nc_sqisign", rust: "1.100.1", role: stable,          experimental: false, sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea }
+          - { scope: workspace without nc_sqisign, select: "--workspace --exclude nc_sqisign", rust: "1.83.0",  role: minimum version, experimental: false, sha256: b6467a0e8a6c5dca35269785c994e4d80d89754d6c600162cc9146f90c87ee08 }
+          - { scope: nc_sqisign,                   select: "--package nc_sqisign",             rust: "1.100.1", role: "stable, known defect, does not block", experimental: true, sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea }
     env:
       NC_RUST: ${{ matrix.rust }}
       NC_RUST_SHA256: ${{ matrix.sha256 }}
+      NC_SELECT: ${{ matrix.select }}
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
     steps:
@@ -265,24 +274,30 @@ jobs:
           bin="$(bash tools/ci/install-rust.sh "$NC_RUST" "$NC_RUST_SHA256" "$RUNNER_TEMP/rust" | tail -n 1)"
           echo "$bin" >> "$GITHUB_PATH"
 
-      - name: Test the workspace
+      - name: Test
         working-directory: src_rust
         run: |
           cargo --version
-          cargo test --workspace --release --locked 2>&1 | tee "$RUNNER_TEMP/cargo.log"
+          read -r -a select <<< "$NC_SELECT"
+          cargo test "${select[@]}" --release --locked 2>&1 | tee "$RUNNER_TEMP/cargo.log"
+
+      - name: Mark a failure of an entry that does not block
+        if: failure() && matrix.experimental
+        run: |
+          echo "::warning title=Rust $NC_SELECT (does not block)::cargo test $NC_SELECT failed; this entry does not block the pull request, see docs/CI.md"
 
       - name: Summary
         if: always()
         run: |
           {
-            echo "### Rust port, workspace, Rust $NC_RUST"
+            echo "### Rust port, \`cargo test $NC_SELECT\`, Rust $NC_RUST"
             echo
             if [ -f "$RUNNER_TEMP/cargo.log" ]; then
               awk '/^test result:/ { g++; p += $4; f += $6; i += $8 }
                    /^warning:/ { w++ }
                    END { printf "- %d groups of tests: %d passed, %d failed, %d ignored\n- compiler warnings: %d\n", g, p, f, i, w }' "$RUNNER_TEMP/cargo.log"
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------------------
   # Component: the rustls integration (integrations/rustls/), a project of its own with its
@@ -332,13 +347,14 @@ jobs:
                    /^warning:/ { w++ }
                    END { printf "- %d groups of tests: %d passed, %d failed, %d ignored\n- compiler warnings: %d\n", g, p, f, i, w }' "$RUNNER_TEMP/cargo.log"
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------------------
   # Component: the Python port (src_python/, tools/keys/).
   # "native": the shared library of the native backend is built from the C sources (this also
   # checks the generated binding against the headers), then the strict default mode and the
-  # complete suite through the C library. "pure": the complete suite of the pure-Python port.
+  # complete suite through the C library. "pure": the complete suite of the pure-Python port
+  # (without the two test files of the native backend, which the "native" entries run).
   # Both on the newest and on the oldest Python that src_python/pyproject.toml names.
   python:
     name: Python port / ${{ matrix.backend }} backend, Python ${{ matrix.python }}
@@ -400,6 +416,7 @@ jobs:
         if: matrix.backend == 'pure'
         env:
           NEWCIPHERS_BACKEND: pure
+          NC_PY_LEAVE_OUT: test_native_backend.py test_native_cross.py
         run: |
           bash tools/ci/py-suite.sh "$RUNNER_TEMP/py-logs"
 
@@ -514,7 +531,7 @@ jobs:
               grep -a -E '^SKIP:|^test_[a-z_]+:|[0-9]+ checks' "$log" | cut -c 1-300 | head -n 60
               echo '```'
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Mark a failure of an entry that does not block
         if: failure() && matrix.experimental

@@ -53,19 +53,21 @@ fi
 # ---- 3. workflow hardening ---------------------------------------------------------------
 wf_bad=0
 uses=0
+pinned='uses:[[:space:]]+[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}[[:space:]]+#[[:space:]]+v[0-9][0-9A-Za-z.-]*[[:space:]]*$'
 for f in .github/workflows/*.yml .github/workflows/*.yaml; do
   [ -f "$f" ] || continue
   # Lines that are only a comment are not workflow code.
   code="$(grep -n -v -E '^[[:space:]]*#' "$f" || true)"
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    uses=$((uses + 1))
-    if ! printf '%s\n' "$line" |
-         grep -q -E 'uses:[[:space:]]+[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}[[:space:]]+#[[:space:]]+v[0-9][0-9A-Za-z.-]*[[:space:]]*$'; then
-      fail "$f:${line%%:*}: action not pinned as 'owner/name@<40 hex digits> # vX.Y.Z'"
+  refs="$(printf '%s\n' "$code" | grep -E '^[0-9]+:[[:space:]]*(-[[:space:]]+)?uses:' || true)"
+  if [ -n "$refs" ]; then
+    uses=$((uses + $(printf '%s\n' "$refs" | wc -l)))
+    loose="$(printf '%s\n' "$refs" | grep -v -E "$pinned" || true)"
+    if [ -n "$loose" ]; then
+      printf '%s\n' "$loose" | sed "s|^|$f:|"
+      fail "$f: action not pinned as 'owner/name@<40 hex digits> # vX.Y.Z' (see the lines above)"
       wf_bad=1
     fi
-  done <<< "$(printf '%s\n' "$code" | grep -E '^[0-9]+:[[:space:]]*(-[[:space:]]+)?uses:' || true)"
+  fi
   if printf '%s\n' "$code" | grep -q 'pull_request_target'; then
     fail "$f uses the event pull_request_target"
     wf_bad=1
