@@ -5,6 +5,10 @@
   release tag **`v2.1.0`** (2026-11-26), commit **`c9999d77599a9f0f0281ad745ad59a83f177b22c`**.
 - **License:** `Apache-2.0 OR ISC OR MIT` (all vendored files; see `LICENSE`, copied from upstream).
   mldsa-native is a fork of the public-domain Dilithium reference implementation.
+- **Code paths:** the portable C on every platform; in addition, on x86-64 and AArch64 with GCC or
+  clang, upstream's **native backends** (x86-64 AVX2 assembly, AArch64 Neon assembly) from the same
+  tag, chosen at run time per operation by the CPU features, with the portable C as the fallback
+  (section [Native backends](#native-backends-x86-64-avx2-aarch64-neon)).
 
 ## Parameter sets
 
@@ -62,26 +66,146 @@ Not exposed: upstream's `signature_pre_hash_shake256` convenience (covered by `h
 
 ## Build / what was changed
 
-- Vendored (`upstream/`): `mldsa/mldsa_native.{c,h}`, `mldsa/src/*.{c,h,inc}`, `mldsa/src/fips202/*.{c,h}`.
-  **Not vendored:** `native/` arithmetic and FIPS-202 backends (AVX2, AArch64, RV, MVE),
-  `mldsa_native_asm.S`, upstream default config, tests, proofs, examples.
+- Vendored (`upstream/`): `mldsa/mldsa_native.{c,h}`, `mldsa/src/*.{c,h,inc}`, `mldsa/src/fips202/*.{c,h}`;
+  for the native backends `mldsa/mldsa_native_asm.S`, `mldsa/src/native/{api,meta}.h` with
+  `x86_64/` and `aarch64/`, `mldsa/src/fips202/native/{api,auto}.h` with `x86_64/` and
+  `aarch64/`; for checking the assembly against its proofs `scripts/check-binary` and
+  `proofs/hol_light/bind.yml` (not built). Per-file list with the git blob ids of the tag:
+  `upstream-native-files.txt`.
+  **Not vendored:** the RV32IM and Armv8.1-M (MVE) backends, upstream default config, tests,
+  proofs (except the hash list `bind.yml`), examples.
 - `nc_mldsa.c` is a single translation unit that includes `mldsa_native.c` three times
   (ML-DSA-44 with the shared code, then 65 and 87), as in upstream
   `examples/monolithic_build_multilevel`, followed by the `nc_mldsa_*` wrappers.
 - `nc_mldsa_config.h` (`MLD_CONFIG_FILE`): `MLD_CONFIG_MULTILEVEL_BUILD`, namespace prefix
   `nc_mldsa_up` (upstream's own namespace mechanism), `MLD_CONFIG_INTERNAL_API_QUALIFIER static` and
-  `MLD_CONFIG_EXTERNAL_API_QUALIFIER static __attribute__((unused))` → **every upstream function is
-  static**; `libnc_mldsa.a` exports exactly the 51 `nc_mldsa_{44,65,87}_*` functions
-  (`nm -g --defined-only build-mldsa/src/mldsa/libnc_mldsa.a | grep -v ' nc_mldsa_'` prints only the
-  member header). Custom hooks: `mld_zeroize` → `nc_memzero()`, `mld_randombytes` → `nc_randombytes()`
+  `MLD_CONFIG_EXTERNAL_API_QUALIFIER static __attribute__((unused))` → **every upstream C function is
+  static**. External symbols of `libnc_mldsa.a`: the 51 public `nc_mldsa_{44,65,87}_*` functions;
+  four private `nc_mldsa_internal_*` functions for the tests (`nc_mldsa_internal.h`); where the
+  native build exists, its 30 entry points `nc_mldsa_nat{44,65,87}_*` and the global labels of the
+  assembly, `nc_mldsa_nup_*_asm` (19 on x86-64; 19 on AArch64: 17 arithmetic routines and two
+  Keccak routines, which two depends on the target, see below). All start with `nc_mldsa_` (`nm -g --defined-only build-mldsa/src/mldsa/libnc_mldsa.a |
+  grep -v ' nc_mldsa_'` prints only member headers and, with MinGW, the `.refptr.nc_mldsa_nat*`
+  indirection cells of the compiler). Custom hooks: `mld_zeroize` → `nc_memzero()`, `mld_randombytes` → `nc_randombytes()`
   (failure → `MLD_ERR_RNG_FAIL` → `NC_ERR`). `MLD_CONFIG_CT_TESTING_ENABLED` iff `NC_CT_TESTING`.
 - **Upstream edits** (only these):
   1. `upstream/src/common.h`: `MLD_CT_TESTING_SECRET/DECLASSIFY` map to `NC_CT_SECRET/NC_CT_DECLASSIFY`
      (`include/nc_ct.h`) instead of including `<valgrind/memcheck.h>` directly.
   2. `upstream/src/sign.c`, `upstream/src/poly_kl.c`: comment-only `/* libnewciphers: ... */` lines in
      front of each declassification citing FIPS 204 / the upstream reference.
+  3. `upstream/src/native/x86_64/meta.h`, `upstream/src/native/aarch64/meta.h`: the same kind of
+     comment line in front of each of their two declassifications (the secret rejection samplers,
+     see the constant-time section). No assembly file and no other file of the native backends
+     was changed.
 - `CMakeLists.txt` links `nc_mldsa` into `ct_check`/`ct_audit` via `cmake_language(DEFER)` when
   `NC_CT_TESTING` is on (the root `NC_ALL_TEST_NEEDS` list does not include ML-DSA).
+
+## Native backends (x86-64 AVX2, AArch64 Neon)
+
+**Source.** The release the portable code comes from, mldsa-native **v2.1.0**, commit
+`c9999d77599a9f0f0281ad745ad59a83f177b22c`, contains the backends; no upgrade of the import was
+needed, and the portable files are unchanged. The tag was cloned into an empty directory, its
+commit compared with the one above, and every imported file compared with its git blob at that
+commit: 73 of the 75 files are byte for byte upstream's, the two `meta.h` files differ by the
+comment lines listed under "Upstream edits" (`upstream-native-files.txt` lists all 75 with their
+blob ids). Licence: `Apache-2.0 OR ISC OR MIT`, stated in every imported file; `LICENSE` is
+unchanged.
+
+**What runs.**
+
+| Target | Arithmetic (`upstream/src/native/`) | Keccak (`upstream/src/fips202/native/`) |
+|---|---|---|
+| x86-64 | 18 AVX2 routines: NTT, inverse NTT, NTT unpack (the AVX2 NTT uses its own coefficient order), pointwise multiplication, pointwise multiply-accumulate for l = 4, 5, 7, `caddq`, `chknorm`, `decompose` and `use_hint` for both values of gamma2, `polyz_unpack` for gamma1 = 2^17 and 2^19, `rej_uniform` (matrix A), `rej_uniform_eta2`, `rej_uniform_eta4` | 4-way Keccak-f[1600] (AVX2); the single Keccak stays C |
+| AArch64 | the same 17 functions in Neon (no unpack: the Neon NTT uses the standard order) | single Keccak: scalar assembly with lazy rotations; 4-way: scalar/Neon hybrid. Where the compiler targets FEAT_SHA3 (`__ARM_FEATURE_SHA3`): single and 2-way Keccak with the SHA3 instructions on Apple targets, the 4-way scalar/Neon/SHA3 "triple hybrid" elsewhere |
+
+Imported but never compiled in: the AVX-512 Keccak (single and 4-way). `nc_mldsa_config.h`
+undefines `MLD_SYS_X86_64_AVX512` also when the compiler targets AVX-512: Valgrind cannot run
+AVX-512, and `nc_cpu` reports no AVX-512.
+
+**Build and selection** (`nc_mldsa_internal.h`, `nc_mldsa_config.h`, `nc_mldsa_native.c`,
+`nc_mldsa_native_asm.S`). `libnc_mldsa.a` contains mldsa-native twice:
+
+1. `nc_mldsa.c`, the portable build, exactly as before (upstream namespace `nc_mldsa_up`);
+2. `nc_mldsa_native.c` and `nc_mldsa_native_asm.S`: the same upstream C with
+   `MLD_CONFIG_USE_NATIVE_BACKEND_ARITH` and `MLD_CONFIG_USE_NATIVE_BACKEND_FIPS202` (upstream's
+   default backends) under the namespace `nc_mldsa_nup`, and upstream's `mldsa_native_asm.S`
+   once for all three parameter sets (upstream example `monolithic_build_multilevel_native`).
+
+No ISA option (`-mavx2`, `+sha3`, ...) is passed to any file: the compiler generates no AVX2
+instruction from C, also not in the C of the native build; only the assembly uses the
+extensions. Upstream enables its x86-64 backend only when the compiler targets AVX2; the
+native configuration sets `MLD_SYS_X86_64_AVX2` itself instead.
+
+Every public `nc_mldsa_*` function evaluates `NC_MLDSA_IMPL(PS, fn)` once, at its start, and
+makes one upstream call with the result: the native build if it is in the library and
+`nc_cpu_has(NC_MLDSA_NATIVE_NEED)` answers 1, otherwise the portable build. The condition is the
+CPU feature word of `nc_common` (two atomic loads), never a key, message, length or other input.
+`NC_MLDSA_NATIVE_NEED` names every extension the assembly uses, counted in the `.S` files:
+
+| Target | Needed |
+|---|---|
+| x86-64 | `avx2` (which in `nc_cpu` includes the check that the OS saves the YMM registers) and `popcnt` (9 uses in the three rejection samplers; it has a CPUID bit of its own, which `nc_cpu` gained for this) |
+| AArch64 | `asimd`, plus `sha3` where the compiler targets FEAT_SHA3 |
+
+Inside the native build upstream asks a capability function before every assembly call; it is
+configured to answer a constant (1 for what the wrapper checked, 0 otherwise), not to ask
+`nc_cpu` again. A change of the test mask in the middle of an operation must not mix the two
+NTT coefficient orders of the x86-64 code (`MLD_USE_NATIVE_NTT_CUSTOM_ORDER`: the matrix A is
+permuted only when the check answers 1).
+
+**Is a run-time check needed on AArch64?** Not for correctness: Advanced SIMD is mandatory in
+the execution environments the library supports (the AArch64 ABIs of Linux, Apple and Windows
+require it, and GCC and clang use it in ordinary C code, so a processor without it could not run
+the library at all). The check is kept anyway: it costs two atomic loads per operation, and it
+lets `NC_CPU_DISABLE=asimd` and the test mask select the portable build, as on x86-64. Where the
+SHA3 Keccak is compiled in, the check of `sha3` is a real one: a processor without FEAT_SHA3
+gets the portable build.
+
+`-DNC_MLDSA_NATIVE=OFF` leaves the native build out (portable C only). The native files are also
+left out with a compiler that is not GCC or clang (`NC_ASM_ENABLED` of the top-level
+`CMakeLists.txt`), and they compile to empty objects on other architectures and for the x32
+ABI. On Windows x86-64 the SysV assembly is called through `__attribute__((sysv_abi))`
+(upstream `sys.h`); the compiler saves the registers that differ between the two calling
+conventions around each call.
+
+Size: with MinGW-w64 GCC 13.2 (`-O3`) the portable object has 137 KB of code; the native build
+adds 120 KB (C) and 41 KB (assembly).
+
+**Verification status, as upstream states it** (upstream `SOUNDNESS.md` and
+`proofs/hol_light/README.md` at the commit above; not repeated here):
+
+- Every imported x86-64 and AArch64 routine that runs (the table above) has a HOL Light proof,
+  built on s2n-bignum's ISA models, of three properties: functional correctness, memory safety,
+  and secret-independent timing ("the sequence of microarchitectural events ... is a function of
+  public inputs only"). Exceptions as upstream states them: `rej_uniform` (expansion of the
+  public matrix A) is proved correct and memory-safe and deliberately **not** constant-time;
+  `rej_uniform_eta2` / `_eta4` (secret s1, s2) are proved to emit an event trace that is a
+  function of the public pointers and the accept/reject pattern only, which the Dilithium round-3
+  specification (section 5.5) shows to be independent of the accepted values.
+- The proofs are about the machine code of upstream's object files. Upstream's analysis of the
+  trusted base and the residual risks is that of mlkem-native's and s2n-bignum's `SOUNDNESS.md`,
+  to which its own refers; it also names CBMC proofs of its C code (memory safety, absence of
+  undefined behaviour), a few of them checked by one solver only (upstream issue 1527).
+- What the proofs do not cover in this library: the CPU detection, the selection above, the C
+  of both builds as compiled here, and the operating-system and calling-convention glue. These
+  are covered by the tests, Valgrind and dudect below, which are evidence, not proofs.
+
+**Is the assembled code the proved code?** Upstream's `scripts/check-binary` compares the SHA-256
+of each routine in an ELF file with the hash of the byte list in its proof (`bind.yml`). CTest
+`mldsa_asm_proved` (`tests/mldsa_asm_check.py`) runs it on `libnc_mldsa.a` and requires every
+`nc_mldsa_nup_*_asm` routine to match. It is registered on Linux when Python 3 with PyYAML and
+readelf are found at configure time. Results are in the section "Tests" below. Mach-O (macOS)
+and COFF (Windows) objects cannot be read by the tool: on those four release platforms it is
+**not checked** that the assembler produced the proved bytes.
+
+**Registers, CET, BTI.** The x86-64 routines end with `vzeroupper`, which clears bits 128 to 255
+of the YMM registers; the low 128 bits of the registers they used keep their last values until
+other code overwrites them, as with compiled C. The AArch64 routines do not clear the vector
+registers. This was left as upstream wrote it: a change would no longer be the proved code.
+Built with `-fcf-protection` (`__CET__`), every x86-64 routine starts with `endbr64` (upstream
+`common.h`, `MLD_ASM_FN_SYMBOL`); `bind.yml` holds the hash of both forms. The AArch64 routines
+carry no BTI landing pads and no GNU property note: a program linked with BTI enforcement loses
+it when it contains them (the release builds enable neither CET nor BTI).
 
 ## Tests (`tests/test_mldsa.c`, CTest `mldsa`)
 

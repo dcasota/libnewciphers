@@ -49,6 +49,17 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   same vectors on both, and the constant-time targets `aead_aes_gcm_hw` and `aead_aes_kw_hw` run
   the hardware backend. What is still missing for the AArch64 half of it (tested only under
   emulation, no timing measurement on ARM) is stated in `src/aead/README.md` and `LIMITATIONS.md`.
+  `NC_MLDSA_NATIVE` (`src/mldsa`: mldsa-native's x86-64 AVX2 and AArch64 Neon assembly) is ON
+  by default under the same rule: the library contains a portable and a native build of the
+  upstream code, every operation chooses one by `nc_cpu_has()`, `test_mldsa` runs every vector
+  on both and compares them, and `ct_check` / `ct_dudect` have `_native` targets. What is
+  missing for its AArch64 half (no timing measurement on ARM) is in `src/mldsa/README.md` and
+  `LIMITATIONS.md`.
+  **Assembly sources** (`.S`, preprocessed and assembled by the C compiler driver) are possible
+  with GCC and clang: the top-level `CMakeLists.txt` enables the language once and sets
+  `NC_ASM_ENABLED`; a scheme adds `.S` files only when it is ON and keeps a portable build
+  otherwise. The zig toolchain file names "zig cc" as the assembler. Every global label of
+  such a file carries the scheme prefix like any other symbol.
   `NC_FAEST_HWACCEL` (`src/faest`, upstream's code from faest-ref 3.1.0: AES-NI and AVX2 on
   x86-64, ARMv8 AES and NEON on AArch64) is ON by default under this rule too. Its selection is
   at run time and never uses `__builtin_cpu_supports()`; the portable code stays in the library
