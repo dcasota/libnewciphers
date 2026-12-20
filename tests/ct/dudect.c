@@ -2,7 +2,8 @@
  * DATE 2017). Complements tests/ct/ct_check.c (Valgrind, Linux): this one measures the actual
  * binary produced by the production compiler (e.g. MinGW-w64 gcc on Windows).
  *
- * For each target, operations are timed (rdtsc) with either
+ * For each target, operations are timed (time source: see "time source" below; rdtscp on x86)
+ * with either
  *   class 0: one fixed secret (key / secret key)            or
  *   class 1: a fresh random secret drawn from a pool,
  * classes interleaved at random. Welch's t-test compares the two timing distributions, on the raw
@@ -13,15 +14,51 @@
  *
  * Usage: ct_dudect [target|all|list] [quick|normal|thorough|extreme]
  *        sample levels: 5000 / 20000 / 100000 / 1000000 (default: normal)
+ *        ct_dudect timer            name, frequency and measured granularity of the time source
+ *        ct_dudect timer probe      arm64 only: also tries the other time sources of the platform
+ * arm64 only, third argument: batch=auto (default) | batch=1, see "batching" below.
  */
+#if defined(__linux__) && defined(__aarch64__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* syscall(), for the perf_event_open probe of "timer probe" */
+#endif
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#define DUDECT_X86 1
 #if defined(_MSC_VER)
 #include <intrin.h>
 #else
 #include <x86intrin.h>
+#endif
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#define DUDECT_ARM64 1
+#if defined(__APPLE__)
+#include <mach/mach_time.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <time.h>
+#elif defined(_WIN32)
+/* windows.h declares a type MSG; this file has an array of that name. */
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#define MSG nc_dudect_win32_MSG
+#include <windows.h>
+#undef MSG
+#elif defined(__linux__)
+#include <errno.h>
+#include <linux/perf_event.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+#else
+#error "ct_dudect: no time source for this arm64 operating system (Linux, macOS, Windows)"
+#endif
+#else
+#error "ct_dudect: no time source for this architecture (x86, arm64)"
 #endif
 #include "nc_common.h"
 #include "nc_mlkem.h"
@@ -78,6 +115,37 @@ static void rnd_fill(uint8_t *b, size_t n) { for (size_t i = 0; i < n; i++) b[i]
 /* Deterministic RNG for the library during measurement: identical cost in both classes. */
 static int det_rng(uint8_t *b, size_t n) { rnd_fill(b, n); return NC_OK; }
 
+/* ------------------------------------------------------------------ time source
+ * cycles() returns a counter in "ticks". Which counter, per platform, and why
+ * (measured figures and the alternatives that were tried: docs/CT_EVIDENCE.md, section 5e):
+ *
+ * x86 / x86_64, every OS: the time-stamp counter, "lfence; rdtscp; lfence". Unchanged.
+ *
+ * arm64 Linux: the virtual counter of the Arm Generic Timer, "isb; mrs cntvct_el0; isb".
+ *   The kernel enables the read at EL0 (drivers/clocksource/arm_arch_timer.c,
+ *   arch_counter_set_user_access) and emulates it where it has to trap it for a CPU erratum
+ *   (arch/arm64/kernel/traps.c, cntvct_read_handler), so the instruction always works; its own
+ *   vDSO reads the counter the same way. Frequency: cntfrq_el0.
+ *   The first isb is required: without it the counter read can be executed speculatively,
+ *   ahead of the instructions before it (the kernel's own read, __arch_counter_get_cntvct in
+ *   arch/arm64/include/asm/arch_timer.h, is "isb; mrs cntvct_el0" for that reason). The second
+ *   isb keeps the timed code from starting before the counter is read; together they do what
+ *   the two lfence do on x86.
+ *
+ * arm64 macOS: mach_absolute_time(), in its own ticks (mach_timebase_info gives ns per tick;
+ *   no conversion is applied to a sample, so a sample is an exact number of counter steps).
+ *   It is the documented interface to the same counter; it reads cntvct_el0 in user mode
+ *   behind an isb of its own, or a self-synchronising variant of the register
+ *   (xnu, libsyscall/wrappers/mach_absolute_time.s).
+ *
+ * arm64 Windows: QueryPerformanceCounter(), the interface Microsoft documents for interval
+ *   measurement; on Arm it is based on the Generic Timer, and under a hypervisor its
+ *   frequency is fixed to 10 MHz ("Acquiring high-resolution time stamps").
+ *
+ * The arm64 counters count time, not processor cycles, and can be far coarser than a TSC
+ * (the steps measured on the machines used so far are in docs/CT_EVIDENCE.md, section 5e).
+ * See "batching" below. */
+#if defined(DUDECT_X86)
 static inline uint64_t cycles(void) {
     unsigned aux;
     _mm_lfence();
@@ -85,6 +153,101 @@ static inline uint64_t cycles(void) {
     _mm_lfence();
     return t;
 }
+#elif defined(__APPLE__)
+#define DUDECT_TIMER "mach_absolute_time()"
+static inline uint64_t cycles(void) { return mach_absolute_time(); }
+static double timer_hz(void) {
+    mach_timebase_info_data_t tb;
+    if (mach_timebase_info(&tb) != KERN_SUCCESS || tb.numer == 0) return 0.0;
+    return 1e9 * (double)tb.denom / (double)tb.numer;
+}
+#elif defined(_WIN32)
+#define DUDECT_TIMER "QueryPerformanceCounter()"
+static inline uint64_t cycles(void) {
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return (uint64_t)c.QuadPart;
+}
+static double timer_hz(void) {
+    LARGE_INTEGER f;
+    return QueryPerformanceFrequency(&f) ? (double)f.QuadPart : 0.0;
+}
+#else /* arm64 Linux */
+#define DUDECT_TIMER "cntvct_el0 (isb; mrs; isb)"
+static inline uint64_t cycles(void) {
+    uint64_t t;
+    __asm__ volatile("isb\n\tmrs %0, cntvct_el0\n\tisb" : "=r"(t));
+    return t;
+}
+static double timer_hz(void) {
+    uint64_t f;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+    return (double)(f & 0xffffffffu);
+}
+#endif
+
+/* Measured properties of cycles(): n back-to-back reads.
+ *   gran      greatest common divisor of all differences: the step the counter advances by.
+ *             (A counter can be scaled to a nominal frequency and still advance in larger
+ *             steps; the smallest non-zero difference alone would also include the cost of
+ *             one read when the counter is finer than that cost.)
+ *   min_step  smallest non-zero difference between two consecutive reads
+ *   zero      number of consecutive reads that returned the same value
+ *   per_read  mean distance of two consecutive reads, in ticks */
+typedef struct { uint64_t gran, min_step, zero; double per_read; } timer_res_t;
+static uint64_t gcd_u64(uint64_t a, uint64_t b) {
+    while (b) { uint64_t r = a % b; a = b; b = r; }
+    return a;
+}
+static void timer_measure(timer_res_t *r, size_t n) {
+    uint64_t first = cycles(), prev = first;
+    r->gran = 0; r->min_step = UINT64_MAX; r->zero = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint64_t c = cycles(), d = c - prev;
+        prev = c;
+        if (d == 0) { r->zero++; continue; }
+        if (d < r->min_step) r->min_step = d;
+        if (r->gran != 1) r->gran = gcd_u64(r->gran, d);
+    }
+    r->per_read = (double)(prev - first) / (double)n;
+}
+
+#if defined(DUDECT_ARM64)
+/* ------------------------------------------------------------------ batching (arm64 only)
+ * One step of the arm64 counters is as long as tens to hundreds of instructions, so the
+ * shortest targets last only a handful of steps and a sample would be a small integer.
+ * That does not make the test wrong - the rounding error of a difference of two readings has
+ * mean zero as long as the start of a sample is not locked to the counter - but it adds
+ * noise (standard deviation about 0.41 step) and leaves the percentile crops almost nothing
+ * to separate. A sample is therefore the time of `batch` consecutive calls of the operation
+ * with the SAME secret, with batch = the smallest power of two for which the batch lasts at
+ * least DUDECT_MIN_STEPS counter steps (rounding error then <= 0.08 % of a sample). batch is
+ * calibrated per target before the measurement, on the fixed secret only, so it is the same
+ * number for both classes. Targets that last DUDECT_MIN_STEPS steps on their own run with
+ * batch = 1, exactly as on x86.
+ *
+ * What batching does to the sensitivity, per sample of batch N:
+ * - a difference of d per call between the classes becomes N*d, the timing noise of the
+ *   calls grows with sqrt(N), and the cost of reading and rounding does not grow: a
+ *   difference in the amount of work (instructions executed, loop counts) is detected at
+ *   least as well as with N single samples;
+ * - calls 2..N of a batch repeat the call before them with the same secret, so caches and
+ *   branch predictors are already trained on that secret. A difference that exists only on
+ *   the first call after the secret changed (a misprediction or cache miss caused by the new
+ *   value) is diluted by 1/N;
+ * - a sum of N calls hides differences in the SHAPE of the distribution (same mean, other
+ *   spread), which the percentile crops could otherwise pick up;
+ * - an interrupt hits a batch N times as often as a single call, so more samples are in the
+ *   slow tail that the crops remove.
+ * Because of the second point "batch=1" switches batching off; the arm64 evidence runs use
+ * both. With batch=1 every target is measured as on x86, the short ones with few steps per
+ * sample. */
+#define DUDECT_MIN_STEPS 512
+#define DUDECT_MAX_BATCH 65536
+static uint64_t timer_gran = 1; /* set in main() from timer_measure() */
+static double timer_freq;       /* ticks per second, 0 if unknown */
+static int batch_auto = 1;
+#endif
 
 /* A target prepares POOL+1 secrets (index 0 = the fixed one). Before every measurement, prep(i)
  * copies secret i into ONE fixed working buffer (outside the timed region); op() then works only
@@ -1023,6 +1186,23 @@ static double run_target(const target_t *t, size_t samples) {
     uint64_t *sorted = calloc(n, sizeof(uint64_t));
     if (!dt || !cls || !sorted) { free(dt); free(cls); free(sorted); return -1; }
     for (size_t k = 0; k < 50 && k < n; k++) { t->prep(0); t->op(); } /* warm-up */
+#if defined(DUDECT_ARM64)
+    /* Calibration of the batch (see "batching"): fixed secret only, the fastest of five
+     * tries (the one least disturbed), doubled until it lasts DUDECT_MIN_STEPS counter steps. */
+    size_t batch = 1;
+    while (batch_auto && batch < DUDECT_MAX_BATCH) {
+        uint64_t best = UINT64_MAX;
+        for (int r = 0; r < 5; r++) {
+            t->prep(0);
+            uint64_t a = cycles();
+            for (size_t b = 0; b < batch; b++) t->op();
+            uint64_t d = cycles() - a;
+            if (d < best) best = d;
+        }
+        if (best >= DUDECT_MIN_STEPS * timer_gran) break;
+        batch *= 2;
+    }
+#endif
     for (size_t k = 0; k < n; k++) {
         /* The class must not decide any branch of this loop: a pool slot is drawn for EVERY
          * sample and selected with a mask. With "cls ? 1 + rnd64() % POOL : 0" compilers emit a
@@ -1037,9 +1217,16 @@ static double run_target(const target_t *t, size_t samples) {
         int slot = 1 + (int)(rnd64() % POOL);
         int idx = slot & -(int)cls[k];
         t->prep(idx);                     /* not timed: same buffer for both classes */
+#if defined(DUDECT_ARM64)
+        /* The trip count is the same for both classes (calibrated above on slot 0). */
+        uint64_t a = cycles();
+        for (size_t b = 0; b < batch; b++) t->op();
+        dt[k] = cycles() - a;
+#else
         uint64_t a = cycles();
         t->op();
         dt[k] = cycles() - a;
+#endif
     }
     memcpy(sorted, dt, n * sizeof(uint64_t));
     qsort(sorted, n, sizeof(uint64_t), cmp_u64);
@@ -1053,18 +1240,214 @@ static double run_target(const target_t *t, size_t samples) {
         double tv = fabs(welch_value(&w));
         if (tv > maxt) maxt = tv;
     }
+#if defined(DUDECT_ARM64)
+    /* median: ticks of the time source per sample (= per batch); ns/op: per single call */
+    printf("%-18s n=%-7zu batch=%-5zu median=%-10llu ns/op=%-12.1f max|t|=%7.2f  %s\n", t->name, n, batch,
+           (unsigned long long)sorted[n / 2],
+           timer_freq > 0 ? (double)sorted[n / 2] * 1e9 / timer_freq / (double)batch : 0.0, maxt,
+           maxt > 10 ? "LEAK (strong evidence)" : maxt > 4.5 ? "suspicious - rerun with more samples"
+                                                           : "no evidence of leak");
+#else
     printf("%-18s n=%-7zu median=%-10llu max|t|=%7.2f  %s\n", t->name, n,
            (unsigned long long)sorted[n / 2], maxt,
            maxt > 10 ? "LEAK (strong evidence)" : maxt > 4.5 ? "suspicious - rerun with more samples"
                                                            : "no evidence of leak");
+#endif
     fflush(stdout);
     free(dt); free(cls); free(sorted);
     nc_randombytes_set_hook(NULL);
     return maxt;
 }
 
+/* ------------------------------------------------------------------ "timer" and "timer probe" */
+#define TIMER_READS 1000000
+
+#if defined(DUDECT_ARM64) && (defined(__GNUC__) || defined(__clang__))
+/* Reads of system registers that an operating system or a hypervisor may refuse at EL0. Each
+ * function holds exactly one instruction that can fault, so that the Windows handler can step
+ * over it. noinline: the faulting instruction must not be merged into the caller. */
+enum { REG_CNTVCT, REG_CNTFRQ, REG_PMCCNTR, REG_COUNT };
+static const char *const REG_NAMES[REG_COUNT] = {"cntvct_el0", "cntfrq_el0", "pmccntr_el0"};
+__attribute__((noinline)) static uint64_t read_cntvct(void) {
+    uint64_t v = 0;
+    __asm__ volatile("mrs %0, cntvct_el0" : "+r"(v));
+    return v;
+}
+__attribute__((noinline)) static uint64_t read_cntfrq(void) {
+    uint64_t v = 0;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "+r"(v));
+    return v;
+}
+__attribute__((noinline)) static uint64_t read_pmccntr(void) {
+    uint64_t v = 0;
+    __asm__ volatile("mrs %0, pmccntr_el0" : "+r"(v));
+    return v;
+}
+static uint64_t read_reg(int reg) {
+    return reg == REG_CNTVCT ? read_cntvct() : reg == REG_CNTFRQ ? read_cntfrq() : read_pmccntr();
+}
+#if defined(_WIN32)
+static volatile LONG probe_armed, probe_code;
+static LONG CALLBACK probe_handler(EXCEPTION_POINTERS *e) {
+    DWORD c = e->ExceptionRecord->ExceptionCode;
+    if (!probe_armed || (c != EXCEPTION_ILLEGAL_INSTRUCTION && c != EXCEPTION_PRIV_INSTRUCTION))
+        return EXCEPTION_CONTINUE_SEARCH;
+    probe_code = (LONG)c;
+    e->ContextRecord->Pc += 4;       /* step over the one mrs */
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+/* 0 = the read worked (value in *v), otherwise the exception code */
+static unsigned long probe_reg(int reg, uint64_t *v) {
+    void *h = AddVectoredExceptionHandler(1, probe_handler);
+    probe_code = 0;
+    probe_armed = 1;
+    *v = read_reg(reg);
+    probe_armed = 0;
+    if (h) RemoveVectoredExceptionHandler(h);
+    return (unsigned long)probe_code;
+}
+#define PROBE_FAULT_FMT "exception 0x%08lx"
+#else
+static sigjmp_buf probe_env;
+static void probe_handler(int sig) { siglongjmp(probe_env, sig); }
+/* 0 = the read worked (value in *v), otherwise the number of the signal it raised */
+static unsigned long probe_reg(int reg, uint64_t *v) {
+    static const int sigs[3] = {SIGILL, SIGSEGV, SIGBUS};
+    struct sigaction sa, old[3];
+    volatile int raised;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = probe_handler;
+    sigemptyset(&sa.sa_mask);
+    for (int i = 0; i < 3; i++) sigaction(sigs[i], &sa, &old[i]);
+    raised = sigsetjmp(probe_env, 1);
+    if (raised == 0) *v = read_reg(reg);
+    for (int i = 0; i < 3; i++) sigaction(sigs[i], &old[i], NULL);
+    return (unsigned long)raised;
+}
+#define PROBE_FAULT_FMT "signal %lu"
+#endif
+
+static void spin(void) {
+    volatile uint64_t x = 0;
+    for (int i = 0; i < 1000000; i++) x += (uint64_t)i;
+}
+
+#if !defined(_WIN32)
+/* Granularity of a nanosecond clock of the C library, measured like timer_measure(). */
+static void clock_probe(const char *name, clockid_t id) {
+    struct timespec ts, res;
+    uint64_t prev, first, gran = 0, mn = UINT64_MAX, zero = 0;
+    if (clock_gettime(id, &ts) != 0 || clock_getres(id, &res) != 0) { printf("probe %s: not available\n", name); return; }
+    first = prev = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+    for (int i = 0; i < TIMER_READS; i++) {
+        clock_gettime(id, &ts);
+        uint64_t c = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec, d = c - prev;
+        prev = c;
+        if (d == 0) { zero++; continue; }
+        if (d < mn) mn = d;
+        if (gran != 1) gran = gcd_u64(gran, d);
+    }
+    printf("probe %s: clock_getres %ld ns; %d reads: gcd of the steps %llu ns, smallest step %llu ns, "
+           "%llu equal readings, %.1f ns per read\n", name, (long)res.tv_nsec, TIMER_READS,
+           (unsigned long long)gran, (unsigned long long)mn, (unsigned long long)zero,
+           (double)(prev - first) / TIMER_READS);
+}
+#endif
+
+static void timer_probe(void) {
+    for (int reg = 0; reg < REG_COUNT; reg++) {
+        uint64_t a = 0, b = 0;
+        unsigned long f = probe_reg(reg, &a);
+        if (f) { printf("probe mrs %s at EL0: refused (" PROBE_FAULT_FMT ")\n", REG_NAMES[reg], f); continue; }
+        spin();
+        f = probe_reg(reg, &b);
+        if (f) { printf("probe mrs %s at EL0: second read refused (" PROBE_FAULT_FMT ")\n", REG_NAMES[reg], f); continue; }
+        if (reg == REG_CNTFRQ)
+            printf("probe mrs %s at EL0: readable, value %llu\n", REG_NAMES[reg], (unsigned long long)(a & 0xffffffffu));
+        else
+            printf("probe mrs %s at EL0: readable, %llu then %llu after a fixed loop (difference %llu)\n",
+                   REG_NAMES[reg], (unsigned long long)a, (unsigned long long)b, (unsigned long long)(b - a));
+    }
+#if defined(__APPLE__)
+    {
+        mach_timebase_info_data_t tb;
+        if (mach_timebase_info(&tb) == KERN_SUCCESS)
+            printf("probe mach_timebase_info: numer %u, denom %u (ns per tick = numer / denom)\n", tb.numer, tb.denom);
+        clock_probe("clock_gettime(CLOCK_UPTIME_RAW)", CLOCK_UPTIME_RAW);
+        clock_probe("clock_gettime(CLOCK_MONOTONIC_RAW)", CLOCK_MONOTONIC_RAW);
+    }
+#elif defined(__linux__)
+    {
+        /* The cycle counter of the PMU through perf_event_open, user-mode cycles of this
+         * thread only: what a process may ask for at perf_event_paranoid <= 2. */
+        struct perf_event_attr pa;
+        uint64_t c1 = 0, c2 = 0;
+        memset(&pa, 0, sizeof pa);
+        pa.type = PERF_TYPE_HARDWARE;
+        pa.size = sizeof pa;
+        pa.config = PERF_COUNT_HW_CPU_CYCLES;
+        pa.exclude_kernel = 1;
+        pa.exclude_hv = 1;
+        int fd = (int)syscall(SYS_perf_event_open, &pa, 0, -1, -1, 0UL);
+        if (fd < 0) {
+            printf("probe perf_event_open(PERF_COUNT_HW_CPU_CYCLES, user mode): failed, errno %d (%s)\n", errno, strerror(errno));
+        } else {
+            int ok = read(fd, &c1, sizeof c1) == (ssize_t)sizeof c1;
+            spin();
+            ok = ok && read(fd, &c2, sizeof c2) == (ssize_t)sizeof c2;
+            if (ok) printf("probe perf_event_open(PERF_COUNT_HW_CPU_CYCLES, user mode): opened, %llu then %llu after a fixed loop (difference %llu)\n",
+                           (unsigned long long)c1, (unsigned long long)c2, (unsigned long long)(c2 - c1));
+            else printf("probe perf_event_open(PERF_COUNT_HW_CPU_CYCLES, user mode): opened, but read() failed\n");
+            close(fd);
+        }
+        clock_probe("clock_gettime(CLOCK_MONOTONIC_RAW)", CLOCK_MONOTONIC_RAW);
+    }
+#endif
+}
+#endif /* arm64 probes */
+
+static int timer_report(int probe) {
+    timer_res_t r;
+    timer_measure(&r, TIMER_READS);
+    if (r.gran == 0) { printf("timer: the counter did not advance in %d reads\n", TIMER_READS); return 2; }
+#if defined(DUDECT_ARM64)
+    double hz = timer_hz();
+    printf("timer: %s, %.0f ticks per second (%.3f ns per tick)\n", DUDECT_TIMER, hz, hz > 0 ? 1e9 / hz : 0.0);
+    printf("timer: %d reads: gcd of the steps %llu ticks (%.3f ns), smallest step %llu ticks, "
+           "%llu equal readings, %.2f ticks (%.1f ns) per read\n", TIMER_READS,
+           (unsigned long long)r.gran, hz > 0 ? (double)r.gran * 1e9 / hz : 0.0,
+           (unsigned long long)r.min_step, (unsigned long long)r.zero, r.per_read,
+           hz > 0 ? r.per_read * 1e9 / hz : 0.0);
+    printf("timer: batching: a sample lasts at least %d steps = %llu ticks (%.1f us)\n", DUDECT_MIN_STEPS,
+           (unsigned long long)(DUDECT_MIN_STEPS * r.gran), hz > 0 ? (double)(DUDECT_MIN_STEPS * r.gran) * 1e6 / hz : 0.0);
+#if defined(__GNUC__) || defined(__clang__)
+    if (probe) timer_probe();
+#else
+    if (probe) puts("probe: not built with this compiler (needs GNU-style inline assembly)");
+#endif
+#else
+    (void)probe;
+    printf("timer: rdtscp (lfence; rdtscp; lfence), ticks of the time-stamp counter\n");
+    printf("timer: %d reads: gcd of the steps %llu ticks, smallest step %llu ticks, "
+           "%llu equal readings, %.2f ticks per read\n", TIMER_READS,
+           (unsigned long long)r.gran, (unsigned long long)r.min_step, (unsigned long long)r.zero, r.per_read);
+#endif
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *which = argc > 1 ? argv[1] : "all";
+    if (!strcmp(which, "timer")) {
+        if (argc > 3 || (argc == 3 && strcmp(argv[2], "probe"))) { fprintf(stderr, "usage: ct_dudect timer [probe]\n"); return 2; }
+        return timer_report(argc == 3);
+    }
+#if defined(DUDECT_ARM64)
+    if (argc > 3) {
+        if (!strcmp(argv[3], "batch=1")) batch_auto = 0;
+        else if (strcmp(argv[3], "batch=auto")) { fprintf(stderr, "third argument must be batch=auto|batch=1\n"); return 2; }
+        argc = 3;
+    }
+#endif
     size_t samples = SAMPLE_LEVELS[1];
     if (argc > 2) {
         size_t lv = NLEVELS;
@@ -1083,6 +1466,20 @@ int main(int argc, char **argv) {
         nc_cpu_features(cpu, sizeof cpu);
         printf("cpu features in use: %s\n", cpu[0] ? cpu : "(none)");
     }
+#if defined(DUDECT_ARM64)
+    {
+        timer_res_t r;
+        timer_measure(&r, TIMER_READS);
+        if (r.gran == 0) { fprintf(stderr, "the time source does not advance\n"); return 2; }
+        timer_gran = r.gran;
+        timer_freq = timer_hz();
+        printf("# time source: %s, %.0f ticks per second, step %llu ticks (%.3f ns); ", DUDECT_TIMER,
+               timer_freq, (unsigned long long)timer_gran, timer_freq > 0 ? (double)timer_gran * 1e9 / timer_freq : 0.0);
+        if (batch_auto) printf("batch: auto (a sample lasts at least %d steps)\n", DUDECT_MIN_STEPS);
+        else printf("batch: 1 (off)\n");
+        fflush(stdout);
+    }
+#endif
     int worst = 0, found = 0;
     for (size_t i = 0; i < nt; i++) {
         if (strcmp(which, "all") && strcmp(which, TARGETS[i].name)) continue;

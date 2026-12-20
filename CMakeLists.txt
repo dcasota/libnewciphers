@@ -357,8 +357,10 @@ if(NC_CT_TESTING AND NC_ALL_TEST_OK)
 endif()
 
 # Native statistical timing test (dudect). Not a ctest: timing results depend on machine load.
-# Run: build/ct_dudect all 20000
-if(NC_IS_TOP_LEVEL AND NC_ALL_TEST_OK AND NOT NC_CT_TESTING AND CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
+# Run: build/ct_dudect all normal
+# x86_64 (time-stamp counter) and arm64 (Linux, macOS, Windows; the time source per system is
+# described in tests/ct/dudect.c). Other processors have no time source in that file.
+if(NC_IS_TOP_LEVEL AND NC_ALL_TEST_OK AND NOT NC_CT_TESTING AND CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64|aarch64|arm64|ARM64")
   add_executable(ct_dudect tests/ct/dudect.c)
   target_link_libraries(ct_dudect PRIVATE ${NC_ALL_TEST_NEEDS} nc_common m)
 endif()
