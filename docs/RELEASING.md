@@ -245,8 +245,9 @@ commands of `tools/release/README.md`. Valgrind on `linux-x86_64`, all 77 target
 residual), every target finished with exit code 0. Strict mode and the marking audit were not
 run with this compiler.
 
-dudect, level `normal`, all 62 targets of the harness of that commit (it has 66 since commit
-`71982d7`), on the `windows-x86_64` binary (pinned to one
+dudect, level `normal`, all 62 targets of the harness of that commit (it has 78 now; the
+count per commit is in `docs/CT_EVIDENCE.md`, section 5), on the `windows-x86_64` binary
+(pinned to one
 performance core; background services of the machine were busy) and on the `linux-x86_64`
 binary: no evidence on 54 targets on Windows and 55 on Linux (largest |t| 3.6). Seven targets
 were flagged on both: the two ML-KEM targets that vary public key material and the control
