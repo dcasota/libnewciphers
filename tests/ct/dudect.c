@@ -16,8 +16,8 @@
  *        sample levels: 5000 / 20000 / 100000 / 1000000 (default: normal)
  *        ct_dudect timer            name, frequency and measured granularity of the time source
  *        ct_dudect timer probe      arm64 only: also tries the other time sources of the platform
- * arm64 only, after the level: batch=auto (default) | batch=1, see "batching" below, and
- *        prime=0 (default) | prime=1, see "priming" below.
+ * After the level: prime=0 (default) | prime=1, see "priming" below; on arm64 also
+ *        batch=auto (default) | batch=1, see "batching" below.
  */
 #if defined(__linux__) && defined(__aarch64__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE /* syscall(), for the perf_event_open probe of "timer probe" */
@@ -248,18 +248,32 @@ static void timer_measure(timer_res_t *r, size_t n) {
 static uint64_t timer_gran = 1; /* set in main() from timer_measure() */
 static double timer_freq;       /* ticks per second, 0 if unknown */
 static int batch_auto = 1;
-/* ---- priming (arm64 only, argument "prime=1")
+#endif
+
+/* ------------------------------------------------------------------ priming (argument "prime=1")
  * prep() copies the secret of a sample from the pool into the working buffer: from entry 0
  * for class 0, from one of 16 other entries for class 1. The copy is outside the timed
  * region, but the two classes read from different addresses: entry 0 is used by half of all
  * samples, each of the other entries by one sample in 32. If that leaves different cache
  * contents behind, the timed call starts from a class-dependent state although its input
  * bytes are in the same buffer (the null controls measure whether it does on a machine).
- * With priming, every sample first copies the randomly drawn pool entry and then the entry
- * of its class, so both classes pull an entry of the pool through the cache before the timed
- * call. It is an option and not the default because the x86 evidence in
- * docs/CT_EVIDENCE.md was measured without it, and the x86 build of this file is unchanged. */
+ * With priming, every sample first copies the randomly drawn pool entry, then entry 0, and
+ * only then the entry of its class: both classes read the same two entries before the timed
+ * call, and only the order of the last two copies differs. (A first version copied the drawn
+ * entry and then the entry of the class. That left class 0 reading two entries and class 1
+ * one, and on the machine where the unprimed null controls were flagged it turned the sign of
+ * the difference around instead of removing it: run 50636325336, docs/CT_EVIDENCE.md,
+ * section 5e.) Priming does not make the two classes identical in what they read, it makes
+ * them equal in how much; the remaining cure would be a pool in which the fixed secret is
+ * stored 16 times as well. It is an option and not the default: the evidence in
+ * docs/CT_EVIDENCE.md up to section 5d was measured without it. The measurement loop exists twice in the program, once
+ * per setting (run_target_impl is inlined into two wrappers with a constant argument), so
+ * that the loop of the default setting has no instruction that the option added. */
 static int prime_pool;
+#if defined(_MSC_VER)
+#define DUDECT_ALWAYS_INLINE static __forceinline
+#else
+#define DUDECT_ALWAYS_INLINE static inline __attribute__((always_inline))
 #endif
 
 /* A target prepares POOL+1 secrets (index 0 = the fixed one). Before every measurement, prep(i)
@@ -1278,7 +1292,7 @@ static const size_t SAMPLE_LEVELS[] = {5000, 20000, 100000, 1000000};
 static const char *const LEVEL_NAMES[] = {"quick", "normal", "thorough", "extreme"};
 #define NLEVELS (sizeof SAMPLE_LEVELS / sizeof *SAMPLE_LEVELS)
 
-static double run_target(const target_t *t, size_t samples) {
+DUDECT_ALWAYS_INLINE double run_target_impl(const target_t *t, size_t samples, const int prime) {
     nc_randombytes_set_hook(det_rng);
     nc_cpu_internal_set_mask(0);         /* a target that needs a build sets it in setup() */
     if (t->setup() != 0) { printf("%-18s setup failed\n", t->name); return -1; }
@@ -1320,9 +1334,7 @@ static double run_target(const target_t *t, size_t samples) {
         cls[k] = (uint8_t)(rnd64() & 1);
         int slot = 1 + (int)(rnd64() % POOL);
         int idx = slot & -(int)cls[k];
-#if defined(DUDECT_ARM64)
-        if (prime_pool) t->prep(slot);    /* see "priming"; the same call for both classes */
-#endif
+        if (prime) { t->prep(slot); t->prep(0); }   /* see "priming"; the same calls for both classes */
         t->prep(idx);                     /* not timed: same buffer for both classes */
 #if defined(DUDECT_ARM64)
         /* The trip count is the same for both classes (calibrated above on slot 0). */
@@ -1567,22 +1579,35 @@ static int timer_report(int probe) {
     return 0;
 }
 
+/* The two copies of the measurement loop: prime is a constant in each. The primed copy is
+ * kept out of line so that the code around the default copy is what it was before the option
+ * existed (compared in the machine code, docs/CT_EVIDENCE.md, section 5e). */
+static double run_target(const target_t *t, size_t samples) { return run_target_impl(t, samples, 0); }
+#if defined(_MSC_VER)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+static double run_target_primed(const target_t *t, size_t samples) { return run_target_impl(t, samples, 1); }
+
 int main(int argc, char **argv) {
     const char *which = argc > 1 ? argv[1] : "all";
     if (!strcmp(which, "timer")) {
         if (argc > 3 || (argc == 3 && strcmp(argv[2], "probe"))) { fprintf(stderr, "usage: ct_dudect timer [probe]\n"); return 2; }
         return timer_report(argc == 3);
     }
-#if defined(DUDECT_ARM64)
     for (int i = 3; i < argc; i++) {
-        if (!strcmp(argv[i], "batch=1")) batch_auto = 0;
-        else if (!strcmp(argv[i], "batch=auto")) batch_auto = 1;
-        else if (!strcmp(argv[i], "prime=1")) prime_pool = 1;
+        if (!strcmp(argv[i], "prime=1")) prime_pool = 1;
         else if (!strcmp(argv[i], "prime=0")) prime_pool = 0;
+#if defined(DUDECT_ARM64)
+        else if (!strcmp(argv[i], "batch=1")) batch_auto = 0;
+        else if (!strcmp(argv[i], "batch=auto")) batch_auto = 1;
         else { fprintf(stderr, "options after the level: batch=auto|batch=1, prime=0|prime=1\n"); return 2; }
+#else
+        else { fprintf(stderr, "options after the level: prime=0|prime=1\n"); return 2; }
+#endif
     }
     if (argc > 3) argc = 3;
-#endif
     size_t samples = SAMPLE_LEVELS[1];
     if (argc > 2) {
         size_t lv = NLEVELS;
@@ -1615,12 +1640,14 @@ int main(int argc, char **argv) {
         printf("; priming: %s\n", prime_pool ? "on" : "off");
         fflush(stdout);
     }
+#else
+    if (prime_pool) { puts("# priming: on"); fflush(stdout); }
 #endif
     int worst = 0, found = 0;
     for (size_t i = 0; i < nt; i++) {
         if (strcmp(which, "all") && strcmp(which, TARGETS[i].name)) continue;
         found = 1;
-        double t = run_target(&TARGETS[i], samples);
+        double t = prime_pool ? run_target_primed(&TARGETS[i], samples) : run_target(&TARGETS[i], samples);
         if (t < 0) worst = 2;
         else if (t > 10 && worst < 1) worst = 1;
     }

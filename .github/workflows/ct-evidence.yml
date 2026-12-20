@@ -81,15 +81,18 @@ jobs:
       fail-fast: false
       matrix:
         # opt: O2 is the instrumented build the scripts make by default (-O2 -g), the one all
-        # earlier evidence used. O3 is the same build with the optimisation level of the
-        # release archives (-O3 -DNDEBUG, plus -g for the line numbers): compilers make
-        # different machine code at the two levels, and dudect measures the -O3 code.
+        # evidence in docs/CT_EVIDENCE.md used. O3 builds with the flags of a CMake Release
+        # build instead (-O3 -DNDEBUG, plus -g for the line numbers).
+        # No entry uses O3: for zig it would repeat the O2 entry, because "zig cc" compiles C
+        # at one optimisation level whatever -O1, -O2 or -O3 it is given (zig 0.17.1: the
+        # objects are byte-identical, and in run 50636325336 the O2 and O3 builds of ct_check
+        # had identical section sizes and results), so the O2 build already has the
+        # optimisation level of the release archives. O3 is kept for a compiler that honours
+        # the level: add an entry with "compiler: gcc, opt: O3" to try one.
         include:
           - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: zig, opt: O2 }
-          - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: zig, opt: O3 }
           - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: gcc, opt: O2 }
           - { platform: linux-x86_64, os: ubuntu-24.04,     compiler: zig, opt: O2 }
-          - { platform: linux-x86_64, os: ubuntu-24.04,     compiler: zig, opt: O3 }
           - { platform: linux-x86_64, os: ubuntu-24.04,     compiler: gcc, opt: O2 }
     defaults:
       run:
@@ -226,24 +229,23 @@ jobs:
         # second: the argument of the second run. On arm64 the first run batches short
         # operations (the default) and the second measures every call on its own; on x86_64
         # there is no batching and the second run repeats the first.
-        # prime: arm64 only, the argument of a third run of all targets and of a third pass
-        # over the analysis targets, with the pool priming of tests/ct/dudect.c switched on.
+        # A third run of all targets and the third and fourth pass over the analysis targets
+        # are made with "prime=1", the pool priming of tests/ct/dudect.c, on every platform.
         # pin: prefix that binds the program to one CPU (Linux only; the other systems have
         # no equally simple way and run unpinned).
         include:
-          - { platform: linux-arm64,    os: ubuntu-24.04-arm, second: 'batch=1', prime: 'prime=1', pin: 'taskset -c 2' }
-          - { platform: macos-arm64,    os: macos-15,         second: 'batch=1', prime: 'prime=1', pin: '' }
-          - { platform: windows-arm64,  os: windows-11-arm,   second: 'batch=1', prime: 'prime=1', pin: '' }
-          - { platform: linux-x86_64,   os: ubuntu-24.04,     second: '',        prime: '',        pin: 'taskset -c 2' }
-          - { platform: macos-x86_64,   os: macos-15-intel,   second: '',        prime: '',        pin: '' }
-          - { platform: windows-x86_64, os: windows-2022,     second: '',        prime: '',        pin: '' }
+          - { platform: linux-arm64,    os: ubuntu-24.04-arm, second: 'batch=1', pin: 'taskset -c 2' }
+          - { platform: macos-arm64,    os: macos-15,         second: 'batch=1', pin: '' }
+          - { platform: windows-arm64,  os: windows-11-arm,   second: 'batch=1', pin: '' }
+          - { platform: linux-x86_64,   os: ubuntu-24.04,     second: '',        pin: 'taskset -c 2' }
+          - { platform: macos-x86_64,   os: macos-15-intel,   second: '',        pin: '' }
+          - { platform: windows-x86_64, os: windows-2022,     second: '',        pin: '' }
     defaults:
       run:
         shell: bash
     env:
       PLATFORM: ${{ matrix.platform }}
       SECOND: ${{ matrix.second }}
-      PRIME: ${{ matrix.prime }}
       PIN: ${{ matrix.pin }}
       LEVEL: ${{ inputs.level || 'normal' }}
       FOCUS_LEVEL: ${{ inputs.focus_level || 'extreme' }}
@@ -352,27 +354,23 @@ jobs:
           echo "ct_dudect exit code: $rc" | tee -a "$log"
           case "$rc" in 0|1) ;; *) echo "::error::ct_dudect did not complete (exit code $rc)"; exit 1 ;; esac
 
-      - name: Run 3 (arm64, with priming)
-        if: matrix.prime != ''
+      - name: Run 3 (with priming)
         run: |
           log="$RUNNER_TEMP/dudect-logs/run3.txt"
           rc=0
-          # shellcheck disable=SC2086  # PIN and PRIME are word lists on purpose
-          $PIN "$DUDECT" all "$LEVEL" $PRIME 2>&1 | tee "$log" || rc="${PIPESTATUS[0]}"
+          # shellcheck disable=SC2086  # PIN is a command prefix of several words, or empty
+          $PIN "$DUDECT" all "$LEVEL" prime=1 2>&1 | tee "$log" || rc="${PIPESTATUS[0]}"
           echo "ct_dudect exit code: $rc" | tee -a "$log"
           case "$rc" in 0|1) ;; *) echo "::error::ct_dudect did not complete (exit code $rc)"; exit 1 ;; esac
 
-      # Two passes over the FOCUS targets at a higher level, one process per target; on
-      # arm64 a third pass with priming.
+      # Four passes over the FOCUS targets at a higher level, one process per target; the
+      # third and the fourth pass with priming.
       - name: Analysis targets at a higher level
         if: env.FOCUS_LEVEL != 'off'
         run: |
-          for pass in 1 2 3; do
+          for pass in 1 2 3 4; do
             extra=""
-            if [ "$pass" = 3 ]; then
-              if [ -z "$PRIME" ]; then break; fi
-              extra="$PRIME"
-            fi
+            if [ "$pass" -ge 3 ]; then extra="prime=1"; fi
             log="$RUNNER_TEMP/dudect-logs/focus$pass.txt"
             : > "$log"
             for t in $FOCUS; do
@@ -389,7 +387,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/dudect-logs"
           {
-            echo "### ct_dudect, $PLATFORM, level $LEVEL (run 2: ${SECOND:-same as run 1}; run 3: ${PRIME:-none})"
+            echo "### ct_dudect, $PLATFORM, level $LEVEL (run 2: ${SECOND:-same as run 1}; run 3: prime=1)"
             echo
             echo '```'
             cat timer.txt 2>/dev/null || echo "no time-source report"
@@ -401,10 +399,11 @@ jobs:
             python "$GITHUB_WORKSPACE/tools/ct/dudect_table.py" $runs
             if [ -f focus2.txt ]; then
               echo
-              echo "#### Analysis targets, level $FOCUS_LEVEL (pass 3: with priming)"
+              echo "#### Analysis targets, level $FOCUS_LEVEL (passes 3 and 4: with priming)"
               echo
               passes="pass1=focus1.txt pass2=focus2.txt"
               if [ -f focus3.txt ]; then passes="$passes pass3=focus3.txt"; fi
+              if [ -f focus4.txt ]; then passes="$passes pass4=focus4.txt"; fi
               # shellcheck disable=SC2086  # a list of arguments
               python "$GITHUB_WORKSPACE/tools/ct/dudect_table.py" $passes
             fi
