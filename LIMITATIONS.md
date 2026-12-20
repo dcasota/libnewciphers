@@ -939,7 +939,8 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
   Linux library (all 77 targets, normal mode): no finding on 76 targets, and 9,491 contexts
   for SQIsign, the known residual leak. This was an instrumented `-O2 -g` build, not the
   shipped files. Strict mode and the marking audit were not run with this compiler.
-- **dudect on the zig-built binaries.** All 62 targets at level `normal` on the Windows
+- **dudect on the zig-built binaries.** All 62 targets of the harness of commit `cc7e61f`
+  (the harness has 66 since commit `71982d7`) at level `normal` on the Windows
   x86_64 binary (pinned to one performance core) and on the Linux x86_64 binary; the Windows
   machine had busy background services. No evidence for 54 targets on Windows and 55 on
   Linux (largest |t| 3.6). Flagged on both: the three ML-KEM-768 targets that vary public key

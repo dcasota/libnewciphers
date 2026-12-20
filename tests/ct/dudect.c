@@ -1015,6 +1015,56 @@ static int setup_mlkem1024_public(void) { return setup_mlkem1024(2); }
 static void prep_mlkem1024(int i) { memcpy(m10_wsk, m10_sk[i], sizeof m10_wsk); }
 static void op_mlkem1024(void) { nc_mlkem_1024_decaps(m10_ss, m10_ct, m10_wsk); }
 
+/* ---- Two more controls for ML-KEM decapsulation, added when the "_secret" targets were
+ * flagged on an arm64 machine and on no x86 machine (docs/CT_EVIDENCE.md, section 5e).
+ * In "_secret" two things differ between the classes at once: class 0 is the GENUINE key, so
+ * decapsulation accepts and every sample of class 0 repeats one and the same computation on
+ * well-formed values (the decrypted polynomial is the message plus small noise); class 1 is a
+ * key with a random s, so decapsulation rejects and works on values that look uniform.
+ * "_reject" covers the accept/reject decision alone: its class 1 is the valid ciphertext with
+ * one bit flipped, so both classes compute on almost the same values. The two controls take
+ * the remaining combinations apart:
+ *
+ * mlkem_*_decaps_secret_rej - only the secret differs, and BOTH classes reject: as "_secret",
+ *   but the fixed key of class 0 has a changed s as well (one fixed changed s against random
+ *   ones). ek, rho, H(ek), z and the ciphertext are identical in both classes. No class holds
+ *   the genuine key; what is compared is one wrong secret against sixteen others.
+ * mlkem_*_decaps_ct - one genuine key, and BOTH classes accept: class 0 decapsulates one valid
+ *   ciphertext, class 1 one of sixteen other valid ciphertexts for the same key. The key and
+ *   with it rho and the matrix A are fixed; what varies is the ciphertext (public) and the
+ *   message it carries (secret). This is NOT a secret-only target: a difference here can come
+ *   from the public ciphertext. */
+static int setup_mlkem_secret_rej(void) {
+    if (setup_mlkem_secret() != 0) return -1;
+    mlkem_random_s(mls_sk[0]);
+    return nc_mlkem_768_check_sk(mls_sk[0]);      /* ek and H(ek) untouched: still a valid encoding */
+}
+static int setup_mlkem_ct(void) {
+    uint8_t pk[NC_MLKEM_768_PUBLICKEYBYTES];
+    if (nc_mlkem_768_keypair(pk, mlr_sk) != 0) return -1;
+    for (int i = 0; i <= POOL; i++)
+        if (nc_mlkem_768_encaps(mlr_ct[i], mlkem_ss, pk) != 0) return -1;
+    return 0;
+}
+static int setup_mlkem1024_secret_rej(void) {
+    if (setup_mlkem1024(1) != 0) return -1;
+    mlkem_random_s_n(m10_sk[0], MLKEM1024_S_BYTES);
+    return nc_mlkem_1024_check_sk(m10_sk[0]);
+}
+static uint8_t m10_cts[POOL + 1][NC_MLKEM_1024_CIPHERTEXTBYTES], m10_wct[NC_MLKEM_1024_CIPHERTEXTBYTES];
+static int setup_mlkem1024_ct(void) {
+    static uint8_t pk[NC_MLKEM_1024_PUBLICKEYBYTES];
+    if (nc_mlkem_1024_keypair(pk, m10_sk[0]) != 0) return -1;
+    for (int i = 0; i <= POOL; i++)
+        if (nc_mlkem_1024_encaps(m10_cts[i], m10_ss, pk) != 0) return -1;
+    return 0;
+}
+static void prep_mlkem1024_ct(int i) {
+    memcpy(m10_wsk, m10_sk[0], sizeof m10_wsk);
+    memcpy(m10_wct, m10_cts[i], sizeof m10_wct);
+}
+static void op_mlkem1024_ct(void) { nc_mlkem_1024_decaps(m10_ss, m10_wct, m10_wsk); }
+
 /* ---- nc_kdf: secret = HMAC key / HKDF input keying material (class 0: one fixed secret,
  * class 1: random secrets) and the message (wpt, same classes); lengths, salt and info are
  * fixed and public. The verify target compares against one fixed public tag, which is wrong for
@@ -1165,6 +1215,11 @@ static const target_t TARGETS[] = {
     {"mldsa_65_hash_sign_digest_native", setup_mldsa_65_native, prep_sign, op_mldsa_hsign, 10},
     {"mldsa_65_sign_extmu_native", setup_mldsa_65_native, prep_sign, op_mldsa_extmu, 10},
     {"mldsa_65_sign_ctx_det_native", setup_mldsa_65_native, prep_sign, op_mldsa_ctxdet, 10},
+    /* both classes reject / both classes accept; see the comment above setup_mlkem_secret_rej */
+    {"mlkem_768_decaps_secret_rej", setup_mlkem_secret_rej, prep_mlkem_secret, op_mlkem_valid, 2},
+    {"mlkem_768_decaps_ct", setup_mlkem_ct, prep_mlkem_reject, op_mlkem_valid, 2},
+    {"mlkem_1024_decaps_secret_rej", setup_mlkem1024_secret_rej, prep_mlkem1024, op_mlkem1024, 2},
+    {"mlkem_1024_decaps_ct", setup_mlkem1024_ct, prep_mlkem1024_ct, op_mlkem1024_ct, 2},
 };
 
 /* Sample-count presets: the command line only selects one of these compile-time constants, so
@@ -1231,6 +1286,9 @@ static double run_target(const target_t *t, size_t samples) {
     memcpy(sorted, dt, n * sizeof(uint64_t));
     qsort(sorted, n, sizeof(uint64_t), cmp_u64);
     double maxt = 0;
+#if defined(DUDECT_ARM64)
+    double tcrop[NCROP];
+#endif
     for (int c = 0; c < NCROP; c++) {
         uint64_t thr = sorted[(size_t)((double)(n - 1) * CROP_PCT[c])];
         welch_t w;
@@ -1239,6 +1297,9 @@ static double run_target(const target_t *t, size_t samples) {
             if (dt[k] <= thr) welch_push(&w, cls[k], (double)dt[k]);
         double tv = fabs(welch_value(&w));
         if (tv > maxt) maxt = tv;
+#if defined(DUDECT_ARM64)
+        tcrop[c] = welch_value(&w);
+#endif
     }
 #if defined(DUDECT_ARM64)
     /* median: ticks of the time source per sample (= per batch); ns/op: per single call */
@@ -1247,6 +1308,25 @@ static double run_target(const target_t *t, size_t samples) {
            timer_freq > 0 ? (double)sorted[n / 2] * 1e9 / timer_freq / (double)batch : 0.0, maxt,
            maxt > 10 ? "LEAK (strong evidence)" : maxt > 4.5 ? "suspicious - rerun with more samples"
                                                            : "no evidence of leak");
+    /* For the analysis of a flag: the signed statistic at every crop (positive = the fixed
+     * class is slower) and the median of each class. Lines that start with '#'. */
+    {
+        size_t n0 = 0, n1;
+        for (size_t k = 0; k < n; k++) if (!cls[k]) sorted[n0++] = dt[k];
+        n1 = n0;
+        for (size_t k = 0; k < n; k++) if (cls[k]) sorted[n1++] = dt[k];
+        n1 -= n0;
+        if (n0 > 0 && n1 > 0) {
+            qsort(sorted, n0, sizeof(uint64_t), cmp_u64);
+            qsort(sorted + n0, n1, sizeof(uint64_t), cmp_u64);
+            double m0 = (double)sorted[n0 / 2], m1 = (double)sorted[n0 + n1 / 2];
+            printf("#   t (fixed - random) at the crops 100/99/95/90/75/50 %%: %.2f %.2f %.2f %.2f %.2f %.2f\n",
+                   tcrop[0], tcrop[1], tcrop[2], tcrop[3], tcrop[4], tcrop[5]);
+            printf("#   class medians: fixed %.0f, random %.0f ticks per sample (n %zu / %zu); random - fixed = %+.2f ns per call (%+.4f %%)\n",
+                   m0, m1, n0, n1, timer_freq > 0 ? (m1 - m0) * 1e9 / timer_freq / (double)batch : 0.0,
+                   m0 > 0 ? (m1 - m0) * 100.0 / m0 : 0.0);
+        }
+    }
 #else
     printf("%-18s n=%-7zu median=%-10llu max|t|=%7.2f  %s\n", t->name, n,
            (unsigned long long)sorted[n / 2], maxt,
