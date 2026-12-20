@@ -4,7 +4,8 @@ libnewciphers does not contain a TLS stack. For C and Python, TLS comes from Ope
 directory makes the library's algorithms available to OpenSSL 3 as a loadable **provider**
 (`ncprovider.so`, `ncprovider.dll`): through the EVP API (`EVP_PKEY_*`, `openssl genpkey`,
 `openssl req`, ...) and, for the hybrid key-exchange groups and ML-DSA certificates, in
-TLS 1.3 (`SSL_CTX_set1_groups_list`, `openssl s_server -groups ...`, Python's `ssl` module).
+TLS 1.3 (`SSL_CTX_set1_groups_list`, `openssl s_server -groups ...`, Python's `ssl` module)
+and, with OpenSSL 4.1 and later, in DTLS 1.3.
 
 It is a project of its own (own `CMakeLists.txt`). The library builds without OpenSSL and the
 root build never enters this directory.
@@ -25,10 +26,10 @@ All algorithms carry the property `provider=ncprovider`.
 | Algorithm (OpenSSL name) | Operations | Standard / code point | Key files | Offered | Status |
 |---|---|---|---|---|---|
 | `ML-KEM-512`, `ML-KEM-768`, `ML-KEM-1024` | KEYMGMT, KEM | FIPS 203 | SPKI / PKCS#8 (RFC 9935), DER and PEM | overlap | final standard |
-| `X25519MLKEM768` | KEYMGMT, KEM, **TLS 1.3 group** | RFC 10024, group 0x11EC (4588) | none (ephemeral) | overlap | final standard |
-| `SecP256r1MLKEM768` | KEYMGMT, KEM, **TLS 1.3 group** | RFC 10024, group 0x11EB (4587) | none | overlap | final standard |
-| `SecP384r1MLKEM1024` | KEYMGMT, KEM, **TLS 1.3 group** | RFC 10024, group 0x11ED (4589) | none | overlap | final standard |
-| `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` | KEYMGMT, SIGNATURE, **TLS 1.3 signature algorithm** (OpenSSL >= 3.2), X.509 | FIPS 204; SignatureScheme mldsa44 0x0904, mldsa65 0x0905, mldsa87 0x0906 | SPKI / PKCS#8 (RFC 9881) | overlap | final standard |
+| `X25519MLKEM768` | KEYMGMT, KEM, **TLS 1.3 group**, DTLS 1.3 group (OpenSSL >= 4.1) | RFC 10024, group 0x11EC (4588) | none (ephemeral) | overlap | final standard |
+| `SecP256r1MLKEM768` | KEYMGMT, KEM, **TLS 1.3 group**, DTLS 1.3 group (OpenSSL >= 4.1) | RFC 10024, group 0x11EB (4587) | none | overlap | final standard |
+| `SecP384r1MLKEM1024` | KEYMGMT, KEM, **TLS 1.3 group**, DTLS 1.3 group (OpenSSL >= 4.1) | RFC 10024, group 0x11ED (4589) | none | overlap | final standard |
+| `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` | KEYMGMT, SIGNATURE, **TLS 1.3 signature algorithm** (OpenSSL >= 3.2; DTLS 1.3 with OpenSSL >= 4.1), X.509 | FIPS 204; SignatureScheme mldsa44 0x0904, mldsa65 0x0905, mldsa87 0x0906 | SPKI / PKCS#8 (RFC 9881) | overlap | final standard |
 | `SLH-DSA-SHA2-128s` ... `SLH-DSA-SHAKE-256f` (12 sets) | KEYMGMT, SIGNATURE, X.509 | FIPS 205 | SPKI / PKCS#8 (RFC 9909) | overlap | final standard; not a TLS signature algorithm here |
 | `HQC-1`, `HQC-3`, `HQC-5` | KEYMGMT, KEM | HQC submission v5.1.1 (selected by NIST, FIPS 207 not yet published) | none: no standard OID | always | **not a final standard**: encodings will change |
 | `X-Wing` | KEYMGMT, KEM | draft-connolly-cfrg-xwing-kem-11 | none | always | **PROVISIONAL** (Internet-Draft) |
@@ -57,6 +58,60 @@ implementation offers the same). Their "shared secret" is the plain concatenatio
 component secrets (64 or 80 bytes) and **must only be fed into the TLS 1.3 key schedule or
 another KDF**, never used as a key (see `include/nc_hybrid.h`). For a general-purpose hybrid KEM
 use `X-Wing`.
+
+### DTLS 1.3
+
+OpenSSL 4.1 has DTLS 1.3 (RFC 9147) and offers its own hybrid groups and ML-DSA there
+(OpenSSL commit 406f94b26c, 2026-08-25; `providers/common/capabilities.c` of 4.1.1 gives
+X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 and ML-DSA the minimum DTLS version
+`DTLS1_3_VERSION` and no maximum). Since 2026-12-20 ncprovider declares the same for its
+three groups (TLS-GROUP capability) and for ML-DSA (the optional DTLS entries of the
+TLS-SIGALG capability).
+
+- **It depends on the OpenSSL the module is built for.** The declaration is made where
+  `<openssl/prov_ssl.h>` defines `DTLS1_3_VERSION`, that is OpenSSL 4.1 and later. A module
+  built for OpenSSL 3.0 to 4.0 declares "not usable in DTLS" as before: those versions have
+  no DTLS 1.3, and neither a KEM group nor ML-DSA exists in DTLS 1.2.
+- **What the declaration changes**, observed with OpenSSL 4.1.1: libssl keeps the TLS-GROUP
+  entries of all loaded providers and takes the protocol versions of a group from the entry
+  of the provider that was **loaded first**; which implementation runs is decided by the
+  property query. Where the default provider is loaded before ncprovider (as in the examples
+  of this page), DTLS 1.3 handshakes with `?provider=ncprovider` ran the key exchange on
+  ncprovider already before this change, because the group's versions came from OpenSSL's
+  entry. Where ncprovider is loaded first, the same handshakes failed before the change and
+  work now.
+- **For ML-DSA the declaration made no observable difference** with 4.1.1: its libssl treats
+  every signature algorithm that comes from a provider as usable in DTLS 1.3
+  (`ssl_setup_sigalgs()` in `ssl/t1_lib.c`), so handshakes with ML-DSA certificates on
+  ncprovider worked in DTLS 1.3 before and after, in both load orders. The provider states
+  the range nevertheless, as OpenSSL's own entries do.
+- **Datagram sizes.** A key share is 1216 (X25519MLKEM768), 1249 (SecP256r1MLKEM768) or
+  1665 bytes (SecP384r1MLKEM1024) in the ClientHello and 1120, 1153 or 1665 bytes in the
+  ServerHello; an ML-DSA certificate with its signature and the handshake signature add 8 to
+  14 kilobytes. A ClientHello with one such key share comes close to or exceeds one Ethernet
+  datagram, and every server flight exceeds it. libssl fragments the handshake messages
+  (RFC 9147 Sec. 5.5) to the MTU it is given; the provider has no part in this. What the
+  `tls` test saw with 4.1.1 over an in-memory datagram pair, ncprovider on both sides, per
+  connection (handshake, acknowledgements and one application record in each direction):
+
+  | Key exchange, certificate | MTU 1472 | MTU 1280 | MTU 576 | MTU 256 |
+  |---|---|---|---|---|
+  | X25519MLKEM768, ECDSA P-256 | 3 datagrams to the server, 6 to the client (1505 + 2405 bytes) | 4 + 6 | 5 + 8 | 8 + 14 |
+  | SecP256r1MLKEM768, ECDSA P-256 | 3 + 6 (1538 + 2437 bytes) | 4 + 6 | 5 + 8 | 9 + 14 |
+  | SecP384r1MLKEM1024, ECDSA P-256 | 4 + 6 (1979 + 2942 bytes) | 4 + 6 | 6 + 9 | 10 + 16 |
+  | X25519MLKEM768, ML-DSA-44 | 3 + 10 (1490 + 8469 bytes) | | | |
+  | X25519MLKEM768, ML-DSA-65 | 3 + 12 (1490 + 10955 bytes) | | | |
+  | X25519MLKEM768, ML-DSA-87 | 3 + 14 (1490 + 14265 bytes) | | 5 + 29 (1540 + 14791 bytes) | |
+
+  No datagram was larger than the MTU set. With a HelloRetryRequest (client's first share
+  for X25519) one more datagram went in each direction. An in-memory datagram pair has no
+  path MTU: left alone, libssl fell back to 256-byte datagrams, so the test sets the MTU
+  itself. Consequences for a deployment: a handshake is several datagrams in each direction,
+  so the loss of one costs a retransmission timeout, and a server answers a ClientHello of
+  about 1.5 kilobytes with 2.4 to 14 kilobytes, which is why DTLS servers on open networks
+  use the cookie exchange. **Not tested:** packet loss, reordering and retransmission, the
+  cookie exchange (`SSL_OP_COOKIE_EXCHANGE`, `DTLSv1_listen`, `SSL_new_listener`), a real
+  network path with a smaller MTU than the interface, SCTP.
 
 ## Which implementation runs: `overlap` and the property query
 
@@ -343,8 +398,8 @@ line starting with `SKIP:` that says what was skipped and why.
 | Test | Content |
 |---|---|
 | `evp` (`tests/test_evp.c`) | provider parameters and the `overlap` switch; for all 10 KEMs: generate, encapsulate, decapsulate, raw import / export, seed import, wrong lengths, small buffers, modified ciphertext; key shares through `encoded-pub-key` incl. invalid ML-KEM keys and points; ML-KEM against OpenSSL's ML-KEM in both directions (raw keys, seeds, PKCS#8, SPKI); the three TLS groups against OpenSSL's at the EVP level in both role assignments; for 15 signature parameter sets: sign, verify, tampering, context string, deterministic and hedged, update/final, PEM round trips, and against OpenSSL's ML-DSA / SLH-DSA in both directions; 8 threads on shared keys; immutability of filled keys: a second key share on all 10 KEMs through EVP, the key management's import and generate functions called directly for all 25 algorithms (another value refused, the identical value accepted, nothing added), and 6 threads using a key while a seventh keeps trying to set it. About 2 minutes (the SLH-DSA "s" sets); `test_evp <dir> quick` shortens it. |
-| `tls` (`tests/test_tls.c`) | TLS 1.3 handshakes in one process over memory BIOs between a library context with only OpenSSL's default provider and one that prefers ncprovider: the three RFC 10024 groups with an ECDSA P-256 certificate, in both role assignments and ncprovider on both sides, with HelloRetryRequest; application data in both directions; the negotiated group; the provider's counters; tampered key shares with the resulting alerts; OpenSSL's pure MLKEM groups on this provider's ML-KEM; ML-DSA-44/65/87 certificates in both role assignments. |
-| `cli` (`tests/test_cli.sh`) | the `openssl` command: loading with `-provider` and through a configuration file, the `overlap` switch through the environment, `genpkey`, `pkey`, `req -x509`, `verify`, `pkeyutl`, and `s_server` / `s_client` connections where one side uses ncprovider and the other the stock configuration, for the three groups and with ML-DSA certificates. |
+| `tls` (`tests/test_tls.c`) | TLS 1.3 handshakes in one process over memory BIOs between a library context with only OpenSSL's default provider and one that prefers ncprovider: the three RFC 10024 groups with an ECDSA P-256 certificate, in both role assignments and ncprovider on both sides, with HelloRetryRequest; application data in both directions; the negotiated group; the provider's counters; tampered key shares with the resulting alerts; OpenSSL's pure MLKEM groups on this provider's ML-KEM; ML-DSA-44/65/87 certificates in both role assignments. A third library context loads ncprovider before the default provider (the order decides whose TLS-GROUP entry libssl uses). With OpenSSL >= 4.1: the same groups and ML-DSA certificates in DTLS 1.3 over in-memory datagram pairs, in both role assignments, both load orders, with HelloRetryRequest and with MTUs of 1472, 1280, 576 and 256 bytes; the datagrams of every connection are counted and checked against the MTU. |
+| `cli` (`tests/test_cli.sh`) | the `openssl` command: loading with `-provider` and through a configuration file, the `overlap` switch through the environment, `genpkey`, `pkey`, `req -x509`, `verify`, `pkeyutl`, and `s_server` / `s_client` connections where one side uses ncprovider and the other the stock configuration, for the three groups and with ML-DSA certificates; with OpenSSL >= 4.1 the same over DTLS 1.3 (UDP on the loopback interface), once with `-mtu 576` and three times with ncprovider loaded before the default provider. |
 | `python` (`tests/test_python_tls.py`) | see "Python". |
 
 ### Results
@@ -355,26 +410,27 @@ and with `-DNCPROV_EXTRA_WARNINGS=ON`):
 
 | OpenSSL | Where from | `evp` | `tls` | `cli` | `python` |
 |---|---|---|---|---|---|
-| **4.1.1** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 239 checks, nothing skipped | pass, 35 checks, nothing skipped | stock part only |
-| **4.0.4** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 239 checks, nothing skipped | pass, 35 checks, nothing skipped | stock part only |
-| **3.6.5** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 239 checks, nothing skipped | pass, 35 checks, nothing skipped | stock part only |
-| **3.5.9** | system package (Photon OS 5) | pass, 1962 checks, nothing skipped | pass, 239 checks, nothing skipped | pass, 35 checks, nothing skipped | pass, all parts (Python 3.14.10 uses this OpenSSL) |
-| **3.4.8** | built from the release tarball | pass, 1726 checks | pass, 107 checks | pass, 26 checks | stock part only |
-| **3.2.6** | built from the release tarball | pass, 1726 checks | pass, 107 checks | pass, 26 checks | stock part only |
-| **3.0.22** | built from the release tarball | pass, 1704 checks | pass, 86 checks | pass, 25 checks | stock part only |
+| **4.1.1** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 820 checks, nothing skipped | pass, 47 checks, nothing skipped | stock part only |
+| **4.0.4** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 398 checks, DTLS 1.3 skipped | pass, 35 checks, DTLS 1.3 skipped | stock part only |
+| **3.6.5** | built from the release tarball | pass, 1962 checks, nothing skipped | pass, 398 checks, DTLS 1.3 skipped | pass, 35 checks, DTLS 1.3 skipped | stock part only |
+| **3.5.9** | system package (Photon OS 5) | pass, 1962 checks, nothing skipped | pass, 398 checks, DTLS 1.3 skipped | pass, 35 checks, DTLS 1.3 skipped | pass, all parts (Python 3.14.10 uses this OpenSSL) |
+| **3.4.8** | built from the release tarball | pass, 1726 checks | pass, 158 checks | pass, 26 checks | stock part only |
+| **3.2.6** | built from the release tarball | pass, 1726 checks | pass, 158 checks | pass, 26 checks | stock part only |
+| **3.0.22** | built from the release tarball | pass, 1704 checks | pass, 110 checks | pass, 25 checks | stock part only |
 
 The numbers are those of the run of 2026-12-20 with GCC 12.5. OpenSSL 3.6.5, 4.0.4 and 4.1.1
 were added on that day and were built and run **with GCC only** (not with clang); the
-provider needed no source change for them. With the headers of 4.0 and 4.1 the test program
-`test_tls.c` compiled with one warning (`X509_get_subject_name()` returns a pointer to const
-there); the provider itself compiled without warnings on all seven versions.
+provider needed no source change for them, and one test program did: `test_tls.c` now builds
+the certificate name separately, because `X509_get_subject_name()` returns a pointer to
+const from 4.0 on. Provider and tests compile without warnings on all seven versions.
 
 The versions other than the system one were downloaded from github.com/openssl/openssl
 (releases), checked against the published SHA-256 files and built locally. With the versions
 older than 3.5 the tests skip, as they
 announce: everything that needs OpenSSL's own post-quantum implementation as the other side
 (ML-KEM, ML-DSA, SLH-DSA, hybrid groups: needs 3.5), so that TLS runs ncprovider against
-ncprovider there; with 3.0.22 also ML-DSA certificates in TLS (needs 3.2). With every version
+ncprovider there; with 3.0.22 also ML-DSA certificates in TLS (needs 3.2); with every version
+before 4.1 the DTLS 1.3 parts of `tls` and `cli` (they need a libssl with DTLS 1.3). With every version
 other than 3.5.9 the provider part of the Python test is skipped, because the system Python
 uses OpenSSL 3.5.9 and a module built for another version must not be loaded into it.
 
@@ -386,8 +442,8 @@ heap-use-after-free (an encapsulation reading the public key that `ncprov_key_se
 had freed on behalf of another thread's `EVP_PKEY_set1_encoded_public_key`), ThreadSanitizer
 18 data races and one heap-use-after-free; 345 of the 1722 checks failed, all of them checks
 of the immutability tests. The `tls` test ran clean under AddressSanitizer and
-UndefinedBehaviorSanitizer on 2026-12-19 and was not repeated under a sanitizer for this
-change.
+UndefinedBehaviorSanitizer on 2026-12-19 in its form of that day; its DTLS 1.3 part needs
+OpenSSL 4.1 and was **not run under a sanitizer**.
 
 Windows 11, MinGW-w64 GCC 13.2, with the OpenSSL 3.5.8 DLLs of Git for Windows:
 `ncprovider.dll` builds without warnings, `openssl list -providers` of that OpenSSL shows it,
@@ -423,6 +479,22 @@ ML-DSA-44 / -65 / -87 certificates: handshake ok with the server on ncprovider a
 native, the reverse, and both on ncprovider; the peer signature type reported by libssl is
 `id-ml-dsa-44/65/87`, the provider's sign counter moves by one per handshake on the server side.
 
+DTLS 1.3 handshake results with OpenSSL 4.1.1 (`tls` test, 2026-12-20; same meaning of "ok",
+with DTLS 1.3 as the protocol version and every datagram within the MTU):
+
+| Group | client ncprovider, server native | client native, server ncprovider | both ncprovider | HelloRetryRequest (3 combinations) | MTU 1280 / 576 / 256, both ncprovider | MTU 576 against native, both roles | ncprovider loaded first: both, and against native in both roles; HelloRetryRequest |
+|---|---|---|---|---|---|---|---|
+| X25519MLKEM768 | ok | ok | ok | ok | ok | ok | ok |
+| SecP256r1MLKEM768 | ok | ok | ok | ok | ok | ok | ok |
+| SecP384r1MLKEM1024 | ok | ok | ok | ok | ok | ok | ok |
+
+ML-DSA-44 / -65 / -87 certificates in DTLS 1.3: ok in the same three role assignments, in both
+load orders, and ML-DSA-87 with an MTU of 576 bytes. The last column is the one that fails
+with a provider that declares its groups as not usable in DTLS: run against the provider
+sources of the day before, 12 of the 820 checks failed, exactly these ("no handshake").
+The `cli` test did the same over UDP on the loopback interface (12 connections, among them
+three with ncprovider loaded first, which also failed with the old declaration).
+
 ### What was not tested
 
 - OpenSSL 3.1 and 3.3; OpenSSL 3.6, 4.0 and 4.1 with clang (GCC only); LibreSSL, BoringSSL,
@@ -433,7 +505,8 @@ native, the reverse, and both on ncprovider; the peer signature type reported by
   other post-quantum providers (oqs-provider) loaded at the same time.
 - Client certificates (mutual TLS) with ML-DSA; certificate chains longer than a self-signed
   certificate; OCSP, CRLs; `openssl cms`, `openssl ca`, PKCS#12.
-- DTLS (the groups and signature algorithms are declared TLS 1.3 only), QUIC.
+- DTLS 1.3 beyond what "DTLS 1.3" above lists: no packet loss, reordering or retransmission,
+  no cookie exchange, no network path with a small MTU, no SCTP. QUIC.
 - The FIPS provider next to this one.
 - Constant-time measurement of the provider itself (see "Security notes").
 - Performance.
