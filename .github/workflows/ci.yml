@@ -159,11 +159,13 @@ jobs:
   # ---------------------------------------------------------------------------------------
   # Component: the C library, memory errors and undefined behaviour.
   # The complete test suite, built with clang, once with AddressSanitizer (with leak
-  # detection) and once with UndefinedBehaviorSanitizer. Two entries instead of one build with
-  # both: with both, the suite took 19 minutes on the runner, more than a pull request
-  # should wait; each sanitizer alone slows the code down less.
+  # detection) and once with UndefinedBehaviorSanitizer. Nothing is left out; the suite is
+  # only spread over three runners, because in one build with both sanitizers it took 19
+  # minutes, and with UndefinedBehaviorSanitizer alone as well: the tests "uov" and
+  # "qruov_spec_kat" then take 17 to 18 minutes each while other tests share the processor.
   #   address    a memory error or a leak ends the test, and the test fails
-  #   undefined  reports are collected from all tests, so that one run shows all of them, and
+  #   undefined  two entries, one with the two slow tests and one with all the others.
+  #              Reports are collected from all tests, so that one run shows all of them, and
   #              compared with the known findings of main (tools/ci/ubsan-known.txt): a
   #              finding that is not known fails the job
   c-sanitizers:
@@ -176,10 +178,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: AddressSanitizer,           sanitizer: address }
-          - { name: UndefinedBehaviorSanitizer, sanitizer: undefined }
+          - { name: "AddressSanitizer",                                 sanitizer: address,   tests: all }
+          - { name: "UndefinedBehaviorSanitizer (uov, qruov_spec_kat)", sanitizer: undefined, tests: slow }
+          - { name: "UndefinedBehaviorSanitizer (all other tests)",     sanitizer: undefined, tests: others }
     env:
       NC_SANITIZER: ${{ matrix.sanitizer }}
+      NC_TESTS: ${{ matrix.tests }}
+      NC_SLOW_TESTS: ^(uov|qruov_spec_kat)$
       ASAN_OPTIONS: detect_leaks=1
       UBSAN_OPTIONS: print_stacktrace=1
     steps:
@@ -206,13 +211,18 @@ jobs:
 
       - name: Test
         run: |
-          ctest --test-dir "$RUNNER_TEMP/build" --output-on-failure --no-tests=error -j "$(nproc)" 2>&1 | tee "$RUNNER_TEMP/ctest.log"
+          args=(--test-dir "$RUNNER_TEMP/build" --output-on-failure --no-tests=error -j "$(nproc)")
+          case "$NC_TESTS" in
+            slow)   args+=(-R "$NC_SLOW_TESTS") ;;
+            others) args+=(-E "$NC_SLOW_TESTS") ;;
+          esac
+          ctest "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/ctest.log"
 
       - name: Summary
         if: always()
         run: |
           {
-            echo "### C library under \`-fsanitize=$NC_SANITIZER\`"
+            echo "### C library under \`-fsanitize=$NC_SANITIZER\`, tests: $NC_TESTS"
             echo
             echo "- compiler: $(clang --version | head -n 1)"
             if [ -f "$RUNNER_TEMP/ctest.log" ]; then
@@ -224,13 +234,13 @@ jobs:
       - name: Reports of undefined behaviour
         if: always() && matrix.sanitizer == 'undefined'
         run: |
-          python3 tools/ci/ubsan-report.py --log "$RUNNER_TEMP/build/Testing/Temporary/LastTest.log"                   --source-dir "$GITHUB_WORKSPACE" --known tools/ci/ubsan-known.txt
+          python3 tools/ci/ubsan-report.py --log "$RUNNER_TEMP/build/Testing/Temporary/LastTest.log"                   --source-dir "$GITHUB_WORKSPACE" --known tools/ci/ubsan-known.txt --selection
 
       - name: Keep the test log
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: c-sanitizers-test-log-${{ matrix.sanitizer }}
+          name: c-sanitizers-test-log-${{ matrix.sanitizer }}-${{ matrix.tests }}
           path: ${{ runner.temp }}/build/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
 
