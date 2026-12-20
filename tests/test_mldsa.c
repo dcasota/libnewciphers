@@ -280,6 +280,58 @@ static int roundtrip_ext(const ps_t *p) {
         if (p->pk_from_sk(pk2, sk) != 0 || memcmp(pk, pk2, p->pklen) != 0) fails++;
     }
 
+    /* Signing refuses a secret key with an s1 or s2 coefficient out of [-eta, eta]: a stored
+     * value above 2*eta. Tried at the first and last coefficient of s1 and of s2, with the
+     * smallest invalid value and the largest value the encoding can hold, through every
+     * signing function. The largest valid value 2*eta (coefficient -eta) and 0 (coefficient
+     * eta) are accepted. The check is the range of s1 and s2 only: a modified t0 is not its
+     * business (pk_from_sk above rejects that). */
+    {
+        const unsigned eta = p->sklen == NC_MLDSA_65_SECRETKEYBYTES ? 4 : 2;
+        const size_t k = (p->pklen - 32) / 320, ncoef = (p->sklen - 128 - k * 416) * 8 / (eta == 2 ? 3 : 4);
+        const size_t l256 = ncoef - k * 256;
+        const size_t idx[] = {0, l256 - 1, l256, ncoef - 1};
+        const unsigned val[] = {2 * eta + 1, eta == 2 ? 7u : 15u, 2 * eta, 0};
+        uint8_t *bad = malloc(p->sklen);
+        if (bad == NULL) { fails++; goto out; }
+        for (size_t a = 0; a < sizeof idx / sizeof idx[0]; a++)
+            for (size_t b = 0; b < sizeof val / sizeof val[0]; b++) {
+                const unsigned bits = eta == 2 ? 3 : 4, mask = (1u << bits) - 1;
+                const size_t bit = idx[a] * bits;
+                unsigned w;
+                int valid = val[b] <= 2 * eta;
+                memcpy(bad, sk, p->sklen);
+                w = (unsigned)bad[128 + bit / 8] | ((unsigned)bad[128 + bit / 8 + (bit % 8 + bits > 8)] << 8);
+                w = (w & ~(mask << (bit % 8))) | (val[b] << (bit % 8));
+                bad[128 + bit / 8] = (uint8_t)w;
+                if (bit % 8 + bits > 8) bad[128 + bit / 8 + 1] = (uint8_t)(w >> 8);
+                for (int f = 0; f < 8; f++) {
+                    int r;
+                    siglen = 1; memset(sig, 0xAA, p->siglen);
+                    switch (f) {
+                    case 0: r = p->sign(sig, &siglen, msg, sizeof msg, bad); break;
+                    case 1: r = p->sign_ctx(sig, &siglen, msg, sizeof msg, ctx, 3, bad); break;
+                    case 2: r = p->sign_ctx_det(sig, &siglen, msg, sizeof msg, ctx, 3, bad); break;
+                    case 3: r = p->sign_internal(sig, &siglen, msg, sizeof msg, mu, bad); break; /* any 32 bytes as rnd */
+                    case 4: r = p->sign_extmu(sig, &siglen, mu, bad); break;
+                    case 5: r = p->sign_extmu_det(sig, &siglen, mu, bad); break;
+                    case 6: r = p->hash_sign(sig, &siglen, ph, 32, NULL, 0, NC_MLDSA_PH_SHA2_256, bad); break;
+                    default: r = p->hash_sign_det(sig, &siglen, ph, 32, NULL, 0, NC_MLDSA_PH_SHA2_256, bad); break;
+                    }
+                    if (valid ? (r != 0 || siglen != p->siglen) : (r == 0 || siglen != 0 || !all_zero(sig, p->siglen))) {
+                        printf("  %s: sk coefficient %u stored as %u, signing function %d: wrong result\n", p->name,
+                               (unsigned)idx[a], val[b], f);
+                        fails++;
+                    }
+                }
+            }
+        memcpy(bad, sk, p->sklen);
+        bad[p->sklen - 5] ^= 0x10;
+        if (p->sign_ctx_det(sig, &siglen, msg, sizeof msg, NULL, 0, bad) != 0 || siglen != p->siglen) fails++;
+        nc_memzero(bad, p->sklen);
+        free(bad);
+    }
+
     /* RNG failure in the hedged HashML-DSA / external-mu functions; deterministic ones need no RNG */
     nc_randombytes_set_hook(failing_rng);
     siglen = 1; memset(sig, 0xAA, p->siglen);
@@ -575,12 +627,10 @@ out:
  * signature must equal "sig" and is verified. "mu" is checked with compute_mu and signed again
  * through the external-mu functions; a test that has only "mu" (flag Internal) uses these alone.
  *
- * One difference from what the files expect, by design of the library: the two tests per
- * sign_noseed file with the flag InvalidPrivateKey (s1 or s2 out of range) expect signing to
- * fail. This library validates an imported secret key with pk_from_sk and does not repeat the
- * check in every signing call (include/nc_mldsa.h; FIPS 204 lets skDecode assume a trusted
- * key). The test therefore requires pk_from_sk to reject these keys, and of the signing call
- * only that it ends in a full signature or in an error with a zeroized output. */
+ * The two tests per sign_noseed file with the flag InvalidPrivateKey (s1 or s2 out of range)
+ * expect signing to fail. Every signing function checks the range of s1 and s2 before it does
+ * anything else (src/mldsa/nc_mldsa.c), so the test requires each of them to fail with a
+ * zeroized output and without drawing random bytes, and pk_from_sk to reject the key too. */
 #define WY_CTX_CAP 512 /* the files contain contexts of 256 bytes, which must be refused */
 #define WY_SLACK 16    /* room for keys and signatures that are a byte too long */
 typedef struct {
@@ -699,6 +749,13 @@ static const wy_file_t wy_files[] = {
       {241, {0, 0, 0, 5, 0, 71, 158, 3}, {0, 0, 4}}}},
 };
 
+static int wy_rng_calls;
+static int wy_counting_rng(uint8_t *buf, size_t n) {
+    wy_rng_calls++;
+    memset(buf, 0, n);
+    return NC_OK;
+}
+
 static int wy_fails; /* failures of the file being read */
 #define WFAIL(what) (wy_fails++, printf("  %s tcId %ld: %s\n", file, s->tcid, what))
 #define WREQ(cond, what) do { if (!(cond)) WFAIL(what); } while (0)
@@ -736,11 +793,35 @@ static int wy_sign(const ps_t *p, int kind, wy_state *s, const char *file) {
         memset(s->out, 0xAA, p->pklen);
         WREQ(p->pk_from_sk(s->out, s->sk) != 0, "pk_from_sk accepted an invalid secret key");
         WREQ(all_zero(s->out, p->pklen), "pk_from_sk left output after a failure");
-        nc_randombytes_set_hook(failing_rng);
-        r = p->sign_ctx_det(s->out, &siglen, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->sk);
-        nc_randombytes_set_hook(NULL);
-        WREQ(r == 0 ? siglen == p->siglen : (siglen == 0 && all_zero(s->out, p->siglen)),
-             "signing with an invalid secret key ended in neither a signature nor a clean error");
+        /* every signing function must refuse the key: error, siglen 0, zeroized output, and
+         * no random byte drawn (the key is checked first; the hook counts the requests) */
+        {
+            static const uint8_t ph[32] = {0};
+            uint8_t mu[NC_MLDSA_MUBYTES];
+            memset(mu, 0x5A, sizeof mu);
+            memset(fixed_rnd, 0, sizeof fixed_rnd);
+            for (int f = 0; f < 9; f++) {
+                siglen = 1;
+                memset(s->out, 0xAA, p->siglen);
+                wy_rng_calls = 0;
+                nc_randombytes_set_hook(wy_counting_rng);
+                switch (f) {
+                case 0: r = p->sign(s->out, &siglen, s->msg, s->msg_l.len, s->sk); break;
+                case 1: r = p->sign_ctx(s->out, &siglen, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->sk); break;
+                case 2: r = p->sign_ctx_det(s->out, &siglen, s->msg, s->msg_l.len, s->ctx, s->ctx_l.len, s->sk); break;
+                case 3: r = p->sign_internal(s->out, &siglen, s->msg, s->msg_l.len, fixed_rnd, s->sk); break;
+                case 4: r = p->sign_extmu(s->out, &siglen, mu, s->sk); break;
+                case 5: r = p->sign_extmu_det(s->out, &siglen, mu, s->sk); break;
+                case 6: r = p->hash_sign(s->out, &siglen, ph, sizeof ph, NULL, 0, NC_MLDSA_PH_SHA2_256, s->sk); break;
+                case 7: r = p->hash_sign_det(s->out, &siglen, ph, sizeof ph, NULL, 0, NC_MLDSA_PH_SHA2_256, s->sk); break;
+                default: r = p->hash_sign(s->out, &siglen, ph, sizeof ph, s->ctx, s->ctx_l.len, NC_MLDSA_PH_SHAKE_128, s->sk); break;
+                }
+                nc_randombytes_set_hook(NULL);
+                WREQ(r != 0 && siglen == 0 && all_zero(s->out, p->siglen),
+                     "a signing function accepted a secret key with s1 or s2 out of range");
+                WREQ(wy_rng_calls == 0, "a signing function drew random bytes before it refused the key");
+            }
+        }
         return WC_BAD_SK;
     }
     if (!wy_group_key(p, kind, s, file)) return s->msg_l.have ? WC_SIGN_MSG : WC_SIGN_MU;

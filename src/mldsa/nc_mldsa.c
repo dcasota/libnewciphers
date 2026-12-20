@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "nc_common.h"
+#include "nc_ct.h"
 #include "nc_mldsa.h"
 
 #define MLD_CONFIG_FILE "nc_mldsa_config.h"
@@ -53,6 +54,76 @@ static int nc_mldsa_sign_fail(uint8_t *sig, size_t sigbytes, size_t *siglen)
   return NC_ERR;
 }
 
+/* ---- range check of s1 and s2 in a secret key, run by every signing function ----
+ *
+ * skEncode (FIPS 204 Algorithm 24) stores a coefficient c of s1 and s2 as eta - c in 3 bits
+ * (eta = 2) or 4 bits (eta = 4), so a stored value above 2*eta is a coefficient below -eta. The
+ * encoding has room for such values, and skDecode (Algorithm 25) is specified for trusted
+ * input only. The rejection sampling of ML-DSA.Sign hides the secret key only if the
+ * coefficients of s1 and s2 are in [-eta, eta] (the bound beta = tau*eta on c*s1 and c*s2
+ * depends on it), so a signature made with a key outside that range can leak secret
+ * information. Signing therefore refuses such a key. This is the range check alone; the full
+ * consistency check of an imported key (t0 and tr against the recomputed public key) is
+ * nc_mldsa_<ps>_pk_from_sk.
+ *
+ * s points to the packed s1 || s2, len bytes. Every stored value is looked at, without a
+ * branch and without an index that depends on the key: 2*eta - value is negative exactly for
+ * a value that is out of range, and the differences are OR-ed together. Only the final
+ * verdict is made public. */
+#define NC_MLDSA_SK_S_OFFSET ((size_t)(32 + 32 + 64)) /* rho || K || tr come first */
+#define NC_MLDSA_POLYT0_BYTES ((size_t)416)
+
+static int nc_mldsa_sk_range_ok(const uint8_t *s, size_t len, unsigned eta)
+{
+  uint32_t bad = 0;
+  size_t i;
+  unsigned j;
+  if (eta == 2) {
+    /* 3 bits per coefficient: 8 coefficients in 3 bytes, valid values 0..4 */
+    for (i = 0; i + 3 <= len; i += 3) {
+      uint32_t v = (uint32_t)s[i] | ((uint32_t)s[i + 1] << 8) | ((uint32_t)s[i + 2] << 16);
+      for (j = 0; j < 8; j++) bad |= (uint32_t)4 - ((v >> (3 * j)) & 7u);
+    }
+  } else {
+    /* eta = 4, 4 bits per coefficient: 2 coefficients in a byte, valid values 0..8 */
+    for (i = 0; i < len; i++) {
+      bad |= (uint32_t)8 - ((uint32_t)s[i] & 15u);
+      bad |= (uint32_t)8 - ((uint32_t)s[i] >> 4);
+    }
+  }
+  bad >>= 31; /* 1 if any difference was negative */
+  /* Public: the verdict "this secret key is malformed". It is the return value of the
+   * signing call, which fails for such a key and for no well-formed one. It says nothing
+   * about a key that passes: every key made by key generation passes. */
+  NC_CT_DECLASSIFY(&bad, sizeof bad);
+  return bad == 0;
+}
+
+/* eta, k, l of the parameter sets (FIPS 204 Table 1), checked against the key size */
+#define NC_MLDSA_44_ETA 2
+#define NC_MLDSA_44_K 4
+#define NC_MLDSA_44_L 4
+#define NC_MLDSA_65_ETA 4
+#define NC_MLDSA_65_K 6
+#define NC_MLDSA_65_L 5
+#define NC_MLDSA_87_ETA 2
+#define NC_MLDSA_87_K 8
+#define NC_MLDSA_87_L 7
+#define NC_MLDSA_POLYETA_BYTES(PS) ((size_t)(NC_MLDSA_##PS##_ETA == 2 ? 96 : 128))
+#define NC_MLDSA_S_BYTES(PS) \
+  ((size_t)(NC_MLDSA_##PS##_K + NC_MLDSA_##PS##_L) * NC_MLDSA_POLYETA_BYTES(PS))
+#define NC_MLDSA_SK_OK(PS) \
+  nc_mldsa_sk_range_ok((sk) + NC_MLDSA_SK_S_OFFSET, NC_MLDSA_S_BYTES(PS), NC_MLDSA_##PS##_ETA)
+#define NC_MLDSA_ASSERT_SK_LAYOUT(PS)                                                         \
+  _Static_assert(NC_MLDSA_SK_S_OFFSET + NC_MLDSA_S_BYTES(PS) +                                \
+                         (size_t)NC_MLDSA_##PS##_K * NC_MLDSA_POLYT0_BYTES ==                 \
+                     NC_MLDSA_##PS##_SECRETKEYBYTES,                                          \
+                 "sk layout");                                                                \
+  _Static_assert(NC_MLDSA_S_BYTES(PS) % 3 == 0 || NC_MLDSA_##PS##_ETA == 4, "s1, s2 packing")
+NC_MLDSA_ASSERT_SK_LAYOUT(44);
+NC_MLDSA_ASSERT_SK_LAYOUT(65);
+NC_MLDSA_ASSERT_SK_LAYOUT(87);
+
 /* Failure path of keypair: upstream leaves pk/sk unmodified on RNG failure; wipe them so a
  * caller that ignores the return value never uses a stale or partial key. */
 static int nc_mldsa_keypair_fail(uint8_t *pk, size_t pkbytes, uint8_t *sk, size_t skbytes)
@@ -89,6 +160,8 @@ static int nc_mldsa_keypair_fail(uint8_t *pk, size_t pkbytes, uint8_t *sk, size_
     if (sig == NULL || siglen == NULL || sk == NULL || (m == NULL && mlen != 0) ||              \
         (ctx == NULL && ctxlen != 0) || ctxlen > NC_MLDSA_CTX_MAXBYTES)                         \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
+    if (!NC_MLDSA_SK_OK(PS)) /* s1 or s2 out of range: refused before anything else */         \
+      return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
     /* hedged ML-DSA.Sign (FIPS 204 Alg. 2): rnd comes from nc_randombytes() */                 \
     if (nc_mldsa_up##PS##_signature(sig, m, mlen, ctx, ctxlen, sk) != 0)                        \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
@@ -108,6 +181,8 @@ static int nc_mldsa_keypair_fail(uint8_t *pk, size_t pkbytes, uint8_t *sk, size_
   {                                                                                             \
     if (sig == NULL || siglen == NULL || sk == NULL || rnd == NULL ||                           \
         (mprime == NULL && mprimelen != 0))                                                     \
+      return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
+    if (!NC_MLDSA_SK_OK(PS)) /* s1 or s2 out of range: refused before anything else */         \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
     /* ML-DSA.Sign_internal (FIPS 204 Alg. 7) on the caller-formatted M' */                     \
     if (nc_mldsa_up##PS##_signature_internal(sig, mprime, mprimelen, NULL, 0, rnd, sk, 0) != 0) \
@@ -249,6 +324,8 @@ static int nc_mldsa_compute_mu(uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *m, s
     if (sig == NULL || siglen == NULL || sk == NULL || (m == NULL && mlen != 0) ||              \
         (ctx == NULL && ctxlen != 0) || ctxlen > NC_MLDSA_CTX_MAXBYTES)                         \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
+    if (!NC_MLDSA_SK_OK(PS)) /* s1 or s2 out of range: refused before anything else */         \
+      return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
     /* M' = 0x00 || ctxlen || ctx || M, passed as prefix + message */                           \
     pre[0] = 0;                                                                                 \
     pre[1] = (uint8_t)ctxlen;                                                                   \
@@ -269,6 +346,8 @@ static int nc_mldsa_compute_mu(uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *m, s
     if (sig == NULL || siglen == NULL || sk == NULL || ph == NULL ||                            \
         (ctx == NULL && ctxlen != 0) || ctxlen > NC_MLDSA_CTX_MAXBYTES ||                       \
         nc_mldsa_ph_len(hashalg) == 0 || phlen != nc_mldsa_ph_len(hashalg))                     \
+      return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
+    if (!NC_MLDSA_SK_OK(PS)) /* s1 or s2 out of range: refused before anything else */         \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
     if (nc_mldsa_get_rnd(rnd, hedged) != NC_OK)                                                 \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
@@ -322,6 +401,8 @@ static int nc_mldsa_compute_mu(uint8_t mu[NC_MLDSA_MUBYTES], const uint8_t *m, s
     uint8_t rnd[NC_MLDSA_RNDBYTES];                                                             \
     int r;                                                                                      \
     if (sig == NULL || siglen == NULL || sk == NULL || mu == NULL)                              \
+      return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
+    if (!NC_MLDSA_SK_OK(PS)) /* s1 or s2 out of range: refused before anything else */         \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \
     if (nc_mldsa_get_rnd(rnd, hedged) != NC_OK)                                                 \
       return nc_mldsa_sign_fail(sig, NC_MLDSA_##PS##_BYTES, siglen);                            \

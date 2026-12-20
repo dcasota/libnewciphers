@@ -362,6 +362,26 @@ class MLDSA:
 
     # ---- ML-DSA.Sign ----
 
+    def _signing_key(self, sk):
+        """The secret key of a signing call: right type and length, s1 and s2 in range.
+
+        skEncode stores a coefficient c of s1 and s2 as eta - c in 3 or 4 bits, so a stored
+        value above 2*eta is a coefficient below -eta; the encoding has room for such
+        values. The rejection sampling of ML-DSA.Sign hides the secret key only if these
+        coefficients are in [-eta, eta], so a signature made with a key outside that range
+        can leak secret information. Every signing function therefore refuses such a key
+        with ``NcError``, before it asks for random bytes, as the C library does. This is
+        the range check alone; the full consistency check of an imported key is
+        ``pk_from_sk``.
+        """
+        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        bits = self._eta_bits
+        eb = 32 * bits                      # bytes of one packed polynomial of s1 or s2
+        for i in range(self.l + self.k):
+            if max(_unpack(sk[128 + eb * i:128 + eb * (i + 1)], bits)) > 2 * self.eta:
+                raise NcError("%s: invalid secret key (s1 or s2 out of range)" % self.name)
+        return sk
+
     def sign_internal(self, mprime, rnd, sk):
         """ML-DSA.Sign_internal (Algorithm 7) on the already formatted message M'.
 
@@ -370,7 +390,7 @@ class MLDSA:
         """
         mprime = _as_bytes("mprime", mprime)
         rnd = _need_bytes("rnd", rnd, RNDBYTES)
-        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        sk = self._signing_key(sk)
         # Algorithm 7 line 6: mu = H(tr || M', 64)
         return self._sign_mu(hashlib.shake_256(sk[64:128] + mprime).digest(64), rnd, sk)
 
@@ -447,13 +467,13 @@ class MLDSA:
     def sign_ctx(self, msg, ctx, sk):
         """ML-DSA.Sign (Algorithm 2), hedged, with a context string of 0..255 bytes."""
         mprime = self._format(msg, ctx)
-        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        sk = self._signing_key(sk)
         return self.sign_internal(mprime, randombytes(RNDBYTES), sk)
 
     def sign_ctx_deterministic(self, msg, ctx, sk):
         """ML-DSA.Sign, deterministic variant (rnd = 0^32, FIPS 204 Algorithm 2 line 7)."""
         mprime = self._format(msg, ctx)
-        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        sk = self._signing_key(sk)
         return self.sign_internal(mprime, bytes(RNDBYTES), sk)
 
     def sign(self, msg, sk):
@@ -483,13 +503,13 @@ class MLDSA:
         hashalg: a ``Prehash`` member (or its ACVP name); len(ph) must be its output length.
         """
         mprime = self._format_prehash(ph, ctx, hashalg)
-        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        sk = self._signing_key(sk)
         return self.sign_internal(mprime, randombytes(RNDBYTES), sk)
 
     def hash_sign_digest_deterministic(self, ph, ctx, hashalg, sk):
         """HashML-DSA.Sign, deterministic variant (rnd = 0^32)."""
         mprime = self._format_prehash(ph, ctx, hashalg)
-        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        sk = self._signing_key(sk)
         return self.sign_internal(mprime, bytes(RNDBYTES), sk)
 
     def hash_verify_digest(self, sig, ph, ctx, hashalg, pk):
@@ -507,13 +527,13 @@ class MLDSA:
     def sign_extmu(self, mu, sk):
         """ML-DSA.Sign_internal on a caller-computed mu (hedged)."""
         mu = _need_bytes("mu", mu, MUBYTES)
-        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        sk = self._signing_key(sk)
         return self._sign_mu(mu, randombytes(RNDBYTES), sk)
 
     def sign_extmu_deterministic(self, mu, sk):
         """ML-DSA.Sign_internal on a caller-computed mu, deterministic variant (rnd = 0^32)."""
         mu = _need_bytes("mu", mu, MUBYTES)
-        sk = _need_bytes("sk", sk, self.SECRETKEYBYTES)
+        sk = self._signing_key(sk)
         return self._sign_mu(mu, bytes(RNDBYTES), sk)
 
     def verify_extmu(self, sig, mu, pk):

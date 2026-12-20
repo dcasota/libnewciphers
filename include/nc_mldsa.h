@@ -45,10 +45,20 @@
  *       Key-format check for an imported secret key: verifies that s1 and s2 are in range,
  *       recomputes t = A*s1 + s2 and checks the stored t0 and tr = H(pk), and writes the
  *       matching public key. Non-zero return (pk zeroized) if sk is not a consistent
- *       ML-DSA secret key. The signing functions do NOT run this check on every call.
+ *       ML-DSA secret key. The signing functions do not run this whole check; they run the
+ *       range check of s1 and s2 (next paragraph).
+ *
+ * Every signing function (sign, sign_ctx, sign_ctx_deterministic, sign_internal,
+ * hash_sign_digest*, sign_extmu*) first checks that all coefficients of s1 and s2 in sk are in
+ * [-eta, eta], and fails like every other signing error (non-zero return, all-zero signature,
+ * *siglen = 0) if one is not; no random bytes are drawn in that case. The secret-key encoding
+ * has room for coefficients below -eta, and a signature made with such a key can leak secret
+ * information, because the rejection sampling of ML-DSA relies on that range. The check does
+ * not replace pk_from_sk for an imported key: it does not look at t0 and tr.
  *
  * All functions return 0 on success and non-zero on failure (invalid signature, bad length,
- * context too long, unknown pre-hash function, RNG failure). On failure, sign writes an
+ * context too long, unknown pre-hash function, RNG failure, secret key with s1 or s2 out of
+ * range). On failure, sign writes an
  * all-zero signature and *siglen = 0; keypair zeroizes pk and sk. Keys use the FIPS 204
  * encodings pkEncode (rho || t1) and skEncode (rho || K || tr || s1 || s2 || t0).
  *

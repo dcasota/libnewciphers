@@ -586,16 +586,70 @@ fn roundtrip(p: &Ps) {
     assert_eq!((p.pk_from_sk)(&bad), Err(NcError::InvalidInput));
     assert_eq!((p.pk_from_sk)(&sk[1..]), Err(NcError::InvalidLength));
 
-    // A secret key with every s1/s2 coefficient out of range must not hang or panic the
-    // signer: it either fails or returns a (useless) signature of the right length.
+    // Signing refuses a secret key with an s1 or s2 coefficient out of [-eta, eta]: a stored
+    // value above 2*eta. Tried at the first and last coefficient of s1 and of s2, with the
+    // smallest invalid value and the largest value the encoding can hold, through every
+    // signing function, under a hook that panics if random bytes are drawn (the key is
+    // checked first). The largest valid value 2*eta (coefficient -eta) and 0 (coefficient eta)
+    // are accepted.
+    let eta: usize = if p.sklen == 4032 { 4 } else { 2 };
+    let bits = if eta == 2 { 3 } else { 4 };
+    let end = sk.len() - p.sklen_t0();
+    let ncoef = (end - 128) * 8 / bits;
+    let k256 = p.sklen_t0() / 416 * 256;
+    let hash = [0x33u8; 32];
+    for idx in [0, ncoef - k256 - 1, ncoef - k256, ncoef - 1] {
+        for val in [2 * eta + 1, (1 << bits) - 1, 2 * eta, 0] {
+            let mut bad = sk.clone();
+            let bit = idx * bits;
+            let (byte, sh) = (128 + bit / 8, bit % 8);
+            let straddles = sh + bits > 8;
+            let mut w = bad[byte] as usize | if straddles { (bad[byte + 1] as usize) << 8 } else { 0 };
+            w = (w & !(((1 << bits) - 1) << sh)) | (val << sh);
+            bad[byte] = w as u8;
+            if straddles {
+                bad[byte + 1] = (w >> 8) as u8;
+            }
+            if val > 2 * eta {
+                let results = without_rng(|| {
+                    [
+                        (p.sign)(m, &bad),
+                        (p.sign_ctx)(m, c, &bad),
+                        (p.sign_ctx_det)(m, c, &bad),
+                        (p.sign_internal)(m, &[7u8; 32], &bad),
+                        (p.sign_extmu)(&mu, &bad),
+                        (p.sign_extmu_det)(&mu, &bad),
+                        (p.hash_sign)(&hash, c, Prehash::Sha2_256, &bad),
+                        (p.hash_sign_det)(&hash, c, Prehash::Sha2_256, &bad),
+                    ]
+                });
+                for (i, r) in results.iter().enumerate() {
+                    assert_eq!(r, &Err(NcError::InvalidInput), "{} coefficient {idx} = {val}, function {i}", p.name);
+                }
+                assert_eq!((p.pk_from_sk)(&bad), Err(NcError::InvalidInput));
+            } else {
+                for r in [
+                    (p.sign_ctx)(m, c, &bad),
+                    (p.sign_ctx_det)(m, c, &bad),
+                    (p.sign_extmu_det)(&mu, &bad),
+                    (p.hash_sign_det)(&hash, c, Prehash::Sha2_256, &bad),
+                ] {
+                    assert_eq!(r.map(|s| s.len()), Ok(p.siglen), "{} coefficient {idx} = {val}", p.name);
+                }
+            }
+        }
+    }
+    // every s1 / s2 coefficient out of range
     let mut bad = sk.clone();
-    let end = bad.len() - p.sklen_t0();
     for b in bad[128..end].iter_mut() {
         *b = 0xFF;
     }
-    if let Ok(sig) = (p.sign_internal)(b"m", &[0u8; 32], &bad) {
-        assert_eq!(sig.len(), p.siglen);
-    }
+    assert_eq!((p.sign_internal)(b"m", &[0u8; 32], &bad), Err(NcError::InvalidInput));
+    // the check is the range of s1 and s2 only: a modified t0 is rejected by pk_from_sk (above),
+    // not by signing
+    let mut bad = sk.clone();
+    bad[p.sklen - 5] ^= 0x10;
+    assert_eq!((p.sign_ctx_det)(m, c, &bad).map(|s| s.len()), Ok(p.siglen));
 }
 
 #[test]

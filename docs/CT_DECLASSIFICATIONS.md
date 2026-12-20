@@ -36,7 +36,7 @@ excluded. "Active" = compiled into the default build with `NC_CT_TESTING`.
 | B | wGCM | 1 | `nc_wgcm.c:255` |
 | B | Accordion, Rijndael-256 | 0 | no markings |
 | – | ML-KEM | 6 | `indcpa.c:495/573`, `kem.c:98/100/184/253` |
-| – | ML-DSA | 18 | `poly.c:1003`, `poly_kl.c:242/250/259/266`, `sign.c` 13 |
+| – | ML-DSA | 19 | `poly.c:1003`, `poly_kl.c:242/250/259/266`, `sign.c` 13, `nc_mldsa.c:98` (added 2026-12-20, see "ML-DSA" below) |
 | – | SLH-DSA | 7 | `nc_slhdsa_api.c:107`, `upstream/slh_dsa.c:323/531/566/630/675/727` |
 | new | `nc_aead` | 5 | `nc_aead.c:368/719/832/920/928` |
 | new | `nc_ecdh` | 6 | `ecdh_curve.inc:304/308/344/379/421/434` (one template, compiled once per curve, P-256 and P-384: 12 in the object code) |
@@ -44,8 +44,9 @@ excluded. "Active" = compiled into the default build with `NC_CT_TESTING`.
 | new | `nc_keys` | 4 | `nc_keys_pem.c:63/243`, `nc_keys_check_util.h:19`, `nc_keys_envelope.c:49` |
 | new | `nc_hash`, `nc_kdf`, `nc_x25519`, `nc_hybrid` | 0 | no markings |
 
-**Group A + B: 134 active sites** (A 93, B 41). **With the three FIPS schemes: 165.**
-**With the 16 sites of the libraries added after the audit: 181.**
+**Group A + B: 134 active sites** (A 93, B 41). **With the three FIPS schemes: 166.**
+**With the 16 sites of the libraries added after the audit: 182.**
+(165 and 181 until 2026-12-20, when the one site `nc_mldsa.c:98` was added.)
 Counted per distinct value rather than per line, FAEST's 72 per-file sites are 6 values (the same
 six lines in each of the 12 generated parameter files), which gives 68 distinct markings in
 groups A + B. The 16 new sites are 14 distinct values: in `ecdh_curve.inc` the bits `valid` and
@@ -98,6 +99,19 @@ ML-DSA: the audit exposed `nc_mldsa_<ps>_pk_from_sk`, which makes two existing u
 reachable: `sign.c:1764` (the Boolean result of the key-validity check) and `sign.c:1776` (the
 recomputed public key). The marking lines themselves were not changed by the audit. They are
 exercised by the `mldsa<nn>_ext` targets of `ct_check` and by `ct_audit mldsa_65_pk_from_sk`.
+
+ML-DSA, added on 2026-12-20, not through the independent review: `nc_mldsa.c:98`
+(`nc_mldsa_sk_range_ok`), the first marking in the wrapper; all other ML-DSA markings are
+upstream hooks.
+
+| Site | Value | Why it is public |
+|---|---|---|
+| `nc_mldsa.c:98` (`nc_mldsa_sk_range_ok`, called first by every signing function: `sign`, `sign_ctx`, `sign_ctx_deterministic`, `sign_internal`, `hash_sign_digest*`, `sign_extmu*`) | `bad`: 1 bit, "a coefficient of s1 or s2 in the secret key is outside [-eta, eta]" | It is the outcome of the call: signing fails for such a key and for no other reason at this point, and whether a signing call fails is visible to everybody. Every key made by key generation, and every key accepted by `pk_from_sk`, has the bit 0, so for a well-formed key it is a constant and carries nothing about the key. For a malformed key it tells only that some coefficient is out of range, not which one or how many: all stored values are examined, `2*eta - value` is OR-ed into one word without a branch or a key-dependent index, and only the top bit of that word is marked. |
+
+Checked with Valgrind in normal mode on the six ML-DSA targets (`mldsa44`, `mldsa65`,
+`mldsa87` and their `_ext` targets, which cover every signing function): see
+`docs/CT_EVIDENCE.md`, section 7; in strict mode the only report in the wrapper is the branch
+on this bit, once per signing call.
 
 ## Markings of the libraries added after the audit
 

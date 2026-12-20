@@ -48,9 +48,14 @@ computed at compile time.
   signature and `*siglen = 0`.
 - Plain scalar code following the Dilithium reference structure; the x4-batched Keccak and the
   lazy polynomial-vector variants of mldsa-native are not reproduced. Outputs are identical.
-- The secret key is not range-checked when it is decoded for signing (FIPS 204 skDecode
-  assumes a well-formed key); only its length is checked. Use `pk_from_sk` to validate an
-  imported key. A malformed key cannot hang or panic the signer (tested).
+- Every signing function first checks that all coefficients of s1 and s2 in the secret key
+  are in `[-eta, eta]` and returns `NcError::InvalidInput` if one is not, before it draws
+  random bytes (`check_sk_range` in `src/sign.rs`; the same rule as in the C library). The
+  key encoding has room for coefficients below `-eta`, and a signature made with such a key
+  can leak secret information. The check examines every stored value without a branch and
+  decides on the accumulated verdict alone. It is the range check only: use `pk_from_sk` to
+  validate an imported key completely (t0 and tr). A malformed key cannot hang or panic the
+  signer (tested).
 - If the 16-bit counter of ExpandMask were ever exhausted (probability negligible), signing
   returns `NcError::Internal` instead of looping on.
 
@@ -111,10 +116,9 @@ marked `// public: ...` in `src/sign.rs` and `src/poly.rs`:
   wrong length: `keypair_internal` takes `&[u8; 32]`, so they cannot be passed and are
   counted as not applicable (the Python tests run them). Each test function fails unless run
   + not applicable equals `numberOfTests` of the file and the split is the expected one.
-  A difference from what the vectors expect: the six `InvalidPrivateKey` tests (s1 or s2 out
-  of range) expect signing to fail. `pk_from_sk` gives `NcError::InvalidInput` for all six,
-  and the test requires that; the signing functions do not validate the secret key and return
-  a signature.
+  The six `InvalidPrivateKey` tests (s1 or s2 out of range) expect signing to fail: the
+  test requires all eight signing functions and `pk_from_sk` to return
+  `NcError::InvalidInput` for these keys, under a hook that panics if random bytes are drawn.
 - Per set 4 round trips with empty and 0/85/170/255-byte contexts, tamper rejection (message,
   message length, signature bytes including the hint area, signature length +-1, public key,
   context changed / dropped / shortened), hedged signatures differ, deterministic signatures

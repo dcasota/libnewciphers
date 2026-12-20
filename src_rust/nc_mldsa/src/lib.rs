@@ -22,6 +22,10 @@
 //! * `compute_mu` / `sign_extmu` / `sign_extmu_deterministic` / `verify_extmu`: external mu
 //!   (the message representative `mu = H(H(pk) || M')` is computed outside the signer).
 //! * `pk_from_sk`: validates an imported secret key and returns its public key.
+//! * Every signing function first checks that the coefficients of s1 and s2 in the secret key
+//!   are in `[-eta, eta]` and returns [`NcError::InvalidInput`] if one is not, before it draws
+//!   random bytes: a signature made with such a key can leak secret information. This is the
+//!   range check alone; `pk_from_sk` is the complete check of an imported key.
 //! * `keypair_internal` / `sign_internal` / `verify_internal`: FIPS 204 Algorithms 6-8.
 //!   `keypair_internal` derives the key pair from the 32-byte seed `xi` (the way to keep only
 //!   the seed as private key); `sign_internal` / `verify_internal` take the already formatted
@@ -32,7 +36,8 @@
 //! `sk = rho || K || tr || s1 || s2 || t0`.
 //!
 //! The code keeps the constant-time structure of the C library (the rejection decisions of the
-//! signing loop are the only declassified secret-dependent values) but has **not** been checked
+//! signing loop and the verdict of the secret-key range check are the only secret-dependent
+//! values the control flow depends on) but has **not** been checked
 //! with Valgrind or dudect.
 
 #![forbid(unsafe_code)]

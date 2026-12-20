@@ -313,15 +313,16 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 - **Nonce uniqueness and per-key data limits** of wGCM and Ascon cannot be enforced by a
   stateless interface. The caller is responsible, or uses the wGCM IV generator.
 - **HashML-DSA takes the digest, not the message.** The caller hashes first.
-- **ML-DSA signing does not validate the secret key.** The check of an imported secret key
-  (s1 and s2 in range, t0 and tr consistent) is the function `pk_from_sk`; the signing
-  functions do not repeat it. Project Wycheproof has six tests (two per parameter set, flag
-  `InvalidPrivateKey`: s1 or s2 out of range) that expect signing to fail. `pk_from_sk`
-  refuses all six keys, in C, Rust and Python; the signing functions of all three accept
-  them and return a signature that verifies under the matching public key. Whoever imports
-  a secret key in the expanded encoding must call `pk_from_sk` first, or import through
-  `nc_keys`, which does. This holds for the Rust and Python ports as well
-  (`tests/kat/mldsa/README.md`).
+- **ML-DSA signing checks the range of s1 and s2, not the whole secret key.** Every signing
+  function, in C, Rust and Python, refuses a secret key in which a coefficient of s1 or s2
+  is outside [-eta, eta], before it draws random bytes: a signature made with such a key can
+  leak secret information. The six Project Wycheproof tests with the flag
+  `InvalidPrivateKey` are such keys; all signing functions and `pk_from_sk` refuse them.
+  What signing does not check is the rest of the key: a secret key whose t0 or tr does not
+  match its public key is accepted by signing. The
+  complete check of an imported secret key is `pk_from_sk`, which `nc_keys` runs on import.
+  In C the range check is in the wrapper `src/mldsa/nc_mldsa.c`, not in the vendored
+  mldsa-native code. Its Valgrind status is in the verification table above.
 - **The C functions of ML-KEM and ML-DSA take no lengths for keys, seeds and ML-KEM
   ciphertexts.** These are pointers to buffers of the fixed size of the parameter set, and
   the length check that FIPS 203 Section 7 calls the type check is left to the caller. Of
@@ -897,11 +898,6 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
 ## Open decisions
 
 - **Rust wiping:** add the `zeroize` crate or keep the single-dependency rule.
-- **ML-DSA signing with a secret key whose s1 or s2 is out of range:** keep the split
-  (`pk_from_sk` validates, signing trusts the key), or let the signing functions refuse
-  such a key as the Project Wycheproof vectors expect. The range check alone is cheap; the
-  C code is mldsa-native's, so there it would be a change to vendored code or a check in the
-  wrapper (see [C library](#c-library)).
 - **Independent review of the 16 new marking sites** (`docs/CT_DECLASSIFICATIONS.md`): not
   done yet.
 - **BearSSL notice for `nc_aead`:** no BearSSL file was copied, but the S-box program and the

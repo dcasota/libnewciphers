@@ -17,7 +17,9 @@
  *   <scheme>_<set>        keygen + sign + verify (signatures), keygen + encaps + decaps (KEMs),
  *                         encrypt + decrypt (symmetric)
  *   mldsa<nn>_ext         ML-DSA functions beyond keypair/sign: sign_ctx_deterministic,
- *                         hash_sign_digest(_deterministic), sign_extmu(_deterministic), pk_from_sk
+ *                         hash_sign_digest(_deterministic), sign_extmu(_deterministic), sign_ctx,
+ *                         sign_internal, pk_from_sk. With mldsa<nn> (sign) these are all
+ *                         signing functions, each of which starts with the range check of s1, s2
  *   faest_128f_ext        FAEST sign_with_randomness (secret rho) and validate_keypair
  *   ascon_aead128_ex      Ascon-AEAD128 options: nonce masking (32-byte key) and truncated tag
  *   ascon_hash_inc        incremental Ascon-Hash256 / XOF128 / CXOF128 on secret input
@@ -268,7 +270,8 @@ out:
       nc_mldsa_##nn##_compute_mu, nc_mldsa_##nn##_sign_extmu,                                      \
       nc_mldsa_##nn##_sign_extmu_deterministic, nc_mldsa_##nn##_verify_extmu,                      \
       nc_mldsa_##nn##_pk_from_sk, NC_MLDSA_##nn##_PUBLICKEYBYTES, NC_MLDSA_##nn##_SECRETKEYBYTES,  \
-      NC_MLDSA_##nn##_BYTES }
+      NC_MLDSA_##nn##_BYTES, nc_mldsa_##nn##_sign_ctx, nc_mldsa_##nn##_sign_internal,              \
+      nc_mldsa_##nn##_verify_internal }
 static const struct mldsax {
     const char *name;
     kp_fn kp;
@@ -283,15 +286,20 @@ static const struct mldsax {
     int (*verify_mu)(const uint8_t *, size_t, const uint8_t *, const uint8_t *);
     int (*pk_from_sk)(uint8_t *, const uint8_t *);
     size_t pk, sk, sig;
+    int (*sign_ctx)(uint8_t *, size_t *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *);
+    int (*sign_internal)(uint8_t *, size_t *, const uint8_t *, size_t, const uint8_t *, const uint8_t *);
+    int (*verify_internal)(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *);
 } MLDSAXS[] = { MLDSAX(44), MLDSAX(65), MLDSAX(87) };
 
 static int run_mldsa_ext(const struct mldsax *x) {
     static const uint8_t CTX[] = "ct-ctx";
     uint8_t *pk = malloc(x->pk), *pk2 = malloc(x->pk), *sk = malloc(x->sk), *sig = malloc(x->sig);
-    uint8_t ph[32], mu[NC_MLDSA_MUBYTES];
+    uint8_t ph[32], mu[NC_MLDSA_MUBYTES], rnd[NC_MLDSA_RNDBYTES];
     size_t sl = 0;
     int r, ret = 2;
     if (!pk || !pk2 || !sk || !sig) goto out;
+    memset(rnd, 0x3c, sizeof rnd);
+    SECRET(rnd, sizeof rnd);                        /* rnd of sign_internal: secret, as when hedged */
     memset(ph, 0x5a, sizeof ph);                    /* public digest of a public message */
     r = x->kp(pk, sk);
     PUBLIC(pk, x->pk); PUBLIC(&r, sizeof r);
@@ -313,6 +321,10 @@ static int run_mldsa_ext(const struct mldsax *x) {
     if (x->compute_mu(mu, MSG, sizeof MSG, CTX, sizeof CTX - 1, pk)) goto out;      /* public data only */
     STEP("sign_extmu", x->sign_mu(sig, &sl, mu, sk), x->verify_mu(sig, sl, mu, pk))
     STEP("sign_extmu_deterministic", x->sign_mu_det(sig, &sl, mu, sk), x->verify_mu(sig, sl, mu, pk))
+    STEP("sign_ctx", x->sign_ctx(sig, &sl, MSG, sizeof MSG, CTX, sizeof CTX - 1, sk),
+         x->verify_ctx(sig, sl, MSG, sizeof MSG, CTX, sizeof CTX - 1, pk))
+    STEP("sign_internal", x->sign_internal(sig, &sl, MSG, sizeof MSG, rnd, sk),   /* MSG as a public M' */
+         x->verify_internal(sig, sl, MSG, sizeof MSG, pk))
 #undef STEP
     fprintf(stderr, "[ct] pk_from_sk\n");
     /* sk = rho || K || tr || s1 || s2 || t0 (FIPS 204 Alg. 24). rho is the public matrix seed and

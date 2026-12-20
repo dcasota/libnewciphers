@@ -97,7 +97,7 @@ test uses.
 | Upstream file | What is checked |
 |---|---|
 | `mldsa_*_sign_seed_test` | Per group: `keypair_internal(privateSeed)` returns `publicKey`. Then every test as described below |
-| `mldsa_*_sign_noseed_test` | Per group: `pk_from_sk(privateKey)` returns `publicKey`. Then every test as described below. The 2 tests per file with `InvalidPrivateKey`: see "A difference" below |
+| `mldsa_*_sign_noseed_test` | Per group: `pk_from_sk(privateKey)` returns `publicKey`. Then every test as described below. The 2 tests per file with `InvalidPrivateKey`: see "Secret keys with s1 or s2 out of range" below |
 | `mldsa_*_verify_test` | valid: `verify_ctx(sig, msg, ctx, publicKey)` accepts, and `verify` (empty context) accepts exactly when the context is empty. Invalid: both refuse; these are modified signatures, invalid hint encodings, infinity-norm violations, signatures of a wrong length (3 per file) and contexts of 256 bytes (5 per file). Invalid, `publicKey` of a wrong length (4 per file): the functions refuse |
 
 A signing test (all of this for each test):
@@ -130,24 +130,30 @@ Tests run, of 1138:
 By flag: `IncorrectPublicKeyLength` (12 tests) is run in Rust and Python and is not
 applicable in C. `IncorrectPrivateKeyLength` (15 tests: 9 seeds, 6 secret keys) is run in
 Python, in Rust for the 6 secret keys, and is not applicable in C. Every test with any other
-flag is run in all three languages; for `InvalidPrivateKey` see the difference below.
+flag is run in all three languages; for `InvalidPrivateKey` see the section below.
 
 Result on 2026-12-20: every test that was run passes, in all three languages and in both
 Python backends.
 
-### A difference: secret keys with s1 or s2 out of range
+### Secret keys with s1 or s2 out of range
 
 The two tests per sign_noseed file with the flag `InvalidPrivateKey` (six in all) give a secret
-key whose s1 or s2 has a coefficient outside [-eta, eta] and expect that signing fails. In this
-library the check of an imported secret key is a function of its own, `pk_from_sk`, and the
-signing functions do not repeat it on every call (`include/nc_mldsa.h`; FIPS 204 Algorithm 25,
-skDecode, is specified for input from a trusted source only). The tests therefore require:
+key whose s1 or s2 has a coefficient outside [-eta, eta] and expect that signing fails. When
+these vectors were first run (2026-12-20), `pk_from_sk` refused the six keys but the signing
+functions of all three implementations accepted them and returned a signature that verified
+under the public key of the group: the check of a secret key was `pk_from_sk` alone. That was
+changed on the same day. Every signing function now checks the range of s1 and s2 before it
+does anything else (`include/nc_mldsa.h`, `src/mldsa/README.md`), because a signature made
+with such a key can leak secret information. The tests require, in C, Rust and both Python
+backends:
 
-- `pk_from_sk` refuses each of the six keys (and leaves no output). This holds in C, Rust and
-  both Python backends.
-- The signing call ends in a full signature or in a clean error; which of the two is not
-  asserted. Observed on 2026-12-20 in all implementations: the signing functions accept these
-  keys and return a signature that verifies under the public key of the group.
+- every signing function (`sign`, `sign_ctx`, `sign_ctx_deterministic`, `sign_internal`,
+  `sign_extmu`, `sign_extmu_deterministic`, `hash_sign_digest`,
+  `hash_sign_digest_deterministic`) fails for each of the six keys, with a zeroized output in
+  C, and without asking for random bytes;
+- `pk_from_sk` refuses each of the six keys (and leaves no output).
 
-An application that imports secret keys in the expanded encoding must call `pk_from_sk` (or
-import through `nc_keys`, see `src/keys/README.md`) before it signs with them.
+The range check in signing does not replace `pk_from_sk` for an imported key: it does not
+compare t0 and tr with the public key. An application that imports secret keys in the expanded
+encoding should still call `pk_from_sk` (or import through `nc_keys`, see
+`src/keys/README.md`).

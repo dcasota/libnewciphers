@@ -654,6 +654,37 @@ Ed25519 or P-521. Not run again: the other targets, clang, the strict mode, `ct_
 dudect. With the Ed25519 target the harness lost its negative control (a variable-time
 verification given a signature marked secret, which memcheck reported, as it had to).
 
+## 7. ML-DSA range check of 2026-12-20 (Valgrind, normal and strict mode)
+
+On 2026-12-20 every ML-DSA signing function got a range check of s1 and s2 in the secret key
+(`nc_mldsa_sk_range_ok` in `src/mldsa/nc_mldsa.c`; why: `src/mldsa/README.md`). It reads the
+whole packed s1 and s2, which are secret, and adds one marking, `nc_mldsa.c:98`, the 1-bit
+verdict (`docs/CT_DECLASSIFICATIONS.md`). The `mldsa<nn>_ext` targets of `ct_check` were
+extended by `sign_ctx` and `sign_internal` (with a secret `rnd`), so that together with
+`mldsa<nn>` (`sign`) the six targets call all eight signing functions.
+
+Run on that tree: WSL, GCC 12.5.0, Valgrind 3.20.0, `-O2 -g`, `tools/ct/ct_build.sh` and
+`ct_run.sh`, whole secret key and all RNG output secret.
+
+| Mode | `mldsa44` / `65` / `87` | `mldsa44_ext` / `65_ext` / `87_ext` |
+|---|---|---|
+| normal | 0 errors from 0 contexts, each | 0 errors from 0 contexts, each |
+| strict (markings ignored), contexts | 48 / 56 / 72 | 107 / 116 / 118 |
+
+Strict mode, reports whose innermost frame is in the wrapper `nc_mldsa.c`: one conditional
+jump per signing call and nothing else. That is 1 in each `mldsa<nn>` target (`sign_ctx`,
+reached from `sign`) and 7 in each `_ext` target (`sign_ctx_deterministic`, `hash_sign_any`
+twice, `sign_extmu_any` twice, `sign_ctx`, `sign_internal`). It is the branch on the verdict,
+the value that the marking makes public. There is no report of a secret-dependent memory
+address in the wrapper, and no other branch: the loop over the packed coefficients is free of
+both. The other strict-mode reports are at the upstream sites that section 2 lists; the
+context counts of the `mldsa<nn>` targets are one higher than in section 2 (47 / 55 / 71
+there), those of the `_ext` targets are higher by the new marking and the two added steps.
+
+Not done for this marking: `ct_audit`, dudect, a second compiler, the independent review.
+The Rust and Python ports have the same check; neither is measured (the Python port is not
+constant time at all).
+
 ## Residual leakage (known, documented)
 
 | Item | Status |
@@ -665,6 +696,7 @@ verification given a signature marked secret, which memcheck reported, as it had
 | HQC draw count of the secret-key re-expansion (`vector.c:120`) | **removed.** Fixed number of draws; the only marking is the completion flag at `vector.c:173/177`, which is 1 except with probability below 2^-256 per call (argument in the code and in `src/hqc/README.md`; observed: always 1). |
 | QR-UOV rank bit `qruov_common.c:131`, q = 127 and q = 31 parameter sets | too rare to test statistically (1 to 4 events in 120–360 signatures); covered by argument and review only |
 | Eight marking values added after the independent review | written argument and mechanical checks only (section 4) |
+| The marking of the ML-DSA secret-key range check (`nc_mldsa.c:98`, 2026-12-20) | written argument and Valgrind in normal and strict mode with GCC 12.5 only; no `ct_audit`, no dudect, no independent review (section 7) |
 | The 16 marking sites of the libraries added after the audit | written argument and Valgrind in normal mode only; no strict mode, no `ct_audit`, no independent review (section 6) |
 | The libraries added after the audit: dudect | level `normal` only, on zig-built binaries of commit `cc7e61f`, with busy background services on the Windows machine (section 5a) |
 | `hpke_mlkem_768_open`, `hybrid_xwing_decaps`, `hybrid_xwing_decaps_valid`, `hybrid_x25519mlkem768_decaps_valid`, `hpke_mlkem1024_p384_open` in dudect | flagged (max\|t\| 19 to 132 at 50,000 measurements); their secret-only variants show nothing (max\|t\| at most 3.1) and the ρ-only control `mlkem_768_decaps_public` is flagged (415 / 426): effect of public data. Seed expansion cannot be isolated (section 5a) |
