@@ -16,6 +16,7 @@ The workflow builds and publishes nothing. Releases are made by `release.yml`, s
 - [Which pull requests can go through together](#which-pull-requests-can-go-through-together)
 - [What each job covers and does not cover](#what-each-job-covers-and-does-not-cover)
 - [What no job covers](#what-no-job-covers)
+- [The workflow integration-hardening](#the-workflow-integration-hardening)
 - [Known defects found by this workflow](#known-defects-found-by-this-workflow)
 - [Measured run](#measured-run)
 - [Security of the workflow](#security-of-the-workflow)
@@ -322,7 +323,9 @@ Does not cover: OpenSSL 3.0 to 3.4 built from source (the page of the provider l
 versions that were tested by hand); the Python test with the provider on OpenSSL 3.5 or
 later (the Python of the runner uses OpenSSL 3.0); clang; Windows and macOS; sanitizers;
 `-DNCPROV_USE_INSTALLED_NEWCIPHERS=ON`. A newer OpenSSL is added with one line in the
-matrix of the job (version and SHA-256).
+matrix of the job (version and SHA-256). OpenSSL 3.0 to 3.4, clang and the sanitizers are
+covered by the separate workflow `integration-hardening`, which is not a check of the pull
+request (see [below](#the-workflow-integration-hardening)).
 
 ### Static hygiene
 
@@ -353,6 +356,36 @@ the documentation.
   [`CT_EVIDENCE.md`](CT_EVIDENCE.md).
 - `tools/release/` and `tools/ct/` themselves.
 - Performance.
+- The OpenSSL provider against OpenSSL 3.0 to 3.4 built from source, with clang, and under
+  ThreadSanitizer and AddressSanitizer: the workflow `integration-hardening`, next section.
+
+## The workflow integration-hardening
+
+`.github/workflows/integration-hardening.yml` runs the run parts of the skill
+`.claude/skills/integration-hardening` (procedure and how to read a failure: its `SKILL.md`).
+It is **not a required check and must not become one**: it reports on OpenSSL releases the
+provider does not promise to support, so a new OpenSSL release can turn it red without a
+change in this repository. Nothing in `ci.yml` and in "PR CI result" depends on it.
+
+When it runs: weekly (Monday 03:23 UTC), by hand (`workflow_dispatch`, once the file is on
+the default branch), and on pull requests that change `integrations/openssl-provider/`, the
+skill, the workflow itself, `tools/ci/build-openssl.sh` or `tools/ci/fetch.sh`. Not on
+pushes.
+
+| Job | What |
+|---|---|
+| `plan` | reads the matrix from `reference/matrix.json` of the skill (seven OpenSSL series, the newest release of each, with the SHA-256 of the release archive; two compilers; the sanitizer versions) |
+| `shared-state audit` | `scripts/shared_state.py --check`: writes to a reference-counted provider key that an entry point can reach after the key is shared; fails on a row that is not judged |
+| `OpenSSL <version> (<variant>)` | one OpenSSL build per version (cached, the same cache key as the job `openssl-provider` above, so both workflows share it), and for 3.5.10 and 4.1.1 two builds with clang and the sanitizer itself (`-fsanitize=thread`; `enable-asan enable-ubsan`), so that ThreadSanitizer sees the atomics and locks inside libcrypto |
+| `provider / OpenSSL <version> / gcc, clang` | the provider and its four tests with `-DNC_WERROR=ON`, then the offered-surface probe |
+| `provider / OpenSSL <version> / tsan, asan` | provider, library and tests built with clang and the sanitizer: `test_evp` in its quick form (with the concurrent mutator test of the immutable keys) and `test_tls`; any report fails the cell |
+| `report` | the table of all cells, the interface diff between the versions, and the offered-surface comparison with OpenSSL's own implementation (`scripts/surface_diff.py --check`; fails on a difference that is not judged) |
+
+Exceptions, each with its reason in the skill's reference files: the OpenSSL 3.5.10 build
+for AddressSanitizer + UndefinedBehaviorSanitizer leaves out `-fsanitize=function`, because
+OpenSSL 3.5.10 itself stops in its own `openssl version` with an indirect call through a
+wrong function type (`crypto/stack/stack.c:440`, `module_free`); the provider, the library
+and the tests keep the full `-fsanitize=undefined`. No ThreadSanitizer suppression is active.
 
 ## Known defects found by this workflow
 
