@@ -139,6 +139,9 @@ by source review in every scheme's README), and it only covers the code paths th
 
 ## 1a. Valgrind on linux-arm64, with the same runs on linux-x86_64 (2026-12-20)
 
+(The runs of this section were made before the native ML-KEM build of section 9 was added:
+the ML-KEM targets and the targets built on ML-KEM ran the portable C build in them.)
+
 Until 2026-12-20 every Valgrind run of this file was made on x86_64. This section is the first
 run of `ct_check` on an arm64 processor. It was made by the workflow
 `.github/workflows/ct-evidence.yml` on GitHub-hosted runners, together with the same runs on
@@ -828,6 +831,14 @@ public matrices by rejection sampling while signing (QR-UOV, see section 3); at 
 not show.
 
 ### 5e. arm64, and all six platforms on GitHub-hosted runners (2026-12-20)
+
+**Which ML-KEM code these runs measured.** Every run of this section up to and including
+50972937536 was made on a tree without the native ML-KEM build (section 9): what the ML-KEM,
+HPKE and hybrid targets measured here is the portable C build of mlkem-native. Since that
+build was added, the same targets run the native build wherever the processor has it (AVX2
+on the x86_64 runners, Neon on the arm64 runners), so the ML-KEM results of this section
+describe the code that the library now uses only with `NC_CPU_DISABLE` or on a processor
+without those instructions.
 
 Until 2026-12-20 `tests/ct/dudect.c` read time with `rdtscp` only and could not be built for
 arm64. It now has a time source for arm64 Linux, macOS and Windows, and the workflow
