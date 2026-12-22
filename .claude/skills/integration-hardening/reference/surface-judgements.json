@@ -1,0 +1,4 @@
+{
+  "about": "Differences of scripts/surface_diff.py between ncprovider and OpenSSL's default provider that were read and judged. kind: keymgmt, kem, signature, tls-group or tls-sigalg; names: regular expression over the algorithm or capability name (whole match); list: the parameter list or *; item: the parameter or capability field; class (optional): only-default, type, field or only-ncprovider. Every reason cites its evidence (README section, source line, OpenSSL source). A judgement that matches nothing in a run is reported so that it is removed.",
+  "judgements": []
+}

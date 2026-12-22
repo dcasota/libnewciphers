@@ -3,7 +3,12 @@
 # of integrations/openssl-provider. Does nothing if the prefix already holds that build (the
 # workflow caches the prefix).
 #
-#   bash tools/ci/build-openssl.sh <version, e.g. 3.5.10> <sha256 of the archive> <prefix>
+#   bash tools/ci/build-openssl.sh <version, e.g. 3.5.10> <sha256 of the archive> <prefix> [<options>]
+#
+# <options> (optional, one word list): further options for OpenSSL's Configure, for the
+# instrumented builds of .github/workflows/integration-hardening.yml, for example
+# "enable-asan enable-ubsan" or "-fsanitize=thread". The compiler is $CC if set (Configure
+# reads it), otherwise OpenSSL's default. Both are recorded in the stamp of the prefix.
 #
 # The archive is the one of the release on GitHub,
 # https://github.com/openssl/openssl/releases/download/openssl-<version>/openssl-<version>.tar.gz
@@ -21,6 +26,7 @@ set -euo pipefail
 ver="${1:?usage: build-openssl.sh <version> <sha256> <prefix>}"
 sum="${2:?usage: build-openssl.sh <version> <sha256> <prefix>}"
 prefix="${3:?usage: build-openssl.sh <version> <sha256> <prefix>}"
+extra="${4:-}"
 here="$(cd "$(dirname "$0")" && pwd)"
 
 if ! [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -31,8 +37,15 @@ case "$prefix" in
   *) echo "build-openssl.sh: the prefix must be an absolute path" >&2; exit 1 ;;
 esac
 
+case "$extra" in
+  *[!A-Za-z0-9=,_.+\ -]*) echo "build-openssl.sh: unexpected character in the options: $extra" >&2; exit 1 ;;
+esac
+# The plain build keeps the stamp of before (version and digest only).
+want="$ver $sum"
+if [ -n "$extra" ] || [ -n "${CC:-}" ]; then want="$want cc=${CC:-default} options=$extra"; fi
+
 stamp="$prefix/.nc-ci-build"
-if [ -x "$prefix/bin/openssl" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$ver $sum" ]; then
+if [ -x "$prefix/bin/openssl" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then
   echo "build-openssl.sh: $prefix already holds OpenSSL $ver"
 else
   rm -rf "$prefix"
@@ -44,14 +57,15 @@ else
   tar -xzf "$work/$name.tar.gz" -C "$work"
   cd "$work/$name"
   jobs="$(nproc 2>/dev/null || echo 2)"
+  # shellcheck disable=SC2086 # $extra is a word list on purpose (checked above)
   ./Configure --prefix="$prefix" --openssldir="$prefix/ssl" --libdir=lib no-tests \
-      "-Wl,-rpath,$prefix/lib" > "$work/configure.log" 2>&1 ||
+      "-Wl,-rpath,$prefix/lib" $extra > "$work/configure.log" 2>&1 ||
       { tail -n 40 "$work/configure.log"; echo "build-openssl.sh: Configure failed" >&2; exit 1; }
   make -j"$jobs" > "$work/build.log" 2>&1 ||
       { tail -n 60 "$work/build.log"; echo "build-openssl.sh: make failed" >&2; exit 1; }
   make install_sw install_ssldirs > "$work/install.log" 2>&1 ||
       { tail -n 40 "$work/install.log"; echo "build-openssl.sh: make install failed" >&2; exit 1; }
-  echo "$ver $sum" > "$stamp"
+  echo "$want" > "$stamp"
   cd /
 fi
 

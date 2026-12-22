@@ -1,0 +1,12 @@
+{
+  "about": "Rows of scripts/shared_state.py that were read and judged not to be findings. Key: function, field and the SHA-256 of the function's normalised source (the script prints it with --format json). A change of the function makes the judgement stale, and the row is reported again until it is judged anew. Every reason cites the lines that prove it.",
+  "judgements": [
+    {
+      "function": "ncprov_key_set_private",
+      "field": "seed",
+      "body_sha256": "c5d18d89423fd0ea609735d4c2d4864408947dc7fe654a735a1274795ca8f247",
+      "status": "not a finding",
+      "reason": "At the write (ncprov_algs.c:409, key->seed = sd) key->sk is NULL: the guard at ncprov_algs.c:387 returns whenever key->sk != NULL. A key without a private key never holds a seed: the only writers of key->seed are ncprov_key_generate (ncprov_algs.c:286-288, together with sk), this function (ncprov_algs.c:408-409, together with sk), key_clear (sets it to NULL) and km_dup (ncprov_keymgmt.c:361-364, copies the seed of a key whose sk is copied in the same branch). So key->seed is NULL here as well, and nothing is replaced or freed. Read on 2026-12-22 at origin/main 92137a1."
+    }
+  ]
+}
