@@ -9,7 +9,7 @@ Public header: `include/nc_aead.h`.
 | `nc_aead.c` | the modes (GCM, ChaCha20-Poly1305, KW, KWP), nonce helper, backend selection |
 | `aead_aes_ct64.h` | portable constant-time AES: 64-bit bitsliced, four blocks per pass, encryption and decryption |
 | `aead_ghash.h` | portable constant-time GHASH: integer-multiplication version and bit-by-bit version |
-| `aead_hw.h` | optional hardware backends: AES-NI + PCLMULQDQ (x86-64), ARMv8 Cryptography Extensions (AArch64) |
+| `aead_hw.h` | optional hardware backends: AES-NI + PCLMULQDQ (x86-64), ARMv8 Cryptography Extensions (AArch64); eight-block GCTR, aggregated GHASH |
 | `nc_aead_internal.h` | PRIVATE header for the library's own tests: backend selector, raw AES and GHASH |
 
 ## What is implemented
@@ -131,9 +131,50 @@ Global state: the library keeps one atomic integer, the test-only override below
 result of the CPU check is in `nc_common` (computed once per process, published atomically).
 
 What a backend replaces is small: single-block AES encryption and decryption, the counter-mode
-keystream, and the GHASH block function (section "AES and GHASH primitives" in `nc_aead.c`).
+keystream, the GHASH block function (section "AES and GHASH primitives" in `nc_aead.c`) and,
+for encryption of 128 bytes or more, one loop that does counter mode and GHASH together.
 The key schedule is always the portable constant-time one, and the mode code - J0, lengths, tag
 comparison, verify before decrypt, wiping - is shared, so the backends cannot differ in it.
+
+### Hardware AES-GCM: aggregated GHASH, eight-block GCTR
+
+Same instructions and CPU features as the first version of the backend (`AEAD_HW_NEED` is
+unchanged: SSE2, AES, PCLMULQDQ; ASIMD, AES, PMULL). Written once for both architectures on top
+of a few vector operations per backend (`aead_hw.h`, section "common to both backends"):
+
+- **GHASH**: 128-bit vectors, Karatsuba (three carry-less multiplications per block), and the
+  reduction of `aead_ghash_reduce` on two lanes at a time. **Aggregated reduction**: eight
+  blocks are multiplied by H^8 .. H^1, the eight unreduced 255-bit products are added, and
+  there is one reduction per eight blocks (`Y' = (Y ^ X_1) H^8 ^ X_2 H^7 ^ ... ^ X_8 H`); a last
+  group of 1 .. 7 blocks uses H^n .. H^1 the same way. An input (IV, AAD or ciphertext) of fewer
+  than eight blocks is multiplied by H one block at a time, so that short messages do not pay
+  for the table. Byte reversal with SSE2 shuffles (no SSSE3 `PSHUFB`) and `REV64` on AArch64.
+- **Precomputed table**: H^1 .. H^8 and, for each, the XOR of its two halves (the second
+  Karatsuba operand): 16 x 16 bytes = **256 bytes** (`AEAD_HW_HTAB_BYTES`) in the GCM state of
+  one call, on the stack. It is computed from H (7 multiplications) the first time an input of
+  eight blocks or more comes, so whether it exists depends on public lengths only, and it is read
+  at offsets that depend only on the public block count. **Wiping**: the table is part of the
+  state that `aead_gcm_clear` overwrites with `nc_memzero` at the end of every call (also after a
+  rejected tag); the test entry point `nc_aead_internal_ghash` wipes its own table before it
+  returns. Register contents and compiler spills of the vector code are not wiped (as for the
+  round keys and the keystream before).
+- **GCTR**: eight counter blocks per pass built in registers (`J0[0..11] || [c]_32`, the counter
+  inserted as a vector lane), eight AES blocks in flight, 16-byte loads, XOR and stores; the
+  last 1 .. 127 bytes as before through a buffer that is wiped. AArch64 now also runs eight
+  blocks per pass (was four). The counter depends on H when the IV is not 96 bits long; an
+  optimisation barrier after each increment keeps the compiler from making it the variable of a
+  loop exit (the finding described under "Constant time"), and every loop is bounded by the
+  public length.
+- **Encryption** of whole 128-byte groups runs counter mode for group k and GHASH of the
+  ciphertext of group k - 1 in the same loop (`aead_hw_gcm_encrypt_bulk`): the AES rounds and the
+  carry-less multiplications are independent and execute side by side. **Decryption** keeps two
+  passes, GHASH first and then counter mode: the tag is verified before any plaintext is
+  written, as on the portable path.
+
+The previous hardware code stays in the source as a test reference: the one-block GHASH
+(`NC_AEAD_GHASH_HW` of `nc_aead_internal_ghash`) and the GCTR that built counter blocks in
+memory (`nc_aead_internal_gcm_hw_ref`, AES-GCM encryption). Neither is on the path of a public
+function.
 
 Test-only selector (private header `nc_aead_internal.h`, not installed):
 `nc_aead_internal_set_backend(NC_AEAD_BACKEND_PORTABLE | _HW | _AUTO)`. It can only choose
@@ -180,14 +221,17 @@ verdict.
   GCC and clang the barrier is empty).
 - **Hardware backends**: AESENC / AESDEC / AESIMC / PCLMULQDQ and AESE / AESD / AESMC / AESIMC /
   PMULL have data-independent timing by design (they are on the vendors' lists); the code around
-  them is straight-line, loops run over public block counts.
+  them is straight-line, loops run over public block counts. The aggregated GHASH reads its
+  table of powers of H at offsets given by the public block count, computes the table depending
+  on public lengths only, and has no branch on data; the counter of the eight-block GCTR sits
+  behind an optimisation barrier after each increment (see the last item).
 - **ChaCha20**: 32-bit additions, rotations by constants, XOR.
 - **Poly1305**: five 26-bit limbs, 32x32->64-bit products (same multiplier assumption), final
   reduction by a masked select with a barrier on the mask.
 - **Comparisons**: tags and KW initial values are compared by accumulating XOR differences over
   the whole value; the result is reduced to one bit without a branch. That bit is the only thing
-  marked public (`NC_CT_DECLASSIFY`): `nc_aead.c` lines 368 (GCM), 719 (ChaCha20-Poly1305), 832
-  (KW), 920 (KWP verdict) and 928 (KWP plaintext length, after acceptance: it is an output).
+  marked public (`NC_CT_DECLASSIFY`): `nc_aead.c` lines 482 (GCM), 833 (ChaCha20-Poly1305), 946
+  (KW), 1034 (KWP verdict) and 1042 (KWP plaintext length, after acceptance: it is an output).
 - **KWP padding check**: the length field is secret until the verdict is known, so the padding is
   tested over the last eight bytes with a mask `index >= length` instead of a loop bounded by the
   length.
@@ -213,9 +257,14 @@ Verification status:
 - `tests/ct/ct_check.c` (Valgrind): targets `aead_aes_gcm`, `aead_chacha20_poly1305`,
   `aead_aes_kw` **force the portable backend**, so the bitsliced AES and the portable GHASH are
   what memcheck sees; `aead_aes_gcm_hw` and `aead_aes_kw_hw` run the hardware backend.
+  `aead_aes_gcm_hw` also encrypts and decrypts (accept and reject) a 300-byte message with
+  200 bytes of AAD, 96-bit and 13-byte IV, so that the table of powers of H, the aggregated
+  GHASH, the interleaved encryption loop and the eight-block GCTR run (the 100-byte message of
+  the other steps stays below eight blocks). The portable target `aead_aes_gcm` is unchanged.
 - `tests/ct/dudect.c`: `aead_aes_gcm_encrypt`, `aead_aes_gcm_decrypt`, `aead_aes_gcm_reject`,
   `aead_aes_kw_wrap`, `aead_aes_kw_unwrap` (portable, forced), the same five with the suffix
-  `_hw`, and `aead_chacha20_poly1305_encrypt` / `_decrypt`.
+  `_hw`, `aead_aes_gcm_encrypt_long_hw` and `aead_aes_gcm_decrypt_long_hw` (hardware, 512-byte
+  message, 200 bytes of AAD), and `aead_chacha20_poly1305_encrypt` / `_decrypt`.
 - **Valgrind result** (2026-12-19, Valgrind 3.20 on Linux, library built with `-O2 -g` and
   `NC_CT_TESTING`, normal mode): 0 contexts in each of the five targets, with GCC 12.5 and with
   clang 22.1, after the restructuring of the counter loop described above. Strict and audit
@@ -262,7 +311,8 @@ Honest remarks:
 
 ## Tests
 
-`tests/test_aead.c` builds two ctest programs: `aead` (the default build) and `aead_bitwise`
+`tests/test_aead.c` builds two ctest programs: `aead` (the default build, also run as
+`aead_cpu_env` and `aead_speed`) and `aead_bitwise`
 (no hardware backend, bit-by-bit GHASH). Vectors are in `tests/kat/aead/` (sources, versions and
 trim rules in its `README.md`). Everything that uses AES runs once per available backend:
 
@@ -270,8 +320,10 @@ trim rules in its `README.md`). Everything that uses AES runs once per available
   cross-check against the independent Rijndael core of `src/rijndael256` (4500 random keys,
   AES-128/192/256, 1 to 9 blocks per call so that every lane count occurs, both directions, in
   place);
-- GHASH: the integer-multiplication, bit-by-bit and hardware versions against each other on 3000
-  random and special inputs (zero, all ones, single bits; H = 1 as identity);
+- GHASH: the integer-multiplication, bit-by-bit and both hardware versions (one block at a time,
+  and eight blocks per reduction) against each other on 3000 random and special inputs of 1 to
+  20 blocks, so that every remainder of the eight-block groups occurs (zero, all ones, single
+  bits; H = 1 as identity);
 - NIST CAVP `gcmEncryptExtIV{128,192,256}.rsp` and `gcmDecrypt{128,192,256}.rsp`, 1125 vectors
   each (trimmed), including 1703 decryptions that must fail;
 - the 18 test cases of the McGrew-Viega GCM specification;
@@ -288,6 +340,20 @@ eleven of appendix A.3, key generation, AEAD), Wycheproof `chacha20_poly1305_tes
 tests have a nonce that is not 12 bytes long and cannot be submitted through the C interface, the
 Rust and Python ports take a length and reject them), the nonce generators incl. refusal at both
 limits and RNG failure, and the automatic backend selection.
+
+Differential test of the hardware AES-GCM (where the CPU has the instructions): 1233 random
+cases, every message length from 0 to 300 bytes and ten longer ones up to 70000 bytes, AAD of 0
+to 300 bytes and AAD-only messages up to 69668 bytes, 96-bit IVs and IVs of 1 to 64 bytes, the
+three key sizes, input, output and AAD at every offset 0 .. 15 from a 16-byte boundary, and in
+place. The hardware backend must give the same ciphertext and tag as the portable code and as
+the hardware code before the aggregated GHASH (`nc_aead_internal_gcm_hw_ref`), each backend must
+decrypt the other's output, and a modified tag must be rejected. With `NC_CPU_DISABLE=aes`
+(`aead_cpu_env`) the test reports that it did not run, and every other test runs on the
+portable code.
+
+`aead_speed` (`test_aead speed`) is a measurement, not a test: it always passes and writes the
+speed of the hardware backend next to that of the previous hardware code (and of the portable
+code) into its log, for the machine that runs the suite.
 
 Not tested: a message at the exact upper length limits (64 GiB and more); only the rejection of
 limit + 1 is tested, on 64-bit hosts. The largest stack frame holds one AES key schedule in both

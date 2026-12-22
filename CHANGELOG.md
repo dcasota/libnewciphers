@@ -55,6 +55,20 @@ The full list of commits is on the release page of each version.
 
 ### Changed
 
+- **AES-GCM is faster on the hardware backend** (AES-NI + PCLMULQDQ on x86-64, AES + PMULL on
+  AArch64; the same instructions and CPU features as before, nothing new is detected or
+  required). GHASH works on 128-bit vectors with one reduction per eight blocks (aggregated
+  reduction with H^1 .. H^8 precomputed per call, Karatsuba); counter mode builds its counter
+  blocks in registers and runs eight AES blocks per pass on both architectures; encryption
+  does counter mode and GHASH in one loop. Decryption still verifies the tag before it writes
+  plaintext. Output is identical byte for byte (all vectors on both backends, differential test
+  against the portable code and the previous hardware code). The precomputed powers take 256
+  bytes in the per-call GCM state, are computed only for inputs of eight blocks or more and are
+  wiped with that state. Measured speed-up: see `src/aead/README.md`, "Speed". The portable
+  code, AES key wrap and the Rust and Python ports are unchanged. Tests: `aead_speed` (a
+  measurement that always passes); `ct_check` target `aead_aes_gcm_hw` also runs a 300-byte
+  message, and `ct_dudect` has the targets `aead_aes_gcm_encrypt_long_hw` and
+  `aead_aes_gcm_decrypt_long_hw`.
 - **The shared library exports only the public API.** `libnewciphers.dll`, `libnewciphers.so`
   and `libnewciphers.dylib` (`-DNC_BUILD_SHARED=ON`, the release archives) export exactly the 761
   functions declared in `include/nc_*.h`. Before, they exported every external symbol of the
