@@ -35,6 +35,14 @@ The full list of commits is on the release page of each version.
   `security-category`). No library or provider code changed. `tools/ci/build-openssl.sh`
   takes optional Configure options for the instrumented builds. (PR #27)
 
+### Fixed
+
+- ML-DSA: `nc_mldsa_<ps>_keypair_internal` with a NULL seed `xi`, and `keypair` /
+  `keypair_internal` with only one of `pk`, `sk` NULL, returned an error without zeroing the
+  output buffer that was given. They now zero it, as the header states for every failure
+  ("keypair zeroizes pk and sk"); all three parameter sets. The Rust and Python APIs cannot
+  express these calls (no NULL, no caller buffers) and are unchanged. (PR #32)
+
 ## [0.1.1] - 2026-12-22
 
 The pull request each entry comes from is named at its end.
