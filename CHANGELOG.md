@@ -34,6 +34,20 @@ The full list of commits is on the release page of each version.
   before keys became immutable, it reports the defects fixed then (immutable keys, DTLS 1.3,
   `security-category`). No library or provider code changed. `tools/ci/build-openssl.sh`
   takes optional Configure options for the instrumented builds. (PR #27)
+- **RFC 9180 conformance matrix of HPKE, `docs/conformance/hpke.md`.** Every normative
+  statement of RFC 9180 sections 4 to 10 (105 candidates: BCP 14 keywords, stated input
+  limits, the pseudocode that raises) is either a row with the enforcing code and the tests in
+  C, Rust and Python and a verdict (45 rows: 29 conformant, 1 deviation recorded, 8 caller
+  duties documented, 7 findings) or a row that says why it asks nothing of the library (60).
+  No MUST of RFC 9180 is violated. The findings, open for a decision and not changed in the
+  library: the PSK is required to have 32 bytes, not the recommended Nh (the RFC's own vectors
+  use 32-byte PSKs with HKDF-SHA512); the recommended 64-byte input limit for interoperability
+  is not applied and not mentioned; the SHA-256 input limit of `ikmE` is checked by
+  `nc_hpke_kem_encap_derand` only in Python, and no test reaches a SHA-256 input limit; two
+  caller duties (no reuse of `ikm`, ordering information in the associated data) are not
+  documented. Built with the new project skill `spec-conformance-audit`
+  (`.claude/skills/spec-conformance-audit/`); `tools/ci/check-tree.sh` checks the matrix
+  (check 5): it fails when a line it cites changes. (PR #28)
 
 ### Fixed
 

@@ -14,6 +14,9 @@
 #    vector file is read by a test, the declared per-language expectations hold (skill
 #    vector-coverage-inventory, docs/CONVENTIONS.md). Needs Python 3.8 or newer; the
 #    interpreter is $PYTHON, default python3.
+# 5. The conformance matrices docs/conformance/*.md hold: stable layout, valid verdicts, a
+#    section for every finding, and every cited path:line still has the text it had when
+#    the row was written (skill spec-conformance-audit). Same interpreter as check 4.
 #
 # Every check runs; the exit status is 1 if one of them failed.
 set -uo pipefail
@@ -91,6 +94,15 @@ if out="$("$py" -I "$inv" --check --against docs/VECTOR_COVERAGE.md 2>&1)"; then
 else
   echo "$out"
   fail "test-vector coverage inventory (see the lines above; procedure in .claude/skills/vector-coverage-inventory/SKILL.md)"
+fi
+
+# ---- 5. conformance matrices ------------------------------------------------------------
+cm=.claude/skills/spec-conformance-audit/scripts/check_matrix.py
+if out="$("$py" -I "$cm" 2>&1)"; then
+  echo "ok   ${out##*$'\n'}"
+else
+  echo "$out"
+  fail "conformance matrices (see the lines above; procedure in .claude/skills/spec-conformance-audit/SKILL.md)"
 fi
 
 exit "$bad"
