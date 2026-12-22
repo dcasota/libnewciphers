@@ -1,5 +1,7 @@
 //! Generated from `fields.c` and `faest_aes_*.c`: field constants (public).
+//! The arrays are `#[rustfmt::skip]`: one row of the C source per line.
 
+#[rustfmt::skip]
 pub(crate) const ALPHA_128: [[u64; 4]; 7] = [
     [0xa13fe8ac5560ce0d, 0x053d8555a9979a1c, 0x0000000000000000, 0x0000000000000000],
     [0xec7759ca3488aee1, 0x4cf4b7439cbfbb84, 0x0000000000000000, 0x0000000000000000],
@@ -9,6 +11,7 @@ pub(crate) const ALPHA_128: [[u64; 4]; 7] = [
     [0xc72bf2ef2521ff22, 0xd681a5686c0c1f75, 0x0000000000000000, 0x0000000000000000],
     [0x7a7a8e94e136f9bc, 0x0950311a4fb78fe0, 0x0000000000000000, 0x0000000000000000],
 ];
+#[rustfmt::skip]
 pub(crate) const C_128: [[u64; 4]; 9] = [
     [0xec7759ca3488aee0, 0x4cf4b7439cbfbb84, 0x0000000000000000, 0x0000000000000000],
     [0xbfcf02ae363946a9, 0x35ad604f7d51d2c6, 0x0000000000000000, 0x0000000000000000],
@@ -20,9 +23,11 @@ pub(crate) const C_128: [[u64; 4]; 9] = [
     [0x88fd3d5cb6e7dff9, 0x7534634307ce7cbe, 0x0000000000000000, 0x0000000000000000],
     [0x433f53640b5ab39a, 0x872430dcdf135bcc, 0x0000000000000000, 0x0000000000000000],
 ];
+#[rustfmt::skip]
 pub(crate) const BC2_128: [[u64; 4]; 1] = [
     [0xa13fe8ac5560ce0d, 0x053d8555a9979a1c, 0x0000000000000000, 0x0000000000000000],
 ];
+#[rustfmt::skip]
 pub(crate) const ALPHA_192: [[u64; 4]; 7] = [
     [0xccc8a3d56f389763, 0xe665d76c966ebdea, 0x310bc8140e6b3662, 0x0000000000000000],
     [0xb233619e7cf450bb, 0x7bf61f19d5633f26, 0xda933726d491db34, 0x0000000000000000],
@@ -32,6 +37,7 @@ pub(crate) const ALPHA_192: [[u64; 4]; 7] = [
     [0x970f9c76eed5e1ba, 0xf3eaf7ae5fd72048, 0x29a6bd5f696cea43, 0x0000000000000000],
     [0xf5945dc265068571, 0x6019fd623906e9d3, 0xc77c56540f87c4b0, 0x0000000000000000],
 ];
+#[rustfmt::skip]
 pub(crate) const C_192: [[u64; 4]; 9] = [
     [0xb233619e7cf450ba, 0x7bf61f19d5633f26, 0xda933726d491db34, 0x0000000000000000],
     [0x9c6d2c13f5398a0c, 0x8232e37706328d19, 0x0c3b0d703c754ef6, 0x0000000000000000],
@@ -43,9 +49,11 @@ pub(crate) const C_192: [[u64; 4]; 9] = [
     [0x1702b39a83f3c8a5, 0x7fb8d6607c39e606, 0x20dfa416e9086710, 0x0000000000000000],
     [0x831233410b235d20, 0x1d99ac75ae672326, 0xced061212ca1ac64, 0x0000000000000000],
 ];
+#[rustfmt::skip]
 pub(crate) const BC2_192: [[u64; 4]; 1] = [
     [0xccc8a3d56f389763, 0xe665d76c966ebdea, 0x310bc8140e6b3662, 0x0000000000000000],
 ];
+#[rustfmt::skip]
 pub(crate) const ALPHA_256: [[u64; 4]; 7] = [
     [0x969788420bdefee7, 0xbed68d38a0474e67, 0xdf229845f8f1e16a, 0x04c9a8cf20c95833],
     [0xa95af52ad52289c1, 0x2ba5c48d2c42072f, 0xd14a0d376c00b0ea, 0x064e4d699c5b4af1],
@@ -55,6 +63,7 @@ pub(crate) const ALPHA_256: [[u64; 4]; 7] = [
     [0x9e75afb9de44670b, 0xaced66c666f1afbc, 0xf001253ff2991f7e, 0xc03d372fd1fa29f3],
     [0xba43b698b332e88b, 0x5237c4d625b86f0d, 0x2f652b2af4e81545, 0x133eea09d26b7bb8],
 ];
+#[rustfmt::skip]
 pub(crate) const C_256: [[u64; 4]; 9] = [
     [0xa95af52ad52289c0, 0x2ba5c48d2c42072f, 0xd14a0d376c00b0ea, 0x064e4d699c5b4af1],
     [0x55dab3833f809d1c, 0x1771831e533b0f57, 0xfb96573fad3fac10, 0x6195e3db7011f68d],
@@ -66,6 +75,7 @@ pub(crate) const C_256: [[u64; 4]; 9] = [
     [0xd0547873524e02b1, 0xd0350e7dfa862912, 0xda9be967cd26e8d5, 0x702cec741ee89ff7],
     [0x9020d2d23c10a95b, 0x09ff302a86476559, 0x009db4ee77215795, 0xe6d3948d80643e3c],
 ];
+#[rustfmt::skip]
 pub(crate) const BC2_256: [[u64; 4]; 1] = [
     [0x969788420bdefee7, 0xbed68d38a0474e67, 0xdf229845f8f1e16a, 0x04c9a8cf20c95833],
 ];

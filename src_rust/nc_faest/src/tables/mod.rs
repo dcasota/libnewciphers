@@ -2,7 +2,8 @@
 //! `src/faest/upstream/tables/*.h` of faest-ref 3.0.0; since the update to faest-ref 3.1.0 the
 //! headers are `src/faest/upstream/tables_*.h`, with the same values: the Python test suite
 //! compares its copy of these tables with the 3.1.0 headers, and the known-answer tests of
-//! this crate depend on them).
+//! this crate depend on them). The arrays are `#[rustfmt::skip]`: rustfmt would put every word
+//! on a line of its own; four words per line keep the rows of the headers recognisable.
 
 /// One table set. Every row is an F_2 bit vector packed little-endian into `u64` words.
 pub(crate) struct Tables {

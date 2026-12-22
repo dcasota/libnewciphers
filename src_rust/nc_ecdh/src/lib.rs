@@ -49,6 +49,8 @@ mod field;
 mod params;
 
 /// The fiat-crypto field arithmetic, unchanged upstream files (see `src/fiat/README.md`).
+/// Excluded from rustfmt: the files must stay byte-identical to upstream (SHA-256 in that README).
+#[rustfmt::skip]
 #[allow(dead_code, clippy::all, rustdoc::all, missing_docs)]
 mod fiat {
     pub mod p256_32;

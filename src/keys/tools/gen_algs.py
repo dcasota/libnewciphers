@@ -194,10 +194,17 @@ def gen_rust(algs):
         oid = "Some(&[%s])" % cbytes(oid_der(a["oid"])) if a["oid"] else "None"
         fmt = {"NONE": "None", "SEED_CHOICE": "SeedChoice", "RAW": "Raw", "CURVE": "Curve"}[a["fmt"]]
         kind = {"KEM": "Kem", "SIG": "Sig", "DH": "Dh"}[a["kind"]]
-        o.append("    AlgInfo { alg: Alg::%s, name: \"%s\", std_name: %s, kind: Kind::%s, sk_format: SkFormat::%s,"
-                 % (camel(a), a["name"], ("Some(\"%s\")" % a["std"]) if a["std"] else "None", kind, fmt))
-        o.append("        oid: %s, oid_text: %s, pk_len: %d, sk_len: %d, seed_len: %d },"
-                 % (oid, ("Some(\"%s\")" % a["oid"]) if a["oid"] else "None", a["pk"], a["sk"], a["seed"]))
+        # One field per line: the layout rustfmt gives these struct literals, so that
+        # `cargo fmt --check` in CI passes on the generated file without an exclusion.
+        o.append("    AlgInfo {")
+        for field, value in (("alg", "Alg::" + camel(a)), ("name", "\"%s\"" % a["name"]),
+                             ("std_name", ("Some(\"%s\")" % a["std"]) if a["std"] else "None"),
+                             ("kind", "Kind::" + kind), ("sk_format", "SkFormat::" + fmt), ("oid", oid),
+                             ("oid_text", ("Some(\"%s\")" % a["oid"]) if a["oid"] else "None"),
+                             ("pk_len", "%d" % a["pk"]), ("sk_len", "%d" % a["sk"]),
+                             ("seed_len", "%d" % a["seed"])):
+            o.append("        %s: %s," % (field, value))
+        o.append("    },")
     o.append("];")
     return "\n".join(o) + "\n"
 
