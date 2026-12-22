@@ -174,7 +174,10 @@ int hash_final_digest( unsigned char *out, size_t outlen, hash_ctx *ctx ) {
     unsigned nblocks = outlen / SHAKE128_RATE;
     shake128_squeezeblocks(out, nblocks, ctx);
     outlen -= nblocks * SHAKE128_RATE;
-    out += nblocks * SHAKE128_RATE;
+    /* libnewciphers: no arithmetic on a null pointer; see the SHAKE256 branch. */
+    if (nblocks) {
+        out += nblocks * SHAKE128_RATE;
+    }
     shake128_squeeze(out, outlen, ctx);
     #else
     shake256_finalize( ctx );
@@ -182,7 +185,12 @@ int hash_final_digest( unsigned char *out, size_t outlen, hash_ctx *ctx ) {
     unsigned nblocks = outlen / SHAKE256_RATE;
     shake256_squeezeblocks(out, nblocks, ctx);
     outlen -= nblocks * SHAKE256_RATE;
-    out += nblocks * SHAKE256_RATE;
+    /* libnewciphers: src/ov.c calls hash_final_digest(NULL, 0, ...) to release a context; then
+     * "out += 0" was arithmetic on a null pointer, undefined behaviour in C. Skipped for nblocks
+     * == 0, when it would add 0; the squeeze functions do not touch out for a length of 0. */
+    if (nblocks) {
+        out += nblocks * SHAKE256_RATE;
+    }
     shake256_squeeze(out, outlen, ctx);
     #endif
 

@@ -45,6 +45,23 @@ Please refer to LowLevel.build for the exact list of other files it must be comb
 #define ROL64(a, offset) ((((uint64_t)a) << offset) ^ (((uint64_t)a) >> (64-offset)))
 #endif
 
+/* libnewciphers: lanes of the caller's buffers (input, output) are read and written through
+ * memcpy, not through a uint64_t pointer: the buffers need not be aligned to 8 bytes, and a
+ * misaligned uint64_t access is undefined behaviour. The same as XKCP_load64/XKCP_store64 of
+ * XKCP's load-store.h since commit 78477d2; compilers emit one load or store for each. The
+ * value is the same as through a pointer cast (host byte order). */
+static inline uint64_t nc_xkcp_load64(const void *p)
+{
+    uint64_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+static inline void nc_xkcp_store64(void *p, uint64_t v)
+{
+    memcpy(p, &v, sizeof(v));
+}
+#define loadInputLane(input, i) HTOLE64(nc_xkcp_load64((input) + 8*(i)))
+
 #include "KeccakP-1600-64.macros"
 #ifdef KeccakP1600_fullUnrolling
 #define FullUnrolling
@@ -137,27 +154,27 @@ void KeccakP1600_AddLanes(void *state, const unsigned char *data, unsigned int l
     {
       /* Otherwise... */
       for( ; (i+8)<=laneCount; i+=8) {
-          ((uint64_t*)state)[i+0] ^= ((uint64_t*)data)[i+0];
-          ((uint64_t*)state)[i+1] ^= ((uint64_t*)data)[i+1];
-          ((uint64_t*)state)[i+2] ^= ((uint64_t*)data)[i+2];
-          ((uint64_t*)state)[i+3] ^= ((uint64_t*)data)[i+3];
-          ((uint64_t*)state)[i+4] ^= ((uint64_t*)data)[i+4];
-          ((uint64_t*)state)[i+5] ^= ((uint64_t*)data)[i+5];
-          ((uint64_t*)state)[i+6] ^= ((uint64_t*)data)[i+6];
-          ((uint64_t*)state)[i+7] ^= ((uint64_t*)data)[i+7];
+          ((uint64_t*)state)[i+0] ^= nc_xkcp_load64(data+(i+0)*8);
+          ((uint64_t*)state)[i+1] ^= nc_xkcp_load64(data+(i+1)*8);
+          ((uint64_t*)state)[i+2] ^= nc_xkcp_load64(data+(i+2)*8);
+          ((uint64_t*)state)[i+3] ^= nc_xkcp_load64(data+(i+3)*8);
+          ((uint64_t*)state)[i+4] ^= nc_xkcp_load64(data+(i+4)*8);
+          ((uint64_t*)state)[i+5] ^= nc_xkcp_load64(data+(i+5)*8);
+          ((uint64_t*)state)[i+6] ^= nc_xkcp_load64(data+(i+6)*8);
+          ((uint64_t*)state)[i+7] ^= nc_xkcp_load64(data+(i+7)*8);
       }
       for( ; (i+4)<=laneCount; i+=4) {
-          ((uint64_t*)state)[i+0] ^= ((uint64_t*)data)[i+0];
-          ((uint64_t*)state)[i+1] ^= ((uint64_t*)data)[i+1];
-          ((uint64_t*)state)[i+2] ^= ((uint64_t*)data)[i+2];
-          ((uint64_t*)state)[i+3] ^= ((uint64_t*)data)[i+3];
+          ((uint64_t*)state)[i+0] ^= nc_xkcp_load64(data+(i+0)*8);
+          ((uint64_t*)state)[i+1] ^= nc_xkcp_load64(data+(i+1)*8);
+          ((uint64_t*)state)[i+2] ^= nc_xkcp_load64(data+(i+2)*8);
+          ((uint64_t*)state)[i+3] ^= nc_xkcp_load64(data+(i+3)*8);
       }
       for( ; (i+2)<=laneCount; i+=2) {
-          ((uint64_t*)state)[i+0] ^= ((uint64_t*)data)[i+0];
-          ((uint64_t*)state)[i+1] ^= ((uint64_t*)data)[i+1];
+          ((uint64_t*)state)[i+0] ^= nc_xkcp_load64(data+(i+0)*8);
+          ((uint64_t*)state)[i+1] ^= nc_xkcp_load64(data+(i+1)*8);
       }
       if (i<laneCount) {
-          ((uint64_t*)state)[i+0] ^= ((uint64_t*)data)[i+0];
+          ((uint64_t*)state)[i+0] ^= nc_xkcp_load64(data+(i+0)*8);
       }
     }
 #else
@@ -482,7 +499,7 @@ void KeccakP1600_ExtractAndAddLanes(const void *state, const unsigned char *inpu
 
     for(i=0; i<laneCount; i++) {
 #if (PLATFORM_BYTE_ORDER == IS_LITTLE_ENDIAN)
-        ((uint64_t*)output)[i] = ((uint64_t*)input)[i] ^ ((const uint64_t*)state)[i];
+        nc_xkcp_store64(output+i*8, nc_xkcp_load64(input+i*8) ^ ((const uint64_t*)state)[i]);
 #else
         fromWordToBytes(temp, ((const uint64_t*)state)[i]);
         for(j=0; j<8; j++)
@@ -528,13 +545,13 @@ size_t KeccakF1600_FastLoop_Absorb(void *state, unsigned int laneCount, const un
     unsigned int i;
     #endif
     uint64_t *stateAsLanes = (uint64_t*)state;
-    uint64_t *inDataAsLanes = (uint64_t*)data;
+    const unsigned char *inData = data;
 
     copyFromState(A, stateAsLanes)
     while(dataByteLen >= laneCount*8) {
-        addInput(A, inDataAsLanes, laneCount)
+        addInput(A, inData, laneCount)
         rounds24
-        inDataAsLanes += laneCount;
+        inData += laneCount*8;
         dataByteLen -= laneCount*8;
     }
     copyToState(stateAsLanes, A)
@@ -551,13 +568,13 @@ size_t KeccakP1600_12rounds_FastLoop_Absorb(void *state, unsigned int laneCount,
     unsigned int i;
     #endif
     uint64_t *stateAsLanes = (uint64_t*)state;
-    uint64_t *inDataAsLanes = (uint64_t*)data;
+    const unsigned char *inData = data;
 
     copyFromState(A, stateAsLanes)
     while(dataByteLen >= laneCount*8) {
-        addInput(A, inDataAsLanes, laneCount)
+        addInput(A, inData, laneCount)
         rounds12
-        inDataAsLanes += laneCount;
+        inData += laneCount*8;
         dataByteLen -= laneCount*8;
     }
     copyToState(stateAsLanes, A)

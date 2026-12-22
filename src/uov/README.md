@@ -76,6 +76,10 @@ Upstream `SHA256SUMS` (KAT digests) is in `tests/kat/uov/`.
    upstream's Cortex-M4 build (`_BLAS_M4F_`). They are not used by the portable key generation, and
    `calculate_P3()` keeps `_PK_P2_BYTE` bytes on the stack (1.5 MB for uov-V).
 10. `nc_uov_api.c`: NULL checks in `keypair` and `sign`; `*siglen` is 0 after a failed `sign`.
+11. `utils/utils_hash.c`, `hash_final_digest()` (portable SHAKE branch): `src/ov.c` calls it with
+    `(NULL, 0)` to release a hash context, and `out += nblocks * RATE` then added 0 to a null
+    pointer, undefined behaviour in C (found by UndefinedBehaviorSanitizer, `docs/CI.md`). The
+    addition is skipped when `nblocks` is 0. Same output; no effect on test vectors.
 
 ## Constant-time
 
