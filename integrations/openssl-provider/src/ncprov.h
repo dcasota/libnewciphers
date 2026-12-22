@@ -38,15 +38,6 @@
 #endif
 #define NCPROV_PKEY_PARAM_SEED "seed" /* OSSL_PKEY_PARAM_ML_KEM_SEED / OSSL_PKEY_PARAM_ML_DSA_SEED */
 
-/* Reason code for an attempt to change a key that already holds key material. OpenSSL has a
- * code of its own for this since the release that made its post-quantum keys immutable;
- * older headers get the nearest existing one. */
-#ifdef PROV_R_KEY_IMMUTABLE_ONCE_SET
-# define NCPROV_R_KEY_IMMUTABLE PROV_R_KEY_IMMUTABLE_ONCE_SET
-#else
-# define NCPROV_R_KEY_IMMUTABLE PROV_R_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE
-#endif
-
 /* ---- operation counters (per provider instance; read through OSSL_PROVIDER_get_params) ---- */
 enum {
     NCPROV_STAT_KEYGEN = 0,
@@ -89,7 +80,6 @@ typedef struct ncprov_alg {
     int kind;               /* NCPROV_KIND_* */
     nc_keys_alg keys_alg;   /* NC_KEYS_ALG_NONE: no standard key encoding (no encoders) */
     int secbits;
-    int category;           /* NIST post-quantum security category, 1 .. 5 (see ncprov_algs.c) */
     size_t pk_len;
     size_t sk_len;
     size_t seed_len;        /* 0: the private key has no seed form */
@@ -132,12 +122,7 @@ typedef struct ncprov_key {
 NCPROV_KEY *ncprov_key_new(NCPROV_CTX *provctx, const NCPROV_ALG *alg);
 int ncprov_key_up_ref(NCPROV_KEY *key);
 void ncprov_key_free(NCPROV_KEY *key);
-/* A key object is immutable once it holds key material (see ncprov_algs.c): the three
- * functions below fill an empty key. On a key that already has a public or a private key they
- * change nothing; they succeed if the call brings exactly what is there (generate: never) and
- * fail with NCPROV_R_KEY_IMMUTABLE otherwise.
- *
- * Generate a key pair; seed (alg->seed_len bytes) may be NULL. */
+/* Generate a key pair; seed (alg->seed_len bytes) may be NULL. */
 int ncprov_key_generate(NCPROV_KEY *key, const uint8_t *seed);
 /* Set the public key (length and validity checked). */
 int ncprov_key_set_public(NCPROV_KEY *key, const uint8_t *pk, size_t pklen);
