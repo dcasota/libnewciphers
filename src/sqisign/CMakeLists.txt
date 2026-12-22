@@ -130,8 +130,15 @@ endforeach()
 # test_all_shared on Linux and with clang for Windows; MinGW GCC ignores visibility, so it
 # never showed). A source option comes after the target options on the command line and wins.
 # The upstream code of the scheme stays hidden.
-set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/nc_sqisign_api.c PROPERTIES
-  COMPILE_OPTIONS -fvisibility=default)
+# With the Arm DIT entry wrappers (NC_ARM_DIT_ACTIVE, top-level CMakeLists.txt) the public names
+# are the wrappers, which are compiled elsewhere with default visibility; the functions of
+# nc_sqisign_api.c then carry the suffix _nodit, are internal like the rest and stay hidden.
+# (Left visible, a Mach-O shared library exported them: found by check_dist.py in release dry
+# run 51044301715.)
+if(NOT NC_ARM_DIT_ACTIVE)
+  set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/nc_sqisign_api.c PROPERTIES
+    COMPILE_OPTIONS -fvisibility=default)
+endif()
 
 add_library(nc_sqisign STATIC ${SQ_OBJS})
 target_include_directories(nc_sqisign PUBLIC ${NC_ROOT_DIR}/include)
