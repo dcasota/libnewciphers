@@ -595,7 +595,7 @@ jobs:
 
   # ---------------------------------------------------------------------------------------
   # Component: the repository itself. Always runs; needs no build.
-  #   - the workflows pass actionlint, their shell steps and the scripts in tools/ pass
+  #   - the workflows pass actionlint, their shell steps and every tracked *.sh file pass
   #     shellcheck (both tools pinned by SHA-256);
   #   - the binding of the Python native backend is the one its generator derives from the
   #     C headers (same API hash);
@@ -635,9 +635,10 @@ jobs:
         run: |
           "$RUNNER_TEMP/bin/actionlint" -shellcheck="$RUNNER_TEMP/bin/shellcheck" -pyflakes= -color
 
-      - name: Shell scripts in tools/
+      - name: Every tracked shell script
         run: |
-          "$RUNNER_TEMP/bin/shellcheck" tools/ci/*.sh tools/release/*.sh tools/ct/*.sh
+          # All of them, so that a new script is checked without a change here.
+          git ls-files -z -- '*.sh' | xargs -0 -t "$RUNNER_TEMP/bin/shellcheck"
 
       - name: Placeholders, versions, workflow hardening
         run: |
