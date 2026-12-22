@@ -1269,6 +1269,37 @@ static int dec_setup_aead_gcm_null(void) {
     return 0;
 }
 
+/* ---- Two-fixed-values controls ("_fix2") for the same targets: pool entry 0 holds one value A
+ * and all 16 other entries hold one other value B, so class 0 always computes on A and class 1
+ * always on B. The three measurements of one function then separate three things:
+ *   target   A against 16 changing values   differs in the VALUE and in whether it REPEATS
+ *   _null    A against A                    differs in nothing: flags come from the harness
+ *   _fix2    A against B                    differs in the value only: both classes repeat
+ * A target that is flagged while its null control is clean (seen on one processor, the EPYC
+ * 7763 runner under Windows, docs/CT_EVIDENCE.md section 5e) leaves two explanations: the time
+ * of the function depends on the value of key or plaintext, or the processor treats data it
+ * has seen in the previous calls differently from new data (the unchanging class is then
+ * faster or slower whatever the code does). With _fix2 flagged as well, the first is
+ * indicated; with _fix2 clean, the second, since a value-dependent time would have to be the
+ * same for A and B by accident. One pair of values per run: a dependence that A and B happen
+ * not to show is not excluded by one clean run; the values change with the seed of the
+ * harness, not between runs. */
+static int sym_setup_fix2(void) {
+    rnd_fill(skey[0], 32); rnd_fill(spt[0], 128);
+    rnd_fill(skey[1], 32); rnd_fill(spt[1], 128);
+    for (int i = 2; i <= POOL; i++) { memcpy(skey[i], skey[1], 32); memcpy(spt[i], spt[1], 128); }
+    return 0;
+}
+static int aead_sym_setup_fix2(void) { return aead_backend(0) ? -1 : sym_setup_fix2(); }
+static int sha256_sym_setup_fix2(void) { return sha256_compression(0) ? -1 : sym_setup_fix2(); }
+static int dec_setup_aead_gcm_fix2(void) {
+    if (aead_backend(0) || dec_setup_aead(0)) return -1;
+    for (int i = 2; i <= POOL; i++) {
+        memcpy(dkey[i], dkey[1], sizeof dkey[0]); memcpy(dct[i], dct[1], sizeof dct[0]); memcpy(dtag[i], dtag[1], sizeof dtag[0]);
+    }
+    return 0;
+}
+
 static const target_t TARGETS[] = {
     {"aead_aes_gcm_encrypt", aead_sym_setup, prep_sym, op_aead_gcm, 1},
     {"aead_aes_gcm_decrypt", dec_setup_aead_gcm, prep_dec, op_aead_gcm_dec, 1},
@@ -1370,6 +1401,12 @@ static const target_t TARGETS[] = {
     {"hash_sha256_hw", sha256_sym_setup_hw, prep_sym, op_hash_sha256, 1},
     {"kdf_hmac_sha256_hw", sha256_sym_setup_hw, prep_sym, op_kdf_hmac_sha256, 1},
     {"kdf_hkdf_sha256_hw", sha256_sym_setup_hw, prep_sym, op_kdf_hkdf_sha256, 1},
+    /* two fixed values, one per class; see the comment above sym_setup_fix2 */
+    {"aead_aes_gcm_encrypt_fix2", aead_sym_setup_fix2, prep_sym, op_aead_gcm, 1},
+    {"aead_aes_gcm_decrypt_fix2", dec_setup_aead_gcm_fix2, prep_dec, op_aead_gcm_dec, 1},
+    {"aead_chacha20_poly1305_encrypt_fix2", sym_setup_fix2, prep_sym, op_aead_chapoly, 1},
+    {"aead_aes_kw_wrap_fix2", aead_sym_setup_fix2, prep_sym, op_aead_kw_wrap, 1},
+    {"kdf_hkdf_sha256_fix2", sha256_sym_setup_fix2, prep_sym, op_kdf_hkdf_sha256, 1},
 };
 
 /* Sample-count presets: the command line only selects one of these compile-time constants, so
