@@ -252,3 +252,16 @@ reason with the place in the tree that states it.
 ## README in src/<scheme>/README.md
 Upstream URL, exact commit/tag or package version (round 2 or round 3 "tweaked" package), license, which parameter
 sets are included, what you changed, KAT status.
+
+## Upstream pins and drift review
+Every pin a README records (vendored code, vector sources, the rustls version, the Internet-Drafts
+the code follows) is also an entry of `.claude/skills/upstream-drift-review/reference/upstreams.yml`.
+When a change imports a new upstream version, adds a vendored directory or refreshes a vector
+source, update the README and `upstreams.yml` in the same commit and run, from the repository root,
+
+    python -I .claude/skills/upstream-drift-review/scripts/collect.py check
+    python -I .claude/skills/upstream-drift-review/scripts/collect.py verify <name>
+
+The check runs in `tools/ci/check-tree.sh` (hygiene job). Before a pin bump, run the skill on that
+upstream from its last reviewed commit (`docs/reviews/upstream-drift/ledger.md`); the review never
+changes vendored code itself, it proposes.

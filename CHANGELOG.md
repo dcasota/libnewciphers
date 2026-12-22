@@ -52,6 +52,16 @@ The full list of commits is on the release page of each version.
   conformance matrix `docs/conformance/<module>.md`. Recipes for HPKE and ML-DSA. New check 6
   of `tools/ci/check-tree.sh`: every exported C function has a Rust and a Python counterpart,
   or the name map records why not. (PR #30)
+- Review tooling (no library change): the project skill `upstream-drift-review`
+  (`.claude/skills/upstream-drift-review/`) records every vendored upstream, the vector sources
+  and the Internet-Drafts with their exact pins (`reference/upstreams.yml`), verifies them on
+  the upstream hosts, and collects the upstream commits since the last review for triage; the
+  review state is kept in `docs/reviews/upstream-drift/ledger.md`, seeded with the 42 items of
+  the review of OpenSSL's commits of 2024-12-20 to 2026-12-18. `tools/ci/check-tree.sh` (check
+  7) now fails when a pin in `upstreams.yml` and the README it cites disagree, or a vendored
+  directory has no pin. First runs (`docs/reviews/upstream-drift/2026-12-22.md`): OpenSSL
+  `master` up to 2026-12-22 and mlkem-native since v2.1.0 contain no fix that libnewciphers
+  lacks. (PR #29)
 
 ### Changed
 

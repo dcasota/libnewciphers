@@ -1,0 +1,623 @@
+# Upstreams of libnewciphers: every vendored code base, every upstream an integration is built
+# against, every external vector source with a pinned commit, and the Internet-Drafts the code
+# follows. Format and field meanings: reference/README.md. Checked offline by
+# `scripts/collect.py check` (tools/ci/check-tree.sh, check 5): each pin must be written in its
+# `source` file, every directory matched by `vendored_roots` must be in a pin's `local_paths`.
+#
+# `verified` records the last `scripts/collect.py verify` result for the pin (on the upstream
+# host's API: the commit exists, the tag names it, the default branch contains it). It is written
+# by hand after a run; "not verified" says why.
+#
+# Path filters are path prefixes (ending in "/"), exact file names, or fnmatch globs ("*" also
+# matches "/"). An empty watch_paths means: every path is watched. A commit is a candidate when a
+# file outside ignore_paths matches watch_paths, or when its subject matches message_regex.
+
+vendored_roots:
+  - src/*/upstream
+  - src/uov/pqov
+  - src/*/fiat
+  - src_rust/*/src/fiat
+  - src/mqom/sha3
+  - src/qruov/portable
+
+upstreams:
+  # ---- vendored code ------------------------------------------------------------------------
+  - name: mlkem-native
+    kind: vendored
+    repo: https://github.com/pq-code-package/mlkem-native
+    default_branch: main
+    pins:
+      - commit: 4d69d6b0358e678e3a694ea1bb8404a41770f68e
+        tag: v2.1.0
+        date: 2026-11-26
+        source: src/mlkem/README.md
+        local_paths:
+          - src/mlkem/upstream
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, tag v2.1.0 names it, ancestor of main"
+    # The vendored tree is upstream's mlkem/ (portable C plus the x86_64 and AArch64 backends).
+    # proofs/ holds the CBMC and HOL Light proofs of that code; test/ upstream's own tests.
+    watch_paths:
+      - mlkem/
+      - proofs/
+      - test/
+    ignore_paths:
+      - .github/
+      - nix/
+      - flake.nix
+      - flake.lock
+      - mlkem/src/native/riscv64/
+      - mlkem/src/native/ppc64le/
+      - proofs/hol_light/riscv64/
+      - proofs/hol_light/ppc64le/
+    message_regex: "secur|CVE|vulnerab|overflow|out[- ]of[- ]bounds|constant[- ]time|timing|side[- ]channel|zeroi[sz]|wipe|leak|valid|check|reject|fix|bug|wrong|incorrect|undefined|UB\\b|alias|abi|callee|stack"
+    notes: "Libnewciphers builds the portable C and the x86_64 / AArch64 native backends of v2.1.0 (src/mlkem/README.md). RISC-V, PPC64LE and Armv8.1-M backends are not imported."
+
+  - name: mldsa-native
+    kind: vendored
+    repo: https://github.com/pq-code-package/mldsa-native
+    default_branch: main
+    pins:
+      - commit: c9999d77599a9f0f0281ad745ad59a83f177b22c
+        tag: v2.1.0
+        date: 2026-11-26
+        source: src/mldsa/README.md
+        local_paths:
+          - src/mldsa/upstream
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, tag v2.1.0 names it, ancestor of main"
+    watch_paths:
+      - mldsa/
+      - proofs/
+      - test/
+    ignore_paths:
+      - .github/
+      - nix/
+      - flake.nix
+      - flake.lock
+    message_regex: "secur|CVE|vulnerab|overflow|out[- ]of[- ]bounds|constant[- ]time|timing|side[- ]channel|zeroi[sz]|wipe|leak|valid|check|reject|fix|bug|wrong|incorrect|undefined|alias|abi|callee|stack"
+
+  - name: slhdsa-c
+    kind: vendored
+    repo: https://github.com/pq-code-package/slhdsa-c
+    default_branch: main
+    pins:
+      - commit: 4d41884ab277ad7511fdc54123744a565b79b9a1
+        date: 2026-12-06
+        source: src/slhdsa/README.md
+        local_paths:
+          - src/slhdsa/upstream
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, ancestor of main (no release tags upstream)"
+    ignore_paths:
+      - .github/
+      - nix/
+      - flake.nix
+      - flake.lock
+    message_regex: "secur|CVE|overflow|constant[- ]time|timing|zeroi[sz]|fix|bug|valid"
+
+  - name: ascon-c
+    kind: vendored
+    repo: https://github.com/ascon/ascon-c
+    default_branch: main
+    pins:
+      - commit: 446347f21b209f3921c65ece70027c366cbe1693
+        date: 2026-01-28
+        source: src/ascon/README.md
+        local_paths:
+          - src/ascon/upstream
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, ancestor of main"
+    # The vendored files are the ref/ variants of crypto_aead/asconaead128, crypto_hash/asconhash256,
+    # crypto_hash/asconxof128, crypto_cxof/asconcxof128 and their common code.
+    ignore_paths:
+      - .github/
+    message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|KAT|SP 800-232"
+
+  - name: fiat-crypto
+    kind: vendored
+    repo: https://github.com/mit-plv/fiat-crypto
+    default_branch: master
+    pins:
+      - commit: 88d4884b1206953d47654a6d91b0fab7849a4866
+        date: 2026-12-18
+        source: src/ecdh/fiat/README.md
+        local_paths:
+          - src/ecdh/fiat
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, ancestor of master"
+      - commit: 88d4884b1206953d47654a6d91b0fab7849a4866
+        date: 2026-12-18
+        source: src/x25519/fiat/README.md
+        local_paths:
+          - src/x25519/fiat
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "same commit as the first pin"
+      - commit: 88d4884b1206953d47654a6d91b0fab7849a4866
+        date: 2026-12-18
+        source: src_rust/nc_ecdh/src/fiat/README.md
+        local_paths:
+          - src_rust/nc_ecdh/src/fiat
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "same commit as the first pin"
+      - commit: 88d4884b1206953d47654a6d91b0fab7849a4866
+        date: 2026-12-18
+        source: src_rust/nc_x25519/src/fiat/README.md
+        local_paths:
+          - src_rust/nc_x25519/src/fiat
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "same commit as the first pin"
+    # Only the generated field files are vendored: fiat-c/src/{curve25519,p256,p384}_{64,32}.c and
+    # fiat-rust/src/ of the same curves.
+    watch_paths:
+      - fiat-c/src/curve25519_64.c
+      - fiat-c/src/curve25519_32.c
+      - fiat-c/src/p256_64.c
+      - fiat-c/src/p256_32.c
+      - fiat-c/src/p384_64.c
+      - fiat-c/src/p384_32.c
+      - fiat-rust/src/curve25519_64.rs
+      - fiat-rust/src/curve25519_32.rs
+      - fiat-rust/src/p256_64.rs
+      - fiat-rust/src/p256_32.rs
+      - fiat-rust/src/p384_64.rs
+      - fiat-rust/src/p384_32.rs
+      - COPYRIGHT
+    message_regex: "secur|CVE|soundness|unsound|miscompil|bug|wrong|incorrect|carry|overflow|constant[- ]time|curve25519|p256|p384|25519"
+
+  - name: faest-ref
+    kind: vendored
+    repo: https://github.com/faest-sign/faest-ref
+    default_branch: main
+    pins:
+      - commit: 859768a9393e0f007c0ebf3840c11fea1ac4bfc2
+        tag: v3.1.0
+        date: 2026-12-19
+        source: src/faest/README.md
+        local_paths:
+          - src/faest/upstream
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, annotated tag v3.1.0 names the commit, ancestor of main"
+    ignore_paths:
+      - .github/
+    message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|leak|zeroi[sz]"
+
+  - name: hqc
+    kind: vendored
+    repo: https://gitlab.com/pqc-hqc/hqc
+    default_branch: main
+    pins:
+      - commit: 0b97cb0c70eed06fe1763eeb9b9ef301574b9e8f
+        tag: v5.1.1
+        date: 2026-12-16
+        source: src/hqc/README.md
+        local_paths:
+          - src/hqc/upstream
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitLab API, commit exists, tag v5.1.1 names it, merge base with main is the pin"
+    ignore_paths:
+      - .gitlab-ci.yml
+    message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|leak|zeroi[sz]|sampl"
+
+  - name: mayo-c
+    kind: vendored
+    repo: https://github.com/PQCMayo/MAYO-C
+    default_branch: main
+    pins:
+      - commit: eb67d6afa1fa58c1f1cd56de39782531831a60d4
+        date: 2026-11-18
+        source: src/mayo/README.md
+        local_paths:
+          - src/mayo/upstream
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, ancestor of main"
+    ignore_paths:
+      - .github/
+    message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|leak|zeroi[sz]"
+
+  - name: mqom-v3
+    kind: vendored
+    repo: https://github.com/mqom/mqom-v3
+    default_branch: main
+    pins:
+      - commit: d9c64e386b186ee186684a0389fc32009bd67cd1
+        tag: v3.0.0
+        source: src/mqom/README.md
+        local_paths:
+          - src/mqom
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, tag v3.0.0 names it, ancestor of main"
+    # src/mqom is the flattened submission package; nc_mqom_* files are libnewciphers' own.
+    # The later upstream commit 2b0780e is ported by hand (src/mqom/README.md).
+    message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|leak|zeroi[sz]|fail"
+
+  - name: qruov-round3
+    kind: vendored
+    repo: https://github.com/qruov/round3
+    default_branch: main
+    pins:
+      - commit: bd284d2dc7af0482c398fb29dd7dc4eb821e107c
+        date: 2026-11-06
+        source: src/qruov/README.md
+        local_paths:
+          - src/qruov/upstream
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, ancestor of main; dated 2026-11-05 (UTC) upstream, 2026-11-06 in the README"
+    message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|leak"
+
+  - name: sdith
+    kind: vendored
+    repo: https://github.com/sdith/sdith
+    default_branch: main
+    pins:
+      - commit: ce7adf06476674d4ff990f378f83f9981cd6745b
+        tag: v3.0.0
+        date: 2026-09-08
+        source: src/sdith/README.md
+        local_paths:
+          - src/sdith/upstream
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, tag v3.0.0 names it, ancestor of main"
+    ignore_paths:
+      - .github/
+    message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|leak|zeroi[sz]"
+
+  - name: snova
+    kind: vendored
+    repo: https://github.com/PQCLAB-SNOVA/SNOVA
+    default_branch: main
+    pins:
+      - commit: bad3360841d6195b49b556876a1e8ed0bc209c54
+        date: 2026-12-13
+        source: src/snova/README.md
+        local_paths:
+          - src/snova/upstream
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, ancestor of main"
+    message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|side[- ]channel|leak"
+
+  - name: the-sqisign
+    kind: vendored
+    repo: https://github.com/SQISign/the-sqisign
+    default_branch: main
+    pins:
+      - commit: 6d017708db403bf83977fa70770fc4f7f9e9ff21
+        tag: nist-v3
+        date: 2026-09-01
+        source: src/sqisign/README.md
+        local_paths:
+          - src/sqisign/upstream
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, tag nist-v3 names it, ancestor of main"
+    ignore_paths:
+      - .github/
+    message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|leak|zeroi[sz]"
+
+  - name: pqov
+    kind: vendored
+    repo: https://github.com/pqov/pqov
+    default_branch: main
+    pins:
+      - commit: 7409e038d2bee2e92fed54f2566a0feb93a2cb25
+        date: 2026-11-30
+        source: src/uov/README.md
+        local_paths:
+          - src/uov/pqov
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, ancestor of main"
+      # src/qruov/portable/aes128_4r_ffs.* come from pqov as well; src/qruov/README.md names no
+      # pqov commit for them, so the pin is the version, recorded as not verifiable.
+      - version: "aes128_4r_ffs"
+        source: src/qruov/README.md
+        local_paths:
+          - src/qruov/portable
+        verified:
+          result: not verified
+          on: 2026-12-22
+          how: "src/qruov/README.md names pqov as the origin but no commit. By content (2026-12-22): both files are byte-identical to src/uov/pqov/utils/aes128_4r_ffs.*, which differ from pqov utils/ at 7409e038 only by the libnewciphers constant-time S-box; upstream last changed utils/aes128_4r_ffs.c in a427e152 (2023-03-01)"
+    ignore_paths:
+      - .github/
+    message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|barrier|leak"
+
+  # ---- built against / depended on ------------------------------------------------------------
+  - name: openssl
+    kind: reference
+    repo: https://github.com/openssl/openssl
+    default_branch: master
+    # Not vendored. Its fixes are read for analogues in own code (nc_aead, nc_kdf, nc_hpke,
+    # nc_keys, the X25519 / P-256 / P-384 code) and its interface changes for the OpenSSL provider.
+    tested_source: integrations/openssl-provider/README.md
+    tested_versions:
+      - 3.0.22
+      - 3.2.6
+      - 3.4.8
+      - 3.5.9
+      - 3.6.5
+      - 4.0.4
+      - 4.1.1
+    # Path list and message regex of the hand review of 2024-12-20 .. 2026-12-18 (section A of
+    # its plan), plus the provider-interface files it listed separately.
+    watch_paths:
+      - crypto/ml_kem/
+      - crypto/ml_dsa/
+      - crypto/slh_dsa/
+      - crypto/hpke/
+      - crypto/modes/
+      - crypto/aes/
+      - crypto/chacha/
+      - crypto/poly1305/
+      - crypto/sha/
+      - crypto/hmac/
+      - crypto/kdf/
+      - crypto/ec/
+      - providers/implementations/kem/
+      - providers/implementations/keymgmt/
+      - providers/implementations/encode_decode/
+      - providers/implementations/signature/
+      - providers/implementations/ciphers/
+      - providers/implementations/exchange/
+      - providers/implementations/digests/
+      - providers/implementations/macs/
+      - providers/implementations/kdfs/hkdf.c*
+      - crypto/mem_clr.c
+      - include/internal/constant_time.h
+      - include/crypto/ml_kem.h
+      - include/crypto/ml_dsa.h
+      - include/crypto/slh_dsa.h
+      - providers/common/capabilities.c
+      - include/internal/tlsgroups.h
+      - include/internal/tlssigalgs.h
+      - include/openssl/core_dispatch.h
+      - include/openssl/core_names.h.in
+      - include/openssl/prov_ssl.h
+    message_regex: "ML-?KEM|ML-?DSA|SLH-?DSA|HPKE|X25519|curve25519|25519|P-?256|P-?384|nistp|secp(256|384)|GCM|GHASH|ChaCha|Poly1305|HKDF|HMAC|SHA-?3|SHA-?2|SHA(256|384|512)|Keccak|SHAKE|key ?wrap|PKCS#?8|constant[- ]time|side[- ]channel|timing|CVE|overflow|zeroi[sz]e|cleanse|hybrid|kyber|dilithium|sphincs|mlx|ascon|ECDH|out[- ]of[- ]bounds|OOB|underflow|use[- ]after|double free|PEM|decoder|encoder|AES|illegal_parameter|decapsulat|DTLS ?1\\.3|security[- ]category|provider"
+    notes: "Ascon-AEAD128 (0038f3ef9d and follow-ups) is on master for OpenSSL 4.2, not in any 4.1 release; the hand review's plan said 4.1 by mistake."
+
+  - name: rustls
+    kind: dependency
+    repo: https://github.com/rustls/rustls
+    default_branch: main
+    crate: rustls
+    pins:
+      - version: "=0.23.49"
+        source: integrations/rustls/Cargo.toml
+        local_paths:
+          - integrations/rustls
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: crates.io lists rustls 0.23.49 as published and not yanked"
+    # The provider implements rustls::crypto traits; changes there and to the TLS 1.3 key
+    # schedule / key share handling concern it.
+    watch_paths:
+      - rustls/src/crypto/
+      - rustls/src/msgs/handshake.rs
+      - rustls/src/client/tls13.rs
+      - rustls/src/server/tls13.rs
+      - rustls/src/tls13/
+    message_regex: "secur|CVE|RUSTSEC|crypto ?provider|CryptoProvider|SupportedKxGroup|key ?share|ML-?KEM|ML-?DSA|hybrid|0\\.23\\.|0\\.24"
+
+  # ---- external vector sources ----------------------------------------------------------------
+  - name: wycheproof
+    kind: vectors
+    repo: https://github.com/C2SP/wycheproof
+    default_branch: main
+    pins:
+      - commit: cb2308fa39a7451e03405ef4796d62dc9924d82d
+        source: tests/kat/mlkem/README.md
+        local_paths:
+          - tests/kat/mlkem
+          - tests/kat/mldsa
+          - tests/kat/hpke
+          - tests/kat/ascon
+          - tests/kat/aead
+          - tests/kat/kdf
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, ancestor of main"
+    # Corrections to files the repository uses matter here; files that are new upstream are the
+    # business of the skill vector-coverage-inventory (its catalogue).
+    watch_paths:
+      - testvectors_v1/
+    message_regex: "fix|wrong|incorrect|invalid|flag|result"
+
+  - name: acvp-server
+    kind: vectors
+    repo: https://github.com/usnistgov/ACVP-Server
+    default_branch: master
+    pins:
+      - commit: c719d09ba78c58c8a2083f0967c23fafb2e088bc
+        source: tests/kat/mlkem/acvp_mlkem.txt
+        local_paths:
+          - tests/kat/mlkem/acvp_mlkem.txt
+          - tests/kat/hybrid/acvp_xwing_keygen.txt
+          - tests/kat/ascon
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, ancestor of master"
+      - commit: 975de31eb83d87039ec88934fdc47d8c312b892d
+        tag: v1.1.0.43
+        source: src/mldsa/README.md
+        local_paths:
+          - tests/kat/mldsa
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, tag v1.1.0.43 names it, ancestor of master"
+      - version: v1.1.0.44
+        tag: v1.1.0.44
+        source: src/slhdsa/README.md
+        local_paths:
+          - tests/kat/slhdsa
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, tag v1.1.0.44 names c719d09ba78c58c8a2083f0967c23fafb2e088bc (the commit of the first pin); src/slhdsa/README.md names the tag only"
+    watch_paths:
+      - gen-val/json-files/ML-KEM-*
+      - gen-val/json-files/ML-DSA-*
+      - gen-val/json-files/SLH-DSA-*
+      - gen-val/json-files/X-WING-*
+      - gen-val/json-files/Ascon-*
+      - gen-val/json-files/ASCON-*
+    message_regex: "ML-?KEM|ML-?DSA|SLH-?DSA|X-?WING|Ascon"
+
+  - name: google-hctr2
+    kind: vectors
+    repo: https://github.com/google/hctr2
+    default_branch: main
+    pins:
+      - commit: 0b0b5375b7aa866c6dfc55cd3f11bb07d2b7aa46
+        source: src/accordion/README.md
+        local_paths:
+          - tests/kat/accordion/hctr2_aes128.txt
+          - tests/kat/accordion/hctr2_aes192.txt
+          - tests/kat/accordion/hctr2_aes256.txt
+          - src/accordion/LICENSE.google-hctr2
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, ancestor of main"
+    watch_paths:
+      - test_vectors/
+      - python/
+      - LICENSE
+
+  - name: cfrg-hpke
+    kind: vectors
+    repo: https://github.com/cfrg/draft-irtf-cfrg-hpke
+    default_branch: master
+    pins:
+      - commit: b1f7cb0cdeab6906c61b3d6574e8bdfdbe1cd3fb
+        source: tests/kat/hpke/README.md
+        local_paths:
+          - tests/kat/hpke/rfc9180_cfrg.txt
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, ancestor of master"
+    watch_paths:
+      - test-vectors.json
+
+  - name: hpke-pq
+    kind: vectors
+    repo: https://github.com/hpkewg/hpke-pq
+    default_branch: main
+    pins:
+      - commit: 6433c8fce0b8b749dfc86c1095081a88698ccfab
+        source: tests/kat/hpke/README.md
+        local_paths:
+          - tests/kat/hpke/hpke_pq_05.txt
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API, commit exists, ancestor of main"
+    watch_paths:
+      - test-vectors.json
+      - draft-ietf-hpke-pq.md
+      - reference-implementation/
+
+  - name: poly-vs-polyval
+    kind: vectors
+    repo: https://github.com/kn-cs/poly_vs_polyval
+    default_branch: main
+    pins:
+      - commit: c954da3ca26176ee3c1a97dd86818933b18cacf9
+        cited_as: c954da3c
+        source: src/wgcm/README.md
+        local_paths:
+          - src/wgcm/README.md
+        verified:
+          result: verified
+          on: 2026-12-22
+          how: "collect.py verify: GitHub API resolves the abbreviation c954da3c of src/wgcm/README.md to this commit; ancestor of main"
+
+  # ---- Internet-Drafts the code follows (no commit history; verify reads the datatracker) ------
+  - name: draft-hpke-pq
+    kind: draft
+    draft: draft-ietf-hpke-pq
+    rev: "05"
+    sources:
+      - include/nc_hpke.h
+      - src/hpke/README.md
+
+  - name: draft-hpke-hpke
+    kind: draft
+    draft: draft-ietf-hpke-hpke
+    rev: "05"
+    sources:
+      - include/nc_hpke.h
+    notes: "-06 (2026-11-18) exists; include/nc_hpke.h states that the one-stage KDF parts used here are the same in -06."
+
+  - name: draft-hybrid-kems
+    kind: draft
+    draft: draft-irtf-cfrg-hybrid-kems
+    rev: "12"
+    sources:
+      - include/nc_hpke.h
+
+  - name: draft-concrete-hybrid-kems
+    kind: draft
+    draft: draft-irtf-cfrg-concrete-hybrid-kems
+    rev: "04"
+    sources:
+      - include/nc_hpke.h
+
+  - name: draft-xwing
+    kind: draft
+    draft: draft-connolly-cfrg-xwing-kem
+    rev: "11"
+    sources:
+      - include/nc_hybrid.h
+      - tests/kat/hybrid/README.md
+
+  - name: draft-tls-mldsa
+    kind: draft
+    draft: draft-ietf-tls-mldsa
+    rev: "06"
+    sources:
+      - integrations/rustls/README.md
+
+  - name: draft-tls-slhdsa
+    kind: draft
+    draft: draft-reddy-tls-slhdsa
+    rev: "02"
+    sources:
+      - integrations/openssl-provider/src/ncprov.c
+    notes: "An individual draft; the datatracker showed it as Expired on 2026-12-22."

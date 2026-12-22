@@ -338,7 +338,9 @@ Covers:
   in a tracked text file; the same version in `CMakeLists.txt`,
   `src_python/newciphers/__init__.py` and every `src_rust/nc_*/Cargo.toml`; every action in
   every workflow pinned to a full commit id with a version comment; no workflow uses the
-  event `pull_request_target`;
+  event `pull_request_target`; the test-vector coverage inventory holds; every upstream pin of
+  `.claude/skills/upstream-drift-review/reference/upstreams.yml` is written in the README it
+  cites, every vendored directory has a pin, and the review ledger is well-formed (offline);
 - `src_python/native/gen_bindings.py --check`: the committed binding and the export list of
   the shared library (`src/common/nc_exports.txt`) are what the generator derives from the C
   headers (same API hash).
