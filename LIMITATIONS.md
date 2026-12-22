@@ -1058,7 +1058,7 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
     UOV signing has a key-dependent running time on that processor is not known.
   - `qruov_q7_sign` and `qruov_sign` are flagged in a minority of the runs at 400
     measurements on all four arm64 server processors the runners have used (Neoverse-N2,
-    Cobalt 100, Neoverse-V3, Cobalt 200; |t| 4.56 to 8.99, with and without `prime=1`) and
+    Cobalt 100, Neoverse-V3, Cobalt 200; |t| 4.56 to 10.1, with and without `prime=1`) and
     on no other machine. No variant of these targets separates a key-dependent running
     time from the public-data effect expected for the scheme, so what the flags mean is
     not known.
@@ -1074,7 +1074,11 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
     null controls of the same targets stayed below 2.4. No other machine shows this, and
     Valgrind reports no secret-dependent branch or address in that code. Whether these
     functions have a running time that depends on key or plaintext on that processor, or
-    the measurement has a second defect there, is not known.
+    the measurement has a second defect there, is not known; it needs a dedicated machine
+    with that processor and a control whose two classes hold two different fixed values.
+    On a third processor (EPYC 9V74, under Linux and Windows) targets of this family and
+    a null control were flagged in run 50965550252, some of them with `prime=1`: there
+    the option reduces the defect of the harness and does not always remove it.
 - **What was executed where.** linux-x86_64: complete C suite and Python native suites on the
   development machine and on a GitHub runner. windows-x86_64: complete C suite and Python
   native suites on the development machine, with binaries cross-built on Linux. linux-arm64:
