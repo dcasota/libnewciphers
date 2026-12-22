@@ -6,3 +6,7 @@ src_rust/target*/
 __pycache__/
 *.pyc
 
+# Claude Code keeps local state under .claude/ (agent worktrees, settings.local.json, locks).
+# Only the project skills are part of the repository.
+/.claude/*
+!/.claude/skills/

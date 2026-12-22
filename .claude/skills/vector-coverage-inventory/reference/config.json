@@ -1,0 +1,250 @@
+{
+ "comment": "Configuration of scripts/inventory.py. Field meanings: reference/README.md. Every entry that records a fact about the tree names where that fact is written down.",
+ "vector_dirs": [
+  {"glob": "tests/kat"},
+  {"glob": "src_rust/*/tests/data", "algorithm_from_crate": 1},
+  {"glob": "integrations/rustls/tests/data", "algorithm": "rustls"}
+ ],
+ "test_sources": {
+  "c": {
+   "include": ["tests/*.c", "tests/ct/*.c", "integrations/openssl-provider/tests/*.c"],
+   "test_marker": "\\bmain\\s*\\("
+  },
+  "rust": {
+   "include": ["src_rust/*/tests/**/*.rs", "integrations/rustls/tests/**/*.rs"],
+   "include_with_marker": ["src_rust/*/src/**/*.rs", "integrations/rustls/src/**/*.rs"],
+   "test_marker": "#\\s*\\[\\s*(test\\b|cfg\\s*\\(\\s*test\\s*\\))"
+  },
+  "python": {
+   "include": ["src_python/tests/*.py", "integrations/openssl-provider/tests/*.py"],
+   "test_marker": "\\bdef test_\\w*\\s*\\("
+  }
+ },
+ "cmake_lists": ["CMakeLists.txt", "src/**/CMakeLists.txt", "integrations/**/CMakeLists.txt"],
+ "full_run_switches": ["NC_FULL_KAT"],
+ "ignore": [
+  {"glob": "**/README.md", "reason": "documentation of the directory"},
+  {"glob": "**/LICENSE*", "reason": "licence of the vector files next to it"},
+  {"glob": "tests/kat/*/tools/**", "reason": "converter or generator of the vector files (tests/kat/<alg>/README.md)"},
+  {"glob": "tests/kat/uov/nc_test_kat.h", "reason": "C test helper code (AES-256, CTR_DRBG, SHA-256), not test data (header comment of the file)"},
+  {"glob": "tests/kat/qruov/nc_test_kat.h", "reason": "C test helper code (AES-256, CTR_DRBG, SHA-256), not test data (header comment of the file)"},
+  {"glob": "src_rust/nc_sqisign/tests/data/*harness*", "reason": "C source of the harness that produced the transcripts next to it; documentation, not read by a test"},
+  {"glob": "integrations/rustls/tests/data/gen.sh", "reason": "script that generated the certificates and keys (integrations/rustls/tests/data/README.md)"},
+  {"glob": "integrations/rustls/tests/data/OPENSSL_VERSION.txt", "reason": "records the OpenSSL version gen.sh ran with (integrations/rustls/tests/data/README.md)"}
+ ],
+ "classification": [
+  {"glob": "tests/kat/accordion/hctr2_aes*.txt", "source": "third-party (google/hctr2)"},
+  {"glob": "tests/kat/accordion/*_hctr2rs.txt", "source": "third-party (hctr2-rs)"},
+  {"glob": "tests/kat/accordion/*.txt", "source": "self-generated"},
+  {"glob": "tests/kat/aead/gcm*.rsp", "source": "NIST CAVP"},
+  {"glob": "tests/kat/aead/KW*_*.txt", "source": "NIST CAVP"},
+  {"glob": "tests/kat/aead/gcm_spec_testcases.txt", "source": "specification (McGrew-Viega GCM)"},
+  {"glob": "tests/kat/aead/rfc*.txt", "source": "RFC"},
+  {"glob": "tests/kat/aead/wycheproof_*", "source": "Wycheproof"},
+  {"glob": "tests/kat/ascon/LWC_*_KAT_*.txt", "source": "upstream KAT (ascon-c)"},
+  {"glob": "tests/kat/ecdh/KAS_ECC_CDH_PrimitiveTest.txt", "source": "NIST CAVP"},
+  {"glob": "tests/kat/ecdh/*.rsp", "source": "NIST CAVP"},
+  {"glob": "tests/kat/ecdh/rfc*.txt", "source": "RFC"},
+  {"glob": "tests/kat/ecdh/wycheproof_*", "source": "Wycheproof"},
+  {"glob": "tests/kat/ecdh/own_public_keys.txt", "source": "self-generated"},
+  {"glob": "tests/kat/faest/PQCsignKAT_*.rsp", "source": "upstream KAT"},
+  {"glob": "tests/kat/hash/million_a.rsp", "source": "published values (di-mgt.com.au table)"},
+  {"glob": "tests/kat/hash/*.rsp", "source": "NIST CAVP"},
+  {"glob": "tests/kat/hpke/rfc9180_cfrg.txt", "source": "RFC"},
+  {"glob": "tests/kat/hpke/rfc9861_turboshake.txt", "source": "RFC"},
+  {"glob": "tests/kat/hpke/hpke_pq_05.txt", "source": "IETF draft"},
+  {"glob": "tests/kat/hqc/PQCkemKAT_*.rsp", "source": "upstream KAT"},
+  {"glob": "tests/kat/hybrid/xwing_draft11.txt", "source": "IETF draft"},
+  {"glob": "tests/kat/hybrid/openssl_interop.txt", "source": "interop sample (OpenSSL)"},
+  {"glob": "tests/kat/kdf/rfc*.rsp", "source": "RFC"},
+  {"glob": "tests/kat/kdf/HMAC.rsp", "source": "NIST CAVP"},
+  {"glob": "tests/kat/kdf/*_test.json", "source": "Wycheproof"},
+  {"glob": "tests/kat/keys/*.txt", "source": "manifest"},
+  {"glob": "tests/kat/keys/rfc*/*.pem", "source": "RFC"},
+  {"glob": "tests/kat/keys/openssl-3.5.8/*.pem", "source": "interop sample (OpenSSL)"},
+  {"glob": "tests/kat/keys/negative/*.pem", "source": "self-generated"},
+  {"glob": "tests/kat/keys/variant/*.pem", "source": "self-generated"},
+  {"glob": "tests/kat/keys/envelope/*", "source": "self-generated"},
+  {"glob": "tests/kat/mayo/PQCsignKAT_*.rsp", "source": "upstream KAT"},
+  {"glob": "tests/kat/mayo/SHA256SUMS", "source": "upstream KAT digests"},
+  {"glob": "tests/kat/mldsa/mldsa_*.txt", "source": "NIST ACVP"},
+  {"glob": "tests/kat/mldsa/wycheproof_*", "source": "Wycheproof"},
+  {"glob": "tests/kat/mlkem/acvp_mlkem.txt", "source": "NIST ACVP"},
+  {"glob": "tests/kat/mlkem/wycheproof_*", "source": "Wycheproof"},
+  {"glob": "tests/kat/mlkem/hol_light_kernels.txt", "source": "upstream proof data (mlkem-native HOL Light)"},
+  {"glob": "tests/kat/mqom/PQCsignKAT_*.rsp", "source": "upstream KAT"},
+  {"glob": "tests/kat/qruov/KAT_SHA256SUMS.txt", "source": "upstream KAT digests"},
+  {"glob": "tests/kat/qruov/nc_qruov_first_vectors.h", "source": "upstream KAT digests"},
+  {"glob": "tests/kat/rijndael256/ecb_*.txt", "source": "independent model (Cohen rijndael.py)"},
+  {"glob": "tests/kat/sdith/sdith_*.rsp", "source": "upstream KAT"},
+  {"glob": "tests/kat/slhdsa/slhdsa_*.txt", "source": "NIST ACVP"},
+  {"glob": "tests/kat/snova/PQCsignKAT_*_first3.rsp", "source": "upstream KAT"},
+  {"glob": "tests/kat/snova/KATs", "source": "upstream KAT digests"},
+  {"glob": "tests/kat/sqisign/PQCsignKAT_*.rsp", "source": "upstream KAT"},
+  {"glob": "tests/kat/uov/SHA256SUMS", "source": "upstream KAT digests"},
+  {"glob": "tests/kat/uov/nc_uov_first_vectors.h", "source": "upstream KAT digests"},
+  {"glob": "tests/kat/wgcm/nath_sarkar_hash_vectors.txt", "source": "published paper vectors (Nath-Sarkar)"},
+  {"glob": "tests/kat/wgcm/wgcm_model_vectors.txt", "source": "independent model"},
+  {"glob": "tests/kat/x25519/rfc7748.txt", "source": "RFC"},
+  {"glob": "tests/kat/x25519/wycheproof_*", "source": "Wycheproof"},
+  {"glob": "tests/kat/x25519/crosscheck_selfgenerated.txt", "source": "self-generated"},
+  {"glob": "src_rust/nc_sqisign/tests/data/*.txt", "source": "differential transcripts (upstream C reference)"},
+  {"glob": "integrations/rustls/tests/data/rfc8448-section3.txt", "source": "RFC"},
+  {"glob": "integrations/rustls/tests/data/*", "source": "test fixture (made with OpenSSL)"}
+ ],
+ "manifests": [
+  {"file": "tests/kat/keys/rfc.txt"},
+  {"file": "tests/kat/keys/openssl.txt"},
+  {"file": "tests/kat/keys/negative.txt"}
+ ],
+ "expectations": [
+  {
+   "glob": "tests/kat/**",
+   "languages": ["c", "rust", "python"],
+   "reason": "the C, Rust and Python tests read the same files (tests/kat/*/README.md, tools/ci/changes.sh)",
+   "except": [
+    "tests/kat/aead/wycheproof_*_test.json",
+    "tests/kat/mayo/SHA256SUMS",
+    "tests/kat/uov/SHA256SUMS",
+    "tests/kat/qruov/KAT_SHA256SUMS.txt",
+    "tests/kat/snova/KATs",
+    "tests/kat/uov/nc_uov_first_vectors.h",
+    "tests/kat/mlkem/hol_light_kernels.txt"
+   ]
+  },
+  {
+   "glob": "tests/kat/aead/wycheproof_*_test.json",
+   "languages": ["python"],
+   "reason": "the Wycheproof JSON originals; C and Rust read the .txt conversions, and src_python/tests/test_aead.py checks that the conversions equal the JSON (its header, item 4)"
+  },
+  {
+   "glob": "tests/kat/mayo/SHA256SUMS",
+   "languages": ["rust", "python"],
+   "reason": "tests/test_mayo.c carries the same whole-file digests in its parameter table (field kat_sha256)"
+  },
+  {
+   "glob": "tests/kat/uov/SHA256SUMS",
+   "languages": ["rust", "python"],
+   "reason": "tests/test_uov.c carries the same whole-file digests in its parameter table (field kat_sha256)"
+  },
+  {
+   "glob": "tests/kat/qruov/KAT_SHA256SUMS.txt",
+   "languages": ["rust", "python"],
+   "reason": "tests/test_qruov.c carries the same whole-file digests in its parameter table (header comment of tests/test_qruov.c)"
+  },
+  {
+   "glob": "tests/kat/snova/KATs",
+   "languages": ["rust", "python"],
+   "reason": "tests/test_snova.c carries the same SHAKE256 digests in its parameter table (field kat_digest)"
+  },
+  {
+   "glob": "tests/kat/uov/nc_uov_first_vectors.h",
+   "languages": ["c", "python"],
+   "reason": "first-vector digests for runs that do not regenerate a whole file; the Rust test regenerates all 100 vectors of every set and compares the whole-file digest (src_rust/nc_uov/tests/kat.rs, header)"
+  },
+  {
+   "glob": "tests/kat/mlkem/hol_light_kernels.txt",
+   "languages": ["c"],
+   "reason": "machine code of the assembly kernels of the C native build, compared with the bytes of upstream's HOL Light proofs (tests/test_mlkem.c, header item 6); Rust and Python have no such build"
+  },
+  {
+   "glob": "src_rust/*/tests/data/**",
+   "languages": ["rust"],
+   "reason": "test data of a Rust crate"
+  },
+  {
+   "glob": "integrations/rustls/tests/data/**",
+   "languages": ["rust"],
+   "reason": "test data of the rustls integration"
+  }
+ ],
+ "external_suites": {
+  "aead": {
+   "wycheproof": ["^aes_gcm_test\\.json$", "^aes_gmac_test\\.json$", "^aes_gcm_siv_test\\.json$", "^chacha20_poly1305_test\\.json$", "^xchacha20_poly1305_test\\.json$", "^chacha20_counter_test\\.json$", "^aes_wrap_test\\.json$", "^aes_kwp_test\\.json$"],
+   "acvp": ["^ACVP-AES-GCM-1\\.0$", "^ACVP-AES-GMAC-1\\.0$", "^ACVP-AES-GCM-SIV-1\\.0$", "^ACVP-AES-KW-1\\.0$", "^ACVP-AES-KWP-1\\.0$"]
+  },
+  "ascon": {
+   "wycheproof": ["^ascon"],
+   "acvp": ["^Ascon-"]
+  },
+  "ecdh": {
+   "wycheproof": ["^ecdh_secp(256|384)r1_"],
+   "acvp": ["^KAS-ECC-", "^ECDSA-Key(Gen|Ver)-"]
+  },
+  "hash": {
+   "wycheproof": ["^kmac"],
+   "acvp": ["^SHA2-", "^SHA3-", "^SHAKE-", "^cSHAKE-", "^KMAC-", "^TupleHash-", "^ParallelHash-"]
+  },
+  "hpke": {
+   "wycheproof": ["^hpke_"]
+  },
+  "hybrid": {
+   "acvp": ["^X-WING-"]
+  },
+  "kdf": {
+   "wycheproof": ["^hmac_", "^hkdf_"],
+   "acvp": ["^HMAC-", "^KDA-HKDF-"]
+  },
+  "mldsa": {
+   "wycheproof": ["^mldsa_"],
+   "acvp": ["^ML-DSA-"]
+  },
+  "mlkem": {
+   "wycheproof": ["^mlkem_"],
+   "acvp": ["^ML-KEM-"]
+  },
+  "slhdsa": {
+   "wycheproof": ["^slhdsa", "^slh_dsa"],
+   "acvp": ["^SLH-DSA-"]
+  },
+  "x25519": {
+   "wycheproof": ["^x25519_"],
+   "acvp": ["^XECDH-"]
+  },
+  "rustls": {
+   "acvp": ["^TLS-v1\\.3-KDF-"]
+  }
+ },
+ "judgements": {
+  "wycheproof:aes_gcm_siv_test.json": {"status": "not applicable", "reason": "AES-GCM-SIV is not implemented (include/nc_aead.h)"},
+  "acvp:ACVP-AES-GCM-SIV-1.0": {"status": "not applicable", "reason": "AES-GCM-SIV is not implemented (include/nc_aead.h)"},
+  "wycheproof:xchacha20_poly1305_test.json": {"status": "not applicable", "reason": "XChaCha20-Poly1305 is not implemented (include/nc_aead.h)"},
+  "wycheproof:ascon128_test.json": {"status": "not applicable", "reason": "pre-standard Ascon-128 (v1.2); the library implements SP 800-232 only (src/ascon/README.md)"},
+  "wycheproof:ascon128a_test.json": {"status": "not applicable", "reason": "pre-standard Ascon-128a (v1.2); the library implements SP 800-232 only (src/ascon/README.md)"},
+  "wycheproof:ascon80pq_test.json": {"status": "not applicable", "reason": "pre-standard Ascon-80pq (v1.2); the library implements SP 800-232 only (src/ascon/README.md)"},
+  "wycheproof:kmac128_no_customization_test.json": {"status": "not applicable", "reason": "KMAC is not implemented (include/nc_hash.h)"},
+  "wycheproof:kmac256_no_customization_test.json": {"status": "not applicable", "reason": "KMAC is not implemented (include/nc_hash.h)"},
+  "acvp:cSHAKE-128-1.0": {"status": "not applicable", "reason": "cSHAKE is not implemented (include/nc_hash.h)"},
+  "acvp:cSHAKE-256-1.0": {"status": "not applicable", "reason": "cSHAKE is not implemented (include/nc_hash.h)"},
+  "acvp:KMAC-128-1.0": {"status": "not applicable", "reason": "KMAC is not implemented (include/nc_hash.h)"},
+  "acvp:KMAC-256-1.0": {"status": "not applicable", "reason": "KMAC is not implemented (include/nc_hash.h)"},
+  "acvp:TupleHash-128-1.0": {"status": "not applicable", "reason": "TupleHash is not implemented (include/nc_hash.h)"},
+  "acvp:TupleHash-256-1.0": {"status": "not applicable", "reason": "TupleHash is not implemented (include/nc_hash.h)"},
+  "acvp:ParallelHash-128-1.0": {"status": "not applicable", "reason": "ParallelHash (SP 800-185) is not implemented (include/nc_hash.h)"},
+  "acvp:ParallelHash-256-1.0": {"status": "not applicable", "reason": "ParallelHash (SP 800-185) is not implemented (include/nc_hash.h)"},
+  "acvp:SHA2-512-224-1.0": {"status": "not applicable", "reason": "SHA-512/224 is not implemented (include/nc_hash.h)"},
+  "wycheproof:hmac_sha1_test.json": {"status": "not applicable", "reason": "SHA-1 is not implemented (include/nc_hash.h)"},
+  "wycheproof:hkdf_sha1_test.json": {"status": "not applicable", "reason": "SHA-1 is not implemented (include/nc_hash.h)"},
+  "wycheproof:hmac_sha512_224_test.json": {"status": "not applicable", "reason": "SHA-512/224 is not implemented (include/nc_hash.h)"},
+  "wycheproof:hmac_sm3_test.json": {"status": "not applicable", "reason": "SM3 is not implemented (include/nc_hash.h lists every hash function of the library)"},
+  "acvp:HMAC-SHA-1-1.0": {"status": "not applicable", "reason": "SHA-1 is not implemented (include/nc_hash.h)"},
+  "acvp:HMAC-SHA-1-2.0": {"status": "not applicable", "reason": "SHA-1 is not implemented (include/nc_hash.h)"},
+  "acvp:HMAC-SHA2-512-224-1.0": {"status": "not applicable", "reason": "SHA-512/224 is not implemented (include/nc_hash.h)"},
+  "acvp:HMAC-SHA2-512-224-2.0": {"status": "not applicable", "reason": "SHA-512/224 is not implemented (include/nc_hash.h)"}
+ },
+ "external_suites_none": {
+  "accordion": "no Wycheproof file or ACVP directory of the catalogue concerns HCTR2 or its variants",
+  "faest": "no Wycheproof file or ACVP directory of the catalogue concerns FAEST",
+  "hqc": "no Wycheproof file or ACVP directory of the catalogue concerns HQC",
+  "keys": "the key encodings are covered per algorithm (the Wycheproof *_pem / *_asn files are mapped to x25519 and ecdh); no catalogue entry concerns ML-KEM, ML-DSA or SLH-DSA key encodings",
+  "mayo": "no Wycheproof file or ACVP directory of the catalogue concerns MAYO",
+  "mqom": "no Wycheproof file or ACVP directory of the catalogue concerns MQOM",
+  "qruov": "no Wycheproof file or ACVP directory of the catalogue concerns QR-UOV",
+  "rijndael256": "no Wycheproof file or ACVP directory of the catalogue concerns Rijndael-256",
+  "sdith": "no Wycheproof file or ACVP directory of the catalogue concerns SDitH",
+  "snova": "no Wycheproof file or ACVP directory of the catalogue concerns SNOVA",
+  "sqisign": "no Wycheproof file or ACVP directory of the catalogue concerns SQIsign",
+  "uov": "no Wycheproof file or ACVP directory of the catalogue concerns UOV",
+  "wgcm": "no Wycheproof file or ACVP directory of the catalogue concerns wGCM"
+ }
+}

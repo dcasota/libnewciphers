@@ -10,6 +10,10 @@
 # 3. The hardening rules of the workflows hold: every action is pinned to a full commit id
 #    followed by a comment with its release, and no workflow uses the event that runs with
 #    write access and secrets on code from a fork.
+# 4. The test-vector coverage inventory holds and docs/VECTOR_COVERAGE.md is current: every
+#    vector file is read by a test, the declared per-language expectations hold (skill
+#    vector-coverage-inventory, docs/CONVENTIONS.md). Needs Python 3.8 or newer; the
+#    interpreter is $PYTHON, default python3.
 #
 # Every check runs; the exit status is 1 if one of them failed.
 set -uo pipefail
@@ -77,6 +81,16 @@ if [ "$uses" -eq 0 ]; then
   fail "no 'uses:' line found in .github/workflows (did the check stop matching?)"
 elif [ "$wf_bad" -eq 0 ]; then
   echo "ok   $uses action references pinned to a commit id, no pull_request_target"
+fi
+
+# ---- 4. test-vector coverage inventory ----------------------------------------------------
+py="${PYTHON:-python3}"
+inv=.claude/skills/vector-coverage-inventory/scripts/inventory.py
+if out="$("$py" -I "$inv" --check --against docs/VECTOR_COVERAGE.md 2>&1)"; then
+  echo "ok   ${out##*$'\n'}"
+else
+  echo "$out"
+  fail "test-vector coverage inventory (see the lines above; procedure in .claude/skills/vector-coverage-inventory/SKILL.md)"
 fi
 
 exit "$bad"
