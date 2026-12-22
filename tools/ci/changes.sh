@@ -28,6 +28,9 @@
 #   integrations/openssl-provider/        OpenSSL provider
 #   .github/ tools/ci/                    everything (the checks themselves changed)
 #   *.md docs/ LICENSE .gitignore .gitattributes    no job (the hygiene job always runs)
+#   .claude/skills/                       no job (project skills for Claude Code; the inventory
+#                                         check of tools/ci/check-tree.sh runs in the hygiene
+#                                         job, which always runs)
 #   tools/release/check_exports.py        C library (its jobs check the exports of the shared
 #                                         library with it); and the release dry run, as below
 #   tools/release/ tools/ct/              no job of this workflow: these are exercised by the
@@ -49,6 +52,7 @@ else
     case "$f" in
       .github/*|tools/ci/*)            ci_paths+=("$f") ;;
       *.md|docs/*|LICENSE|.gitignore|.gitattributes) ;;
+      .claude/skills/*)                ;;
       tests/kat/*)                     c=true; rust=true; python=true ;;
       src/*|include/*|CMakeLists.txt)  c=true; python=true; provider=true ;;
       tests/*)                         c=true ;;
