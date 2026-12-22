@@ -28,9 +28,36 @@ built from AES). NIST advanced it to round 3 of the Additional PQC Signatures pr
     to the tag's templates (`faest_aes.c.in`, `faest_param.c.in`, `faest_param.h.in`) with the
     values of the tag's `meson.build` substituted, and the 228 values of `parameters.h` are
     the values of `meson.build`;
-  - **not reproduced:** the eight `tables_*.h`. They are written by the tag's
-    `tables/vole_mult_tables.cpp`, which was not built here. They are taken from the package
-    as they are; the known-answer tests below depend on them.
+  - the eight `tables_*.h` were **reproduced** on 2026-12-22 and are byte-identical to the
+    vendored files. They are written by the tag's `tables/vole_mult_tables.cpp`. How: a fresh
+    clone of the tag in an empty directory (Linux, GCC 12.5; `git clone --branch v3.1.0
+    --depth 1`, `HEAD` = `859768a9393e0f007c0ebf3840c11fea1ac4bfc2`); `parameters.h`, which
+    the generator includes and upstream writes with meson, written into the clone from the
+    values of the tag's `meson.build` (231 macros, equal to the vendored `parameters.h`);
+    then
+
+    ```sh
+    g++ -std=c++17 -O2 -o vole_mult_tables tables/vole_mult_tables.cpp   # no warning
+    for p in 128s 128f 192s 192f 256s 256f em_192s em_192f; do
+      ./vole_mult_tables --preset $p --emit-c tables_$p.h && cmp tables_$p.h <repo>/src/faest/upstream/tables_$p.h
+    done
+    ```
+
+    SHA-256 of the generator source: `be86cf83d69aa0eb8be73837d5bb0497df522f94e88c00a8f0d57cbf2094e241`.
+    SHA-256 of the generated and of the vendored file, equal in every case:
+
+    | File | SHA-256 |
+    |---|---|
+    | `tables_128s.h` | `28953c2bd37c8979a3a357b548f4acb867ea484b280a4d2f50e3e26c588a9fce` |
+    | `tables_128f.h` | `a06d9a8a5913a8ffc5aad7293bd4e2c18561e693134ed19131c42048b90dce0a` |
+    | `tables_192s.h` | `b2cac35f35453b9ecc50ab675ef9fa10bd46f7d937fd8ac92a9d3aa56591ba66` |
+    | `tables_192f.h` | `f455b997ee96e6db60138457abc17578e4039b0ae8818491786e50ee4235ba24` |
+    | `tables_256s.h` | `0bb03db65a183d4b104140c02f25cb4823c6fae0598ea1265e8faf7b12db4cfd` |
+    | `tables_256f.h` | `3ae658672cdee566963922b7a86d0acc922c4557f30b28f357ca09ba824b460d` |
+    | `tables_em_192s.h` | `6b8c0986b2bcdcce0df3dd4b37a2c2d4a6a6a7fd358f5eb7f2842e3d0e4be3ae` |
+    | `tables_em_192f.h` | `e6816bfeda61556af03b7efb1d6489c2edd31638ab254af04cb8eb32557a0ab2` |
+
+    So every file under `upstream/` is now either identical to the tag or reproduced from it.
 - Known answers: the twelve `PQCsignKAT_faest_<ps>.rsp` of the v3.1.0 package have the same
   SHA-256 as those of the NIST round-3 package (`FAEST_round3.zip`,
   SHA-256 `cd3d2228db4244a825e8931daf90c1ca6f795184339358f1b32c4f14fd64bc48`, which matched
@@ -105,18 +132,26 @@ that upstream's meson build generates) and in `CMakeLists.txt`:
 | Field arithmetic, prover, verifier, VOLE and leaf hash | `avx2` (AVX2 + PCLMULQDQ), `sse2` | `neon` | - |
 | Portable code, always in the library | C AES (Windows: CNG, see below), C helpers, `u64` fields | the same | the same |
 
-- **Selection is at run time**, once, by `upstream/cpu.c`: CPUID with the XGETBV check that
-  the operating system saves the AVX state (x86-64), `getauxval(AT_HWCAP)` (Linux/AArch64),
-  `IsProcessorFeaturePresent()` (Windows/AArch64); on macOS/AArch64 NEON and AES are taken as
-  present, as every Apple arm64 processor has them. No file is compiled with `-maes` or
+- **Selection is at run time, by the shared CPU feature module of the library**
+  (`src/common/nc_cpu.h`). FAEST has no detection code of its own: upstream's `cpu.c` is in
+  the tree unmodified and is not compiled, and `nc_faest_cpu.c` answers upstream's one
+  question, `cpu_supports()`, from `nc_cpu`. The mapping of upstream's capability bits is
+  SSE2 → `sse2`, AVX2 → `avx2` (which `nc_cpu` reports only if the operating system saves the
+  YMM state, XGETBV), AES-NI → `aes`, PCLMULQDQ → `pclmulqdq`, VAES → `vaes`, NEON → `asimd`,
+  ARMv8 AES → `aes`; AVX-512, VPCLMULQDQ and GFNI are answered "no". Nothing is cached in
+  FAEST: upstream's once-only choice of the field backend (made in a constructor) is replaced
+  by a choice at every call (`upstream/field_dispatch.c`, marked change). Therefore the
+  environment variable **`NC_CPU_DISABLE`** and the test mask of `nc_cpu` apply to FAEST at
+  once, as `docs/CONVENTIONS.md` requires: `NC_CPU_DISABLE=avx2` gives the SSE2 field
+  arithmetic and AES-NI, `NC_CPU_DISABLE=aes` the C AES (Windows: CNG), `NC_CPU_DISABLE=all`
+  the completely portable code. No file is compiled with `-maes` or
   `-mavx2` except the objects of the `avx2` field backend (`-mavx2 -mpclmul`), which are only
   entered after the CPUID check; everything else carries per-function target attributes. The
   library therefore runs on a processor without any of the extensions.
 - **`__builtin_cpu_supports()` is not used.** Upstream uses it where it expects it to work,
   and with zig 0.17.1, the compiler of the release binaries, it always answers 0 on x86-64
   Linux: the library would silently run its portable code. `upstream/cpu.h` (marked change)
-  routes every check to `cpu_supports()` of `cpu.c`. When `nc_common` gets a shared CPU
-  detection module, this is the place to switch over.
+  routes every check to `cpu_supports()`.
 - **Not compiled:** upstream's AVX-512F / AVX-512BW / VPCLMULQDQ field and helper code and
   its GFNI transpose. Valgrind cannot execute these instructions, so the constant-time check
   of this library could not cover them, and no test machine of the project is guaranteed to
@@ -133,7 +168,13 @@ that upstream's meson build generates) and in `CMakeLists.txt`:
   evidence with the option on: the complete FAEST test (known answers with VAES, and every
   other implementation forced) passed on one machine, a Core i9-13905H, on 2026-12-20, with
   MinGW GCC 13.2, with zig 0.17.1 for Windows, and with GCC 12.5 on Linux. It is not built by
-  the release workflow, so the release binaries do not contain it.
+  the release workflow, so the release binaries do not contain it. **This code has no timing
+  evidence of any kind** (no Valgrind run, no dudect run), and the reason is the tool, not a
+  finding: the Valgrind in use lacks VAES. Do not switch the option on where timing matters.
+  State on 2026-12-22: a newer, pinned Valgrind is proposed for the project (pull request 2,
+  branch `ct-arm64`) and is not merged; until a Valgrind that reports VAES is in use, this
+  stays as it is, and so does the gap for `faest_192f` with the AVX2 field arithmetic on the
+  release compiler (`docs/CT_EVIDENCE.md`, section 8).
 - **Windows CNG:** on Windows, upstream's fallback AES for a processor *without* AES
   instructions is CNG (`BCryptEncrypt`, AES-ECB), not its C AES; `bcrypt` stays a link
   dependency for that reason. With faest-ref 3.0.0 this was the AES of every arm64 Windows
@@ -149,20 +190,21 @@ that upstream's meson build generates) and in `CMakeLists.txt`:
   Valgrind, and on which processors, is in `docs/CT_EVIDENCE.md`; nothing was run on ARM.
 - **Test selectors:** `nc_faest_internal.h` (private, not installed) lets test programs force
   a field backend and an instruction set level and ask which implementation the next call
-  uses. They can only remove capabilities.
+  uses. They can only remove capabilities, and they act after `nc_cpu`: what `NC_CPU_DISABLE`
+  or the test mask of `nc_cpu` removed is gone for them too.
 
 ## Changes from upstream
 
 `upstream/` holds the package's sources; no generator runs at build time. Every change inside
 an upstream file is marked with a comment that starts with `libnewciphers:`.
 
-Changed files (11 marked changes in 5 shared files, 3 in each of the 12 `faest_<ps>.c`):
+Changed files (7 marked changes in 4 shared files, 3 in each of the 12 `faest_<ps>.c`):
 
 | File | Change | Why |
 |---|---|---|
-| `cpu.h` | one block at the end redefines every `CPU_SUPPORTS_*` macro as a call of `cpu_supports()`, and as 0 for AVX-512, GFNI, VPCLMULQDQ | no `__builtin_cpu_supports()` (zig); the tests can switch every path off; the code that is not compiled is never selected |
-| `cpu.c` | detection also for GCC/clang on Windows/AArch64 (`__aarch64__`, numeric `PF_ARM_*` values); detection for macOS/AArch64; the capability mask `nc_faest_cpu_mask` and `nc_faest_cpu_detected()` | upstream detects nothing on these two platforms (it tests `_M_ARM64`, which MinGW compilers do not define, and has no Apple code), so ARMv8 AES would never be selected there; test selector |
-| `field_dispatch.c` | the override `nc_faest_field_force`, read in `faest_get_field_backend()` | test selector |
+| `cpu.h` | one block at the end redefines every `CPU_SUPPORTS_*` macro as a call of `cpu_supports()`, and as 0 for AVX-512, GFNI, VPCLMULQDQ | no `__builtin_cpu_supports()` (zig); one detection for the whole library; a mask can switch every path off; the code that is not compiled is never selected |
+| `cpu.c` | **unmodified and not compiled.** `nc_faest_cpu.c` (a libnewciphers file) provides `cpu_supports()` instead | upstream's CPUID / `getauxval` code would be a second detection next to `nc_cpu`, would ignore `NC_CPU_DISABLE`, and detects nothing on macOS/arm64 and with MinGW compilers on Windows/arm64. (Until 2026-12-22 this file was compiled with local changes for these two platforms.) |
+| `field_dispatch.c` | `faest_get_field_backend()` chooses at every call, through `cpu_supports()`, asks for SSE2 and NEON instead of assuming them, and honours the override `nc_faest_field_force`; upstream's cached choice and its constructor are compiled out | the masks of `nc_cpu` must take effect at once and must reach the portable backend; test selector |
 | `aes.c` | Windows CNG backend: a block count that the 32-bit `ULONG` length would truncate is an error; `const` dropped explicitly for `BCryptEncrypt` | kept from the previous import; upstream still multiplies into a `ULONG` |
 | `aes.c` | `w_out` in `aes_extend_witness_7` is declared unconditionally (was under `!NDEBUG`) | kept from the previous import; `assert()` is always checked in this build |
 | `macros.h` | `faest_declassify()` goes through `NC_CT_DECLASSIFY` (`include/nc_ct.h`) | kept from the previous import: one switch for normal / strict / audit mode |
@@ -213,9 +255,9 @@ errors are returned and stack buffers are cleared on the way out. libnewciphers 
 - `rand_bytes()` failures set a per-call flag that turns the result into `NC_ERR` with wiped
   outputs.
 
-The state of a call is per thread (`_Thread_local`); nothing is shared between threads except
-the two write-once caches of the detected processor capabilities and of the selected field
-backend (C11 atomics, `InitOnceExecuteOnce` on Windows).
+The state of a call is per thread (`_Thread_local`); FAEST shares nothing between threads.
+(The detected processor features are cached by `nc_cpu`, in one atomic word; FAEST keeps no
+copy and no selected backend.)
 
 `tests/test_faest.c` makes **every single** allocation of a signature and of a verification
 fail in turn (GNU ld `--wrap=malloc`, no hook in the library) for the six "f" sets, with the
@@ -245,6 +287,15 @@ of the round-3 package are the same files (see "Upstream").
   the SHA-256 of the text with the SHA-256 of the complete official file.
 - with `NC_FAEST_REQUIRE_HW=1` in the environment (set by the release workflow) fails if the
   library did not select hardware AES and a SIMD field backend.
+- masks features in the shared CPU feature module (`nc_cpu_internal_set_mask`) and checks
+  that FAEST follows at once and reproduces the same records: AES masked (the selection must
+  be the C AES or Windows CNG), AVX2 masked (x86-64: no AVX2 and no VAES in the selection),
+  everything masked (the selection must be `fields=u64 aes=c|cng simd=c`), and the selection
+  must be the original one after the mask is removed.
+- as `test_faest cpu-env` (ctest name `faest_cpu_env`) puts `NC_CPU_DISABLE=all` into its
+  environment before the first call into the library: the library's own selection must then
+  be the portable code, and it must reproduce the known answers. Both checks run on every
+  platform of the pull-request and release workflows.
 - if the library's *own* AES is upstream's C AES (a build with `-DNC_FAEST_HWACCEL=OFF`, or a
   processor without AES instructions; not on Windows), announces a **reduced run**: only the
   six "f" sets, one key pair in the round trip, the first known-answer record, the

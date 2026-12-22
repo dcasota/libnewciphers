@@ -27,10 +27,25 @@
  *     runs 1 to 4 for the six "f" parameter sets only, with one key pair in the round trip,
  *     the first known-answer record, and the allocation-failure test for two sets.
  *     NC_FAEST_SLOW=1 in the environment runs everything regardless.
+ *  7. Shared CPU feature module (src/common/nc_cpu.h). FAEST has no detection of its own: its
+ *     code asks nc_cpu. The test masks features there (nc_cpu_internal_set_mask) and checks
+ *     that FAEST follows at once and still reproduces the known answers: AES masked (no
+ *     hardware AES any more), AVX2 masked (x86-64: SSE2 fields and helpers, AES-NI), and
+ *     everything masked (the completely portable code: u64 fields, C helpers, C AES or
+ *     Windows CNG).
+ *     `test_faest cpu-env` (ctest: faest_cpu_env) puts NC_CPU_DISABLE=all into the environment
+ *     of the process before the first call into the library. The library's OWN selection
+ *     must then be the portable code, and it must reproduce the known answers; nothing else
+ *     is run in this mode.
  * The test reads the vectors from the current directory (ctest runs it in tests/kat/faest). */
+#define _DEFAULT_SOURCE 1 /* setenv() */
 #include "nc_faest.h"
 #include "nc_faest_internal.h"
+#include "nc_cpu.h"
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -728,11 +743,93 @@ static const impl_t IMPLS[] = {
 
 static double seconds_since(clock_t t0) { return (double)(clock() - t0) / CLOCKS_PER_SEC; }
 
-int main(void) {
+/* Known answers with whatever the library selects now. With upstream's C AES: the first record
+ * of the six "f" sets (or of 128f alone if only_128f); otherwise all 12 sets, KAT_N records.
+ * Prints one line that starts with `what`. Returns the number of failures. */
+static int kat_now(const char* what, int only_128f) {
+  char desc[96];
+  const int slow = strcmp(nc_faest_internal_aes_name(), "c") == 0;
+  const int recs = slow ? 1 : KAT_N;
+  int sets = 0, bad = 0;
+  clock_t t0 = clock();
+  impl_describe(desc, sizeof(desc));
+  for (size_t i = 0; i < sizeof(PARAMS) / sizeof(PARAMS[0]); i++) {
+    if (slow && PARAMS[i].name[strlen(PARAMS[i].name) - 1] != 'f') continue;
+    if (slow && only_128f && strcmp(PARAMS[i].name, "128f") != 0) continue;
+    bad += test_kat(&PARAMS[i], 0, recs);
+    sets++;
+  }
+  printf("%s: %s: KAT, %d parameter set%s x %d record%s field by field: %s (%.1f s)\n", what, desc, sets,
+         sets == 1 ? "" : "s", recs, recs == 1 ? "" : "s", bad ? "FAIL" : "ok", seconds_since(t0));
+  fflush(stdout);
+  return bad;
+}
+
+static int is_portable_selection(void) {
+  const char* aes = nc_faest_internal_aes_name();
+  return strcmp(nc_faest_internal_fields_name(), "u64") == 0 && strcmp(nc_faest_internal_simd_name(), "c") == 0 &&
+         (strcmp(aes, "c") == 0 || strcmp(aes, "cng") == 0);
+}
+
+/* The test mask of the shared CPU feature module must govern FAEST. */
+static int test_nc_cpu_mask(const char* automatic) {
+  int fails = 0;
+  char desc[96];
+  const uint32_t have = nc_cpu_internal_features();
+
+  if (nc_cpu_internal_set_mask(NC_CPU_X86_AES | NC_CPU_ARM_AES) != 0) FAIL("a CPU test mask was already set");
+  {
+    const char* aes = nc_faest_internal_aes_name();
+    if (strcmp(aes, "c") != 0 && strcmp(aes, "cng") != 0)
+      FAIL("nc_cpu mask: AES masked, but FAEST still selects aes=%s", aes);
+    fails += kat_now("nc_cpu mask, AES masked", 1);
+  }
+  if (have & NC_CPU_X86_AVX2) {
+    nc_cpu_internal_set_mask(NC_CPU_X86_AVX2);
+    impl_describe(desc, sizeof(desc));
+    if (strstr(desc, "avx2") != NULL || strstr(desc, "vaes") != NULL)
+      FAIL("nc_cpu mask: AVX2 masked, but FAEST selects %s", desc);
+    fails += kat_now("nc_cpu mask, AVX2 masked", 0);
+  }
+  nc_cpu_internal_set_mask(NC_CPU_ALL);
+  if (!is_portable_selection())
+    FAIL("nc_cpu mask: everything masked, but FAEST selects %s", impl_describe(desc, sizeof(desc)));
+  fails += kat_now("nc_cpu mask, everything masked", 0);
+  nc_cpu_internal_set_mask(0);
+  if (strcmp(impl_describe(desc, sizeof(desc)), automatic) != 0)
+    FAIL("nc_cpu mask removed, but the selection is %s, not %s", desc, automatic);
+  return fails;
+}
+
+/* `test_faest cpu-env`: NC_CPU_DISABLE=all in the environment before the first library call. */
+static int test_cpu_env(void) {
+  int fails = 0;
+  char desc[96];
+#if defined(_WIN32)
+  if (SetEnvironmentVariableA("NC_CPU_DISABLE", "all") == 0) FAIL("cannot set NC_CPU_DISABLE");
+#else
+  if (setenv("NC_CPU_DISABLE", "all", 1) != 0) FAIL("cannot set NC_CPU_DISABLE");
+#endif
+  aes_init_sbox();
+  impl_describe(desc, sizeof(desc));
+  if (nc_cpu_internal_env_mode() == 1) {
+    printf("NC_CPU_DISABLE=all: implementation selected by the library: %s\n", desc);
+    if (!is_portable_selection()) FAIL("NC_CPU_DISABLE=all, but FAEST selects %s", desc);
+  } else {
+    printf("NC_CPU_DISABLE is not read in this build or process (mode %d); selection: %s\n",
+           nc_cpu_internal_env_mode(), desc);
+  }
+  fails += kat_now("NC_CPU_DISABLE=all", 0);
+  printf(fails ? "FAILED (%d)\n" : "FAEST cpu-env test passed\n", fails);
+  return fails ? 1 : 0;
+}
+
+int main(int argc, char** argv) {
   int fails = 0;
   char automatic[96], desc[96];
   char seen[N_IMPLS + 1][96];
   size_t n_seen = 0;
+  if (argc > 1 && strcmp(argv[1], "cpu-env") == 0) return test_cpu_env();
   /* NC_FULL_KAT=1: also regenerate all 100 records of every official file (digest comparison) */
   const char* env = getenv("NC_FULL_KAT");
   int full        = 0;
@@ -817,6 +914,8 @@ int main(void) {
   }
   if (strcmp(impl_describe(desc, sizeof(desc)), automatic) != 0)
     FAIL("the selection was not restored (%s)", desc);
+
+  fails += test_nc_cpu_mask(automatic);
 
 #if defined(NC_FAEST_TEST_WRAP_MALLOC)
   /* The AES and the EM set of every security level; the "s" sets run the same code with other

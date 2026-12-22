@@ -6,8 +6,12 @@
  * implementation that is compiled into the library, and to say in their output which one a
  * normal call uses on the machine they run on.
  *
- * The library chooses by itself, once, from what the processor reports (upstream/cpu.c,
- * upstream/field_dispatch.c). Two things are chosen independently of each other:
+ * The library chooses by itself from what the shared CPU feature module allows
+ * (src/common/nc_cpu.h, through nc_faest_cpu.c; upstream/field_dispatch.c), at every use and
+ * without a cache. The selectors below act AFTER that module: what NC_CPU_DISABLE or the test
+ * mask of nc_cpu removed is gone for them as well ("the processor" below means: what nc_cpu
+ * reports). Two things are chosen (with the field backend on AUTO, an instruction set level
+ * also limits the choice of the field backend):
  *
  *  1. the FIELD ARITHMETIC backend (prover, verifier, VOLE hash, leaf hash): one of
  *     u64 (portable C), sse2, avx2 (AVX2 + PCLMULQDQ), neon;

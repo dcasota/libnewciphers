@@ -52,11 +52,6 @@ bool faest_is_field_backend_supported(const char* name) {
 }
 #endif
 
-/* libnewciphers: backend forced by the tests (nc_faest_internal.h, nc_faest.c); NULL = the
- * selection below. A plain variable: set by test programs while no other thread is inside the
- * library. */
-const faest_field_backend_t* nc_faest_field_force = NULL;
-
 const faest_field_backend_t* faest_select_field_backend(void) {
 #if defined(FAEST_HAVE_BACKEND_AVX512)
   if (CPU_SUPPORTS_AVX512F && CPU_SUPPORTS_VPCLMULQDQ && CPU_SUPPORTS_AVX2 && CPU_SUPPORTS_PCLMUL) {
@@ -97,6 +92,44 @@ const faest_field_backend_t* faest_select_field_backend(void) {
 #endif
 }
 
+/* libnewciphers: the selection is made on every call and is not cached, and it asks only
+ * cpu_supports(), which is answered by the shared CPU feature module of the library
+ * (../nc_faest_cpu.c, src/common/nc_cpu.h). So the environment variable NC_CPU_DISABLE and
+ * the test mask of that module apply to the field arithmetic at once, as they do to every
+ * other accelerated path of the library (docs/CONVENTIONS.md). Differences from upstream's
+ * faest_select_field_backend() above, which is no longer called: SSE2 and NEON are asked for
+ * instead of assumed, so that a masked processor gets the portable backend; no AVX-512 and no
+ * "vector" backend (not built). The backends exchange bytes only, so a selection that changes
+ * between two calls of one operation (possible only while a test changes the mask) cannot
+ * mix representations.
+ * nc_faest_field_force: backend forced by the tests (nc_faest_internal.h, nc_faest.c); NULL =
+ * the selection. A plain variable, set by test programs while no other thread is inside the
+ * library. */
+const faest_field_backend_t* nc_faest_field_force = NULL;
+
+const faest_field_backend_t* faest_get_field_backend(void) {
+  if (nc_faest_field_force) {
+    return nc_faest_field_force;
+  }
+#if defined(FAEST_HAVE_BACKEND_AVX2)
+  if (CPU_SUPPORTS_AVX2 && CPU_SUPPORTS_PCLMUL) {
+    return &faest_backend_avx2;
+  }
+#endif
+#if defined(FAEST_HAVE_BACKEND_SSE2)
+  if (CPU_SUPPORTS_SSE2) {
+    return &faest_backend_sse2;
+  }
+#endif
+#if defined(FAEST_HAVE_BACKEND_NEON)
+  if (CPU_SUPPORTS_NEON) {
+    return &faest_backend_neon;
+  }
+#endif
+  return &faest_backend_u64;
+}
+
+#if 0 /* libnewciphers: upstream's cached selection and its constructor, replaced by the function above */
 #if defined(_WIN32)
 #include <windows.h>
 
@@ -112,9 +145,6 @@ static BOOL CALLBACK initialize_field_backend(PINIT_ONCE once, PVOID parameter, 
 }
 
 const faest_field_backend_t* faest_get_field_backend(void) {
-  if (nc_faest_field_force) { /* libnewciphers: see above */
-    return nc_faest_field_force;
-  }
   InitOnceExecuteOnce(&backend_once, initialize_field_backend, NULL, NULL);
   return selected_backend;
 }
@@ -127,9 +157,6 @@ static const faest_field_backend_t* selected_backend;
 #endif
 
 const faest_field_backend_t* faest_get_field_backend(void) {
-  if (nc_faest_field_force) { /* libnewciphers: see above */
-    return nc_faest_field_force;
-  }
 #if defined(HAVE_STDATOMIC)
   const faest_field_backend_t* backend =
       atomic_load_explicit(&selected_backend, memory_order_acquire);
@@ -153,6 +180,7 @@ ATTR_CONSTRUCTOR static void init_field_backend(void) {
   faest_get_field_backend();
 }
 #endif
+#endif /* libnewciphers */
 
 int aes_128_prover(uint8_t* a0_tilde, uint8_t* a1toi_tilde, const uint8_t* w,
                    const byte_matrix_t* V, const uint8_t* u_bar, const uint8_t* v_bar,

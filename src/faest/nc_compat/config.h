@@ -8,7 +8,7 @@
  * AVX-512 and GFNI code).
  *
  * A HAVE_<isa> macro means "compile the code for this instruction set extension". Whether that
- * code RUNS is decided at run time: upstream/cpu.c detects the processor, see there. The
+ * code RUNS is decided at run time, by the shared CPU feature module (../nc_faest_cpu.c). The
  * functions carry target attributes; no -maes / -mavx2 is given for these files. (The field
  * arithmetic is different: it is compiled once per backend, see CMakeLists.txt.)
  *

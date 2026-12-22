@@ -316,25 +316,23 @@ bool cpu_supports(unsigned int caps);
 #define CPU_SUPPORTS_VPCLMULQDQ 0
 #endif
 
-/* libnewciphers: every run-time check goes through cpu_supports() (cpu.c), with every compiler
- * and on every platform; nothing above this block decides any more.
+/* libnewciphers: every run-time check goes through cpu_supports(), with every compiler and on
+ * every platform; nothing above this block decides any more. cpu_supports() is implemented in
+ * ../nc_faest_cpu.c on top of the shared CPU feature module of the library
+ * (src/common/nc_cpu.h); upstream's cpu.c is not compiled.
  *
  * Why: upstream uses __builtin_cpu_supports() wherever it expects it to work. With zig 0.17.1,
  * the compiler of the release binaries (tools/release), that builtin always answers 0 on
  * x86-64 Linux, and the library would silently run its portable code there. (faest-ref 3.0.0
- * had the switch WITHOUT_BUILTIN_CPU_SUPPORTS for this; 3.1.0 does not.) cpu_supports() asks
- * the processor or the operating system directly: CPUID including the XGETBV check that the
- * operating system saves the AVX state, getauxval(AT_HWCAP) on Linux/ARM,
- * IsProcessorFeaturePresent() on Windows/ARM.
+ * had the switch WITHOUT_BUILTIN_CPU_SUPPORTS for this; 3.1.0 does not.) And the library has
+ * one detection, with one way to switch features off (NC_CPU_DISABLE, the test mask), which
+ * must hold for FAEST too (docs/CONVENTIONS.md).
  *
  * The redefinitions also
  *  - drop the compile-time shortcuts (SSE2 on x86-64, NEON on AArch64, __ARM_FEATURE_AES), so
- *    that the capability mask of the tests (nc_faest_internal.h) can switch every path off and
- *    the portable code is testable on every machine;
+ *    that a mask can switch every path off and the portable code is testable on every machine;
  *  - answer 0 for AVX-512, GFNI and VPCLMULQDQ, whose code is not compiled
- *    (nc_compat/config.h).
- *
- * To be replaced by the shared CPU detection of nc_common once that module exists. */
+ *    (nc_compat/config.h). */
 #undef CPU_SUPPORTS_SSE2
 #undef CPU_SUPPORTS_AVX2
 #undef CPU_SUPPORTS_AVX512F

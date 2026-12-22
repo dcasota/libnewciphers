@@ -44,19 +44,8 @@ static unsigned int init_caps(void) {
   return caps;
 }
 
-/* libnewciphers: also for GCC and clang on Windows/ARM64 (MinGW-w64; they define __aarch64__
- * and not _M_ARM64, upstream's test is for MSVC), and numeric values where the SDK headers of
- * the toolchain do not have the constants. Without this the detection found nothing on
- * windows-arm64 and the ARMv8 AES code was never selected. */
-#elif defined(_M_ARM64) || defined(_M_ARM64EC) || defined(_M_ARM) ||                               \
-    (defined(_WIN32) && defined(__aarch64__))
+#elif defined(_M_ARM64) || defined(_M_ARM64EC) || defined(_M_ARM)
 #include <windows.h>
-#if !defined(PF_ARM_NEON_INSTRUCTIONS_AVAILABLE)
-#define PF_ARM_NEON_INSTRUCTIONS_AVAILABLE 19
-#endif
-#if !defined(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE)
-#define PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE 30
-#endif
 
 static unsigned int init_caps(void) {
   unsigned int caps = 0;
@@ -67,15 +56,6 @@ static unsigned int init_caps(void) {
     caps |= CPU_CAP_ARM_AES;
   }
   return caps;
-}
-
-/* libnewciphers: macOS on Apple silicon. Upstream has no detection for it and relies on the
- * compiler being told the processor (__ARM_FEATURE_AES). Every Apple arm64 processor has NEON
- * and the AES instructions (as src/aead/aead_hw.h assumes too). */
-#elif defined(__APPLE__) && defined(__aarch64__)
-
-static unsigned int init_caps(void) {
-  return CPU_CAP_NEON | CPU_CAP_ARM_AES;
 }
 
 #elif (defined(__x86_64__) || defined(__i386__) || defined(_M_IX86) ||                             \
@@ -242,15 +222,6 @@ ATTR_CONSTRUCTOR static void do_init_caps(void) {
 }
 #endif
 
-/* libnewciphers: capability mask for the tests (nc_faest_internal.h, nc_faest.c). It can only
- * take capabilities away. A plain variable: set by test programs while no other thread is
- * inside the library. */
-unsigned int nc_faest_cpu_mask = ~0u;
-
-unsigned int nc_faest_cpu_detected(void) {
-  return cpu_capabilities();
-}
-
 bool cpu_supports(unsigned int caps) {
-  return (cpu_capabilities() & nc_faest_cpu_mask & caps) == caps;
+  return (cpu_capabilities() & caps) == caps;
 }

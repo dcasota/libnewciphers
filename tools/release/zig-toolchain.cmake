@@ -89,8 +89,8 @@ set(CMAKE_C_FLAGS_INIT "-g0")
 # takes its portable path when built with this toolchain: correct results, wrong speed, and no
 # test fails. Nothing in the library uses the builtin: FAEST's upstream code did (faest-ref
 # 3.0.0, where this file set upstream's switch WITHOUT_BUILTIN_CPU_SUPPORTS for linux-x86_64);
-# since the update to faest-ref 3.1.0 src/faest/upstream/cpu.h routes every check to CPUID /
-# getauxval / IsProcessorFeaturePresent on every platform, and the FAEST test fails in the
+# since the update to faest-ref 3.1.0 src/faest/upstream/cpu.h routes every check to the shared
+# CPU feature module (src/common/nc_cpu.c) on every platform, and the FAEST test fails in the
 # release workflow if hardware AES was not selected (NC_FAEST_REQUIRE_HW). No compiler
 # definition is needed here any more.
 
