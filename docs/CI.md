@@ -239,20 +239,38 @@ need a `cargo fmt` run in the same change. Excluded from formatting, with
 upstream copies whose SHA-256 is recorded next to them) and the constant tables of FAEST,
 SNOVA and MAYO (one row of the C source per line). `nc_keys/src/alg_table.rs` is generated
 by `src/keys/tools/gen_algs.py` in rustfmt's layout and is checked like any other file.
+Both entries run `cargo clippy --workspace --all-targets --locked -- -D warnings`, each with
+the clippy of its own release (the lints differ between releases). `src_rust/clippy.toml`
+sets `msrv = "1.83"`, so that clippy proposes no API newer than the minimum version (for
+example `as_chunks` or `is_multiple_of`). No lint group is switched off for a crate as a
+whole by this check; where a lint is allowed, the attribute sits on the item and gives its
+reason on the same or the line before. The allowances are: `clippy::needless_range_loop` on
+three matrix computations of the SQIsign LLL code and on one loop whose index changes in its
+body (a false positive), `clippy::too_many_arguments` on functions whose parameters are those
+of RFC 9180 or of the C function they port, `clippy::large_enum_variant` on two cipher enums
+(boxing would move round keys to the heap), `clippy::module_inception` on two SQIsign modules
+named after their C files, and `clippy::duplicate_mod` on the shared SQIsign sources that
+each security level compiles with its own parameters. Allowances that were in the tree
+before stay: the crate-level `clippy::needless_range_loop` of `nc_faest`, the module-level
+ones of `nc_sqisign` (`mp`: index loops and argument counts; `ec`, `hd`: `needless_return`
+and argument counts; `verification`: `needless_return`), and `clippy::all` on generated
+or vendored code (fiat-crypto, the SQIsign field files).
 
-Does not cover: clippy (the tree does not pass it, see
-[Known defects](#known-defects-found-by-this-workflow)); the ignored tests (the FAEST tests
-with all 100 records); `NC_FULL_KAT=1`; cargo features that are off by default; `cargo
+Does not cover: the ignored tests (the FAEST tests with all 100 records); `NC_FULL_KAT=1`;
+cargo features that are off by default (clippy runs on the default features too); `cargo
 audit`; other targets than Linux x86_64; Rust versions between the two; timing.
 
 ### rustls integration
 
 Covers: `cargo test --release --locked` in `integrations/rustls`, with Rust 1.100.1 and
 with Rust 1.85.0 (the minimum version its manifest declares); `cargo fmt -- --check` with
-the rustfmt of Rust 1.100.1 (stable entry only, as for the Rust port).
+the rustfmt of Rust 1.100.1 (stable entry only, as for the Rust port); `cargo clippy
+--all-targets --locked -- -D warnings` on both entries. The crate declares `rust-version =
+"1.85"`, which clippy takes as its minimum version. The `src_rust` crates it depends on are
+linted in the Rust port job, not here.
 
 Does not cover: the six tests against an installed OpenSSL, which are opt-in and ignored by
-default; the documentation example that is not compiled; clippy.
+default; the documentation example that is not compiled.
 
 ### Python port
 
@@ -435,11 +453,8 @@ CMake do not get the option.
 
 ### Checks that were left out because the tree does not pass them
 
-| Check | State of `main` | Measured with |
-|---|---|---|
-| clippy | not clean according to `LIMITATIONS.md`, "Rust port"; not counted again | |
-
-Each of them can become a step of the workflow once the tree passes it.
+None at present. The checks once listed here (`cargo fmt --check` in `src_rust` and
+`integrations/rustls`, clippy, `shellcheck` on two scripts) are steps of the workflow now.
 
 ### Two shell scripts did not pass `shellcheck` (fixed)
 
