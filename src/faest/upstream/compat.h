@@ -10,16 +10,13 @@
 #endif
 
 #include "macros.h"
+#include "endian_compat.h"
 
 #include <stddef.h>
 
+/* In case meson checks were not run, define HAVE_* for known good configurations here. When
+ * building for OQS, skip those where compat functions are provided by OQS. */
 #if !defined(HAVE_CONFIG_H) && !defined(OQS)
-/* In case meson checks were not run, define HAVE_* for known good configurations. We skip those if
- * building for OQS, as the compat functions from there can be used instead. */
-#if defined(__OpenBSD__)
-#include <sys/param.h>
-#endif /* __OpenBSD__ */
-
 #if !defined(HAVE_ALIGNED_ALLOC) && !defined(__APPLE__) && !defined(__MINGW32__) &&                \
     !defined(__MINGW64__) && !defined(_MSC_VER) && !defined(__ANDROID__) &&                        \
     (defined(_ISOC11_SOURCE) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L))
@@ -29,41 +26,102 @@
 #endif /* HAVE_ALIGNED_ALLOC */
 
 #if !defined(HAVE_EXPLICIT_BZERO) &&                                                               \
-    (GLIBC_CHECK(2, 25) || (defined(__OpenBSD__) && OpenBSD >= 201405) || FREEBSD_CHECK(11, 0) ||  \
-     NETBSD_CHECK(8, 0))
+    (GLIBC_CHECK(2, 25) || OPENBSD_CHECK(201405) || FREEBSD_CHECK(11, 0) || NETBSD_CHECK(8, 0))
 /* explicit_bzero was introduced in glibc 2.35, OpenBSD 5.5, FreeBSD 11.0 and NetBSD 8.0 */
 #define HAVE_EXPLICIT_BZERO
 #endif /* HAVE_EXPLICIT_BZERO */
 
-#if !defined(HAVE_TIMINGSAFE_BCMP) && ((defined(__OpenBSD__) && OpenBSD >= 201105) ||              \
-                                       FREEBSD_CHECK(12, 0) || MACOSX_CHECK(10, 12, 1))
+#if !defined(HAVE_MEMSET_EXPLICIT) && (GLIBC_CHECK(2, 43) || NETBSD_CHECK(11, 0))
+/* memset_explicit was introduced in glibc 2.43, NetBSD 11.0 */
+#define HAVE_MEMSET_EXPLICIT
+#endif
+
+#if !defined(HAVE_TIMINGSAFE_BCMP) &&                                                              \
+    (OPENBSD_CHECK(201105) || FREEBSD_CHECK(12, 0) || MACOSX_CHECK(10, 12, 1))
 /* timingsafe_bcmp was introduced in OpenBSD 4.9, FreeBSD 12.0, and MacOS X 10.12 */
 #define HAVE_TIMINGSAFE_BCMP
 #endif /* HAVE_TIMINGSAFE_BCMP */
+#endif /* !HAVE_CONFIG_H && !OQS */
 
+/* HAVE_* for compact functions not provided by OQS. */
+#if !defined(HAVE_CONFIG_H)
 #if !defined(HAVE_MEMPCPY) && GLIBC_CHECK(2, 1)
 /* mempcpy was introduced in glibc 2.1*/
 #define HAVE_MEMPCPY
 #endif /* HAVE_MEMPCPY */
 
-#if defined(__x86_64__) || defined(__i386__) || defined(_M_IX86) || defined(_M_AMD64)
+/* HAVE_* for compiler support.
+ * These macros define whether the compiler supports the compilation of these ISA extensions and the
+ * corresponding intrinsics. Runtime detection is provided by the CPU_SUPPORTS_ macros.
+ */
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_IX86) ||                                \
+    (defined(_M_X64) && !defined(_M_ARM64) && !defined(_M_ARM64EC))
 #if __has_include(<wmmintrin.h>)
 #define HAVE_AESNI
+#define HAVE_PCLMUL
 #endif
+
 #if __has_include(<emmintrin.h>)
 #define HAVE_SSE2
 #endif
+
 #if __has_include(<immintrin.h>)
 #define HAVE_AVX2
+#if __has_include(<avx512fintrin.h>)
+#define HAVE_AVX512F
+#if __has_include(<avx512bwintrin.h>)
+#define HAVE_AVX512BW
+#endif
 #endif
 
-#if GNUC_CHECK(9, 0) || CLANG_CHECK(8)
+#if __has_include(<gfniintrin.h>)
+#define HAVE_GFNI
+#endif
+#endif
+
+#if defined(HAVE_AESNI) && defined(HAVE_AVX2) && __has_include(<vaesintrin.h>)
+#define HAVE_VAES
+#endif
+
+#if GNUC_CHECK(9, 0) || CLANG_CHECK(8, 0)
 #define HAVE_MM_LOADU_SI64
 #endif
+#if defined(__x86_64__) || defined(_M_X64) || defined(__clang__)
+#define HAVE_MM_CVTSI128_SI64
 #endif
-#endif /* !HAVE_CONFIG_H && !OQS */
+#endif
 
-#if defined(HAVE_ALIGNED_ALLOC)
+#if defined(__aarch64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
+#define HAVE_NEON
+// TODO: fix detection of compiler support
+#if defined(FAEST_IS_LITTLE_ENDIAN) && (defined(__ARM_FEATURE_AES) || defined(__ARM_FEATURE_CRYPTO))
+#define HAVE_ARM_AES
+#endif
+#elif (defined(__arm__) || defined(_M_ARM)) && __has_include(<arm_neon.h>)
+#define HAVE_NEON
+#endif
+#endif /* !HAVE_CONFIG_H */
+
+#if defined(OQS)
+#include <oqs/common.h>
+#endif
+
+#if defined(OQS)
+#define faest_malloc(size) OQS_MEM_malloc((size))         // IGNORE memory-check
+#define faest_calloc(n, size) OQS_MEM_calloc((n), (size)) // IGNORE memory-check
+#define faest_free(ptr) OQS_MEM_insecure_free((ptr))      // IGNORE memory-check
+#else
+#include <stdlib.h>
+
+#define faest_malloc(size) malloc((size))
+#define faest_calloc(n, size) calloc((n), (size))
+#define faest_free(ptr) free((ptr))
+#endif
+
+#if defined(OQS)
+#define faest_aligned_alloc(alignment, size) OQS_MEM_aligned_alloc((alignment), (size))
+#define faest_aligned_free(ptr) OQS_MEM_aligned_free((ptr))
+#elif defined(HAVE_ALIGNED_ALLOC)
 #include <stdlib.h>
 
 #define faest_aligned_alloc(alignment, size) aligned_alloc((alignment), (size))
@@ -85,9 +143,9 @@ void* faest_aligned_alloc(size_t alignment, size_t size) ATTR_MALLOC(faest_align
 FAEST_END_C_DECL
 #endif /* HAVE_ALIGNED_ALLOC */
 
-#include "endian_compat.h"
-
-#if defined(HAVE_TIMINGSAFE_BCMP)
+#if defined(OQS)
+#define faest_timingsafe_bcmp(a, b, len) OQS_MEM_secure_bcmp((a), (b), (len))
+#elif defined(HAVE_TIMINGSAFE_BCMP)
 #include <string.h>
 
 #define faest_timingsafe_bcmp(a, b, len) timingsafe_bcmp((a), (b), (len))
@@ -102,10 +160,16 @@ int faest_timingsafe_bcmp(const void* a, const void* b, size_t len);
 FAEST_END_C_DECL
 #endif /* HAVE_TIMINGSAFE_BCMP */
 
-#if defined(HAVE_EXPLICIT_BZERO)
+#if defined(OQS)
+#define faest_explicit_bzero(ptr, len) OQS_MEM_cleanse(ptr, len)
+#elif defined(HAVE_EXPLICIT_BZERO)
 #include <string.h>
 
 #define faest_explicit_bzero(ptr, len) explicit_bzero((ptr), (len))
+#elif defined(HAVE_MEMSET_EXPLICIT)
+#include <string.h>
+
+#define faest_explicit_bzero(ptr, len) memset_explicit((ptr), 0, (len))
 #else
 FAEST_BEGIN_C_DECL
 
@@ -127,21 +191,8 @@ FAEST_END_C_DECL
 /**
  * Compatibility implementation of mempcpy
  */
-#if defined(_MSC_VER) || defined(__clang__)
-#define faest_mempcpy(dst, src, len) ((void*)(((uint8_t*)memcpy((dst), (src), (len))) + (len)))
-#else
-#define faest_mempcpy(dst, src, len) (memcpy((dst), (src), (len)) + (len))
-#endif
+void* faest_mempcpy(void* dst, const void* src, size_t n) ATTR_NONNULL_ARG(1, 2);
 #endif /* HAVE_MEMPCPY */
-
-#if defined(OQS)
-#include <oqs/common.h>
-
-#define faest_aligned_alloc(alignment, size) OQS_MEM_aligned_alloc((alignment), (size))
-#define faest_aligned_free(ptr) OQS_MEM_aligned_free((ptr))
-#define faest_timingsafe_bcmp(a, b, len) OQS_MEM_secure_bcmp((a), (b), (len))
-#define faest_explicit_bzero(ptr, len) OQS_MEM_cleanse(ptr, len)
-#endif
 
 #include <limits.h>
 #include <stdint.h>
@@ -183,9 +234,9 @@ ATTR_CONST static inline uint32_t rotr32(uint32_t n, unsigned int c) {
   c &= mask;
   return (n >> c) | (n << ((-c) & mask));
 }
-#endif
+#endif /* GNUC_CHECK(4, 9) */
 
-/* helper functions for byte parity: 0 if even number of bits are set, 1 if odd number of bts are
+/* helper functions for byte parity: 0 if even number of bits are set, 1 if odd number of bits are
  * set */
 #if __has_builtin(__builtin_parity)
 #define parity8 __builtin_parity
@@ -198,7 +249,7 @@ ATTR_CONST ATTR_ARTIFICIAL static inline uint8_t parity8(uint8_t n) {
   n ^= n >> 1;
   return !((~n) & 1);
 }
-#endif
+#endif /* __has_builtin(__builtin_parity) */
 
 #if __has_builtin(__builtin_parityll)
 #define parity64 __builtin_parityll
@@ -212,7 +263,74 @@ ATTR_CONST ATTR_ARTIFICIAL static inline uint64_t parity64(uint64_t in) {
   in = (in & 0x1111111111111111) * 0x1111111111111111;
   return (in >> 60) & 1;
 }
+#endif /* __has_builtin(__builtin_parityll) */
+
+#if GNUC_CHECK(3, 4) || __has_builtin(__builtin_ctzll)
+#define ctz64 __builtin_ctzll
+#else
+ATTR_CONST ATTR_ARTIFICIAL static inline int ctz64(uint64_t v) {
+  int b = 0;
+  while (!(v & 1)) {
+    v >>= 1;
+    ++b;
+  }
+  return b;
+}
 #endif
+
+/* helper functions to compute number of leading zeroes with `clz(0) == 32` */
+#if GNUC_CHECK(3, 4) || __has_builtin(__builtin_clz)
+ATTR_CONST ATTR_ARTIFICIAL static inline uint32_t clz(uint32_t x) {
+  return x ? __builtin_clz(x) : 32;
+}
+#elif defined(_MSC_VER)
+#include <intrin.h>
+ATTR_CONST ATTR_ARTIFICIAL static inline uint32_t clz(uint32_t x) {
+  unsigned long index = 0;
+  if (_BitScanReverse(&index, x)) {
+    return 31 - index;
+  }
+  return 32;
+}
+#else
+/* Number of leading zeroes of x.
+ * H.S. Warren, *Hacker's Delight*, Pearson Education, 2003.
+ * http://www.hackersdelight.org/hdcodetxt/nlz.c.txt
+ */
+ATTR_CONST ATTR_ARTIFICIAL static inline uint32_t clz(uint32_t x) {
+  if (!x) {
+    return 32;
+  }
+
+  uint32_t n = 1;
+  if (!(x >> 16)) {
+    n = n + 16;
+    x = x << 16;
+  }
+  if (!(x >> 24)) {
+    n = n + 8;
+    x = x << 8;
+  }
+  if (!(x >> 28)) {
+    n = n + 4;
+    x = x << 4;
+  }
+  if (!(x >> 30)) {
+    n = n + 2;
+    x = x << 2;
+  }
+  n = n - (x >> 31);
+
+  return n;
+}
+#endif
+
+ATTR_CONST ATTR_ARTIFICIAL static inline uint32_t ceil_log2(uint32_t x) {
+  if (!x) {
+    return 0;
+  }
+  return 32 - clz(x - 1);
+}
 
 #if !defined(__cplusplus)
 #include <assert.h>
@@ -229,23 +347,30 @@ ATTR_CONST ATTR_ARTIFICIAL static inline uint64_t parity64(uint64_t in) {
 #include <immintrin.h>
 
 #define __m128i_u __m128i
-#elif !GNUC_CHECK(7, 0) && !CLANG_CHECK(9)
+#elif !GNUC_CHECK(7, 0) && !CLANG_CHECK(9, 0)
 // workaround for gcc and clang
 #define __m128i_u __m128i
-#endif
+#endif /* _MSC_VER */
 
 #if defined(HAVE_AVX2)
 #if defined(_MSC_VER)
 // workarounds for MSVC
 #define __m256i_u __m256i
-#elif !GNUC_CHECK(7, 0) && !CLANG_CHECK(9)
+#elif !GNUC_CHECK(7, 0) && !CLANG_CHECK(9, 0)
 // workaround for gcc and clang
 #define __m256i_u __m256i
+#endif /* _MSC_VER */
+#endif /* HAVE_AVX2 */
+
+#if defined(HAVE_AVX512F)
+#if defined(_MSC_VER)
+// workarounds for MSVC
+#define __m512i_u __m512i
 #endif
 #endif
 
 #if !defined(HAVE_MM_LOADU_SI64)
-#include <string.h>>
+#include <string.h>
 
 ATTR_TARGET_SSE2 ATTR_ALWAYS_INLINE static inline __m128i _mm_loadu_si64(const void* src) {
   uint64_t u0;
@@ -263,6 +388,20 @@ ATTR_TARGET_SSE2 ATTR_ALWAYS_INLINE static inline __m128i _mm_loadu_si64(const v
 #endif
 }
 #endif /* !HAVE_MM_LOADU_SI64 */
-#endif /* HAVE_AESNI */
+
+#if !defined(HAVE_MM_CVTSI128_SI64)
+#include <emmintrin.h>
+#include <string.h>
+
+ATTR_TARGET_SSE2 ATTR_CONST ATTR_ALWAYS_INLINE static inline long long
+_mm_cvtsi128_si64(__m128i value) {
+  ATTR_ALIGNED(16) uint8_t bytes[sizeof(__m128i)];
+  _mm_store_si128((__m128i*)bytes, value);
+  long long word;
+  memcpy(&word, bytes, sizeof(word));
+  return word;
+}
+#endif /* !HAVE_MM_CVTSI128_SI64 */
+#endif /* HAVE_SSE2 */
 
 #endif

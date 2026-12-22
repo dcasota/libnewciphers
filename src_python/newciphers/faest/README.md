@@ -54,9 +54,11 @@ Errors and edge cases:
 - RNG failure: the C wrapper turns a failing `nc_randombytes` into an error and wipes the
   output buffer. Here `randombytes` raises `NcError`, the exception leaves `keypair` / `sign`
   and no key or signature is returned.
-- As in the C code, `sign` does not check that the secret key obeys the key-generation rule
-  (the two lowest bits of the OWF key must not both be 1). `validate_keypair` does; use it for
-  keys that come from storage.
+- As in the C code (since faest-ref 3.1.0), `sign` and `sign_with_randomness` refuse a secret
+  key that breaks the key-generation rule (the two lowest bits of the OWF key must not both be
+  1) with `NcError`; before, both signed with such a key and the signature did not verify.
+  They do not check that the public key belongs to the secret key: `validate_keypair` does;
+  use it for keys that come from storage.
 
 Random bytes are drawn in the same order as in C: in `keypair` the OWF key (`lambda/8` bytes,
 drawn again while its two lowest bits are both 1), then the OWF input; in `sign` the

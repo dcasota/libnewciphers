@@ -240,6 +240,11 @@ class TestFaestApi(unittest.TestCase):
             bad = bytearray(sk)
             bad[p.owf_in] |= 3
             self.assertFalse(ps.validate_keypair(pk, bytes(bad)))
+            # ... and signing refuses it (as the C library does since faest-ref 3.1.0)
+            with self.assertRaises(NcError):
+                ps.sign(b"msg", bytes(bad))
+            with self.assertRaises(NcError):
+                ps.sign_with_randomness(b"msg", bytes(bad), b"\x07" * 16)
             self.assertFalse(ps.validate_keypair(pk[:-1], sk))
             self.assertFalse(ps.validate_keypair(pk, sk + b"\x00"))
             with self.assertRaises(NcError):
@@ -307,7 +312,7 @@ class TestFaestBuildingBlocks(unittest.TestCase):
     def test_tables_match_upstream_headers(self):
         """The embedded tables are the ones of the C library (re-parsed from its headers)."""
         for ts in _gen_tables.TABLE_SETS:
-            parsed = _gen_tables.parse_table_header(os.path.join(UPSTREAM, "tables", "tables_%s.h" % ts))
+            parsed = _gen_tables.parse_table_header(os.path.join(UPSTREAM, "tables_%s.h" % ts))
             mine = _params.load_tables(ts)
             for tname, rows in parsed.items():
                 want = [sum(w << (64 * i) for i, w in enumerate(r)) for r in rows]

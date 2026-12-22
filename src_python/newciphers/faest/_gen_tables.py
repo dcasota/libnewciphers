@@ -1,12 +1,17 @@
 """One-off converter: upstream C tables and field constants -> ``_tables.py``.
 
 The FAEST v3.0 reference code ships generated lookup tables
-(``src/faest/upstream/tables/tables_*.h``: the bilinear VOLE-multiplication
+(``src/faest/upstream/tables_*.h``: the bilinear VOLE-multiplication
 tables F, G, W_TREE, W_GATE, W_CRT, TREE_MODULI, M_TREE) and a few field
-constants (``fields.c``: the powers of the GF(2^8) generator embedded in
-GF(2^lambda); ``faest_aes_*.c``: the S-box polynomial coefficients).  They are
-part of the algorithm definition, like an S-box, and are copied mechanically,
-never typed by hand.  Run from ``src_python``::
+constants (``fields_constants.c``: the powers of the GF(2^8) generator embedded
+in GF(2^lambda); ``faest_aes_128.c``: the S-box polynomial coefficients).  They
+are part of the algorithm definition, like an S-box, and are copied
+mechanically, never typed by hand.  The parsers below read the layout of
+faest-ref 3.1.0 (the vendored version; 3.0.0 had the tables in ``tables/``,
+``...ULL`` literals and the constants as 64-bit words in ``fields.c``).  The
+values did not change between the two versions: the embedded copy was made from
+3.0.0 and the test suite compares it with the 3.1.0 sources.  Run from
+``src_python``::
 
     python -m newciphers.faest._gen_tables
 
@@ -24,7 +29,7 @@ UPSTREAM = os.path.normpath(os.path.join(_HERE, "..", "..", "..", "src", "faest"
 
 TABLE_SETS = ("128s", "128f", "192s", "192f", "256s", "256f", "em_192s", "em_192f")
 TABLE_NAMES = ("F", "G", "W_TREE", "W_GATE", "W_CRT", "TREE_MODULI", "M_TREE")
-_HEX = re.compile(r"0x([0-9a-fA-F]+)ULL")
+_HEX = re.compile(r"UINT(?:64|16)_C\(0x([0-9a-fA-F]+)\)")
 
 
 def parse_table_header(path, upstream=None):
@@ -32,7 +37,7 @@ def parse_table_header(path, upstream=None):
     with open(path, "r", encoding="ascii") as f:
         text = f.read()
     out = {}
-    for m in re.finditer(r"static const uint64_t FAEST_\w+?_(F|G|W_TREE|W_GATE|W_CRT|TREE_MODULI|M_TREE)"
+    for m in re.finditer(r"static const uint(?:64|16)_t FAEST_\w+?_(F|G|W_TREE|W_GATE|W_CRT|TREE_MODULI|M_TREE)"
                          r"((?:\[\w+\])+) = \{(.*?)\};", text, re.S):
         name, dims, body = m.group(1), m.group(2), m.group(3)
         if dims.count("[") == 2:
@@ -64,23 +69,23 @@ def pack_tables(tabs):
 
 def parse_field_constants(upstream=UPSTREAM):
     """Return {lambda: (alpha[7], c[9])} as integers."""
-    with open(os.path.join(upstream, "fields.c"), "r", encoding="ascii") as f:
+    with open(os.path.join(upstream, "fields_constants.c"), "r", encoding="ascii") as f:
         fields = f.read()
     with open(os.path.join(upstream, "faest_aes_128.c"), "r", encoding="ascii") as f:
         owf = f.read()
     out = {}
     for lam in (128, 192, 256):
-        limbs = lam // 64
-        m = re.search(r"static const bf%d_t bf%d_alpha\[7\] = \{(.*?)\};" % (lam, lam), fields, re.S)
+        nb = lam // 8
+        m = re.search(r"const uint8_t bf%d_alpha\[7\]\[%d / 8\] = \{(.*?)\};" % (lam, lam), fields, re.S)
         by = [int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})\b", m.group(1))]
-        if len(by) != 7 * lam // 8:
+        if len(by) != 7 * nb:
             raise ValueError("alpha table size")
-        alpha = [int.from_bytes(bytes(by[i * lam // 8:(i + 1) * lam // 8]), "little") for i in range(7)]
-        m = re.search(r"static const bf%d_t bfSSS_c\[9\] = \{(.*?)\};" % lam, owf, re.S)
-        ws = [int(x, 16) for x in re.findall(r"UINT64_C\(0x([0-9a-fA-F]+)\)", m.group(1))]
-        if len(ws) != 9 * limbs:
+        alpha = [int.from_bytes(bytes(by[i * nb:(i + 1) * nb]), "little") for i in range(7)]
+        m = re.search(r"const uint8_t bf_c_bytes\[9\]\[BF%d_NUM_BYTES\] = \{(.*?)\};" % lam, owf, re.S)
+        by = [int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})\b", m.group(1))]
+        if len(by) != 9 * nb:
             raise ValueError("c table size")
-        c = [sum(ws[i * limbs + j] << (64 * j) for j in range(limbs)) for i in range(9)]
+        c = [int.from_bytes(bytes(by[i * nb:(i + 1) * nb]), "little") for i in range(9)]
         out[lam] = (alpha, c)
     return out
 
@@ -99,7 +104,7 @@ def main():
               "# tables in the order F, G, W_TREE, W_GATE, W_CRT, TREE_MODULI, M_TREE.",
               "TABLES = {"]
     for ts in TABLE_SETS:
-        tabs = parse_table_header(os.path.join(UPSTREAM, "tables", "tables_%s.h" % ts))
+        tabs = parse_table_header(os.path.join(UPSTREAM, "tables_%s.h" % ts))
         b64 = base64.b64encode(zlib.compress(pack_tables(tabs), 9)).decode("ascii")
         lines.append('    "%s": (' % ts)
         for i in range(0, len(b64), 100):

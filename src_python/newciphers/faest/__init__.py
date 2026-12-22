@@ -72,6 +72,10 @@ class FaestParameterSet:
         if len(sk) != p.sk_size:
             raise NcError("%s: the secret key must be %d bytes" % (self.name, p.sk_size))
         owf_input, key = sk[:p.owf_in], sk[p.owf_in:]
+        # A key that breaks the key-generation rule is outside the domain of the scheme: the
+        # signature would not verify.  The C library refuses it since faest-ref 3.1.0.
+        if (key[0] & 3) == 3:
+            raise NcError("%s: the secret key breaks the key-generation rule" % self.name)
         owf_output = _owf.owf(p, key, owf_input)
         witness = _owf.extend_witness(p, key, owf_input)
         return _core.sign(p, msg, key, owf_input, owf_output, witness, rho)
@@ -110,8 +114,9 @@ class FaestParameterSet:
         Checks the key-generation rule (the two lowest bits of the first OWF key byte are
         not both 1) and recomputes the public key from the secret key, like
         ``faest_<ps>_validate_keypair`` of the reference code (``nc_faest_<ps>_validate_keypair``
-        in C).  Use it for keys that come from storage or from another party: ``sign`` does
-        not check the secret key.  Keys of the wrong length are invalid (``False``); a
+        in C).  Use it for keys that come from storage or from another party: ``sign`` only
+        refuses a key that breaks the key-generation rule, it does not check that the public
+        key belongs to the secret key.  Keys of the wrong length are invalid (``False``); a
         non-bytes argument raises ``NcError``.
         """
         p = self._p

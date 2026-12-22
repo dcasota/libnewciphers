@@ -71,7 +71,9 @@ macro_rules! faest_param_set {
             /// ([`BYTES`] bytes). Signing is randomized.
             ///
             /// Returns [`NcError::InvalidLength`] if `sk` does not have [`SECRETKEYBYTES`]
-            /// bytes and [`NcError::Rng`] if the random number generator fails.
+            /// bytes, [`NcError::InvalidInput`] if `sk` breaks the key-generation rule (the
+            /// two lowest bits of the OWF key are both 1; no generated key does) and
+            /// [`NcError::Rng`] if the random number generator fails.
             pub fn sign(msg: &[u8], sk: &[u8]) -> Result<Vec<u8>, NcError> {
                 crate::faest::sign(&PARAMS, msg, sk)
             }
@@ -83,7 +85,7 @@ macro_rules! faest_param_set {
             /// secret-grade input; if in doubt use [`sign`].
             ///
             /// Returns [`NcError::InvalidLength`] if `sk` does not have [`SECRETKEYBYTES`]
-            /// bytes.
+            /// bytes and [`NcError::InvalidInput`] if `sk` breaks the key-generation rule.
             pub fn sign_with_randomness(msg: &[u8], sk: &[u8], rho: &[u8]) -> Result<Vec<u8>, NcError> {
                 crate::faest::sign_with_randomness_checked(&PARAMS, msg, sk, rho)
             }

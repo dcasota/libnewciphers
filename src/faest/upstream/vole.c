@@ -7,13 +7,19 @@
 #endif
 
 #include "vole.h"
+
+#include "compat.h"
 #include "aes.h"
 #include "utils.h"
 #include "random_oracle.h"
-#include "fields.h"
+#include "fields_bf2.h"
 
 #include <stdbool.h>
 #include <string.h>
+
+// for calls to H5 where storage if re-used
+static_assert(N_MASK_BYTES <= MAX_LAMBDA_BYTES, "Invalid assumptions.");
+static_assert(MAX_DEPTH <= 16, "Invalid assumptions.");
 
 static const uint32_t TWEAK_OFFSET = UINT32_C(0x80000000); // 2^31
 
@@ -42,25 +48,52 @@ static inline uint64_t load_bit_word(const uint8_t* src, unsigned int bits) {
   return le64toh(value) & bit_word_mask(bits);
 }
 
-static void transpose_bit_matrix(uint8_t** dst, const uint8_t* src, unsigned int rows,
-                                 unsigned int cols) {
-  const unsigned int src_row_bytes = (cols + 7) / 8;
-
-  uint8_t** src_rows = malloc(rows * sizeof(*src_rows));
-  for (unsigned int row = 0; row < rows; ++row) {
-    src_rows[row] = (uint8_t*)src + row * src_row_bytes;
-  }
-
-  transpose_matrix(src_rows, dst, rows, cols);
-  free(src_rows);
-}
-
+/**
+ * Reduce a packed GF(2) polynomial modulo a tree polynomial. Bit i represents
+ * the coefficient of x^i. Tree degrees are at most MAX_DEPTH (currently 12), so
+ * the input fits in a uint32_t and the remainder in a uint16_t.
+ *
+ * This replaces a more generic reduction of a GF(2) polynomial followed by
+ * extraction of the low degree bits in VOLE.
+ */
 #if !defined(FAEST_TESTS)
 static
 #endif
-    unsigned int convert_to_vole(const uint8_t* iv, const uint8_t* sd, bool sd0_bot, unsigned int i,
-                                 unsigned int outlen, uint8_t* u, uint8_t* v,
-                                 const faest_paramset_t* params) {
+    uint16_t reduce_tree_product(uint32_t value, uint16_t modulus, unsigned int degree) {
+  for (unsigned int bit = 2 * degree; bit > degree; --bit) {
+    value ^= ct_select_if_u32(modulus << (bit - degree - 1), (value >> (bit - 1)) & UINT32_C(1));
+  }
+  return (uint16_t)value;
+}
+
+static void crt_transform_rows(const byte_matrix_t* dst, const byte_matrix_t* src,
+                               unsigned int row_bytes, unsigned int rows,
+                               const faest_paramset_t* params) {
+  for (unsigned int out = 0; out < rows; ++out) {
+    memset(matrix_row(dst, out), 0, row_bytes);
+    const uint64_t* coefficients = TBL(params->W_CRT, params->w_crt_words, out);
+    for (unsigned int word = 0; word < (rows + 63) / 64; ++word) {
+      // bits is a public constant
+      for (uint64_t bits = coefficients[word] & bit_word_mask(MIN(rows - word * 64, 64)); bits;
+           bits &= bits - 1) {
+        const unsigned int bit = ctz64(bits);
+        xor_u8_array_inplace(matrix_row(dst, out), matrix_row(src, word * 64 + bit), row_bytes);
+      }
+    }
+  }
+}
+
+static void transpose_bit_matrix(const byte_matrix_t* dst, const uint8_t* src, unsigned int rows,
+                                 unsigned int cols) {
+  const unsigned int src_row_bytes = (cols + 7) / 8;
+
+  const byte_matrix_t src_matrix = {(uint8_t*)src, src_row_bytes};
+  transpose_matrix(&src_matrix, dst, rows, cols);
+}
+
+static int convert_to_vole_with_scratch(const uint8_t* iv, const uint8_t* sd, bool sd0_bot,
+                                        unsigned int i, unsigned int outlen, uint8_t* u, uint8_t* v,
+                                        const faest_paramset_t* params, uint8_t* r) {
   const unsigned int lambda        = params->lambda;
   const unsigned int tau_1         = params->tau1;
   const unsigned int k             = params->k;
@@ -68,47 +101,64 @@ static
   const unsigned int lambda_bytes  = lambda / 8;
   const unsigned int depth         = bavc_max_node_depth(i, tau_1, k);
 
-  // (depth + 1) x num_instances array of outlen; but we only need two rows at a time
-  uint8_t* r = calloc(2 * num_instances, outlen);
-
-#define R(row, column) (r + (((row) % 2) * num_instances + (column)) * outlen)
+#define R(column) (r + (column) * outlen)
 #define V(idx) (v + (idx) * outlen)
 
   uint32_t tweak = i ^ TWEAK_OFFSET;
 
   // Step: 2
   if (!sd0_bot) {
-    prg(sd, iv, tweak, R(0, 0), lambda, outlen);
+    const int ret = prg(sd, iv, tweak, R(0), lambda, outlen);
+    if (FAEST_UNLIKELY(ret)) {
+      return ret;
+    }
+  } else {
+    memset(R(0), 0, outlen);
   }
 
   // Step: 3..4
   for (unsigned int j = 1; j < num_instances; ++j) {
-    prg(sd + lambda_bytes * j, iv, tweak, R(0, j), lambda, outlen);
+    const int ret = prg(sd + lambda_bytes * j, iv, tweak, R(j), lambda, outlen);
+    if (FAEST_UNLIKELY(ret)) {
+      return ret;
+    }
   }
 
-  // Step: 5..9
+  // Step: 5..9. Ascending pairs allow each level to overwrite its input safely.
   memset(v, 0, depth * outlen);
   for (unsigned int j = 0; j < depth; j++) {
     unsigned int depthloop = num_instances >> (j + 1);
     for (unsigned int idx = 0; idx < depthloop; idx++) {
-      xor_u8_array_inplace(V(j), R(j, 2 * idx + 1), outlen);
-      xor_u8_array(R(j + 1, idx), R(j, 2 * idx), R(j, 2 * idx + 1), outlen);
+      xor_u8_array_inplace(V(j), R(2 * idx + 1), outlen);
+      xor_u8_array(R(idx), R(2 * idx), R(2 * idx + 1), outlen);
     }
   }
   // Step: 10
   if (!sd0_bot && u != NULL) {
-    memcpy(u, R(depth, 0), outlen);
+    memcpy(u, R(0), outlen);
   }
-  free(r);
-  return depth;
+  return 0;
 }
 
 #undef R
 #undef V
 
-void vole_commit(const uint8_t* rootKey, const uint8_t* iv, unsigned int ellhat,
-                 const faest_paramset_t* params, bavc_t* bavc, uint8_t* c, uint8_t* c_mult,
-                 uint8_t* u, uint8_t** V_dest, uint8_t* u_bar, uint8_t* v_bar) {
+#if defined(FAEST_TESTS)
+int convert_to_vole(const uint8_t* iv, const uint8_t* sd, bool sd0_bot, unsigned int i,
+                    unsigned int outlen, uint8_t* u, uint8_t* v, const faest_paramset_t* params) {
+  uint8_t* scratch = faest_calloc(bavc_max_node_index(i, params->tau1, params->k), outlen);
+  if (FAEST_UNLIKELY(!scratch)) {
+    return FAEST_ERROR_MEMORY;
+  }
+  const int ret = convert_to_vole_with_scratch(iv, sd, sd0_bot, i, outlen, u, v, params, scratch);
+  faest_free(scratch);
+  return ret;
+}
+#endif
+
+int vole_commit(const uint8_t* rootKey, const uint8_t* iv, unsigned int ellhat,
+                const faest_paramset_t* params, bavc_t* bavc, uint8_t* c, uint8_t* c_mult,
+                uint8_t* u, const byte_matrix_t* V_dest, uint8_t* u_bar, uint8_t* v_bar) {
   const unsigned int lambda                     = params->lambda;
   const unsigned int lambda_bytes               = lambda / 8;
   const unsigned int ell_hat_bytes              = (ellhat + 7) / 8;
@@ -125,24 +175,64 @@ void vole_commit(const uint8_t* rootKey, const uint8_t* iv, unsigned int ellhat,
   const unsigned int lambda_minus_w_grind_bytes = ((lambda_minus_w_grind) + 7) / 8;
 
   // line 1
-  bavc_commit(bavc, rootKey, iv, params);
+  int ret = bavc_commit(bavc, rootKey, iv, params);
+  if (FAEST_UNLIKELY(ret)) {
+    return ret;
+  }
 
-  uint8_t* ui = malloc(tau * ell_hat_bytes);
-  assert(ui);
+  uint8_t* ui      = faest_malloc(tau * ell_hat_bytes);
+  byte_matrix_t V  = alloc_matrix(lambda, ell_hat_bytes);
+  uint8_t* scratch = faest_calloc(bavc_max_node_index(0, tau_1, k), ell_hat_bytes);
+  if (FAEST_UNLIKELY(!ui) || FAEST_UNLIKELY(!V.data) || FAEST_UNLIKELY(!scratch)) {
+    faest_free(scratch);
+    free_matrix(&V);
+    faest_free(ui);
+    bavc_clear(bavc, params);
 
-  uint8_t** V = alloc_pointer_array(lambda, ell_hat_bytes);
+    return FAEST_ERROR_MEMORY;
+  }
 
   // line 3
   unsigned int v_idx = 0;
   uint8_t* sd_i      = bavc->sd;
   for (unsigned int i = 0; i < tau; ++i) {
-    v_idx += convert_to_vole(iv, sd_i, false, i, ell_hat_bytes, ui + i * ell_hat_bytes, V[v_idx],
-                             params);
+    const unsigned int depth = bavc_max_node_depth(i, tau_1, k);
+
+    ret = convert_to_vole_with_scratch(iv, sd_i, false, i, ell_hat_bytes, ui + i * ell_hat_bytes,
+                                       matrix_row(&V, v_idx), params, scratch);
+    if (FAEST_UNLIKELY(ret)) {
+      faest_explicit_bzero(scratch, bavc_max_node_index(0, tau_1, k) * ell_hat_bytes);
+      faest_free(scratch);
+      faest_explicit_bzero(ui, tau * ell_hat_bytes);
+      faest_free(ui);
+      clear_matrix(&V, lambda);
+      free_matrix(&V);
+      bavc_clear(bavc, params);
+
+      return ret;
+    }
+
+    v_idx += depth;
     sd_i += lambda_bytes * bavc_max_node_index(i, tau_1, k);
   }
 
-  uint8_t** V_columns = alloc_pointer_array(ellhat, lambda_minus_w_grind_bytes);
-  transpose_matrix(V, V_columns, lambda_minus_w_grind, ellhat);
+  faest_explicit_bzero(scratch, bavc_max_node_index(0, tau_1, k) * ell_hat_bytes);
+  faest_free(scratch);
+
+  const unsigned int mask_bits = ellhat - ell;
+  byte_matrix_t V_columns      = alloc_matrix(mask_bits, lambda_minus_w_grind_bytes);
+  if (FAEST_UNLIKELY(!V_columns.data)) {
+    faest_explicit_bzero(ui, tau * ell_hat_bytes);
+    faest_free(ui);
+    clear_matrix(&V, lambda);
+    free_matrix(&V);
+    bavc_clear(bavc, params);
+
+    return FAEST_ERROR_MEMORY;
+  }
+
+  const byte_matrix_t mask_rows = {V.data + ell_bytes, V.stride};
+  transpose_matrix(&mask_rows, &V_columns, lambda_minus_w_grind, mask_bits);
 
   // line 6
   memcpy(u, ui, ell_bytes);
@@ -153,9 +243,37 @@ void vole_commit(const uint8_t* rootKey, const uint8_t* iv, unsigned int ellhat,
   }
 
   // line 10
-  uint8_t* u_hi_all = malloc((N_MASK * w_grind + 7) / 8);
-  uint8_t* u_hi     = calloc(N_MASK, w_grind_bytes);
-  prg(rootKey, iv, TWEAK_OFFSET - 1, u_hi_all, lambda, (N_MASK * w_grind + 7) / 8);
+  uint8_t* u_hi_all = faest_malloc((N_MASK * w_grind + 7) / 8);
+  uint8_t* u_hi     = faest_calloc(N_MASK, w_grind_bytes);
+  if (FAEST_UNLIKELY(!u_hi_all) || FAEST_UNLIKELY(!u_hi)) {
+    faest_free(u_hi);
+    faest_free(u_hi_all);
+    faest_explicit_bzero(ui, tau * ell_hat_bytes);
+    faest_free(ui);
+    clear_matrix(&V, lambda);
+    free_matrix(&V);
+    clear_matrix(&V_columns, mask_bits);
+    free_matrix(&V_columns);
+    bavc_clear(bavc, params);
+
+    return FAEST_ERROR_MEMORY;
+  }
+
+  ret = prg(rootKey, iv, TWEAK_OFFSET - 1, u_hi_all, lambda, (N_MASK * w_grind + 7) / 8);
+  if (FAEST_UNLIKELY(ret)) {
+    faest_free(u_hi);
+    faest_explicit_bzero(u_hi_all, (N_MASK * w_grind + 7) / 8);
+    faest_free(u_hi_all);
+    faest_explicit_bzero(ui, tau * ell_hat_bytes);
+    faest_free(ui);
+    clear_matrix(&V, lambda);
+    free_matrix(&V);
+    clear_matrix(&V_columns, mask_bits);
+    free_matrix(&V_columns);
+    bavc_clear(bavc, params);
+
+    return ret;
+  }
 
   for (unsigned int n_mask_idx = 0; n_mask_idx < N_MASK; ++n_mask_idx) {
     insert_bit_slice(u_hi + n_mask_idx * w_grind_bytes, 0,
@@ -163,17 +281,35 @@ void vole_commit(const uint8_t* rootKey, const uint8_t* iv, unsigned int ellhat,
   }
 
   // line 11
-  uint8_t* u_low   = calloc(N_MASK, lambda_bytes);
-  uint8_t* r_tilde = calloc(N_MASK, lambda_minus_w_grind_bytes);
+  uint8_t* u_low   = faest_calloc(N_MASK, lambda_bytes);
+  uint8_t* r_tilde = faest_calloc(N_MASK, lambda_minus_w_grind_bytes);
+  if (FAEST_UNLIKELY(!u_low) || FAEST_UNLIKELY(!r_tilde)) {
+    faest_free(r_tilde);
+    faest_free(u_low);
+    faest_explicit_bzero(u_hi, N_MASK * w_grind_bytes);
+    faest_free(u_hi);
+    faest_explicit_bzero(u_hi_all, (N_MASK * w_grind + 7) / 8);
+    faest_free(u_hi_all);
+    faest_explicit_bzero(ui, tau * ell_hat_bytes);
+    faest_free(ui);
+    clear_matrix(&V, lambda);
+    free_matrix(&V);
+    clear_matrix(&V_columns, mask_bits);
+    free_matrix(&V_columns);
+    bavc_clear(bavc, params);
+
+    return FAEST_ERROR_MEMORY;
+  }
+
   for (unsigned m = 0; m < N_MASK; ++m) {
-    unsigned int ell_m   = ell + m * bavc_max_node_depth(0, tau_1, k);
+    unsigned int ell_m   = m * bavc_max_node_depth(0, tau_1, k);
     unsigned int bit_idx = 0;
 
     // line 13
     for (unsigned t = 0; t < tau; t++) {
       const unsigned int depth = bavc_max_node_depth(t, tau_1, k);
       insert_bit_slice(u_low + m * lambda_bytes, bit_idx,
-                       extract_bit_slice(ui + t * ell_hat_bytes, ell_m, depth), depth);
+                       extract_bit_slice(ui + t * ell_hat_bytes, ell + ell_m, depth), depth);
       bit_idx += depth;
     }
 
@@ -194,20 +330,13 @@ void vole_commit(const uint8_t* rootKey, const uint8_t* iv, unsigned int ellhat,
 
       uint32_t acc_value = 0;
       for (unsigned int d = 0; d < deg; ++d) {
-        acc_value ^= (uint32_t)extract_bit_slice(V_columns[ell_m + d], v_idx, deg) << d;
+        acc_value ^= (uint32_t)extract_bit_slice(matrix_row(&V_columns, ell_m + d), v_idx, deg)
+                     << d;
       }
       v_idx += deg;
 
-      uint8_t acc[(MAX_DEPTH * 2 + 7) / 8];
-      for (unsigned int byte = 0; byte < sizeof(acc); ++byte) {
-        acc[byte] = (uint8_t)(acc_value >> (8 * byte));
-      }
-
-      uint8_t reduced_out[(MAX_DEPTH * 2 + 7) / 8] = {0};
-      bf2_poly_reduce(reduced_out, acc, deg * 2, &params->TREE_MODULI[tau_idx], deg + 1);
-
-      insert_bit_slice(r_tilde + m * lambda_minus_w_grind_bytes, bit_idx,
-                       extract_bit_slice(reduced_out, 0, deg), deg);
+      const uint16_t reduced = reduce_tree_product(acc_value, params->TREE_MODULI[tau_idx], deg);
+      insert_bit_slice(r_tilde + m * lambda_minus_w_grind_bytes, bit_idx, reduced, deg);
       bit_idx += deg;
     }
   }
@@ -218,51 +347,103 @@ void vole_commit(const uint8_t* rootKey, const uint8_t* iv, unsigned int ellhat,
   // line 21
   for (unsigned m = 0; m < N_MASK; m++) {
     uint8_t* c_mult_m = c_mult + m * n_mult_bytes;
-    // check if this memset is needed
-    memset(c_mult_m, 0, n_mult_bytes);
+    // The matrix multiply writes every valid bit; clear only unused padding bits.
+    if (n_mult % 8) {
+      c_mult_m[n_mult_bytes - 1] = 0;
+    }
     bf2_matrix_mul_tbl(c_mult_m, u_bar + m * lambda_bytes, params->F, lambda, n_mult,
                        params->f_words);
   }
 
-  uint8_t** v_tilde     = alloc_pointer_array(n_mult, N_MASK_BYTES);
-  uint8_t** c_mult_diff = alloc_pointer_array(n_mult, N_MASK_BYTES);
+  byte_matrix_t v_tilde     = alloc_matrix(n_mult, N_MASK_BYTES);
+  byte_matrix_t c_mult_diff = alloc_matrix(n_mult, N_MASK_BYTES);
+  if (FAEST_UNLIKELY(!v_tilde.data) || FAEST_UNLIKELY(!c_mult_diff.data)) {
+    free_matrix(&c_mult_diff);
+    free_matrix(&v_tilde);
+    faest_explicit_bzero(r_tilde, N_MASK * lambda_minus_w_grind_bytes);
+    faest_free(r_tilde);
+    faest_explicit_bzero(u_low, N_MASK * lambda_bytes);
+    faest_free(u_low);
+    faest_explicit_bzero(u_hi, N_MASK * w_grind_bytes);
+    faest_free(u_hi);
+    faest_explicit_bzero(u_hi_all, (N_MASK * w_grind + 7) / 8);
+    faest_free(u_hi_all);
+    faest_explicit_bzero(ui, tau * ell_hat_bytes);
+    faest_free(ui);
+    clear_matrix(&V, lambda);
+    free_matrix(&V);
+    clear_matrix(&V_columns, mask_bits);
+    free_matrix(&V_columns);
+    bavc_clear(bavc, params);
+
+    return FAEST_ERROR_MEMORY;
+  }
+
   for (unsigned e = 0; e < n_mult; e++) {
     uint8_t L_e_zero[MAX_LAMBDA_BYTES] = {0};
-    uint8_t L_e_one[MAX_LAMBDA_BYTES];
-    uint8_t h_e_one[N_MASK_BYTES];
-
-    const uint64_t* G_e = TBL(params->G, params->g_words, e);
+    const uint64_t* G_e                = TBL(params->G, params->g_words, e);
     for (unsigned int word_idx = 0; word_idx < params->g_words; ++word_idx) {
       const unsigned int row_offset = word_idx * 64;
       const unsigned int word_bits  = MIN(lambda_minus_w_grind - row_offset, 64);
 
-      uint64_t coefficients = G_e[word_idx] & bit_word_mask(word_bits);
-      for (unsigned int bit = 0; coefficients != 0; ++bit, coefficients >>= 1) {
-        if (coefficients & 1) {
-          xor_u8_array_inplace(L_e_zero, V[row_offset + bit], lambda_bytes);
-        }
+      // coefficients is a public constant
+      for (uint64_t coefficients = G_e[word_idx] & bit_word_mask(word_bits); coefficients;
+           coefficients &= coefficients - 1) {
+        const unsigned int bit = ctz64(coefficients);
+        xor_small_u8_array_inplace(L_e_zero, matrix_row(&V, row_offset + bit), lambda_bytes);
       }
     }
-    xor_u8_array(L_e_one, L_e_zero, u, lambda_bytes);
 
     // line 23
-    H5(v_tilde[e], iv, e, L_e_zero, lambda);
-    H5(h_e_one, iv, e, L_e_one, lambda);
+    H5(matrix_row(&v_tilde, e), iv, e, L_e_zero, lambda);
+
+    // reuse L_e_zero as L_e_one
+    xor_u8_array_inplace(L_e_zero, u, lambda_bytes);
+    // reuse L_e_zero as h_e_one
+    H5(L_e_zero, iv, e, L_e_zero, lambda);
 
     // line 26
-    xor_small_u8_array(c_mult_diff[e], v_tilde[e], h_e_one, N_MASK_BYTES);
+    xor_small_u8_array(matrix_row(&c_mult_diff, e), matrix_row(&v_tilde, e), L_e_zero,
+                       N_MASK_BYTES);
   }
-  free_pointer_array(&V);
+
+  // line 30: apply the CRT map row-wise, including the final transpose implicitly.
+  crt_transform_rows(V_dest, &V, ell_bytes, lambda_minus_w_grind, params);
+  clear_matrix(&V, lambda);
+  free_matrix(&V);
 
   // bit-packed version of line 26
-  uint8_t** gate_inputs = alloc_pointer_array(N_MASK, n_mult_bytes);
-  assert(gate_inputs);
-  transpose_matrix(c_mult_diff, gate_inputs, n_mult, N_MASK);
-  xor_u8_array_inplace(c_mult, gate_inputs[0], N_MASK * n_mult_bytes);
-  free_pointer_array(&c_mult_diff);
+  byte_matrix_t gate_inputs = alloc_matrix(N_MASK, n_mult_bytes);
+  if (FAEST_UNLIKELY(!gate_inputs.data)) {
+    clear_matrix(&c_mult_diff, n_mult);
+    free_matrix(&c_mult_diff);
+    clear_matrix(&v_tilde, n_mult);
+    free_matrix(&v_tilde);
+    faest_explicit_bzero(r_tilde, N_MASK * lambda_minus_w_grind_bytes);
+    faest_free(r_tilde);
+    faest_explicit_bzero(u_low, N_MASK * lambda_bytes);
+    faest_free(u_low);
+    faest_explicit_bzero(u_hi, N_MASK * w_grind_bytes);
+    faest_free(u_hi);
+    faest_explicit_bzero(u_hi_all, (N_MASK * w_grind + 7) / 8);
+    faest_free(u_hi_all);
+    faest_explicit_bzero(ui, tau * ell_hat_bytes);
+    faest_free(ui);
+    clear_matrix(&V_columns, mask_bits);
+    free_matrix(&V_columns);
+    bavc_clear(bavc, params);
 
-  transpose_matrix(v_tilde, gate_inputs, n_mult, N_MASK);
-  free_pointer_array(&v_tilde);
+    return FAEST_ERROR_MEMORY;
+  }
+
+  transpose_matrix(&c_mult_diff, &gate_inputs, n_mult, N_MASK);
+  xor_u8_array_inplace(c_mult, matrix_row(&gate_inputs, 0), N_MASK * n_mult_bytes);
+  clear_matrix(&c_mult_diff, n_mult);
+  free_matrix(&c_mult_diff);
+
+  transpose_matrix(&v_tilde, &gate_inputs, n_mult, N_MASK);
+  clear_matrix(&v_tilde, n_mult);
+  free_matrix(&v_tilde);
 
   // line 29
   for (unsigned int m = 0; m < N_MASK; m++) {
@@ -271,34 +452,34 @@ void vole_commit(const uint8_t* rootKey, const uint8_t* iv, unsigned int ellhat,
                        lambda_minus_w_grind, lambda, params->w_tree_words);
 
     uint8_t second_prod[MAX_LAMBDA_BYTES] = {0};
-    bf2_matrix_mul_tbl(second_prod, gate_inputs[m], params->W_GATE, n_mult, lambda,
+    bf2_matrix_mul_tbl(second_prod, matrix_row(&gate_inputs, m), params->W_GATE, n_mult, lambda,
                        params->w_gate_words);
     xor_u8_array(v_bar + m * lambda_bytes, first_prod, second_prod, lambda_bytes);
   }
-  free_pointer_array(&gate_inputs);
+  clear_matrix(&gate_inputs, N_MASK);
+  free_matrix(&gate_inputs);
 
-  // line 30
-  for (unsigned int ell_idx = 0; ell_idx < ell; ell_idx++) {
-    uint8_t crt_output[MAX_LAMBDA_BYTES] = {0};
-    bf2_matrix_mul_tbl(crt_output, V_columns[ell_idx], params->W_CRT, lambda_minus_w_grind,
-                       lambda_minus_w_grind, params->w_crt_words);
-    memcpy(V_columns[ell_idx], crt_output, lambda_minus_w_grind_bytes);
-  }
+  clear_matrix(&V_columns, mask_bits);
+  free_matrix(&V_columns);
 
-  transpose_matrix(V_columns, V_dest, ell, lambda_minus_w_grind);
-  free_pointer_array(&V_columns);
+  faest_explicit_bzero(ui, tau * ell_hat_bytes);
+  faest_free(ui);
+  faest_explicit_bzero(u_hi_all, (N_MASK * w_grind + 7) / 8);
+  faest_free(u_hi_all);
+  faest_explicit_bzero(u_hi, N_MASK * w_grind_bytes);
+  faest_free(u_hi);
+  faest_explicit_bzero(u_low, N_MASK * lambda_bytes);
+  faest_free(u_low);
+  faest_explicit_bzero(r_tilde, N_MASK * lambda_minus_w_grind_bytes);
+  faest_free(r_tilde);
 
-  free(ui);
-  free(u_hi_all);
-  free(u_hi);
-  free(u_low);
-  free(r_tilde);
+  return 0;
 }
 
-bool vole_reconstruct(uint8_t* com, uint8_t** Q_dest, const uint8_t* iv, const uint8_t* chall_3,
-                      const uint8_t* decom_i, const uint8_t* c, const uint8_t* c_mult,
-                      uint8_t* q_bar, uint8_t* Delta, unsigned int ellhat,
-                      const faest_paramset_t* params) {
+int vole_reconstruct(uint8_t* com, const byte_matrix_t* Q_dest, const uint8_t* iv,
+                     const uint8_t* chall_3, const uint8_t* decom_i, const uint8_t* c,
+                     const uint8_t* c_mult, uint8_t* q_bar, uint8_t* Delta, unsigned int ellhat,
+                     const faest_paramset_t* params) {
   const unsigned int lambda                     = params->lambda;
   const unsigned int lambda_bytes               = lambda / 8;
   const unsigned int ellhat_bytes               = (ellhat + 7) / 8;
@@ -316,8 +497,8 @@ bool vole_reconstruct(uint8_t* com, uint8_t** Q_dest, const uint8_t* iv, const u
 
   // line 1
   uint16_t i_delta[MAX_TAU];
-  if (!decode_all_chall_3(i_delta, chall_3, params)) {
-    return false;
+  if (decode_all_chall_3(i_delta, chall_3, params) != 0) {
+    return FAEST_ERROR_INVALID_SIGNATURE;
   }
 
   // line 14
@@ -327,20 +508,35 @@ bool vole_reconstruct(uint8_t* com, uint8_t** Q_dest, const uint8_t* iv, const u
                      params->w_crt_words);
   bavc_rec_t bavc_rec;
   bavc_rec.h = com;
-  bavc_rec.s = malloc((L - tau) * lambda_bytes);
-
-  // line 3
-  if (!bavc_rec.s || !bavc_reconstruct(&bavc_rec, decom_i, i_delta, iv, params)) {
-    free(bavc_rec.s);
-    return false;
+  bavc_rec.s = faest_malloc((L - tau) * lambda_bytes);
+  if (FAEST_UNLIKELY(!bavc_rec.s)) {
+    return FAEST_ERROR_MEMORY;
   }
 
-  uint8_t* sd   = malloc((1 << k) * lambda_bytes);
-  uint8_t* qtmp = malloc(MAX_DEPTH * ellhat_bytes);
-  assert(sd);
-  assert(qtmp);
+  // line 3
+  int ret = bavc_reconstruct(&bavc_rec, decom_i, i_delta, iv, params);
+  if (FAEST_UNLIKELY(ret)) {
+    faest_free(bavc_rec.s);
+    return ret;
+  }
 
-  uint8_t** Q = alloc_pointer_array(lambda, ellhat_bytes);
+  uint8_t* sd      = faest_malloc((1 << k) * lambda_bytes);
+  uint8_t* scratch = faest_calloc(bavc_max_node_index(0, tau_1, k), ellhat_bytes);
+  if (FAEST_UNLIKELY(!sd) || FAEST_UNLIKELY(!scratch)) {
+    faest_free(scratch);
+    faest_free(sd);
+    faest_free(bavc_rec.s);
+    return FAEST_ERROR_MEMORY;
+  }
+
+  byte_matrix_t Q = alloc_matrix(lambda, ellhat_bytes);
+  if (FAEST_UNLIKELY(!Q.data)) {
+    faest_free(scratch);
+    faest_free(sd);
+    faest_free(bavc_rec.s);
+
+    return FAEST_ERROR_MEMORY;
+  }
 
   unsigned int q_idx = 0;
   uint8_t* sd_i      = bavc_rec.s;
@@ -356,40 +552,59 @@ bool vole_reconstruct(uint8_t* com, uint8_t** Q_dest, const uint8_t* iv, const u
     }
 
     // line 8
-    const unsigned int ki = convert_to_vole(iv, sd, true, i, ellhat_bytes, NULL, qtmp, params);
-
-    if (i == 0) {
-      memcpy(Q[q_idx], qtmp, ellhat_bytes * ki);
-      q_idx += ki;
-    } else {
+    const unsigned int ki = bavc_max_node_depth(i, tau_1, k);
+    ret = convert_to_vole_with_scratch(iv, sd, true, i, ellhat_bytes, NULL, matrix_row(&Q, q_idx),
+                                       params, scratch);
+    if (FAEST_UNLIKELY(ret)) {
+      faest_free(sd);
+      faest_free(bavc_rec.s);
+      faest_free(scratch);
+      free_matrix(&Q);
+      return ret;
+    }
+    if (i != 0) {
       for (unsigned int d = 0; d < ki; ++d, ++q_idx) {
-        memcpy(Q[q_idx], qtmp + d * ellhat_bytes, ellhat_bytes);
-
-        masked_xor_u8_array(Q[q_idx], Q[q_idx], c + (i - 1) * ell_bytes, (i_delta[i] >> d) & 1,
-                            ell_bytes);
+        masked_xor_u8_array(matrix_row(&Q, q_idx), matrix_row(&Q, q_idx), c + (i - 1) * ell_bytes,
+                            (i_delta[i] >> d) & 1, ell_bytes);
       }
+    } else {
+      q_idx += ki;
     }
     sd_i += lambda_bytes * (Ni - 1);
   }
-  free(sd);
+  faest_free(sd);
   sd = NULL;
-  free(bavc_rec.s);
+  faest_free(bavc_rec.s);
   bavc_rec.s = sd_i = NULL;
-  free(qtmp);
-  qtmp = NULL;
+  faest_free(scratch);
 
-  uint8_t** Q_columns = alloc_pointer_array(ellhat, lambda_minus_w_grind_bytes);
-  transpose_matrix(Q, Q_columns, lambda_minus_w_grind, ellhat);
+  const unsigned int mask_bits = ellhat - ell;
+  byte_matrix_t Q_columns      = alloc_matrix(mask_bits, lambda_minus_w_grind_bytes);
+  if (FAEST_UNLIKELY(!Q_columns.data)) {
+    free_matrix(&Q);
+
+    return FAEST_ERROR_MEMORY;
+  }
+
+  const byte_matrix_t mask_rows = {Q.data + ell_bytes, Q.stride};
+  transpose_matrix(&mask_rows, &Q_columns, lambda_minus_w_grind, mask_bits);
 
   // line 13
   // delta_prime can be directly read from chall_3
 
   // line 19
-  uint8_t* r_tilde_prime = calloc(N_MASK, lambda_minus_w_grind_bytes);
+  uint8_t* r_tilde_prime = faest_calloc(N_MASK, lambda_minus_w_grind_bytes);
+  if (FAEST_UNLIKELY(!r_tilde_prime)) {
+    free_matrix(&Q_columns);
+    free_matrix(&Q);
+
+    return FAEST_ERROR_MEMORY;
+  }
+
   // for scan-build
   assert(lambda_minus_w_grind_bytes > 0);
   for (unsigned int m = 0; m < N_MASK; m++) {
-    unsigned int ell_m   = ell + m * bavc_max_node_depth(0, tau_1, k);
+    unsigned int ell_m   = m * bavc_max_node_depth(0, tau_1, k);
     unsigned int bit_idx = 0;
     q_idx                = 0;
     for (unsigned tau_idx = 0; tau_idx < tau; tau_idx++) {
@@ -397,20 +612,13 @@ bool vole_reconstruct(uint8_t* com, uint8_t** Q_dest, const uint8_t* iv, const u
 
       uint32_t acc_value = 0;
       for (unsigned d = 0; d < deg; d++) {
-        acc_value ^= (uint32_t)extract_bit_slice(Q_columns[ell_m + d], q_idx, deg) << d;
+        acc_value ^= (uint32_t)extract_bit_slice(matrix_row(&Q_columns, ell_m + d), q_idx, deg)
+                     << d;
       }
       q_idx += deg;
 
-      uint8_t acc[(MAX_DEPTH * 2 + 7) / 8];
-      for (unsigned int byte = 0; byte < sizeof(acc); ++byte) {
-        acc[byte] = (uint8_t)(acc_value >> (8 * byte));
-      }
-
-      uint8_t reduced_out[(MAX_DEPTH * 2 + 7) / 8] = {0};
-      bf2_poly_reduce(reduced_out, acc, deg * 2, &params->TREE_MODULI[tau_idx], deg + 1);
-
-      insert_bit_slice(r_tilde_prime + m * lambda_minus_w_grind_bytes, bit_idx,
-                       extract_bit_slice(reduced_out, 0, deg), deg);
+      const uint16_t reduced = reduce_tree_product(acc_value, params->TREE_MODULI[tau_idx], deg);
+      insert_bit_slice(r_tilde_prime + m * lambda_minus_w_grind_bytes, bit_idx, reduced, deg);
       bit_idx += deg;
     }
   }
@@ -418,44 +626,65 @@ bool vole_reconstruct(uint8_t* com, uint8_t** Q_dest, const uint8_t* iv, const u
   // line 21
   // a_prime is a direct copy of Q, so use Q instead
 
-  uint8_t** c_mult_by_e = alloc_pointer_array(n_mult, N_MASK_BYTES);
-  uint8_t** q_tilde     = alloc_pointer_array(n_mult, N_MASK_BYTES);
-  transpose_bit_matrix(c_mult_by_e, c_mult, N_MASK, n_mult);
+  byte_matrix_t c_mult_by_e = alloc_matrix(n_mult, N_MASK_BYTES);
+  byte_matrix_t q_tilde     = alloc_matrix(n_mult, N_MASK_BYTES);
+  if (FAEST_UNLIKELY(!c_mult_by_e.data) || FAEST_UNLIKELY(!q_tilde.data)) {
+    free_matrix(&q_tilde);
+    free_matrix(&c_mult_by_e);
+    faest_free(r_tilde_prime);
+    free_matrix(&Q_columns);
+    free_matrix(&Q);
+
+    return FAEST_ERROR_MEMORY;
+  }
+
+  transpose_bit_matrix(&c_mult_by_e, c_mult, N_MASK, n_mult);
   for (unsigned e = 0; e < n_mult; e++) {
     uint8_t L_e_prime[MAX_LAMBDA_BYTES] = {0};
 
     // line 24
-    uint8_t gamma_e     = 0;
+    uint64_t gamma_acc  = 0;
     const uint64_t* G_e = TBL(params->G, params->g_words, e);
     for (unsigned int word_idx = 0; word_idx < params->g_words; ++word_idx) {
       const unsigned int row_offset = word_idx * 64;
       const unsigned int word_bits  = MIN(lambda_minus_w_grind - row_offset, 64);
 
       uint64_t coefficients = G_e[word_idx] & bit_word_mask(word_bits);
-      // TODO: check why we cannot move this parity64 call to the masked xor u8 call
-      gamma_e ^= parity64(coefficients & load_bit_word(chall_3 + word_idx * 8, word_bits));
+      gamma_acc ^= coefficients & load_bit_word(chall_3 + word_idx * 8, word_bits);
 
-      for (unsigned int bit = 0; coefficients != 0; ++bit, coefficients >>= 1) {
-        if (coefficients & 1) {
-          xor_u8_array_inplace(L_e_prime, Q[row_offset + bit], lambda_bytes);
-        }
+      // coefficients is a public constant
+      for (; coefficients; coefficients &= coefficients - 1) {
+        const unsigned int bit = ctz64(coefficients);
+        xor_small_u8_array_inplace(L_e_prime, matrix_row(&Q, row_offset + bit), lambda_bytes);
       }
     }
 
     // line 25
-    uint8_t h_e[N_MASK_BYTES];
-    H5(h_e, iv, e, L_e_prime, lambda);
+    // reuse L_e_prime as h_e
+    H5(L_e_prime, iv, e, L_e_prime, lambda);
 
     // line 27
-    masked_xor_small_u8_array(q_tilde[e], h_e, c_mult_by_e[e], gamma_e, N_MASK_BYTES);
+    masked_xor_small_u8_array(matrix_row(&q_tilde, e), L_e_prime, matrix_row(&c_mult_by_e, e),
+                              parity64(gamma_acc), N_MASK_BYTES);
   }
-  free_pointer_array(&Q);
-  free_pointer_array(&c_mult_by_e);
+
+  // line 31: apply the CRT map row-wise, including the final transpose implicitly.
+  crt_transform_rows(Q_dest, &Q, ell_bytes, lambda_minus_w_grind, params);
+  free_matrix(&Q);
+  free_matrix(&c_mult_by_e);
 
   // line 30
-  uint8_t** gate_inputs = alloc_pointer_array(N_MASK, n_mult_bytes);
-  transpose_matrix(q_tilde, gate_inputs, n_mult, N_MASK);
-  free_pointer_array(&q_tilde);
+  byte_matrix_t gate_inputs = alloc_matrix(N_MASK, n_mult_bytes);
+  if (FAEST_UNLIKELY(!gate_inputs.data)) {
+    free_matrix(&q_tilde);
+    faest_free(r_tilde_prime);
+    free_matrix(&Q_columns);
+
+    return FAEST_ERROR_MEMORY;
+  }
+
+  transpose_matrix(&q_tilde, &gate_inputs, n_mult, N_MASK);
+  free_matrix(&q_tilde);
 
   for (unsigned int m = 0; m < N_MASK; m++) {
     uint8_t first_prod[MAX_LAMBDA_BYTES] = {0};
@@ -463,24 +692,15 @@ bool vole_reconstruct(uint8_t* com, uint8_t** Q_dest, const uint8_t* iv, const u
                        lambda_minus_w_grind, lambda, params->w_tree_words);
 
     uint8_t second_prod[MAX_LAMBDA_BYTES] = {0};
-    bf2_matrix_mul_tbl(second_prod, gate_inputs[m], params->W_GATE, n_mult, lambda,
+    bf2_matrix_mul_tbl(second_prod, matrix_row(&gate_inputs, m), params->W_GATE, n_mult, lambda,
                        params->w_gate_words);
     xor_u8_array(q_bar + m * lambda_bytes, first_prod, second_prod, lambda_bytes);
   }
-  free_pointer_array(&gate_inputs);
-  free(r_tilde_prime);
+  free_matrix(&gate_inputs);
+  faest_free(r_tilde_prime);
   r_tilde_prime = NULL;
 
-  // line 31
-  for (unsigned int ell_idx = 0; ell_idx < ell; ell_idx++) {
-    uint8_t crt_output[MAX_LAMBDA_BYTES] = {0};
-    bf2_matrix_mul_tbl(crt_output, Q_columns[ell_idx], params->W_CRT, lambda_minus_w_grind,
-                       lambda_minus_w_grind, params->w_crt_words);
-    memcpy(Q_columns[ell_idx], crt_output, lambda_minus_w_grind_bytes);
-  }
+  free_matrix(&Q_columns);
 
-  transpose_matrix(Q_columns, Q_dest, ell, lambda_minus_w_grind);
-  free_pointer_array(&Q_columns);
-
-  return true;
+  return 0;
 }

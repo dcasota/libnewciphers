@@ -11,7 +11,7 @@
 #include "compat.h"
 #include "aes.h"
 #include "instances.h"
-#include "universal_hashing.h"
+#include "leaf_hash.h"
 #include "parameters.h"
 
 #include <assert.h>
@@ -19,80 +19,103 @@
 
 #define NODE(nodes, node, lambda_bytes) (&nodes[(node) * (lambda_bytes)])
 
-static void expand_seeds(uint8_t* nodes, const uint8_t* iv, const faest_paramset_t* params) {
+static int expand_seeds(uint8_t* nodes, const uint8_t* iv, const faest_paramset_t* params) {
   const unsigned int lambda_bytes = params->lambda / 8;
 
   for (unsigned int alpha = 0; alpha < params->L - 1; ++alpha) {
     // the nodes are located in memory consecutively
-    prg_2_lambda(NODE(nodes, alpha, lambda_bytes), iv, alpha,
-                 NODE(nodes, 2 * alpha + 1, lambda_bytes), params->lambda);
+    const int ret = prg_2_lambda(NODE(nodes, alpha, lambda_bytes), iv, alpha,
+                                 NODE(nodes, 2 * alpha + 1, lambda_bytes), params->lambda);
+    if (FAEST_UNLIKELY(ret)) {
+      return ret;
+    }
   }
+
+  return 0;
 }
 
-static uint8_t* generate_seeds(const uint8_t* root_seed, const uint8_t* iv,
-                               const faest_paramset_t* params) {
-  unsigned int lambda_bytes = params->lambda / 8;
-  uint8_t* nodes            = calloc(2 * params->L - 1, lambda_bytes);
-  assert(nodes);
-
+static int generate_seeds(uint8_t** nodes_out, const uint8_t* root_seed, const uint8_t* iv,
+                          const faest_paramset_t* params) {
+  const unsigned int lambda_bytes = params->lambda / 8;
+  uint8_t* nodes                  = faest_calloc(2 * params->L - 1, lambda_bytes);
+  if (FAEST_UNLIKELY(!nodes)) {
+    return FAEST_ERROR_MEMORY;
+  }
   memcpy(NODE(nodes, 0, lambda_bytes), root_seed, lambda_bytes);
-  expand_seeds(nodes, iv, params);
-
-  return nodes;
+  const int ret = expand_seeds(nodes, iv, params);
+  if (FAEST_UNLIKELY(ret)) {
+    faest_explicit_bzero(nodes, (2 * params->L - 1) * lambda_bytes);
+    faest_free(nodes);
+    return ret;
+  }
+  *nodes_out = nodes;
+  return 0;
 }
 
 // FAEST.LeafCommit
-static inline void faest_leaf_commit_128(uint8_t* sd, uint8_t* com, const uint8_t* key,
-                                         const uint8_t* iv, uint32_t tweak, const uint8_t* uhash) {
-  uint8_t buffer[FAEST_128_LAMBDA / 8 * 4];
-  prg_4_lambda(key, iv, tweak, buffer, FAEST_128_LAMBDA);
+static inline int faest_leaf_commit_128(uint8_t* sd, uint8_t* com, const uint8_t* key,
+                                        const uint8_t* iv, uint32_t tweak, const uint8_t* uhash) {
+  ATTR_ALIGNED(16) uint8_t buffer[FAEST_128_LAMBDA / 8 * 4];
+  const int ret = prg_4_lambda(key, iv, tweak, buffer, FAEST_128_LAMBDA);
+  if (FAEST_UNLIKELY(ret)) {
+    return ret;
+  }
+
   leaf_hash_128(com, uhash, buffer);
   memcpy(sd, buffer, FAEST_128_LAMBDA / 8);
+  return 0;
 }
 
-static inline void faest_leaf_commit_192(uint8_t* sd, uint8_t* com, const uint8_t* key,
-                                         const uint8_t* iv, uint32_t tweak, const uint8_t* uhash) {
-  uint8_t buffer[FAEST_192_LAMBDA / 8 * 4];
-  prg_4_lambda(key, iv, tweak, buffer, FAEST_192_LAMBDA);
+static inline int faest_leaf_commit_192(uint8_t* sd, uint8_t* com, const uint8_t* key,
+                                        const uint8_t* iv, uint32_t tweak, const uint8_t* uhash) {
+  ATTR_ALIGNED(16) uint8_t buffer[FAEST_192_LAMBDA / 8 * 4];
+  const int ret = prg_4_lambda(key, iv, tweak, buffer, FAEST_192_LAMBDA);
+  if (FAEST_UNLIKELY(ret)) {
+    return ret;
+  }
+
   leaf_hash_192(com, uhash, buffer);
   memcpy(sd, buffer, FAEST_192_LAMBDA / 8);
+  return 0;
 }
 
-static inline void faest_leaf_commit_256(uint8_t* sd, uint8_t* com, const uint8_t* key,
-                                         const uint8_t* iv, uint32_t tweak, const uint8_t* uhash) {
-  uint8_t buffer[FAEST_256_LAMBDA / 8 * 4];
-  prg_4_lambda(key, iv, tweak, buffer, FAEST_256_LAMBDA);
+static inline int faest_leaf_commit_256(uint8_t* sd, uint8_t* com, const uint8_t* key,
+                                        const uint8_t* iv, uint32_t tweak, const uint8_t* uhash) {
+  ATTR_ALIGNED(16) uint8_t buffer[FAEST_256_LAMBDA / 8 * 4];
+  const int ret = prg_4_lambda(key, iv, tweak, buffer, FAEST_256_LAMBDA);
+  if (FAEST_UNLIKELY(ret)) {
+    return ret;
+  }
+
   leaf_hash_256(com, uhash, buffer);
   memcpy(sd, buffer, FAEST_256_LAMBDA / 8);
+  return 0;
 }
 
 // FAEST-EM.LeafCommit
-static inline void faest_em_leaf_commit(uint8_t* sd, uint8_t* com, const uint8_t* key,
-                                        const uint8_t* iv, uint32_t tweak, unsigned int lambda) {
+static inline int faest_em_leaf_commit(uint8_t* sd, uint8_t* com, const uint8_t* key,
+                                       const uint8_t* iv, uint32_t tweak, unsigned int lambda) {
   const unsigned int lambda_bytes = lambda / 8;
 
   memcpy(sd, key, lambda_bytes);
-  prg_2_lambda(key, iv, tweak, com, lambda);
+  return prg_2_lambda(key, iv, tweak, com, lambda);
 }
 
 #if defined(FAEST_TESTS)
-void leaf_commit(uint8_t* sd, uint8_t* com, const uint8_t* key, const uint8_t* iv, uint32_t tweak,
-                 const uint8_t* uhash, const faest_paramset_t* params) {
+int leaf_commit(uint8_t* sd, uint8_t* com, const uint8_t* key, const uint8_t* iv, uint32_t tweak,
+                const uint8_t* uhash, const faest_paramset_t* params) {
   if (faest_is_em(params)) {
-    faest_em_leaf_commit(sd, com, key, iv, tweak, params->lambda);
+    return faest_em_leaf_commit(sd, com, key, iv, tweak, params->lambda);
   } else {
     switch (params->lambda) {
     case 256: {
-      faest_leaf_commit_256(sd, com, key, iv, tweak, uhash);
-      break;
+      return faest_leaf_commit_256(sd, com, key, iv, tweak, uhash);
     }
     case 192: {
-      faest_leaf_commit_192(sd, com, key, iv, tweak, uhash);
-      break;
+      return faest_leaf_commit_192(sd, com, key, iv, tweak, uhash);
     }
     default: {
-      faest_leaf_commit_128(sd, com, key, iv, tweak, uhash);
-      break;
+      return faest_leaf_commit_128(sd, com, key, iv, tweak, uhash);
     }
     }
   }
@@ -119,8 +142,8 @@ static void compute_uhash(uint8_t* uhash, size_t uhash_len, const uint8_t* iv,
   H0_final(&uhash_ctx, uhash, uhash_len);
 }
 
-static void bavc_commit_faest_128_loop(bavc_t* bavc, H1_context_t* h1_com_ctx, const uint8_t* nodes,
-                                       const uint8_t* iv, const faest_paramset_t* params) {
+static int bavc_commit_faest_128_loop(bavc_t* bavc, H1_context_t* h1_com_ctx, const uint8_t* nodes,
+                                      const uint8_t* iv, const faest_paramset_t* params) {
   const unsigned int L            = params->L;
   const unsigned int lambda_bytes = FAEST_128_LAMBDA / 8;
   const unsigned int com_size     = lambda_bytes * 3; // size of com_ij
@@ -137,8 +160,14 @@ static void bavc_commit_faest_128_loop(bavc_t* bavc, H1_context_t* h1_com_ctx, c
     const unsigned int N_i = bavc_max_node_index(i, params->tau1, params->k);
     for (unsigned int j = 0; j < N_i; ++j, ++offset) {
       const unsigned int alpha = pos_in_tree(i, j, params);
-      faest_leaf_commit_128(bavc->sd + offset * lambda_bytes, bavc->com + offset * com_size,
-                            NODE(nodes, alpha, lambda_bytes), iv, i + L - 1, uhash);
+      const int ret =
+          faest_leaf_commit_128(bavc->sd + offset * lambda_bytes, bavc->com + offset * com_size,
+                                NODE(nodes, alpha, lambda_bytes), iv, i + L - 1, uhash);
+      if (FAEST_UNLIKELY(ret)) {
+        hash_clear(&h1_ctx);
+        return ret;
+      }
+
       H1_update(&h1_ctx, bavc->com + offset * com_size, com_size);
     }
 
@@ -148,10 +177,11 @@ static void bavc_commit_faest_128_loop(bavc_t* bavc, H1_context_t* h1_com_ctx, c
     // Step 12
     H1_update(h1_com_ctx, hi, sizeof(hi));
   }
+  return 0;
 }
 
-static void bavc_commit_faest_192_loop(bavc_t* bavc, H1_context_t* h1_com_ctx, const uint8_t* nodes,
-                                       const uint8_t* iv, const faest_paramset_t* params) {
+static int bavc_commit_faest_192_loop(bavc_t* bavc, H1_context_t* h1_com_ctx, const uint8_t* nodes,
+                                      const uint8_t* iv, const faest_paramset_t* params) {
   const unsigned int L            = params->L;
   const unsigned int lambda_bytes = FAEST_192_LAMBDA / 8;
   const unsigned int com_size     = lambda_bytes * 3; // size of com_ij
@@ -168,8 +198,14 @@ static void bavc_commit_faest_192_loop(bavc_t* bavc, H1_context_t* h1_com_ctx, c
     const unsigned int N_i = bavc_max_node_index(i, params->tau1, params->k);
     for (unsigned int j = 0; j < N_i; ++j, ++offset) {
       const unsigned int alpha = pos_in_tree(i, j, params);
-      faest_leaf_commit_192(bavc->sd + offset * lambda_bytes, bavc->com + offset * com_size,
-                            NODE(nodes, alpha, lambda_bytes), iv, i + L - 1, uhash);
+      const int ret =
+          faest_leaf_commit_192(bavc->sd + offset * lambda_bytes, bavc->com + offset * com_size,
+                                NODE(nodes, alpha, lambda_bytes), iv, i + L - 1, uhash);
+      if (FAEST_UNLIKELY(ret)) {
+        hash_clear(&h1_ctx);
+        return ret;
+      }
+
       H1_update(&h1_ctx, bavc->com + offset * com_size, com_size);
     }
 
@@ -179,10 +215,11 @@ static void bavc_commit_faest_192_loop(bavc_t* bavc, H1_context_t* h1_com_ctx, c
     // Step 12
     H1_update(h1_com_ctx, hi, sizeof(hi));
   }
+  return 0;
 }
 
-static void bavc_commit_faest_256_loop(bavc_t* bavc, H1_context_t* h1_com_ctx, const uint8_t* nodes,
-                                       const uint8_t* iv, const faest_paramset_t* params) {
+static int bavc_commit_faest_256_loop(bavc_t* bavc, H1_context_t* h1_com_ctx, const uint8_t* nodes,
+                                      const uint8_t* iv, const faest_paramset_t* params) {
   const unsigned int L            = params->L;
   const unsigned int lambda_bytes = FAEST_256_LAMBDA / 8;
   const unsigned int com_size     = lambda_bytes * 3; // size of com_ij
@@ -199,8 +236,13 @@ static void bavc_commit_faest_256_loop(bavc_t* bavc, H1_context_t* h1_com_ctx, c
     const unsigned int N_i = bavc_max_node_index(i, params->tau1, params->k);
     for (unsigned int j = 0; j < N_i; ++j, ++offset) {
       const unsigned int alpha = pos_in_tree(i, j, params);
-      faest_leaf_commit_256(bavc->sd + offset * lambda_bytes, bavc->com + offset * com_size,
-                            NODE(nodes, alpha, lambda_bytes), iv, i + L - 1, uhash);
+      const int ret =
+          faest_leaf_commit_256(bavc->sd + offset * lambda_bytes, bavc->com + offset * com_size,
+                                NODE(nodes, alpha, lambda_bytes), iv, i + L - 1, uhash);
+      if (FAEST_UNLIKELY(ret)) {
+        hash_clear(&h1_ctx);
+        return ret;
+      }
       H1_update(&h1_ctx, bavc->com + offset * com_size, com_size);
     }
 
@@ -210,11 +252,12 @@ static void bavc_commit_faest_256_loop(bavc_t* bavc, H1_context_t* h1_com_ctx, c
     // Step 12
     H1_update(h1_com_ctx, hi, sizeof(hi));
   }
+  return 0;
 }
 
 // BAVC.Commit for FAEST
-static void bavc_commit_faest(bavc_t* bavc, const uint8_t* root_key, const uint8_t* iv,
-                              const faest_paramset_t* params) {
+static int bavc_commit_faest(bavc_t* bavc, const uint8_t* root_key, const uint8_t* iv,
+                             const faest_paramset_t* params) {
   const unsigned int lambda       = params->lambda;
   const unsigned int L            = params->L;
   const unsigned int lambda_bytes = lambda / 8;
@@ -224,46 +267,60 @@ static void bavc_commit_faest(bavc_t* bavc, const uint8_t* root_key, const uint8
   H1_init(&h1_com_ctx, lambda);
 
   // Generating the tree (k)
-  uint8_t* nodes = generate_seeds(root_key, iv, params);
+  uint8_t* nodes = NULL;
+  int ret        = generate_seeds(&nodes, root_key, iv, params);
+  if (FAEST_UNLIKELY(ret)) {
+    hash_clear(&h1_com_ctx);
+    return ret;
+  }
+  bavc->k = nodes;
 
   // Initialzing stuff
-  bavc->h   = malloc(lambda_bytes * 2);
-  bavc->com = malloc(L * com_size);
-  bavc->sd  = malloc(L * lambda_bytes);
-  assert(bavc->h && bavc->com && bavc->sd);
-
-  // Step: 1..3
-  bavc->k = NODE(nodes, 0, lambda_bytes);
-
-  assert(bavc->h);
-  assert(bavc->com);
-  assert(bavc->sd);
-  assert(bavc->k);
+  bavc->h   = faest_malloc(lambda_bytes * 2);
+  bavc->com = faest_malloc(L * com_size);
+  bavc->sd  = faest_malloc(L * lambda_bytes);
+  if (FAEST_UNLIKELY(!bavc->h || !bavc->com || !bavc->sd)) {
+    hash_clear(&h1_com_ctx);
+    return FAEST_ERROR_MEMORY;
+  }
 
   // Step: 4..5
   // compute commitments for remaining instances
   switch (lambda) {
   case 256: {
-    bavc_commit_faest_256_loop(bavc, &h1_com_ctx, nodes, iv, params);
+    ret = bavc_commit_faest_256_loop(bavc, &h1_com_ctx, nodes, iv, params);
+    if (FAEST_UNLIKELY(ret)) {
+      hash_clear(&h1_com_ctx);
+      return ret;
+    }
     break;
   }
   case 192: {
-    bavc_commit_faest_192_loop(bavc, &h1_com_ctx, nodes, iv, params);
+    ret = bavc_commit_faest_192_loop(bavc, &h1_com_ctx, nodes, iv, params);
+    if (FAEST_UNLIKELY(ret)) {
+      hash_clear(&h1_com_ctx);
+      return ret;
+    }
     break;
   }
   default: {
-    bavc_commit_faest_128_loop(bavc, &h1_com_ctx, nodes, iv, params);
+    ret = bavc_commit_faest_128_loop(bavc, &h1_com_ctx, nodes, iv, params);
+    if (FAEST_UNLIKELY(ret)) {
+      hash_clear(&h1_com_ctx);
+      return ret;
+    }
     break;
   }
   }
 
   // Step 12
   H1_final(&h1_com_ctx, bavc->h, lambda_bytes * 2);
+  return 0;
 }
 
 // BAVC.Commit for FAEST-EM
-static void bavc_commit_faest_em(bavc_t* bavc, const uint8_t* rootKey, const uint8_t* iv,
-                                 const faest_paramset_t* params) {
+static int bavc_commit_faest_em(bavc_t* bavc, const uint8_t* rootKey, const uint8_t* iv,
+                                const faest_paramset_t* params) {
   const unsigned int lambda       = params->lambda;
   const unsigned int L            = params->L;
   const unsigned int lambda_bytes = lambda / 8;
@@ -273,21 +330,21 @@ static void bavc_commit_faest_em(bavc_t* bavc, const uint8_t* rootKey, const uin
   H1_init(&h1_com_ctx, lambda);
 
   // Generating the tree
-  uint8_t* nodes = generate_seeds(rootKey, iv, params);
-
+  uint8_t* nodes = NULL;
+  int ret        = generate_seeds(&nodes, rootKey, iv, params);
+  if (FAEST_UNLIKELY(ret)) {
+    hash_clear(&h1_com_ctx);
+    return ret;
+  }
+  bavc->k = nodes;
   // Initialzing stuff
-  bavc->h   = malloc(lambda_bytes * 2);
-  bavc->com = malloc(L * com_size);
-  bavc->sd  = malloc(L * lambda_bytes);
-  assert(bavc->h && bavc->com && bavc->sd);
-
-  // Step: 1..3
-  bavc->k = NODE(nodes, 0, lambda_bytes);
-
-  assert(bavc->h);
-  assert(bavc->com);
-  assert(bavc->sd);
-  assert(bavc->k);
+  bavc->h   = faest_malloc(lambda_bytes * 2);
+  bavc->com = faest_malloc(L * com_size);
+  bavc->sd  = faest_malloc(L * lambda_bytes);
+  if (FAEST_UNLIKELY(!bavc->h || !bavc->com || !bavc->sd)) {
+    hash_clear(&h1_com_ctx);
+    return FAEST_ERROR_MEMORY;
+  }
 
   // Step: 4..5
   // compute commitments for remaining instances
@@ -298,8 +355,13 @@ static void bavc_commit_faest_em(bavc_t* bavc, const uint8_t* rootKey, const uin
     const unsigned int N_i = bavc_max_node_index(i, params->tau1, params->k);
     for (unsigned int j = 0; j < N_i; ++j, ++offset) {
       const unsigned int alpha = pos_in_tree(i, j, params);
-      faest_em_leaf_commit(bavc->sd + offset * lambda_bytes, bavc->com + offset * com_size,
-                           NODE(nodes, alpha, lambda_bytes), iv, i + L - 1, lambda);
+      ret = faest_em_leaf_commit(bavc->sd + offset * lambda_bytes, bavc->com + offset * com_size,
+                                 NODE(nodes, alpha, lambda_bytes), iv, i + L - 1, lambda);
+      if (FAEST_UNLIKELY(ret)) {
+        hash_clear(&h1_ctx);
+        hash_clear(&h1_com_ctx);
+        return ret;
+      }
       H1_update(&h1_ctx, bavc->com + offset * com_size, com_size);
     }
 
@@ -312,19 +374,22 @@ static void bavc_commit_faest_em(bavc_t* bavc, const uint8_t* rootKey, const uin
 
   // Step 12
   H1_final(&h1_com_ctx, bavc->h, lambda_bytes * 2);
+  return 0;
 }
 
-void bavc_commit(bavc_t* bavc, const uint8_t* root_key, const uint8_t* iv,
-                 const faest_paramset_t* params) {
-  if (faest_is_em(params)) {
-    bavc_commit_faest_em(bavc, root_key, iv, params);
-  } else {
-    bavc_commit_faest(bavc, root_key, iv, params);
+int bavc_commit(bavc_t* bavc, const uint8_t* root_key, const uint8_t* iv,
+                const faest_paramset_t* params) {
+  memset(bavc, 0, sizeof(*bavc));
+  const int ok = faest_is_em(params) ? bavc_commit_faest_em(bavc, root_key, iv, params)
+                                     : bavc_commit_faest(bavc, root_key, iv, params);
+  if (FAEST_UNLIKELY(ok)) {
+    bavc_clear(bavc, params);
   }
+  return ok;
 }
 
-bool bavc_open(uint8_t* decom_i, const bavc_t* vc, const uint16_t* i_delta,
-               const faest_paramset_t* params) {
+int bavc_open(uint8_t* decom_i, const bavc_t* vc, const uint16_t* i_delta,
+              const faest_paramset_t* params) {
   const unsigned int lambda       = params->lambda;
   const unsigned int L            = params->L;
   const unsigned int lambda_bytes = lambda / 8;
@@ -336,8 +401,11 @@ bool bavc_open(uint8_t* decom_i, const bavc_t* vc, const uint16_t* i_delta,
   uint8_t* decom_i_end = decom_i + com_size * tau + params->T_open * lambda_bytes;
 
   // Step 5
-  uint8_t* s = calloc((2 * L - 1 + 7) / 8, 1);
-  assert(s);
+  uint8_t* s = faest_calloc((2 * L - 1 + 7) / 8, 1);
+  if (FAEST_UNLIKELY(!s)) {
+    return FAEST_ERROR_MEMORY;
+  }
+
   // Step 6
   unsigned int nh = 0;
 
@@ -356,8 +424,8 @@ bool bavc_open(uint8_t* decom_i, const bavc_t* vc, const uint16_t* i_delta,
 
   // Step 16..17
   if (nh - 2 * tau + 1 > params->T_open) {
-    free(s);
-    return false;
+    faest_free(s);
+    return FAEST_ERROR_BAVC_OPEN;
   }
 
   // Step 3
@@ -378,20 +446,82 @@ bool bavc_open(uint8_t* decom_i, const bavc_t* vc, const uint16_t* i_delta,
 
   memset(decom_i, 0, decom_i_end - decom_i);
 
-  free(s);
-  return true;
+  faest_free(s);
+  return 0;
 }
 
-static bool reconstruct_keys(uint8_t* s, uint8_t* keys, const uint8_t* decom_i,
-                             const uint16_t* i_delta, const uint8_t* iv,
-                             const faest_paramset_t* params) {
-  const unsigned int lambda       = params->lambda;
+// Depth-first subtree reconstruction
+static int reconstruct_subtree(uint8_t* leaves, uint8_t* scratch, const uint8_t* seed,
+                               unsigned int root, const uint16_t* i_delta, const uint8_t* iv,
+                               const faest_paramset_t* params) {
+  const unsigned int lambda_bytes = params->lambda / 8;
+  const unsigned int half         = 1u << (params->k - 1);
+  const unsigned int split        = params->tau * half;
+  unsigned int alpha              = root;
+  unsigned int depth              = 0;
+
+  for (;;) {
+    if (alpha < params->L - 1) {
+      // Keep both children at each depth so the right seed survives the left subtree.
+      uint8_t* children = scratch + 2 * depth * lambda_bytes;
+      const int ret     = prg_2_lambda(seed, iv, alpha, children, params->lambda);
+      if (FAEST_UNLIKELY(ret)) {
+        return ret;
+      }
+
+      seed  = children;
+      alpha = 2 * alpha + 1;
+      ++depth;
+      continue;
+    }
+
+    // Invert pos_in_tree, then omit the hidden leaf from each instance's output.
+    unsigned int j = alpha - (params->L - 1);
+    unsigned int i;
+    if (j < split) {
+      i = j % params->tau;
+      j /= params->tau;
+    } else {
+      j -= split;
+      i = j % params->tau1;
+      j = half + j / params->tau1;
+    }
+
+    const unsigned int longer = i < params->tau1 ? i : params->tau1;
+    const unsigned int offset = i * (half - 1) + longer * half + j - (j > i_delta[i]);
+    assert(j != i_delta[i]);
+    assert(offset < params->L - params->tau);
+    memcpy(leaves + offset * lambda_bytes, seed, lambda_bytes);
+
+    // Climb past completed right subtrees, then visit the pending right sibling.
+    while (alpha != root && (alpha & 1) == 0) {
+      alpha = (alpha - 1) / 2;
+      --depth;
+    }
+    if (alpha == root) {
+      break;
+    }
+    ++alpha;
+    seed = scratch + (2 * depth - 1) * lambda_bytes;
+  }
+
+  return 0;
+}
+
+// Inplace reconstruction of `bavc_rec_t::s`
+static int reconstruct_keys(uint8_t* leaves, const uint8_t* decom_i, const uint16_t* i_delta,
+                            const uint8_t* iv, const faest_paramset_t* params) {
   const unsigned int L            = params->L;
-  const unsigned int lambda_bytes = lambda / 8;
+  const unsigned int lambda_bytes = params->lambda / 8;
   const unsigned int tau          = params->tau;
 
   const uint8_t* nodes = decom_i + (faest_is_em(params) ? 2 : 3) * tau * lambda_bytes;
   const uint8_t* end   = nodes + params->T_open * lambda_bytes;
+
+  uint8_t* s = faest_calloc((2 * L - 1 + 7) / 8, 1);
+  if (FAEST_UNLIKELY(!s)) {
+    return FAEST_ERROR_MEMORY;
+  }
 
   // Step 7..10
   for (unsigned int i = 0; i < tau; ++i) {
@@ -404,34 +534,53 @@ static bool reconstruct_keys(uint8_t* s, uint8_t* keys, const uint8_t* decom_i,
     ptr_set_bit(s, i, ptr_get_bit(s, 2 * i + 1) | ptr_get_bit(s, 2 * i + 2));
     if ((ptr_get_bit(s, 2 * i + 1) ^ ptr_get_bit(s, 2 * i + 2)) == 1) {
       if (nodes == end) {
-        return false;
+        faest_free(s);
+        return FAEST_ERROR_INVALID_SIGNATURE;
       }
 
-      const unsigned int alpha = 2 * i + 1 + ptr_get_bit(s, 2 * i + 1);
-      memcpy(keys + alpha * lambda_bytes, nodes, lambda_bytes);
       nodes += lambda_bytes;
     }
   }
 
   for (; nodes != end; ++nodes) {
     if (*nodes) {
-      return false;
+      faest_free(s);
+      return FAEST_ERROR_INVALID_SIGNATURE;
     }
   }
 
-  for (unsigned int i = 0; i != L - 1; ++i) {
-    if (!ptr_get_bit(s, i)) {
-      prg_2_lambda(keys + i * lambda_bytes, iv, i, keys + (2 * i + 1) * lambda_bytes, lambda);
+  // A depth-first traversal needs only one pair of child seeds per tree level.
+  ASSUME(2 * L > 2);
+  const unsigned int depth = ceil_log2(2 * L - 2);
+  uint8_t* scratch         = faest_malloc(2 * depth * lambda_bytes);
+  if (FAEST_UNLIKELY(!scratch)) {
+    faest_free(s);
+    return FAEST_ERROR_MEMORY;
+  }
+
+  nodes = decom_i + (faest_is_em(params) ? 2 : 3) * tau * lambda_bytes;
+  for (int i = L - 2; i >= 0; --i) {
+    if ((ptr_get_bit(s, 2 * i + 1) ^ ptr_get_bit(s, 2 * i + 2)) == 1) {
+      const unsigned int alpha = 2 * i + 1 + ptr_get_bit(s, 2 * i + 1);
+      const int ret = reconstruct_subtree(leaves, scratch, nodes, alpha, i_delta, iv, params);
+      if (FAEST_UNLIKELY(ret)) {
+        faest_free(scratch);
+        faest_free(s);
+        return ret;
+      }
+
+      nodes += lambda_bytes;
     }
   }
 
-  return true;
+  faest_free(scratch);
+  faest_free(s);
+  return 0;
 }
 
-static void bavc_reconstruct_faest_128_loop(bavc_rec_t* bavc_rec, H1_context_t* h1_com_ctx,
-                                            const uint8_t* s, const uint8_t* keys,
-                                            const uint8_t* decom_i, const uint8_t* iv,
-                                            const faest_paramset_t* params) {
+static int bavc_reconstruct_faest_128_loop(bavc_rec_t* bavc_rec, H1_context_t* h1_com_ctx,
+                                           const uint16_t* i_delta, const uint8_t* decom_i,
+                                           const uint8_t* iv, const faest_paramset_t* params) {
   // Initializing
   const unsigned int L     = params->L;
   const unsigned int k     = params->k;
@@ -448,13 +597,17 @@ static void bavc_reconstruct_faest_128_loop(bavc_rec_t* bavc_rec, H1_context_t* 
 
     const unsigned int N_i = bavc_max_node_index(i, tau_1, k);
     for (unsigned int j = 0; j != N_i; ++j) {
-      const unsigned int alpha = pos_in_tree(i, j, params);
-      if (ptr_get_bit(s, alpha)) {
+      if (j == i_delta[i]) {
         H1_update(&h1_ctx, decom_i + i * 3 * FAEST_128_LAMBDA / 8, 3 * FAEST_128_LAMBDA / 8);
       } else {
         uint8_t com[3 * FAEST_128_LAMBDA / 8];
-        faest_leaf_commit_128(bavc_rec->s + offset * FAEST_128_LAMBDA / 8, com,
-                              keys + alpha * FAEST_128_LAMBDA / 8, iv, i + L - 1, uhash);
+        const int ret = faest_leaf_commit_128(bavc_rec->s + offset * FAEST_128_LAMBDA / 8, com,
+                                              bavc_rec->s + offset * FAEST_128_LAMBDA / 8, iv,
+                                              i + L - 1, uhash);
+        if (FAEST_UNLIKELY(ret)) {
+          hash_clear(&h1_ctx);
+          return ret;
+        }
         ++offset;
         H1_update(&h1_ctx, com, sizeof(com));
       }
@@ -464,12 +617,13 @@ static void bavc_reconstruct_faest_128_loop(bavc_rec_t* bavc_rec, H1_context_t* 
     H1_final(&h1_ctx, hi, sizeof(hi));
     H1_update(h1_com_ctx, hi, sizeof(hi));
   }
+
+  return 0;
 }
 
-static void bavc_reconstruct_faest_192_loop(bavc_rec_t* bavc_rec, H1_context_t* h1_com_ctx,
-                                            const uint8_t* s, const uint8_t* keys,
-                                            const uint8_t* decom_i, const uint8_t* iv,
-                                            const faest_paramset_t* params) {
+static int bavc_reconstruct_faest_192_loop(bavc_rec_t* bavc_rec, H1_context_t* h1_com_ctx,
+                                           const uint16_t* i_delta, const uint8_t* decom_i,
+                                           const uint8_t* iv, const faest_paramset_t* params) {
   // Initializing
   const unsigned int L     = params->L;
   const unsigned int k     = params->k;
@@ -486,13 +640,17 @@ static void bavc_reconstruct_faest_192_loop(bavc_rec_t* bavc_rec, H1_context_t* 
 
     const unsigned int N_i = bavc_max_node_index(i, tau_1, k);
     for (unsigned int j = 0; j != N_i; ++j) {
-      const unsigned int alpha = pos_in_tree(i, j, params);
-      if (ptr_get_bit(s, alpha)) {
+      if (j == i_delta[i]) {
         H1_update(&h1_ctx, decom_i + i * 3 * FAEST_192_LAMBDA / 8, 3 * FAEST_192_LAMBDA / 8);
       } else {
         uint8_t com[3 * FAEST_192_LAMBDA / 8];
-        faest_leaf_commit_192(bavc_rec->s + offset * FAEST_192_LAMBDA / 8, com,
-                              keys + alpha * FAEST_192_LAMBDA / 8, iv, i + L - 1, uhash);
+        const int ret = faest_leaf_commit_192(bavc_rec->s + offset * FAEST_192_LAMBDA / 8, com,
+                                              bavc_rec->s + offset * FAEST_192_LAMBDA / 8, iv,
+                                              i + L - 1, uhash);
+        if (FAEST_UNLIKELY(ret)) {
+          hash_clear(&h1_ctx);
+          return ret;
+        }
         ++offset;
         H1_update(&h1_ctx, com, sizeof(com));
       }
@@ -502,12 +660,13 @@ static void bavc_reconstruct_faest_192_loop(bavc_rec_t* bavc_rec, H1_context_t* 
     H1_final(&h1_ctx, hi, sizeof(hi));
     H1_update(h1_com_ctx, hi, sizeof(hi));
   }
+
+  return 0;
 }
 
-static void bavc_reconstruct_faest_256_loop(bavc_rec_t* bavc_rec, H1_context_t* h1_com_ctx,
-                                            const uint8_t* s, const uint8_t* keys,
-                                            const uint8_t* decom_i, const uint8_t* iv,
-                                            const faest_paramset_t* params) {
+static int bavc_reconstruct_faest_256_loop(bavc_rec_t* bavc_rec, H1_context_t* h1_com_ctx,
+                                           const uint16_t* i_delta, const uint8_t* decom_i,
+                                           const uint8_t* iv, const faest_paramset_t* params) {
   // Initializing
   const unsigned int L     = params->L;
   const unsigned int k     = params->k;
@@ -524,13 +683,18 @@ static void bavc_reconstruct_faest_256_loop(bavc_rec_t* bavc_rec, H1_context_t* 
 
     const unsigned int N_i = bavc_max_node_index(i, tau_1, k);
     for (unsigned int j = 0; j != N_i; ++j) {
-      const unsigned int alpha = pos_in_tree(i, j, params);
-      if (ptr_get_bit(s, alpha)) {
+      if (j == i_delta[i]) {
         H1_update(&h1_ctx, decom_i + i * 3 * FAEST_256_LAMBDA / 8, 3 * FAEST_256_LAMBDA / 8);
       } else {
         uint8_t com[3 * FAEST_256_LAMBDA / 8];
-        faest_leaf_commit_256(bavc_rec->s + offset * FAEST_256_LAMBDA / 8, com,
-                              keys + alpha * FAEST_256_LAMBDA / 8, iv, i + L - 1, uhash);
+        const int ret = faest_leaf_commit_256(bavc_rec->s + offset * FAEST_256_LAMBDA / 8, com,
+                                              bavc_rec->s + offset * FAEST_256_LAMBDA / 8, iv,
+                                              i + L - 1, uhash);
+        if (FAEST_UNLIKELY(ret)) {
+          hash_clear(&h1_ctx);
+          return ret;
+        }
+
         ++offset;
         H1_update(&h1_ctx, com, sizeof(com));
       }
@@ -540,26 +704,20 @@ static void bavc_reconstruct_faest_256_loop(bavc_rec_t* bavc_rec, H1_context_t* 
     H1_final(&h1_ctx, hi, sizeof(hi));
     H1_update(h1_com_ctx, hi, sizeof(hi));
   }
+  return 0;
 }
 
-static bool bavc_reconstruct_faest(bavc_rec_t* bavc_rec, const uint8_t* decom_i,
-                                   const uint16_t* i_delta, const uint8_t* iv,
-                                   const faest_paramset_t* params) {
+static int bavc_reconstruct_faest(bavc_rec_t* bavc_rec, const uint8_t* decom_i,
+                                  const uint16_t* i_delta, const uint8_t* iv,
+                                  const faest_paramset_t* params) {
   // Initializing
   const unsigned int lambda       = params->lambda;
-  const unsigned int L            = params->L;
   const unsigned int lambda_bytes = lambda / 8;
 
   // Step 6
-  uint8_t* s = calloc((2 * L - 1 + 7) / 8, 1);
-  assert(s);
-  uint8_t* keys = calloc(2 * params->L - 1, lambda_bytes);
-  assert(keys);
-
-  if (!reconstruct_keys(s, keys, decom_i, i_delta, iv, params)) {
-    free(keys);
-    free(s);
-    return false;
+  int ret = reconstruct_keys(bavc_rec->s, decom_i, i_delta, iv, params);
+  if (FAEST_UNLIKELY(ret)) {
+    return ret;
   }
 
   H1_context_t h1_com_ctx;
@@ -567,29 +725,39 @@ static bool bavc_reconstruct_faest(bavc_rec_t* bavc_rec, const uint8_t* decom_i,
 
   switch (lambda) {
   case 256: {
-    bavc_reconstruct_faest_256_loop(bavc_rec, &h1_com_ctx, s, keys, decom_i, iv, params);
+    ret = bavc_reconstruct_faest_256_loop(bavc_rec, &h1_com_ctx, i_delta, decom_i, iv, params);
+    if (FAEST_UNLIKELY(ret)) {
+      hash_clear(&h1_com_ctx);
+      return ret;
+    }
     break;
   }
   case 192: {
-    bavc_reconstruct_faest_192_loop(bavc_rec, &h1_com_ctx, s, keys, decom_i, iv, params);
+    ret = bavc_reconstruct_faest_192_loop(bavc_rec, &h1_com_ctx, i_delta, decom_i, iv, params);
+    if (FAEST_UNLIKELY(ret)) {
+      hash_clear(&h1_com_ctx);
+      return ret;
+    }
     break;
   }
   default: {
-    bavc_reconstruct_faest_128_loop(bavc_rec, &h1_com_ctx, s, keys, decom_i, iv, params);
+    ret = bavc_reconstruct_faest_128_loop(bavc_rec, &h1_com_ctx, i_delta, decom_i, iv, params);
+    if (FAEST_UNLIKELY(ret)) {
+      hash_clear(&h1_com_ctx);
+      return ret;
+    }
     break;
   }
   }
 
   H1_final(&h1_com_ctx, bavc_rec->h, lambda_bytes * 2);
 
-  free(keys);
-  free(s);
-  return true;
+  return 0;
 }
 
-static bool bavc_reconstruct_faest_em(bavc_rec_t* bavc_rec, const uint8_t* decom_i,
-                                      const uint16_t* i_delta, const uint8_t* iv,
-                                      const faest_paramset_t* params) {
+static int bavc_reconstruct_faest_em(bavc_rec_t* bavc_rec, const uint8_t* decom_i,
+                                     const uint16_t* i_delta, const uint8_t* iv,
+                                     const faest_paramset_t* params) {
   // Initializing
   const unsigned int lambda       = params->lambda;
   const unsigned int L            = params->L;
@@ -599,17 +767,10 @@ static bool bavc_reconstruct_faest_em(bavc_rec_t* bavc_rec, const uint8_t* decom
   const unsigned int tau_1        = params->tau1;
   const unsigned int com_size     = lambda_bytes * 2; // size of com_ij
 
-  // Step 6
-  uint8_t* s = calloc((2 * L - 1 + 7) / 8, 1);
-  assert(s);
-  uint8_t* keys = calloc(2 * params->L - 1, lambda_bytes);
-  assert(keys);
-
   // Step 7..10
-  if (!reconstruct_keys(s, keys, decom_i, i_delta, iv, params)) {
-    free(keys);
-    free(s);
-    return false;
+  int ret = reconstruct_keys(bavc_rec->s, decom_i, i_delta, iv, params);
+  if (FAEST_UNLIKELY(ret)) {
+    return ret;
   }
 
   H1_context_t h1_com_ctx;
@@ -621,13 +782,17 @@ static bool bavc_reconstruct_faest_em(bavc_rec_t* bavc_rec, const uint8_t* decom
 
     const unsigned int N_i = bavc_max_node_index(i, tau_1, k);
     for (unsigned int j = 0; j != N_i; ++j) {
-      const unsigned int alpha = pos_in_tree(i, j, params);
-      if (ptr_get_bit(s, alpha)) {
+      if (j == i_delta[i]) {
         H1_update(&h1_ctx, decom_i + i * com_size, com_size);
       } else {
         uint8_t com[2 * MAX_LAMBDA_BYTES];
-        faest_em_leaf_commit(bavc_rec->s + offset * lambda_bytes, com, keys + alpha * lambda_bytes,
-                             iv, i + L - 1, lambda);
+        // EM's committed seed is already the reconstructed leaf key.
+        ret = prg_2_lambda(bavc_rec->s + offset * lambda_bytes, iv, i + L - 1, com, lambda);
+        if (FAEST_UNLIKELY(ret)) {
+          hash_clear(&h1_ctx);
+          hash_clear(&h1_com_ctx);
+          return ret;
+        }
         ++offset;
         H1_update(&h1_ctx, com, com_size);
       }
@@ -640,20 +805,32 @@ static bool bavc_reconstruct_faest_em(bavc_rec_t* bavc_rec, const uint8_t* decom
 
   H1_final(&h1_com_ctx, bavc_rec->h, lambda_bytes * 2);
 
-  free(keys);
-  free(s);
-  return true;
+  return 0;
 }
 
-bool bavc_reconstruct(bavc_rec_t* bavc_rec, const uint8_t* decom_i, const uint16_t* i_delta,
-                      const uint8_t* iv, const faest_paramset_t* params) {
+int bavc_reconstruct(bavc_rec_t* bavc_rec, const uint8_t* decom_i, const uint16_t* i_delta,
+                     const uint8_t* iv, const faest_paramset_t* params) {
   return faest_is_em(params) ? bavc_reconstruct_faest_em(bavc_rec, decom_i, i_delta, iv, params)
                              : bavc_reconstruct_faest(bavc_rec, decom_i, i_delta, iv, params);
 }
 
-void bavc_clear(bavc_t* com) {
-  free(com->sd);
-  free(com->com);
-  free(com->h);
-  free(com->k);
+void bavc_clear(bavc_t* com, const faest_paramset_t* params) {
+  const unsigned int lambda_bytes = params->lambda / 8;
+
+  if (com->sd) {
+    faest_explicit_bzero(com->sd, params->L * lambda_bytes);
+  }
+  faest_free(com->sd);
+  com->sd = NULL;
+
+  faest_free(com->com);
+  com->com = NULL;
+  faest_free(com->h);
+  com->h = NULL;
+
+  if (com->k) {
+    faest_explicit_bzero(com->k, (2 * params->L - 1) * lambda_bytes);
+  }
+  faest_free(com->k);
+  com->k = NULL;
 }

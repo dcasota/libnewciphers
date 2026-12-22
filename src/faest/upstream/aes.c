@@ -6,7 +6,7 @@
 #include <config.h>
 #endif
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(HAVE_OPENSSL) && !defined(OQS)
 #if !defined(_WIN32_WINNT)
 #define _WIN32_WINNT 0x0601
 #elif _WIN32_WINNT < 0x0601
@@ -17,17 +17,22 @@
 #include "aes.h"
 
 #include "cpu.h"
-#include "fields.h"
+#include "fields_bf8.h"
 #include "compat.h"
 #include "utils.h"
 
 #if defined(HAVE_AESNI)
 #include "aesni.h"
 #endif
-/* libnewciphers: upstream's optional OpenSSL (EVP) PRG backend removed - never built here. */
-#if defined(_WIN32)
+#if defined(HAVE_ARM_AES)
+#include "aes_arm.h"
+#endif
+#if defined(HAVE_OPENSSL)
+#include <openssl/evp.h>
+#elif defined(_WIN32) && !defined(OQS)
 #include <windows.h>
 #endif
+#include <limits.h>
 #include <string.h>
 
 #define KEY_WORDS_128 4
@@ -37,11 +42,6 @@
 #define AES_BLOCK_WORDS 4
 #define RIJNDAEL_BLOCK_WORDS_192 6
 #define RIJNDAEL_BLOCK_WORDS_256 8
-
-static const bf8_t round_constants[30] = {
-    0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36, 0x6c, 0xd8, 0xab, 0x4d, 0x9a,
-    0x2f, 0x5e, 0xbc, 0x63, 0xc6, 0x97, 0x35, 0x6a, 0xd4, 0xb3, 0x7d, 0xfa, 0xef, 0xc5, 0x91,
-};
 
 static bf8_t compute_sbox(bf8_t in) {
   const bf8_t t = bf8_inv(in);
@@ -56,113 +56,117 @@ static inline void aes_increment_iv(uint8_t* iv)
 {
   uint32_t iv0;
   memcpy(&iv0, iv, sizeof(uint32_t));
+#if defined(FAEST_IS_LITTLE_ENDIAN)
+  iv0 += 1;
+#else
   iv0 = htole32(le32toh(iv0) + 1);
+#endif
   memcpy(iv, &iv0, sizeof(uint32_t));
 }
 
 // ## AES ##
-// Round Functions
+//
+// Note that his is an unoptimized implementation of AES for reference and the
+// computation of the witness. All other (especially time critical) uses of AES
+// either use AES-NI or an external AES implementation (e.g., from OpenSSL) and
+// only fallback to this implementation if there is no other option.
+
+static inline aes_word_t load_word(const uint8_t* src) {
+  aes_word_t word;
+  memcpy(&word, src, sizeof(word));
+  return le32toh(word);
+}
+
+static inline void store_word(uint8_t* dst, aes_word_t word) {
+  word = htole32(word);
+  memcpy(dst, &word, sizeof(word));
+}
+
+// Round functions
+
+static aes_word_t sub_word(aes_word_t word) {
+  aes_word_t result = 0;
+  for (unsigned int r = 0; r < AES_NR; ++r) {
+    result |= (uint32_t)compute_sbox((uint8_t)(word >> (8 * r))) << (8 * r);
+  }
+  return result;
+}
+
 static void add_round_key(unsigned int round, aes_block_t state, const aes_round_keys_t* round_key,
                           unsigned int block_words) {
   for (unsigned int c = 0; c < block_words; c++) {
-    xor_small_u8_array_inplace(&state[c][0], &round_key->round_keys[round][c][0], AES_NR);
+    state[c] ^= round_key->round_keys[round][c];
   }
 }
 
 static void sub_bytes(aes_block_t state, unsigned int block_words) {
   for (unsigned int c = 0; c < block_words; c++) {
-    for (unsigned int r = 0; r < AES_NR; r++) {
-      state[c][r] = compute_sbox(state[c][r]);
-    }
+    state[c] = sub_word(state[c]);
   }
 }
 
 static void shift_row(aes_block_t state, unsigned int block_words) {
-  aes_block_t new_state;
-  switch (block_words) {
-  case 4:
-  case 6:
-    for (unsigned int i = 0; i < block_words; ++i) {
-      new_state[i][0] = state[i][0];
-      new_state[i][1] = state[(i + 1) % block_words][1];
-      new_state[i][2] = state[(i + 2) % block_words][2];
-      new_state[i][3] = state[(i + 3) % block_words][3];
-    }
-    break;
-  case 8:
-    for (unsigned int i = 0; i < block_words; i++) {
-      new_state[i][0] = state[i][0];
-      new_state[i][1] = state[(i + 1) % 8][1];
-      new_state[i][2] = state[(i + 3) % 8][2];
-      new_state[i][3] = state[(i + 4) % 8][3];
-    }
-    break;
-  }
+  for (unsigned int row = 1; row < AES_NR; ++row) {
+    // Row offsets are (0, 1, 2, 3), or (0, 1, 3, 4) for Rijndael-256.
+    const unsigned int shift = block_words == RIJNDAEL_BLOCK_WORDS_256 && row > 1 ? row + 1 : row;
 
-  for (unsigned int i = 0; i < block_words; ++i) {
-    memcpy(&state[i][0], &new_state[i][0], AES_NR);
+    const aes_word_t mask = UINT32_C(0xff) << (8 * row);
+    aes_word_t saved[4];
+    // Save the prefix, move the remaining bytes left, then wrap the prefix around.
+    for (unsigned int col = 0; col < shift; ++col) {
+      saved[col] = state[col] & mask;
+    }
+    for (unsigned int col = 0; col < block_words - shift; ++col) {
+      state[col] = (state[col] & ~mask) | (state[col + shift] & mask);
+    }
+    for (unsigned int col = 0; col < shift; ++col) {
+      state[block_words - shift + col] = (state[block_words - shift + col] & ~mask) | saved[col];
+    }
   }
 }
 
 static void mix_column(aes_block_t state, unsigned int block_words) {
-  for (unsigned int c = 0; c < block_words; c++) {
-    bf8_t tmp[4];
-    tmp[0] = bf8_mul(state[c][0], 0x02) ^ bf8_mul(state[c][1], 0x03) ^ state[c][2] ^ state[c][3];
-    tmp[1] = state[c][0] ^ bf8_mul(state[c][1], 0x02) ^ bf8_mul(state[c][2], 0x03) ^ state[c][3];
-    tmp[2] = state[c][0] ^ state[c][1] ^ bf8_mul(state[c][2], 0x02) ^ bf8_mul(state[c][3], 0x03);
-    tmp[3] = bf8_mul(state[c][0], 0x03) ^ state[c][1] ^ state[c][2] ^ bf8_mul(state[c][3], 0x02);
+  for (unsigned int col = 0; col < block_words; ++col) {
+    const bf8_t a   = (uint8_t)state[col];
+    const bf8_t b   = (uint8_t)(state[col] >> 8);
+    const bf8_t c   = (uint8_t)(state[col] >> 16);
+    const bf8_t d   = (uint8_t)(state[col] >> 24);
+    const bf8_t sum = a ^ b ^ c ^ d;
 
-    memcpy(state[c], tmp, sizeof(tmp));
+    // instead of computing a * (X + 1) + b * X, compute (a + b) * X + a
+    state[col] = (uint32_t)(a ^ sum ^ bf8_mulX(a ^ b)) |
+                 ((uint32_t)(b ^ sum ^ bf8_mulX(b ^ c)) << 8) |
+                 ((uint32_t)(c ^ sum ^ bf8_mulX(c ^ d)) << 16) |
+                 ((uint32_t)(d ^ sum ^ bf8_mulX(d ^ a)) << 24);
   }
 }
 
 // Key Expansion functions
-static void sub_words(bf8_t* words) {
-  words[0] = compute_sbox(words[0]);
-  words[1] = compute_sbox(words[1]);
-  words[2] = compute_sbox(words[2]);
-  words[3] = compute_sbox(words[3]);
-}
-
-static void rot_word(bf8_t* words) {
-#if 0
-  bf8_t tmp = words[0];
-  words[0]  = words[1];
-  words[1]  = words[2];
-  words[2]  = words[3];
-  words[3]  = tmp;
-#else
-  // in the most ideal case, this generates a simple rord instruction
-  uint32_t w;
-  memcpy(&w, words, sizeof(w));
-  w = htole32(rotr32(le32toh(w), 8));
-  memcpy(words, &w, sizeof(w));
-#endif
+static inline aes_word_t rot_word(aes_word_t word) {
+  return rotr32(word, 8);
 }
 
 void expand_key(aes_round_keys_t* round_keys, const uint8_t* key, unsigned int key_words,
                 unsigned int block_words, unsigned int num_rounds) {
   for (unsigned int k = 0; k < key_words; k++) {
-    memcpy(round_keys->round_keys[k / block_words][k % block_words], &key[4 * k], 4);
+    round_keys->round_keys[k / block_words][k % block_words] = load_word(&key[4 * k]);
   }
 
   for (unsigned int k = key_words; k < block_words * (num_rounds + 1); ++k) {
-    bf8_t tmp[AES_NR];
-    memcpy(tmp, round_keys->round_keys[(k - 1) / block_words][(k - 1) % block_words], sizeof(tmp));
+    aes_word_t tmp = round_keys->round_keys[(k - 1) / block_words][(k - 1) % block_words];
 
     if (k % key_words == 0) {
-      rot_word(tmp);
-      sub_words(tmp);
-      tmp[0] ^= round_constants[(k / key_words) - 1];
+      tmp = sub_word(rot_word(tmp));
+      tmp ^= aes_round_constants[(k / key_words) - 1];
     }
 
     if (key_words > 6 && (k % key_words) == 4) {
-      sub_words(tmp);
+      tmp = sub_word(tmp);
     }
 
     const unsigned int m = k - key_words;
-    xor_small_u8_array(round_keys->round_keys[k / block_words][k % block_words],
-                       round_keys->round_keys[m / block_words][m % block_words], tmp, 4);
+    round_keys->round_keys[k / block_words][k % block_words] =
+        round_keys->round_keys[m / block_words][m % block_words] ^ tmp;
   }
 }
 
@@ -189,14 +193,18 @@ void rijndael256_init_round_keys(aes_round_keys_t* round_key, const uint8_t* key
 }
 
 static void load_state(aes_block_t state, const uint8_t* src, unsigned int block_words) {
-  for (unsigned int i = 0; i != block_words * 4; ++i) {
-    state[i / 4][i % 4] = bf8_load(&src[i]);
+  unsigned int i = 0;
+  for (; i != block_words; ++i) {
+    state[i] = load_word(&src[4 * i]);
+  }
+  for (; i != MAX_AES_BLOCK_WORDS; ++i) {
+    state[i] = 0;
   }
 }
 
 static uint8_t* store_state(uint8_t* dst, aes_block_t state, unsigned int block_words) {
-  for (unsigned int i = 0; i != block_words * 4; ++i, ++dst) {
-    bf8_store(dst, state[i / 4][i % 4]);
+  for (unsigned int i = 0; i != block_words; ++i, dst += 4) {
+    store_word(dst, state[i]);
   }
   return dst;
 }
@@ -278,7 +286,7 @@ ATTR_TARGET_AESNI static void prg_aesni_128(const uint8_t* key, const uint8_t* i
   __m128i rk[AES_ROUNDS_128 + 1];
   aes128_expand_key_aesni(rk, key);
 
-  __m128i miv = _mm_loadu_si128((const __m128i_u*)iv);
+  __m128i miv = _mm_load_si128((const __m128i*)iv);
   for (size_t idx = 0; idx < outlen / IV_SIZE; idx += 1, out += IV_SIZE) {
     __m128i m = _mm_xor_si128(miv, rk[0]);
     for (unsigned int round = 1; round != AES_ROUNDS_128; ++round) {
@@ -308,7 +316,7 @@ ATTR_TARGET_AESNI static void prg_2_aesni_128(const uint8_t* key, const uint8_t*
   aes128_expand_key_aesni(rk, key);
 
   __m128i temp[2];
-  temp[0] = _mm_loadu_si128((const __m128i_u*)iv);
+  temp[0] = _mm_load_si128((const __m128i*)iv);
   temp[1] = sse2_increment_iv(temp[0]);
   temp[0] = _mm_xor_si128(temp[0], rk[0]);
   temp[1] = _mm_xor_si128(temp[1], rk[0]);
@@ -325,7 +333,7 @@ ATTR_TARGET_AESNI static void prg_4_aesni_128(const uint8_t* key, const uint8_t*
   aes128_expand_key_aesni(rk, key);
 
   __m128i temp[4];
-  temp[0] = _mm_loadu_si128((const __m128i_u*)iv);
+  temp[0] = _mm_load_si128((const __m128i*)iv);
   temp[1] = sse2_increment_iv(temp[0]);
   temp[2] = sse2_increment_iv(temp[1]);
   temp[3] = sse2_increment_iv(temp[2]);
@@ -339,18 +347,18 @@ ATTR_TARGET_AESNI static void prg_4_aesni_128(const uint8_t* key, const uint8_t*
     temp[2] = _mm_aesenc_si128(temp[2], rk[round]);
     temp[3] = _mm_aesenc_si128(temp[3], rk[round]);
   }
-  _mm_storeu_si128((__m128i_u*)out, _mm_aesenclast_si128(temp[0], rk[AES_ROUNDS_128]));
-  _mm_storeu_si128((__m128i_u*)out + 1, _mm_aesenclast_si128(temp[1], rk[AES_ROUNDS_128]));
-  _mm_storeu_si128((__m128i_u*)out + 2, _mm_aesenclast_si128(temp[2], rk[AES_ROUNDS_128]));
-  _mm_storeu_si128((__m128i_u*)out + 3, _mm_aesenclast_si128(temp[3], rk[AES_ROUNDS_128]));
+  _mm_store_si128((__m128i*)out, _mm_aesenclast_si128(temp[0], rk[AES_ROUNDS_128]));
+  _mm_store_si128((__m128i*)out + 1, _mm_aesenclast_si128(temp[1], rk[AES_ROUNDS_128]));
+  _mm_store_si128((__m128i*)out + 2, _mm_aesenclast_si128(temp[2], rk[AES_ROUNDS_128]));
+  _mm_store_si128((__m128i*)out + 3, _mm_aesenclast_si128(temp[3], rk[AES_ROUNDS_128]));
 }
 
-ATTR_TARGET_AESNI static void prg_aesni_192(const uint8_t* key, uint8_t* iv, uint8_t* out,
+ATTR_TARGET_AESNI static void prg_aesni_192(const uint8_t* key, const uint8_t* iv, uint8_t* out,
                                             size_t outlen) {
   __m128i rk[AES_ROUNDS_192 + 1];
   aes192_expand_key_aesni(rk, key);
 
-  __m128i miv = _mm_loadu_si128((const __m128i_u*)iv);
+  __m128i miv = _mm_load_si128((const __m128i*)iv);
   for (size_t idx = 0; idx < outlen / IV_SIZE; idx += 1, out += IV_SIZE) {
     __m128i m = _mm_xor_si128(miv, rk[0]);
     for (unsigned int round = 1; round != AES_ROUNDS_192; ++round) {
@@ -375,12 +383,12 @@ ATTR_TARGET_AESNI static void prg_aesni_192(const uint8_t* key, uint8_t* iv, uin
   }
 }
 
-ATTR_TARGET_AESNI static void prg_2_aesni_192(const uint8_t* key, uint8_t* iv, uint8_t* out) {
+ATTR_TARGET_AESNI static void prg_2_aesni_192(const uint8_t* key, const uint8_t* iv, uint8_t* out) {
   __m128i rk[AES_ROUNDS_192 + 1];
   aes192_expand_key_aesni(rk, key);
 
   __m128i temp[3];
-  temp[0] = _mm_loadu_si128((const __m128i_u*)iv);
+  temp[0] = _mm_load_si128((const __m128i*)iv);
   temp[1] = sse2_increment_iv(temp[0]);
   temp[2] = sse2_increment_iv(temp[1]);
   temp[0] = _mm_xor_si128(temp[0], rk[0]);
@@ -396,12 +404,12 @@ ATTR_TARGET_AESNI static void prg_2_aesni_192(const uint8_t* key, uint8_t* iv, u
   _mm_storeu_si128((__m128i_u*)out + 2, _mm_aesenclast_si128(temp[2], rk[AES_ROUNDS_192]));
 }
 
-ATTR_TARGET_AESNI static void prg_4_aesni_192(const uint8_t* key, uint8_t* iv, uint8_t* out) {
+ATTR_TARGET_AESNI static void prg_4_aesni_192(const uint8_t* key, const uint8_t* iv, uint8_t* out) {
   __m128i rk[AES_ROUNDS_192 + 1];
   aes192_expand_key_aesni(rk, key);
 
   __m128i temp[6];
-  temp[0] = _mm_loadu_si128((const __m128i_u*)iv);
+  temp[0] = _mm_load_si128((const __m128i*)iv);
   for (unsigned int i = 1; i != 6; ++i) {
     temp[i] = sse2_increment_iv(temp[i - 1]);
   }
@@ -414,16 +422,16 @@ ATTR_TARGET_AESNI static void prg_4_aesni_192(const uint8_t* key, uint8_t* iv, u
     }
   }
   for (unsigned int i = 0; i != 6; ++i) {
-    _mm_storeu_si128((__m128i_u*)out + i, _mm_aesenclast_si128(temp[i], rk[AES_ROUNDS_192]));
+    _mm_store_si128((__m128i*)out + i, _mm_aesenclast_si128(temp[i], rk[AES_ROUNDS_192]));
   }
 }
 
-ATTR_TARGET_AESNI static void prg_aesni_256(const uint8_t* key, uint8_t* iv, uint8_t* out,
+ATTR_TARGET_AESNI static void prg_aesni_256(const uint8_t* key, const uint8_t* iv, uint8_t* out,
                                             size_t outlen) {
   __m128i rk[AES_ROUNDS_256 + 1];
   aes256_expand_key_aesni(rk, key);
 
-  __m128i miv = _mm_loadu_si128((const __m128i_u*)iv);
+  __m128i miv = _mm_load_si128((const __m128i*)iv);
   for (size_t idx = 0; idx < outlen / IV_SIZE; idx += 1, out += IV_SIZE) {
     __m128i m = _mm_xor_si128(miv, rk[0]);
     for (unsigned int round = 1; round != AES_ROUNDS_256; ++round) {
@@ -448,12 +456,12 @@ ATTR_TARGET_AESNI static void prg_aesni_256(const uint8_t* key, uint8_t* iv, uin
   }
 }
 
-ATTR_TARGET_AESNI static void prg_2_aesni_256(const uint8_t* key, uint8_t* iv, uint8_t* out) {
+ATTR_TARGET_AESNI static void prg_2_aesni_256(const uint8_t* key, const uint8_t* iv, uint8_t* out) {
   __m128i rk[AES_ROUNDS_256 + 1];
   aes256_expand_key_aesni(rk, key);
 
   __m128i temp[4];
-  temp[0] = _mm_loadu_si128((const __m128i_u*)iv);
+  temp[0] = _mm_load_si128((const __m128i*)iv);
   for (unsigned int i = 1; i != 4; ++i) {
     temp[i] = sse2_increment_iv(temp[i - 1]);
   }
@@ -470,12 +478,12 @@ ATTR_TARGET_AESNI static void prg_2_aesni_256(const uint8_t* key, uint8_t* iv, u
   }
 }
 
-ATTR_TARGET_AESNI static void prg_4_aesni_256(const uint8_t* key, uint8_t* iv, uint8_t* out) {
+ATTR_TARGET_AESNI static void prg_4_aesni_256(const uint8_t* key, const uint8_t* iv, uint8_t* out) {
   __m128i rk[AES_ROUNDS_256 + 1];
   aes256_expand_key_aesni(rk, key);
 
   __m128i temp[8];
-  temp[0] = _mm_loadu_si128((const __m128i_u*)iv);
+  temp[0] = _mm_load_si128((const __m128i*)iv);
   for (unsigned int i = 1; i != 8; ++i) {
     temp[i] = sse2_increment_iv(temp[i - 1]);
   }
@@ -488,7 +496,7 @@ ATTR_TARGET_AESNI static void prg_4_aesni_256(const uint8_t* key, uint8_t* iv, u
     }
   }
   for (unsigned int i = 0; i != 8; ++i) {
-    _mm_storeu_si128((__m128i_u*)out + i, _mm_aesenclast_si128(temp[i], rk[AES_ROUNDS_256]));
+    _mm_store_si128((__m128i*)out + i, _mm_aesenclast_si128(temp[i], rk[AES_ROUNDS_256]));
   }
 }
 
@@ -498,7 +506,7 @@ ATTR_TARGET_AESNI_AVX2 static void prg_aesni_avx_128(const uint8_t* key, const u
   __m128i rk[AES_ROUNDS_128 + 1];
   aes128_expand_key_aesni_avx2(rk, key);
 
-  __m128i miv = _mm_loadu_si128((const __m128i_u*)iv);
+  __m128i miv = _mm_load_si128((const __m128i*)iv);
   for (size_t idx = 0; idx < outlen / IV_SIZE; idx += 1, out += IV_SIZE) {
     __m128i m = _mm_xor_si128(miv, rk[0]);
     for (unsigned int round = 1; round != AES_ROUNDS_128; ++round) {
@@ -529,7 +537,7 @@ ATTR_TARGET_AESNI_AVX2 static void prg_2_aesni_avx_128(const uint8_t* key, const
   aes128_expand_key_aesni_avx2(rk, key);
 
   __m128i temp[2];
-  temp[0] = _mm_loadu_si128((const __m128i_u*)iv);
+  temp[0] = _mm_load_si128((const __m128i*)iv);
   temp[1] = sse2_increment_iv(temp[0]);
   temp[0] = _mm_xor_si128(temp[0], rk[0]);
   temp[1] = _mm_xor_si128(temp[1], rk[0]);
@@ -549,7 +557,7 @@ ATTR_TARGET_AESNI_AVX2 static void prg_4_aesni_avx_128(const uint8_t* key, const
   aes128_expand_key_aesni_avx2(rk, key);
 
   __m128i temp[4];
-  temp[0] = _mm_loadu_si128((const __m128i_u*)iv);
+  temp[0] = _mm_load_si128((const __m128i*)iv);
   temp[1] = sse2_increment_iv(temp[0]);
   temp[2] = sse2_increment_iv(temp[1]);
   temp[3] = sse2_increment_iv(temp[2]);
@@ -563,18 +571,18 @@ ATTR_TARGET_AESNI_AVX2 static void prg_4_aesni_avx_128(const uint8_t* key, const
     temp[2] = _mm_aesenc_si128(temp[2], rk[round]);
     temp[3] = _mm_aesenc_si128(temp[3], rk[round]);
   }
-  _mm_storeu_si128((__m128i_u*)out, _mm_aesenclast_si128(temp[0], rk[AES_ROUNDS_128]));
-  _mm_storeu_si128((__m128i_u*)out + 1, _mm_aesenclast_si128(temp[1], rk[AES_ROUNDS_128]));
-  _mm_storeu_si128((__m128i_u*)out + 2, _mm_aesenclast_si128(temp[2], rk[AES_ROUNDS_128]));
-  _mm_storeu_si128((__m128i_u*)out + 3, _mm_aesenclast_si128(temp[3], rk[AES_ROUNDS_128]));
+  _mm_store_si128((__m128i*)out, _mm_aesenclast_si128(temp[0], rk[AES_ROUNDS_128]));
+  _mm_store_si128((__m128i*)out + 1, _mm_aesenclast_si128(temp[1], rk[AES_ROUNDS_128]));
+  _mm_store_si128((__m128i*)out + 2, _mm_aesenclast_si128(temp[2], rk[AES_ROUNDS_128]));
+  _mm_store_si128((__m128i*)out + 3, _mm_aesenclast_si128(temp[3], rk[AES_ROUNDS_128]));
 }
 
-ATTR_TARGET_AESNI_AVX2 static void prg_aesni_avx_192(const uint8_t* key, uint8_t* iv, uint8_t* out,
-                                                     size_t outlen) {
+ATTR_TARGET_AESNI_AVX2 static void prg_aesni_avx_192(const uint8_t* key, const uint8_t* iv,
+                                                     uint8_t* out, size_t outlen) {
   __m128i rk[AES_ROUNDS_192 + 1];
   aes192_expand_key_aesni_avx2(rk, key);
 
-  __m128i miv = _mm_loadu_si128((const __m128i_u*)iv);
+  __m128i miv = _mm_load_si128((const __m128i*)iv);
   for (size_t idx = 0; idx < outlen / IV_SIZE; idx += 1, out += IV_SIZE) {
     __m128i m = _mm_xor_si128(miv, rk[0]);
     for (unsigned int round = 1; round != AES_ROUNDS_192; ++round) {
@@ -599,13 +607,13 @@ ATTR_TARGET_AESNI_AVX2 static void prg_aesni_avx_192(const uint8_t* key, uint8_t
   }
 }
 
-ATTR_TARGET_AESNI_AVX2 static void prg_2_aesni_avx_192(const uint8_t* key, uint8_t* iv,
+ATTR_TARGET_AESNI_AVX2 static void prg_2_aesni_avx_192(const uint8_t* key, const uint8_t* iv,
                                                        uint8_t* out) {
   __m128i rk[AES_ROUNDS_192 + 1];
-  aes192_expand_key_aesni(rk, key);
+  aes192_expand_key_aesni_avx2(rk, key);
 
   __m128i temp[3];
-  temp[0] = _mm_loadu_si128((const __m128i_u*)iv);
+  temp[0] = _mm_load_si128((const __m128i*)iv);
   temp[1] = sse2_increment_iv(temp[0]);
   temp[2] = sse2_increment_iv(temp[1]);
   temp[0] = _mm_xor_si128(temp[0], rk[0]);
@@ -621,13 +629,13 @@ ATTR_TARGET_AESNI_AVX2 static void prg_2_aesni_avx_192(const uint8_t* key, uint8
   _mm_storeu_si128((__m128i_u*)out + 2, _mm_aesenclast_si128(temp[2], rk[AES_ROUNDS_192]));
 }
 
-ATTR_TARGET_AESNI_AVX2 static void prg_4_aesni_avx_192(const uint8_t* key, uint8_t* iv,
+ATTR_TARGET_AESNI_AVX2 static void prg_4_aesni_avx_192(const uint8_t* key, const uint8_t* iv,
                                                        uint8_t* out) {
   __m128i rk[AES_ROUNDS_192 + 1];
-  aes192_expand_key_aesni(rk, key);
+  aes192_expand_key_aesni_avx2(rk, key);
 
   __m128i temp[6];
-  temp[0] = _mm_loadu_si128((const __m128i_u*)iv);
+  temp[0] = _mm_load_si128((const __m128i*)iv);
   for (unsigned int i = 1; i != 6; ++i) {
     temp[i] = sse2_increment_iv(temp[i - 1]);
   }
@@ -640,16 +648,16 @@ ATTR_TARGET_AESNI_AVX2 static void prg_4_aesni_avx_192(const uint8_t* key, uint8
     }
   }
   for (unsigned int i = 0; i != 6; ++i) {
-    _mm_storeu_si128((__m128i_u*)out + i, _mm_aesenclast_si128(temp[i], rk[AES_ROUNDS_192]));
+    _mm_store_si128((__m128i*)out + i, _mm_aesenclast_si128(temp[i], rk[AES_ROUNDS_192]));
   }
 }
 
-ATTR_TARGET_AESNI_AVX2 static void prg_aesni_avx_256(const uint8_t* key, uint8_t* iv, uint8_t* out,
-                                                     size_t outlen) {
+ATTR_TARGET_AESNI_AVX2 static void prg_aesni_avx_256(const uint8_t* key, const uint8_t* iv,
+                                                     uint8_t* out, size_t outlen) {
   __m128i rk[AES_ROUNDS_256 + 1];
   aes256_expand_key_aesni_avx2(rk, key);
 
-  __m128i miv = _mm_loadu_si128((const __m128i_u*)iv);
+  __m128i miv = _mm_load_si128((const __m128i*)iv);
   for (size_t idx = 0; idx < outlen / IV_SIZE; idx += 1, out += IV_SIZE) {
     __m128i m = _mm_xor_si128(miv, rk[0]);
     for (unsigned int round = 1; round != AES_ROUNDS_256; ++round) {
@@ -674,13 +682,13 @@ ATTR_TARGET_AESNI_AVX2 static void prg_aesni_avx_256(const uint8_t* key, uint8_t
   }
 }
 
-ATTR_TARGET_AESNI_AVX2 static void prg_2_aesni_avx_256(const uint8_t* key, uint8_t* iv,
+ATTR_TARGET_AESNI_AVX2 static void prg_2_aesni_avx_256(const uint8_t* key, const uint8_t* iv,
                                                        uint8_t* out) {
   __m128i rk[AES_ROUNDS_256 + 1];
-  aes256_expand_key_aesni(rk, key);
+  aes256_expand_key_aesni_avx2(rk, key);
 
   __m128i temp[4];
-  temp[0] = _mm_loadu_si128((const __m128i_u*)iv);
+  temp[0] = _mm_load_si128((const __m128i*)iv);
   for (unsigned int i = 1; i != 4; ++i) {
     temp[i] = sse2_increment_iv(temp[i - 1]);
   }
@@ -697,13 +705,13 @@ ATTR_TARGET_AESNI_AVX2 static void prg_2_aesni_avx_256(const uint8_t* key, uint8
   }
 }
 
-ATTR_TARGET_AESNI_AVX2 static void prg_4_aesni_avx_256(const uint8_t* key, uint8_t* iv,
+ATTR_TARGET_AESNI_AVX2 static void prg_4_aesni_avx_256(const uint8_t* key, const uint8_t* iv,
                                                        uint8_t* out) {
   __m128i rk[AES_ROUNDS_256 + 1];
-  aes256_expand_key_aesni(rk, key);
+  aes256_expand_key_aesni_avx2(rk, key);
 
   __m128i temp[8];
-  temp[0] = _mm_loadu_si128((const __m128i_u*)iv);
+  temp[0] = _mm_load_si128((const __m128i*)iv);
   for (unsigned int i = 1; i != 8; ++i) {
     temp[i] = sse2_increment_iv(temp[i - 1]);
   }
@@ -716,50 +724,229 @@ ATTR_TARGET_AESNI_AVX2 static void prg_4_aesni_avx_256(const uint8_t* key, uint8
     }
   }
   for (unsigned int i = 0; i != 8; ++i) {
-    _mm_storeu_si128((__m128i_u*)out + i, _mm_aesenclast_si128(temp[i], rk[AES_ROUNDS_256]));
+    _mm_store_si128((__m128i*)out + i, _mm_aesenclast_si128(temp[i], rk[AES_ROUNDS_256]));
   }
 }
 #endif
 #endif
 
-static void generic_prg(const uint8_t* key, uint8_t* internal_iv, uint8_t* out, unsigned int seclvl,
-                        size_t outlen) {
+#if defined(HAVE_VAES)
+ATTR_TARGET_AESNI_AVX2 static inline unsigned int
+expand_prg_key_vaes(__m128i* rk, const uint8_t* key, unsigned int seclvl) {
+  switch (seclvl) {
+  case 256:
+    aes256_expand_key_aesni_avx2(rk, key);
+    return AES_ROUNDS_256;
+  case 192:
+    aes192_expand_key_aesni_avx2(rk, key);
+    return AES_ROUNDS_192;
+  default:
+    aes128_expand_key_aesni_avx2(rk, key);
+    return AES_ROUNDS_128;
+  }
+}
+
+ATTR_TARGET_VAES_AVX2 ATTR_ALWAYS_INLINE static inline void
+prg_vaes_256_blocks(const __m128i* rk, unsigned int rounds, __m128i iv, uint8_t* out,
+                    size_t outlen) {
+  if (!outlen) {
+    return;
+  }
+
+  const __m256i increment = _mm256_setr_epi32(2, 0, 0, 0, 2, 0, 0, 0);
+  __m256i counters =
+      _mm256_add_epi32(_mm256_broadcastsi128_si256(iv), _mm256_setr_epi32(0, 0, 0, 0, 1, 0, 0, 0));
+  while (outlen >= 4 * IV_SIZE) {
+    __m256i states[2] = {counters, _mm256_add_epi32(counters, increment)};
+    aes_encrypt_vaes_256(states, 2, rk, rounds);
+    _mm256_storeu_si256((__m256i_u*)out, states[0]);
+    _mm256_storeu_si256((__m256i_u*)(out + 2 * IV_SIZE), states[1]);
+    counters = _mm256_add_epi32(counters, _mm256_add_epi32(increment, increment));
+    out += 4 * IV_SIZE;
+    outlen -= 4 * IV_SIZE;
+  }
+
+  if (outlen > 2 * IV_SIZE) {
+    __m256i states[2] = {counters, _mm256_add_epi32(counters, increment)};
+    aes_encrypt_vaes_256(states, 2, rk, rounds);
+    _mm256_storeu_si256((__m256i_u*)out, states[0]);
+    uint8_t tail[2 * IV_SIZE];
+    _mm256_storeu_si256((__m256i_u*)tail, states[1]);
+    memcpy(out + 2 * IV_SIZE, tail, outlen - 2 * IV_SIZE);
+  } else if (outlen) {
+    aes_encrypt_vaes_256(&counters, 1, rk, rounds);
+    if (outlen == 2 * IV_SIZE) {
+      _mm256_storeu_si256((__m256i_u*)out, counters);
+    } else {
+      uint8_t tail[2 * IV_SIZE];
+      _mm256_storeu_si256((__m256i_u*)tail, counters);
+      memcpy(out, tail, outlen);
+    }
+  }
+}
+
+ATTR_TARGET_VAES_AVX2 static void prg_vaes_256(const uint8_t* key, const uint8_t* iv, uint8_t* out,
+                                               unsigned int seclvl, size_t outlen) {
+  __m128i rk[AES_ROUNDS_256 + 1];
+  const unsigned int rounds = expand_prg_key_vaes(rk, key, seclvl);
+
+  prg_vaes_256_blocks(rk, rounds, _mm_load_si128((const __m128i*)iv), out, outlen);
+}
+
+ATTR_TARGET_VAES_AVX512F static void prg_vaes_512(const uint8_t* key, const uint8_t* iv,
+                                                  uint8_t* out, unsigned int seclvl,
+                                                  size_t outlen) {
+  __m128i rk[AES_ROUNDS_256 + 1];
+  const unsigned int rounds = expand_prg_key_vaes(rk, key, seclvl);
+
+  const __m512i increment = _mm512_setr_epi32(4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0);
+  __m512i counters =
+      _mm512_add_epi32(_mm512_broadcast_i32x4(_mm_load_si128((const __m128i*)iv)),
+                       _mm512_setr_epi32(0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0));
+  while (outlen >= 4 * IV_SIZE) {
+    __m512i state = _mm512_xor_si512(counters, _mm512_broadcast_i32x4(rk[0]));
+    for (unsigned int round = 1; round < rounds; ++round) {
+      state = _mm512_aesenc_epi128(state, _mm512_broadcast_i32x4(rk[round]));
+    }
+    state = _mm512_aesenclast_epi128(state, _mm512_broadcast_i32x4(rk[rounds]));
+    _mm512_storeu_si512(out, state);
+    counters = _mm512_add_epi32(counters, increment);
+    out += 4 * IV_SIZE;
+    outlen -= 4 * IV_SIZE;
+  }
+
+  prg_vaes_256_blocks(rk, rounds, _mm512_castsi512_si128(counters), out, outlen);
+}
+
+static bool prg_try_vaes(const uint8_t* key, const uint8_t* iv, uint8_t* out, unsigned int seclvl,
+                         size_t outlen) {
+  if (outlen >= 4 * IV_SIZE && CPU_SUPPORTS_VAES_512) {
+    prg_vaes_512(key, iv, out, seclvl, outlen);
+    return true;
+  }
+  if (outlen >= 2 * IV_SIZE && CPU_SUPPORTS_VAES_256) {
+    prg_vaes_256(key, iv, out, seclvl, outlen);
+    return true;
+  }
+  return false;
+}
+#endif
+
+#if defined(HAVE_ARM_AES)
+ATTR_TARGET_ARM_AES ATTR_ALWAYS_INLINE static inline uint8x16_t neon_increment_iv(uint8x16_t iv) {
+  const uint32x4_t increment = vsetq_lane_u32(1, vdupq_n_u32(0), 0);
+  return vreinterpretq_u8_u32(vaddq_u32(vreinterpretq_u32_u8(iv), increment));
+}
+
+ATTR_TARGET_ARM_AES static void prg_arm_aes_128(const uint8_t* key, const uint8_t* iv, uint8_t* out,
+                                                size_t outlen) {
+  uint8x16_t rk[AES_ROUNDS_128 + 1];
+  arm_aes128_expand_key(rk, key);
+
+  uint8x16_t counter = vld1q_u8(iv);
+  for (size_t idx = 0; idx < outlen / IV_SIZE; idx += 1, out += IV_SIZE) {
+    uint8x16_t state = counter;
+    arm_aes_encrypt_blocks(&state, 1, rk, AES_ROUNDS_128);
+    vst1q_u8(out, state);
+    counter = neon_increment_iv(counter);
+  }
+
+  if (outlen % IV_SIZE) {
+    uint8x16_t state = counter;
+    arm_aes_encrypt_blocks(&state, 1, rk, AES_ROUNDS_128);
+    uint8_t last_block[IV_SIZE];
+    vst1q_u8(last_block, state);
+    memcpy(out, last_block, outlen % IV_SIZE);
+  }
+}
+
+ATTR_TARGET_ARM_AES static void prg_arm_aes_192(const uint8_t* key, const uint8_t* iv, uint8_t* out,
+                                                size_t outlen) {
+  uint8x16_t rk[AES_ROUNDS_192 + 1];
+  arm_aes192_expand_key(rk, key);
+
+  uint8x16_t counter = vld1q_u8(iv);
+  for (size_t idx = 0; idx < outlen / IV_SIZE; idx += 1, out += IV_SIZE) {
+    uint8x16_t state = counter;
+    arm_aes_encrypt_blocks(&state, 1, rk, AES_ROUNDS_192);
+    vst1q_u8(out, state);
+    counter = neon_increment_iv(counter);
+  }
+
+  if (outlen % IV_SIZE) {
+    uint8x16_t state = counter;
+    arm_aes_encrypt_blocks(&state, 1, rk, AES_ROUNDS_192);
+    uint8_t last_block[IV_SIZE];
+    vst1q_u8(last_block, state);
+    memcpy(out, last_block, outlen % IV_SIZE);
+  }
+}
+
+ATTR_TARGET_ARM_AES static void prg_arm_aes_256(const uint8_t* key, const uint8_t* iv, uint8_t* out,
+                                                size_t outlen) {
+  uint8x16_t rk[AES_ROUNDS_256 + 1];
+  arm_aes256_expand_key(rk, key);
+
+  uint8x16_t counter = vld1q_u8(iv);
+  for (size_t idx = 0; idx < outlen / IV_SIZE; idx += 1, out += IV_SIZE) {
+    uint8x16_t state = counter;
+    arm_aes_encrypt_blocks(&state, 1, rk, AES_ROUNDS_256);
+    vst1q_u8(out, state);
+    counter = neon_increment_iv(counter);
+  }
+
+  if (outlen % IV_SIZE) {
+    uint8x16_t state = counter;
+    arm_aes_encrypt_blocks(&state, 1, rk, AES_ROUNDS_256);
+    uint8_t last_block[IV_SIZE];
+    vst1q_u8(last_block, state);
+    memcpy(out, last_block, outlen % IV_SIZE);
+  }
+}
+#endif
+
+static int generic_prg(const uint8_t* key, uint8_t* internal_iv, uint8_t* out, unsigned int seclvl,
+                       size_t outlen) {
   generic_aes_ecb_t ctx;
   int ret = generic_aes_ecb_new(&ctx, key, seclvl);
-  assert(ret == 0);
-  (void)ret;
+  if (FAEST_UNLIKELY(ret)) {
+    return ret;
+  }
 
   for (size_t idx = 0; idx < outlen / IV_SIZE; idx += 1, out += IV_SIZE) {
     ret = generic_aes_ecb_encrypt(&ctx, out, internal_iv, 1);
-    if (ret != 0) {
-      /* libnewciphers: assert() ends the call with an error (nc_compat/assert.h); release the
-       * AES context first */
+    if (FAEST_UNLIKELY(ret)) {
       generic_aes_ecb_free(&ctx);
+      return ret;
     }
-    assert(ret == 0);
-    (void)ret;
     aes_increment_iv(internal_iv);
   }
 
   if (outlen % IV_SIZE) {
     uint8_t last_block[IV_SIZE];
     ret = generic_aes_ecb_encrypt(&ctx, last_block, internal_iv, 1);
-    if (ret != 0) {
+    if (FAEST_UNLIKELY(ret)) {
       generic_aes_ecb_free(&ctx);
+      return ret;
     }
-    assert(ret == 0);
-    (void)ret;
     memcpy(out, last_block, outlen % IV_SIZE);
   }
 
   generic_aes_ecb_free(&ctx);
+  return 0;
 }
 
-void prg(const uint8_t* key, const uint8_t* iv, uint32_t tweak, uint8_t* out, unsigned int seclvl,
-         size_t outlen) {
-  uint8_t internal_iv[IV_SIZE];
+int prg(const uint8_t* key, const uint8_t* iv, uint32_t tweak, uint8_t* out, unsigned int seclvl,
+        size_t outlen) {
+  ATTR_ALIGNED(16) uint8_t internal_iv[IV_SIZE];
   memcpy(internal_iv, iv, IV_SIZE);
   add_to_upper_word(internal_iv, tweak);
+
+#if defined(HAVE_VAES)
+  if (prg_try_vaes(key, internal_iv, out, seclvl, outlen)) {
+    return 0;
+  }
+#endif
 
 #if defined(HAVE_AESNI)
 // use AES-NI if possible
@@ -768,13 +955,13 @@ void prg(const uint8_t* key, const uint8_t* iv, uint32_t tweak, uint8_t* out, un
     switch (seclvl) {
     case 256:
       prg_aesni_avx_256(key, internal_iv, out, outlen);
-      return;
+      return 0;
     case 192:
       prg_aesni_avx_192(key, internal_iv, out, outlen);
-      return;
+      return 0;
     default:
       prg_aesni_avx_128(key, internal_iv, out, outlen);
-      return;
+      return 0;
     }
   }
 #endif
@@ -783,25 +970,48 @@ void prg(const uint8_t* key, const uint8_t* iv, uint32_t tweak, uint8_t* out, un
     switch (seclvl) {
     case 256:
       prg_aesni_256(key, internal_iv, out, outlen);
-      return;
+      return 0;
     case 192:
       prg_aesni_192(key, internal_iv, out, outlen);
-      return;
+      return 0;
     default:
       prg_aesni_128(key, internal_iv, out, outlen);
-      return;
+      return 0;
     }
   }
 #endif
 
-  generic_prg(key, internal_iv, out, seclvl, outlen);
+#if defined(HAVE_ARM_AES)
+  if (CPU_SUPPORTS_ARM_AES) {
+    switch (seclvl) {
+    case 256:
+      prg_arm_aes_256(key, internal_iv, out, outlen);
+      return 0;
+    case 192:
+      prg_arm_aes_192(key, internal_iv, out, outlen);
+      return 0;
+    default:
+      prg_arm_aes_128(key, internal_iv, out, outlen);
+      return 0;
+    }
+  }
+#endif
+
+  return generic_prg(key, internal_iv, out, seclvl, outlen);
 }
 
-void prg_2_lambda(const uint8_t* key, const uint8_t* iv, uint32_t tweak, uint8_t* out,
-                  unsigned int seclvl) {
-  uint8_t internal_iv[IV_SIZE];
+int prg_2_lambda(const uint8_t* key, const uint8_t* iv, uint32_t tweak, uint8_t* out,
+                 unsigned int seclvl) {
+  ATTR_ALIGNED(16) uint8_t internal_iv[IV_SIZE];
   memcpy(internal_iv, iv, IV_SIZE);
   add_to_upper_word(internal_iv, tweak);
+
+#if defined(HAVE_VAES)
+  const size_t outlen = (seclvl == 192 || seclvl == 256 ? seclvl : 128) * 2 / 8;
+  if (prg_try_vaes(key, internal_iv, out, seclvl, outlen)) {
+    return 0;
+  }
+#endif
 
 #if defined(HAVE_AESNI)
 // use AES-NI if possible
@@ -810,13 +1020,13 @@ void prg_2_lambda(const uint8_t* key, const uint8_t* iv, uint32_t tweak, uint8_t
     switch (seclvl) {
     case 256:
       prg_2_aesni_avx_256(key, internal_iv, out);
-      return;
+      return 0;
     case 192:
       prg_2_aesni_avx_192(key, internal_iv, out);
-      return;
+      return 0;
     default:
       prg_2_aesni_avx_128(key, internal_iv, out);
-      return;
+      return 0;
     }
   }
 #endif
@@ -825,60 +1035,101 @@ void prg_2_lambda(const uint8_t* key, const uint8_t* iv, uint32_t tweak, uint8_t
     switch (seclvl) {
     case 256:
       prg_2_aesni_256(key, internal_iv, out);
-      return;
+      return 0;
     case 192:
       prg_2_aesni_192(key, internal_iv, out);
-      return;
+      return 0;
     default:
       prg_2_aesni_128(key, internal_iv, out);
-      return;
+      return 0;
     }
   }
 #endif
 
-  generic_prg(key, internal_iv, out, seclvl, seclvl * 2 / 8);
+#if defined(HAVE_ARM_AES)
+  if (CPU_SUPPORTS_ARM_AES) {
+    switch (seclvl) {
+    case 256:
+      prg_arm_aes_256(key, internal_iv, out, 256 * 2 / 8);
+      return 0;
+    case 192:
+      prg_arm_aes_192(key, internal_iv, out, 192 * 2 / 8);
+      return 0;
+    default:
+      prg_arm_aes_128(key, internal_iv, out, 128 * 2 / 8);
+      return 0;
+    }
+  }
+#endif
+
+  return generic_prg(key, internal_iv, out, seclvl, seclvl * 2 / 8);
 }
 
-void prg_4_lambda(const uint8_t* key, const uint8_t* iv, uint32_t tweak, uint8_t* out,
-                  unsigned int seclvl) {
-  uint8_t internal_iv[IV_SIZE];
+int prg_4_lambda(const uint8_t* key, const uint8_t* iv, uint32_t tweak, uint8_t* out,
+                 unsigned int seclvl) {
+  ATTR_ALIGNED(16) uint8_t internal_iv[IV_SIZE];
   memcpy(internal_iv, iv, IV_SIZE);
   add_to_upper_word(internal_iv, tweak);
+
+#if defined(HAVE_VAES)
+  const size_t outlen = (seclvl == 192 || seclvl == 256 ? seclvl : 128) * 4 / 8;
+  if (prg_try_vaes(key, internal_iv, out, seclvl, outlen)) {
+    return 0;
+  }
+#endif
 
 #if defined(HAVE_AESNI)
 // use AES-NI if possible
 #if defined(HAVE_AVX2)
   if (CPU_SUPPORTS_AESNI_AVX2) {
+    assert((((uintptr_t)out) & (16 - 1)) == 0);
     switch (seclvl) {
     case 256:
       prg_4_aesni_avx_256(key, internal_iv, out);
-      return;
+      return 0;
     case 192:
       prg_4_aesni_avx_192(key, internal_iv, out);
-      return;
+      return 0;
     default:
       prg_4_aesni_avx_128(key, internal_iv, out);
-      return;
+      return 0;
     }
   }
 #endif
 
   if (CPU_SUPPORTS_AESNI) {
+    assert((((uintptr_t)out) & (16 - 1)) == 0);
     switch (seclvl) {
     case 256:
       prg_4_aesni_256(key, internal_iv, out);
-      return;
+      return 0;
     case 192:
       prg_4_aesni_192(key, internal_iv, out);
-      return;
+      return 0;
     default:
       prg_4_aesni_128(key, internal_iv, out);
-      return;
+      return 0;
     }
   }
 #endif
 
-  generic_prg(key, internal_iv, out, seclvl, seclvl * 4 / 8);
+#if defined(HAVE_ARM_AES)
+  if (CPU_SUPPORTS_ARM_AES) {
+    switch (seclvl) {
+    case 256:
+      prg_arm_aes_256(key, internal_iv, out, 256 * 4 / 8);
+      return 0;
+    case 192:
+      prg_arm_aes_192(key, internal_iv, out, 192 * 4 / 8);
+      return 0;
+    default:
+      prg_arm_aes_128(key, internal_iv, out, 128 * 4 / 8);
+      return 0;
+    }
+  }
+#endif
+
+  return generic_prg(key, internal_iv, out, seclvl, seclvl * 4 / 8);
 }
 
 void aes_extend_witness_7(uint8_t* w, const uint8_t* key, const uint8_t* in,
@@ -902,7 +1153,7 @@ void aes_extend_witness_7(uint8_t* w, const uint8_t* key, const uint8_t* in,
   }
 
   // line 6
-  aes_round_keys_t round_keys;
+  aes_round_keys_t round_keys = {0};
   switch (lambda) {
   case 256:
     if (is_em) {
@@ -933,13 +1184,13 @@ void aes_extend_witness_7(uint8_t* w, const uint8_t* key, const uint8_t* in,
 
     // Key schedule constraints only needed for normal AES, not EM variant.
     for (unsigned int i = 0; i != nk; ++i) {
-      memcpy(w, round_keys.round_keys[i / 4][i % 4], sizeof(aes_word_t));
+      store_word(w, round_keys.round_keys[i / 4][i % 4]);
       w += sizeof(aes_word_t);
     }
 
     const unsigned int S_ke = params->Ske;
     for (unsigned int j = 0, ik = nk; j < S_ke / 4; ++j) {
-      memcpy(w, round_keys.round_keys[ik / 4][ik % 4], sizeof(aes_word_t));
+      store_word(w, round_keys.round_keys[ik / 4][ik % 4]);
       w += sizeof(aes_word_t);
       ik += lambda == 192 ? 6 : 4;
     }
@@ -988,7 +1239,7 @@ void aes_extend_witness_7(uint8_t* w, const uint8_t* key, const uint8_t* in,
 
     // line 16
     aes_block_t state;
-    load_state(state, buf, block_words);
+    load_state(state, buf, AES_BLOCK_WORDS);
 
     // line 17
     add_round_key(0, state, &round_keys, block_words);
@@ -1009,28 +1260,155 @@ void aes_extend_witness_7(uint8_t* w, const uint8_t* key, const uint8_t* in,
     }
     // last round is not commited to, so not computed
   }
+
+  faest_explicit_bzero(&round_keys, sizeof(aes_round_keys_t));
 }
 
-#if defined(_WIN32)
+#if defined(OQS)
 int generic_aes_ecb_new(generic_aes_ecb_t* ctx, const uint8_t* key, unsigned int seclvl) {
+  if (FAEST_UNLIKELY(!ctx) || FAEST_UNLIKELY(!key)) {
+    return FAEST_ERROR_INVALID_PARAMS;
+  }
+
+  ctx->seclvl = seclvl;
+  ctx->sched  = NULL;
+  switch (seclvl) {
+  case 256:
+    OQS_AES256_ECB_load_schedule(key, &ctx->sched);
+    break;
+  case 192:
+    OQS_AES192_ECB_load_schedule(key, &ctx->sched);
+    break;
+  default:
+    OQS_AES128_ECB_load_schedule(key, &ctx->sched);
+    break;
+  }
+
+  return ctx->sched ? 0 : FAEST_ERROR_MEMORY;
+}
+
+int generic_aes_ecb_encrypt(generic_aes_ecb_t* ctx, uint8_t* ciphertext, const uint8_t* plaintext,
+                            size_t blocks) {
+  if (FAEST_UNLIKELY(!ctx) || FAEST_UNLIKELY(!ctx->sched) || FAEST_UNLIKELY(!ciphertext) ||
+      FAEST_UNLIKELY(!plaintext)) {
+    return FAEST_ERROR_INVALID_PARAMS;
+  }
+
+  const size_t nbytes = blocks * IV_SIZE;
+  switch (ctx->seclvl) {
+  case 256:
+    OQS_AES256_ECB_enc_sch(plaintext, nbytes, ctx->sched, ciphertext);
+    break;
+  case 192:
+    OQS_AES192_ECB_enc_sch(plaintext, nbytes, ctx->sched, ciphertext);
+    break;
+  default:
+    OQS_AES128_ECB_enc_sch(plaintext, nbytes, ctx->sched, ciphertext);
+    break;
+  }
+  return 0;
+}
+
+void generic_aes_ecb_free(generic_aes_ecb_t* ctx) {
+  if (!ctx || !ctx->sched) {
+    return;
+  }
+
+  switch (ctx->seclvl) {
+  case 256:
+    OQS_AES256_free_schedule(ctx->sched);
+    break;
+  case 192:
+    OQS_AES192_free_schedule(ctx->sched);
+    break;
+  default:
+    OQS_AES128_free_schedule(ctx->sched);
+    break;
+  }
+  ctx->sched = NULL;
+}
+#elif defined(HAVE_OPENSSL)
+int generic_aes_ecb_new(generic_aes_ecb_t* context, const uint8_t* key, unsigned int seclvl) {
+  if (FAEST_UNLIKELY(!context) || FAEST_UNLIKELY(!key)) {
+    return FAEST_ERROR_INVALID_PARAMS;
+  }
+
+  context->ctx = NULL;
+
+  const EVP_CIPHER* cipher = NULL;
+  switch (seclvl) {
+  case 256:
+    cipher = EVP_aes_256_ecb();
+    break;
+  case 192:
+    cipher = EVP_aes_192_ecb();
+    break;
+  default:
+    cipher = EVP_aes_128_ecb();
+    break;
+  }
+
+  EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+  if (FAEST_UNLIKELY(!ctx)) {
+    return FAEST_ERROR_MEMORY;
+  }
+
+  if (FAEST_UNLIKELY(EVP_EncryptInit_ex(ctx, cipher, NULL, key, NULL) != 1)) {
+    EVP_CIPHER_CTX_free(ctx);
+    return FAEST_ERROR_AES_BACKEND;
+  }
+  context->ctx = ctx;
+  return 0;
+}
+
+int generic_aes_ecb_encrypt(generic_aes_ecb_t* ctx, uint8_t* ciphertext, const uint8_t* plaintext,
+                            size_t blocks) {
+  if (FAEST_UNLIKELY(!ctx) || FAEST_UNLIKELY(!ctx->ctx) || FAEST_UNLIKELY(!ciphertext) ||
+      FAEST_UNLIKELY(!plaintext) || FAEST_UNLIKELY(blocks > INT_MAX / IV_SIZE)) {
+    return FAEST_ERROR_INVALID_PARAMS;
+  }
+
+  int len = 0;
+  int ret = EVP_EncryptUpdate(ctx->ctx, ciphertext, &len, plaintext, blocks * IV_SIZE);
+  if (FAEST_UNLIKELY(ret != 1) || len != (int)blocks * IV_SIZE) {
+    return FAEST_ERROR_AES_BACKEND;
+  }
+  return 0;
+}
+
+void generic_aes_ecb_free(generic_aes_ecb_t* ctx) {
+  if (ctx) {
+    EVP_CIPHER_CTX_free(ctx->ctx);
+    ctx->ctx = NULL;
+  }
+}
+#elif defined(_WIN32)
+int generic_aes_ecb_new(generic_aes_ecb_t* ctx, const uint8_t* key, unsigned int seclvl) {
+  if (FAEST_UNLIKELY(!ctx) || FAEST_UNLIKELY(!key)) {
+    return FAEST_ERROR_INVALID_PARAMS;
+  }
+
+  ctx->aes_handle = NULL;
+  ctx->key_handle = NULL;
+
   BCRYPT_ALG_HANDLE aes_handle = NULL;
   BCRYPT_KEY_HANDLE key_handle = NULL;
 
   NTSTATUS ret = BCryptOpenAlgorithmProvider(&aes_handle, BCRYPT_AES_ALGORITHM, NULL, 0);
-  if (!BCRYPT_SUCCESS(ret)) {
-    return -1;
+  if (FAEST_UNLIKELY(!BCRYPT_SUCCESS(ret))) {
+    return FAEST_ERROR_AES_BACKEND;
   }
   ret = BCryptSetProperty(aes_handle, BCRYPT_CHAINING_MODE, (PUCHAR)BCRYPT_CHAIN_MODE_ECB,
                           (ULONG)((wcslen(BCRYPT_CHAIN_MODE_ECB) + 1) * sizeof(wchar_t)), 0);
-  if (!BCRYPT_SUCCESS(ret)) {
+  if (FAEST_UNLIKELY(!BCRYPT_SUCCESS(ret))) {
     BCryptCloseAlgorithmProvider(aes_handle, 0);
-    return -1;
+    return FAEST_ERROR_AES_BACKEND;
   }
 
   ret = BCryptGenerateSymmetricKey(aes_handle, &key_handle, NULL, 0, (PUCHAR)key, seclvl / 8, 0);
-  if (!BCRYPT_SUCCESS(ret)) {
+  if (FAEST_UNLIKELY(!BCRYPT_SUCCESS(ret))) {
     BCryptCloseAlgorithmProvider(aes_handle, 0);
-    return -1;
+    return FAEST_ERROR_AES_BACKEND;
   }
 
   ctx->aes_handle = aes_handle;
@@ -1040,30 +1418,42 @@ int generic_aes_ecb_new(generic_aes_ecb_t* ctx, const uint8_t* key, unsigned int
 
 int generic_aes_ecb_encrypt(generic_aes_ecb_t* ctx, uint8_t* ciphertext, const uint8_t* plaintext,
                             size_t blocks) {
-  ULONG len          = 0;
-  /* libnewciphers: reject sizes that would be truncated by the 32-bit ULONG length */
-  if (blocks > (size_t)0xFFFFFFFFu / IV_SIZE) {
-    return -1;
+  if (FAEST_UNLIKELY(!ctx) || FAEST_UNLIKELY(!ctx->aes_handle) ||
+      FAEST_UNLIKELY(!ctx->key_handle) || FAEST_UNLIKELY(!ciphertext) ||
+      FAEST_UNLIKELY(!plaintext)) {
+    return FAEST_ERROR_INVALID_PARAMS;
   }
+
+  /* libnewciphers: reject sizes that the 32-bit ULONG length would truncate */
+  if (blocks > (size_t)0xFFFFFFFFu / IV_SIZE) {
+    return FAEST_ERROR_INVALID_PARAMS;
+  }
+  ULONG len          = 0;
   const ULONG length = (ULONG)(blocks * IV_SIZE);
 
   /* libnewciphers: BCryptEncrypt declares pbInput as non-const PUCHAR but only reads it (the input
    * buffer is documented as [in]); cast through uintptr_t to drop the qualifier without a warning. */
   NTSTATUS ret = BCryptEncrypt(ctx->key_handle, (PUCHAR)(uintptr_t)plaintext, length, NULL, NULL, 0,
                                ciphertext, length, &len, 0);
-  if (!BCRYPT_SUCCESS(ret) || len != length) {
-    return -1;
+  if (FAEST_UNLIKELY(!BCRYPT_SUCCESS(ret)) || len != length) {
+    return FAEST_ERROR_AES_BACKEND;
   }
 
   return 0;
 }
 
 void generic_aes_ecb_free(generic_aes_ecb_t* ctx) {
-  BCryptDestroyKey(ctx->key_handle);
-  BCryptCloseAlgorithmProvider(ctx->aes_handle, 0);
+  if (ctx) {
+    BCryptDestroyKey(ctx->key_handle);
+    BCryptCloseAlgorithmProvider(ctx->aes_handle, 0);
+  }
 }
 #else
 int generic_aes_ecb_new(generic_aes_ecb_t* ctx, const uint8_t* key, unsigned int seclvl) {
+  if (FAEST_UNLIKELY(!ctx) || FAEST_UNLIKELY(!key)) {
+    return FAEST_ERROR_INVALID_PARAMS;
+  }
+
   switch (seclvl) {
   case 256:
     aes256_init_round_keys(&ctx->round_keys, key);
@@ -1082,6 +1472,10 @@ int generic_aes_ecb_new(generic_aes_ecb_t* ctx, const uint8_t* key, unsigned int
 
 int generic_aes_ecb_encrypt(generic_aes_ecb_t* ctx, uint8_t* ciphertext, const uint8_t* plaintext,
                             size_t blocks) {
+  if (FAEST_UNLIKELY(!ctx) || FAEST_UNLIKELY(!ciphertext) || FAEST_UNLIKELY(!plaintext)) {
+    return FAEST_ERROR_INVALID_PARAMS;
+  }
+
   switch (ctx->seclvl) {
   case 256: {
     for (; blocks; --blocks, plaintext += IV_SIZE, ciphertext += IV_SIZE) {
@@ -1090,6 +1484,7 @@ int generic_aes_ecb_encrypt(generic_aes_ecb_t* ctx, uint8_t* ciphertext, const u
       aes_encrypt(&ctx->round_keys, state, AES_BLOCK_WORDS, AES_ROUNDS_256);
       store_state(ciphertext, state, AES_BLOCK_WORDS);
     }
+    break;
   }
   case 192: {
     for (; blocks; --blocks, plaintext += IV_SIZE, ciphertext += IV_SIZE) {
@@ -1098,6 +1493,7 @@ int generic_aes_ecb_encrypt(generic_aes_ecb_t* ctx, uint8_t* ciphertext, const u
       aes_encrypt(&ctx->round_keys, state, AES_BLOCK_WORDS, AES_ROUNDS_192);
       store_state(ciphertext, state, AES_BLOCK_WORDS);
     }
+    break;
   }
   default: {
     for (; blocks; --blocks, plaintext += IV_SIZE, ciphertext += IV_SIZE) {
@@ -1113,6 +1509,8 @@ int generic_aes_ecb_encrypt(generic_aes_ecb_t* ctx, uint8_t* ciphertext, const u
 }
 
 void generic_aes_ecb_free(generic_aes_ecb_t* ctx) {
-  faest_explicit_bzero(&ctx->round_keys, sizeof(ctx->round_keys));
+  if (ctx) {
+    faest_explicit_bzero(&ctx->round_keys, sizeof(ctx->round_keys));
+  }
 }
 #endif

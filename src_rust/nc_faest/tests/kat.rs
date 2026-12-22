@@ -363,6 +363,13 @@ fn run_api(name: &str) {
     let mut malformed = sk.clone();
     malformed[p.sklen - p.lambda_bytes] |= 3;
     assert!(!(p.validate)(&pk, &malformed), "faest_{name}: malformed secret key validates");
+    // ... and signing refuses it (as the C library does since faest-ref 3.1.0)
+    assert_eq!((p.sign)(b"msg", &malformed), Err(NcError::InvalidInput), "faest_{name}: sign with a malformed key");
+    assert_eq!(
+        (p.sign_rnd)(b"msg", &malformed, &[7u8; 16]),
+        Err(NcError::InvalidInput),
+        "faest_{name}: sign_with_randomness with a malformed key"
+    );
     assert!(!(p.validate)(&pk[1..], &sk));
     assert!(!(p.validate)(&pk, &sk[1..]));
 }

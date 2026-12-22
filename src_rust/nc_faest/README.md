@@ -45,8 +45,11 @@ Errors: `sign` and `sign_with_randomness` return `NcError::InvalidLength` for a 
 wrong size; `keypair` and `sign` return `NcError::Rng` if the random number generator fails (the C
 wrapper turns this into an error and wipes the output; here no output is returned at all).
 `verify` returns `false` for a signature or public key of the wrong size, `validate_keypair`
-returns `false` for keys of the wrong size. `sign` does not check that the secret key obeys the
-key-generation rule (like the C code); use `validate_keypair` for keys from storage.
+returns `false` for keys of the wrong size. `sign` and `sign_with_randomness` return
+`NcError::InvalidInput` for a secret key that breaks the key-generation rule (the two lowest bits
+of the OWF key both 1), as the C library does since faest-ref 3.1.0; before, both signed with
+such a key and the signature did not verify. They do not check that the public key belongs to
+the secret key: use `validate_keypair` for keys from storage.
 
 Memory: all working memory is on the heap (`Vec`); the largest parameter sets run on a thread
 with a 128 KiB stack (tested). An allocation failure aborts the process, as everywhere in safe
@@ -134,7 +137,8 @@ CARGO_TARGET_DIR=target-faest cargo test -j 2 --release -p nc_faest
   `InvalidLength`.
 - **API**, all 12 sets: `sign_with_randomness` is deterministic and does not use the RNG;
   `validate_keypair` rejects a wrong public key, a wrong secret key and a secret key that breaks
-  the key-generation rule; a failing RNG gives `NcError::Rng` from `sign` and from each of the
+  the key-generation rule, and `sign` / `sign_with_randomness` refuse such a key with
+  `InvalidInput`; a failing RNG gives `NcError::Rng` from `sign` and from each of the
   requests of `keypair` (first OWF key, the key drawn after a rejected one, OWF input).
 - The four 256-bit sets on a thread with a 128 KiB stack.
 - Key structure, randomized signing, and no cross-acceptance between parameter sets.

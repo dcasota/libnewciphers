@@ -23,10 +23,12 @@
  *   validate_keypair(pk, sk)
  *       0 if sk is a well-formed secret key (the key-generation rule on the OWF key holds) and pk
  *       is the public key that belongs to it. Use it for keys that come from storage or from
- *       another party before signing with them: sign() does not check the secret key.
+ *       another party before signing with them: sign() and sign_with_randomness() only refuse
+ *       a secret key that breaks the key-generation rule (NC_ERR, output wiped); they do not
+ *       check that the public key belongs to it.
  *
  * m may be NULL if mlen is 0. Signing and verification allocate their working memory on the heap
- * (peak per signature: 0.3 MB for 128f up to 14 MB for 256s; about half of that per verification);
+ * (peak per signature: 0.3 MB for 128f up to 13 MB for 256s; per verification 0.1 MB to 3.4 MB);
  * an allocation failure is reported as NC_ERR, never a crash. The largest stack frame is below 8 kB. */
 #ifndef NC_FAEST_H
 #define NC_FAEST_H

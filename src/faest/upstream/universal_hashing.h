@@ -7,19 +7,13 @@
 
 #include <stdint.h>
 
+#include "field_backend_namespace.h"
+
 #include "macros.h"
 #include "fields.h"
+#include "fields_bf64.h"
 
 FAEST_BEGIN_C_DECL
-
-void vole_hash_128(uint8_t* h, const uint8_t* sd, const uint8_t* x, unsigned int ell,
-                   unsigned int d_zk);
-void vole_hash_192(uint8_t* h, const uint8_t* sd, const uint8_t* x, unsigned int ell,
-                   unsigned int d_zk);
-void vole_hash_256(uint8_t* h, const uint8_t* sd, const uint8_t* x, unsigned int ell,
-                   unsigned int d_zk);
-void vole_hash(uint8_t* h, const uint8_t* sd, const uint8_t* x, unsigned int ell, unsigned int d_zk,
-               uint32_t lambda);
 
 typedef struct {
   bf128_t h0;
@@ -98,10 +92,6 @@ void zk_hash_256_7_update(zk_hash_256_7_ctx* ctx, const bf256_t* v_i);
 void zk_hash_256_7_raise_and_update(zk_hash_256_7_ctx* ctx, const bf256_t* v_1, const bf256_t* v_2);
 void zk_hash_256_7_finalize(uint8_t* a0, uint8_t* a1toi, zk_hash_256_7_ctx* ctx,
                             const bf256_t* x1_i);
-
-void leaf_hash_128(uint8_t* h, const uint8_t* sd, const uint8_t* x);
-void leaf_hash_192(uint8_t* h, const uint8_t* sd, const uint8_t* x);
-void leaf_hash_256(uint8_t* h, const uint8_t* sd, const uint8_t* x);
 
 FAEST_END_C_DECL
 

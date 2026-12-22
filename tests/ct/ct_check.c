@@ -21,6 +21,14 @@
  *                         sign_internal, pk_from_sk. With mldsa<nn> (sign) these are all
  *                         signing functions, each of which starts with the range check of s1, s2
  *   faest_128f_ext        FAEST sign_with_randomness (secret rho) and validate_keypair
+ *   faest_<..>_portable,  a FAEST target with the implementation forced instead of selected by
+ *   _sse2, _avx2            the library (which selects by the processor: on x86-64 with VAES
+ *                         and AVX2 the plain targets run VAES, the AVX2 helpers and the AVX2
+ *                         field arithmetic). _portable: upstream's C AES, C helpers, u64
+ *                         fields - what a processor without any extension runs. _sse2: AES-NI,
+ *                         SSE2 helpers, SSE2 fields. _avx2: AES-NI with AVX2, AVX2 helpers,
+ *                         AVX2 fields (no VAES). Exit code 2 if the build or the processor does
+ *                         not have the implementation. Any faest_ target takes a suffix.
  *   ascon_aead128_ex      Ascon-AEAD128 options: nonce masking (32-byte key) and truncated tag
  *   ascon_hash_inc        incremental Ascon-Hash256 / XOF128 / CXOF128 on secret input
  *   aead_aes_gcm          nc_aead AES-GCM encrypt / decrypt (accept and reject), three key sizes,
@@ -144,6 +152,11 @@ static const struct sigt {
     SIG("faest_128s", nc_faest_128s, NC_FAEST_128S),
     SIG("faest_128f", nc_faest_128f, NC_FAEST_128F),
     SIG("faest_em_128s", nc_faest_em_128s, NC_FAEST_EM_128S),
+    SIG("faest_em_128f", nc_faest_em_128f, NC_FAEST_EM_128F),
+    SIG("faest_192f", nc_faest_192f, NC_FAEST_192F),
+    SIG("faest_256f", nc_faest_256f, NC_FAEST_256F),
+    SIG("faest_em_192f", nc_faest_em_192f, NC_FAEST_EM_192F),
+    SIG("faest_em_256f", nc_faest_em_256f, NC_FAEST_EM_256F),
     SIG("mayo_1", nc_mayo_mayo_1, NC_MAYO_MAYO_1),
     SIG("mayo_2", nc_mayo_mayo_2, NC_MAYO_MAYO_2),
     SIG("mayo_5", nc_mayo_mayo_5, NC_MAYO_MAYO_5),              /* largest set: heap-allocated expanded keys */
@@ -340,6 +353,40 @@ static int run_mldsa_ext(const struct mldsax *x) {
 out:
     free(pk); free(pk2); free(sk); free(sig);
     return ret;
+}
+
+/* FAEST: implementation forced by a suffix of the target name. The selectors are the library's
+ * private test entry points (src/faest/nc_faest_internal.h, declared here because that header
+ * is not on this program's include path; the numbers are the constants of that header).
+ * Returns 0 and cuts the suffix off, or 2 if the implementation is not available. Every run
+ * prints what it uses, so that a log says which code a "clean" refers to. */
+int nc_faest_internal_set_fields(int backend);
+int nc_faest_internal_set_isa(int level);
+const char *nc_faest_internal_fields_name(void);
+const char *nc_faest_internal_aes_name(void);
+const char *nc_faest_internal_simd_name(void);
+static int faest_select(char *t) {
+    static const struct { const char *suffix; int isa, fields; } IMPL[] = {
+        {"_portable", 1 /* NC_FAEST_ISA_PORTABLE */, 1 /* NC_FAEST_FIELDS_U64 */},
+        {"_sse2", 3 /* NC_FAEST_ISA_X86_AESNI */, 2 /* NC_FAEST_FIELDS_SSE2 */},
+        {"_avx2", 4 /* NC_FAEST_ISA_X86_AVX2 */, 3 /* NC_FAEST_FIELDS_AVX2 */},
+    };
+    size_t n = strlen(t);
+    for (size_t i = 0; i < sizeof IMPL / sizeof *IMPL; i++) {
+        size_t m = strlen(IMPL[i].suffix);
+        if (n > m && !strcmp(t + n - m, IMPL[i].suffix)) {
+            if (nc_faest_internal_set_isa(IMPL[i].isa) || nc_faest_internal_set_fields(IMPL[i].fields)) {
+                fprintf(stderr, "FAEST implementation %s is not in this build or not supported by this processor\n",
+                        IMPL[i].suffix + 1);
+                return 2;
+            }
+            t[n - m] = 0;
+            break;
+        }
+    }
+    fprintf(stderr, "[ct] FAEST implementation: fields=%s aes=%s simd=%s\n", nc_faest_internal_fields_name(),
+            nc_faest_internal_aes_name(), nc_faest_internal_simd_name());
+    return 0;
 }
 
 /* FAEST: signing with caller-supplied randomness rho (secret-grade input, marked secret) and
@@ -1249,6 +1296,10 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < sizeof SIGS / sizeof *SIGS; i++) printf("%s\n", SIGS[i].name);
         for (size_t i = 0; i < sizeof MLDSAXS / sizeof *MLDSAXS; i++) printf("%s\n", MLDSAXS[i].name);
         printf("faest_128f_ext\n");
+        printf("faest_128f_portable\nfaest_128f_sse2\nfaest_128f_avx2\n");
+        printf("faest_128f_ext_portable\nfaest_em_128f_portable\nfaest_256f_portable\nfaest_em_256f_portable\n");
+        printf("faest_256f_sse2\nfaest_em_256f_sse2\nfaest_256f_avx2\nfaest_em_256f_avx2\n");
+        printf("faest_192f_portable\nfaest_192f_sse2\nfaest_192f_avx2\n");
         printf("keys\n");
         printf("keys_env\n");
         printf("aead_aes_gcm\naead_chacha20_poly1305\naead_aes_kw\naead_aes_gcm_hw\naead_aes_kw_hw\n");
@@ -1264,6 +1315,7 @@ int main(int argc, char **argv) {
     }
     int phase = argc > 2 ? atoi(argv[2]) : 0;   /* 0 = keygen+sign, 1 = keygen only, 2 = sign only */
     nc_randombytes_set_hook(poisoned_rng);
+    if (!strncmp(argv[1], "faest_", 6) && faest_select(argv[1])) return 2;
     for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++)
         if (!strcmp(argv[1], HQCS[i].name)) return run_hqc(&HQCS[i]);
     for (size_t i = 0; i < sizeof MLDSAXS / sizeof *MLDSAXS; i++)

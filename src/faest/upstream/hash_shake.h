@@ -9,13 +9,13 @@
 #include <stdio.h>
 
 #include "macros.h"
+#include "compat.h"
 #include "endian_compat.h"
 
-#if defined(WITH_SHAKE_S390_CPACF)
-/* use the KIMD/KLMD instructions from CPACF for SHAKE support on S390 */
-#include "sha3/s390_cpacf.h"
-#elif defined(WITH_SHAKE_OPENSSL)
+#if defined(WITH_SHAKE_OPENSSL)
 #include <openssl/evp.h>
+
+FAEST_BEGIN_C_DECL
 
 typedef struct hash_context_openssl_s {
   EVP_MD_CTX* ctx;
@@ -62,8 +62,12 @@ static inline void hash_clear(hash_context* ctx) {
   ctx->ctx = NULL;
 }
 
+FAEST_END_C_DECL
+
 #elif defined(OQS)
 #include <oqs/sha3.h>
+
+FAEST_BEGIN_C_DECL
 
 typedef struct hash_context_oqs_s {
   union {
@@ -90,11 +94,11 @@ static inline void hash_init(hash_context* ctx, unsigned int security_param) {
 static inline void hash_copy(hash_context* dst, const hash_context* src) {
   if (!src->shake256) {
     OQS_SHA3_shake128_inc_init(&dst->shake128_ctx);
-    OQS_SHA3_shake128_inc_ctx_clone(&dst->shake128_ctx, src->shake128_ctx);
+    OQS_SHA3_shake128_inc_ctx_clone(&dst->shake128_ctx, &src->shake128_ctx);
     dst->shake256 = 0;
   } else {
     OQS_SHA3_shake256_inc_init(&dst->shake256_ctx);
-    OQS_SHA3_shake256_inc_ctx_clone(&dst->shake256_ctx, src->shake256_ctx);
+    OQS_SHA3_shake256_inc_ctx_clone(&dst->shake256_ctx, &src->shake256_ctx);
     dst->shake256 = 1;
   }
 }
@@ -131,20 +135,28 @@ static inline void hash_clear(hash_context* ctx) {
   }
 }
 
+FAEST_END_C_DECL
+
 #else
 #if !defined(SUPERCOP)
 #if defined(__cplusplus)
 extern "C" {
-#endif
+#endif /* __cplusplus */
+#if defined(WITH_SHAKE_XKCP)
+#include <KeccakHash.h>
+#else
 /* use SHAKE implementation in sha3/ */
 #include "sha3/KeccakHash.h"
+#endif /* WITH_SHAKE_XKCP */
 #if defined(__cplusplus)
 }
-#endif
+#endif /* __cplusplus */
 #else
 /* use SUPERCOP implementation */
 #include <libkeccak.a.headers/KeccakHash.h>
-#endif
+#endif /* SUPERCOP */
+
+FAEST_BEGIN_C_DECL
 
 typedef Keccak_HashInstance hash_context;
 
@@ -176,21 +188,23 @@ static inline void hash_squeeze(hash_context* ctx, uint8_t* buffer, size_t bufle
   Keccak_HashSqueeze(ctx, buffer, buflen << 3);
 }
 
-#define hash_clear(ctx)                                                                            \
-  {                                                                                                \
-    (void)ctx;                                                                                     \
-  }
+static inline void hash_clear(hash_context* ctx) {
+  faest_explicit_bzero(ctx, sizeof(*ctx));
+}
+
+FAEST_END_C_DECL
+
 #endif
 
+FAEST_BEGIN_C_DECL
+
 static inline void hash_update_uint32_le(hash_context* ctx, uint32_t data) {
+#if defined(FAEST_IS_BIG_ENDIAN)
   data = htole32(data);
+#endif
   hash_update(ctx, (const uint8_t*)&data, sizeof(data));
 }
 
-static inline void hash_init_prefix(hash_context* ctx, unsigned int security_param,
-                                    const uint8_t prefix) {
-  hash_init(ctx, security_param);
-  hash_update(ctx, &prefix, sizeof(prefix));
-}
+FAEST_END_C_DECL
 
 #endif
