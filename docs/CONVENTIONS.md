@@ -55,11 +55,6 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   on both and compares them, and `ct_check` / `ct_dudect` have `_native` targets. What is
   missing for its AArch64 half (no timing measurement on ARM) is in `src/mldsa/README.md` and
   `LIMITATIONS.md`.
-  **Assembly sources** (`.S`, preprocessed and assembled by the C compiler driver) are possible
-  with GCC and clang: the top-level `CMakeLists.txt` enables the language once and sets
-  `NC_ASM_ENABLED`; a scheme adds `.S` files only when it is ON and keeps a portable build
-  otherwise. The zig toolchain file names "zig cc" as the assembler. Every global label of
-  such a file carries the scheme prefix like any other symbol.
   `NC_FAEST_HWACCEL` (`src/faest`, upstream's code from faest-ref 3.1.0: AES-NI and AVX2 on
   x86-64, ARMv8 AES and NEON on AArch64) is ON by default under this rule too. Its selection is
   at run time and never uses `__builtin_cpu_supports()`; the portable code stays in the library
@@ -99,8 +94,8 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   own, and must still build its portable code without them. The release toolchain
   (`tools/release/zig-toolchain.cmake`) gives the assembler the same driver and target as the C
   compiler. Assembly symbols are global: they need the `nc_<scheme>_` prefix like every other
-  external symbol (`src/mlkem` uses upstream's namespace macro and marks its kernels hidden on
-  ELF and Mach-O).
+  external symbol (`src/mlkem` and `src/mldsa` use upstream's namespace macro and mark their
+  assembly routines hidden on ELF and Mach-O).
 
 ## CPU features: how an accelerated path asks for them
 `nc_common` has one module that knows which instruction-set extensions the machine has:

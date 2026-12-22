@@ -10,7 +10,8 @@ the hash of the proof's byte list.
 
 This wrapper runs it on the library and additionally requires that EVERY global assembly
 routine of the native build (symbols nc_mldsa_nup_*_asm) was compared and matched; check-binary
-by itself does not fail for a routine it does not find. ELF only (Linux): readelf reads
+by itself does not fail for a routine it does not find. It also requires every internal symbol
+(nc_mldsa_nup_*_asm, nc_mldsa_nat<set>_*, nc_mldsa_internal_*) to be hidden. ELF only (Linux): readelf reads
 nothing else, so the Windows and macOS objects are not covered by this check.
 
 check-binary reads bind.yml with PyYAML. Where PyYAML is not installed (the CI runners), the
@@ -190,6 +191,33 @@ def check_object(obj, bind_path):
     return 1 if fails else 0
 
 
+INTERNAL = re.compile(r"nc_mldsa_(nup_\w+_asm|nat(44|65|87)_\w+|internal_\w+)")
+
+
+def visibility_errors(readelf, lib):
+    """The internal symbols of libnc_mldsa.a (assembly routines, forwarders of the native build,
+    test functions) must be hidden, so that a shared library built from the archive does not
+    export them; and the assembly object must not name a routine it does not define (a misspelt
+    .hidden directive would leave an undefined symbol there)."""
+    out = subprocess.run([readelf, "-W", "-s", lib], capture_output=True, text=True, check=True).stdout
+    errors, member, hidden = [], "", 0
+    for line in out.splitlines():
+        if line.startswith("File: "):
+            member = line
+            continue
+        f = line.split()
+        if len(f) < 8 or not INTERNAL.fullmatch(f[7]):
+            continue
+        if f[6] == "UND":
+            if "nc_mldsa_native_asm" in member:
+                errors.append("undefined in the assembly object: " + f[7])
+        elif f[5] != "HIDDEN":
+            errors.append("not hidden: %s (%s %s)" % (f[7], f[4], f[5]))
+        else:
+            hidden += 1
+    return errors, hidden
+
+
 def main(argv):
     if len(argv) == 4 and argv[1] == "--object":
         return check_object(argv[2], argv[3])
@@ -226,6 +254,12 @@ def main(argv):
         print("FAIL: no proof matched for %d routine(s): %s" % (len(missing), " ".join(missing)))
         return 1
     print("OK: all %d assembly routines of the native build are byte-identical to the proved code" % len(want))
+    errors, hidden = visibility_errors(readelf, lib)
+    for e in errors:
+        print("FAIL: " + e)
+    if errors:
+        return 1
+    print("OK: %d internal symbols of libnc_mldsa.a hidden (assembly, native forwarders, test functions)" % hidden)
     return 0
 
 
