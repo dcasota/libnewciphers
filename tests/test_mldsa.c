@@ -168,8 +168,26 @@ static int roundtrip(const ps_t *p) {
         if (p->keypair(pk, sk) == 0 || !all_zero(pk, p->pklen) || !all_zero(sk, p->sklen)) fails++;
         nc_randombytes_set_hook(NULL);
     }
+    /* a NULL argument of keypair / keypair_internal: error, and every non-NULL output is zeroed
+     * (header: "keypair zeroizes pk and sk"); no key is left in a buffer the caller passed */
+    {
+        uint8_t xi[NC_MLDSA_SEEDBYTES];
+        memset(xi, 0x5C, sizeof xi);
+        memset(pk, 0xAA, p->pklen); memset(sk, 0xAA, p->sklen);
+        if (p->keypair_internal(pk, sk, NULL) == 0 || !all_zero(pk, p->pklen) || !all_zero(sk, p->sklen))
+            fails++;
+        memset(sk, 0xAA, p->sklen);
+        if (p->keypair_internal(NULL, sk, xi) == 0 || !all_zero(sk, p->sklen)) fails++;
+        memset(pk, 0xAA, p->pklen);
+        if (p->keypair_internal(pk, NULL, xi) == 0 || !all_zero(pk, p->pklen)) fails++;
+        memset(sk, 0xAA, p->sklen);
+        if (p->keypair(NULL, sk) == 0 || !all_zero(sk, p->sklen)) fails++;
+        memset(pk, 0xAA, p->pklen);
+        if (p->keypair(pk, NULL) == 0 || !all_zero(pk, p->pklen)) fails++;
+        if (p->keypair_internal(NULL, NULL, NULL) == 0 || p->keypair(NULL, NULL) == 0) fails++;
+    }
     free(pk); free(sk); free(sig);
-    printf("%s round-trip/tamper/ctx/rng-failure: %s\n", p->name, fails ? "FAIL" : "ok");
+    printf("%s round-trip/tamper/ctx/rng-failure/null-output: %s\n", p->name, fails ? "FAIL" : "ok");
     return fails;
 }
 

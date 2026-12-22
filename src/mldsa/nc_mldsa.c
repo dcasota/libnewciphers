@@ -128,8 +128,8 @@ NC_MLDSA_ASSERT_SK_LAYOUT(87);
  * caller that ignores the return value never uses a stale or partial key. */
 static int nc_mldsa_keypair_fail(uint8_t *pk, size_t pkbytes, uint8_t *sk, size_t skbytes)
 {
-  nc_memzero(pk, pkbytes);
-  nc_memzero(sk, skbytes);
+  if (pk != NULL) nc_memzero(pk, pkbytes);
+  if (sk != NULL) nc_memzero(sk, skbytes);
   return NC_ERR;
 }
 
@@ -186,7 +186,9 @@ const char *nc_mldsa_internal_backend_name(void)
 #define NC_MLDSA_WRAP(PS)                                                                       \
   int nc_mldsa_##PS##_keypair(uint8_t *pk, uint8_t *sk)                                         \
   {                                                                                             \
-    if (pk == NULL || sk == NULL) return NC_ERR;                                                \
+    if (pk == NULL || sk == NULL) /* the other output is zeroed (header: keypair zeroizes) */   \
+      return nc_mldsa_keypair_fail(pk, NC_MLDSA_##PS##_PUBLICKEYBYTES, sk,                      \
+                                   NC_MLDSA_##PS##_SECRETKEYBYTES);                             \
     if (NC_MLDSA_IMPL(PS, keypair)(pk, sk) == 0) return NC_OK;                                  \
     return nc_mldsa_keypair_fail(pk, NC_MLDSA_##PS##_PUBLICKEYBYTES, sk,                        \
                                  NC_MLDSA_##PS##_SECRETKEYBYTES);                               \
@@ -195,7 +197,9 @@ const char *nc_mldsa_internal_backend_name(void)
   int nc_mldsa_##PS##_keypair_internal(uint8_t *pk, uint8_t *sk,                                \
                                        const uint8_t xi[NC_MLDSA_SEEDBYTES])                    \
   {                                                                                             \
-    if (pk == NULL || sk == NULL || xi == NULL) return NC_ERR;                                  \
+    if (pk == NULL || sk == NULL || xi == NULL)                                                 \
+      return nc_mldsa_keypair_fail(pk, NC_MLDSA_##PS##_PUBLICKEYBYTES, sk,                      \
+                                   NC_MLDSA_##PS##_SECRETKEYBYTES);                             \
     if (NC_MLDSA_IMPL(PS, keypair_internal)(pk, sk, xi) == 0) return NC_OK;                     \
     return nc_mldsa_keypair_fail(pk, NC_MLDSA_##PS##_PUBLICKEYBYTES, sk,                        \
                                  NC_MLDSA_##PS##_SECRETKEYBYTES);                               \

@@ -696,6 +696,9 @@ class TestRoundTrip(unittest.TestCase):
                 ps.verify_internal(sig1, msg, bad)
         with self.assertRaises(NcError):
             ps.keypair_internal(xi[:31])
+        for bad in (None, "x" * 32):        # C: NULL xi is an error (pk and sk zeroed)
+            with self.assertRaises(NcError):
+                ps.keypair_internal(bad)
         with self.assertRaises(NcError):
             ps.sign_internal(msg, bytes(31), sk)
         with self.assertRaises(NcError):

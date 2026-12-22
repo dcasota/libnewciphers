@@ -59,7 +59,8 @@
  * All functions return 0 on success and non-zero on failure (invalid signature, bad length,
  * context too long, unknown pre-hash function, RNG failure, secret key with s1 or s2 out of
  * range). On failure, sign writes an
- * all-zero signature and *siglen = 0; keypair zeroizes pk and sk. Keys use the FIPS 204
+ * all-zero signature and *siglen = 0; keypair zeroizes pk and sk (keypair_internal too, also
+ * for a NULL xi; with one of pk, sk NULL the other is zeroized). Keys use the FIPS 204
  * encodings pkEncode (rho || t1) and skEncode (rho || K || tr || s1 || s2 || t0).
  *
  * keypair_internal is also the way to keep only the 32-byte seed xi as the private key
