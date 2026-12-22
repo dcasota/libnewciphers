@@ -277,7 +277,9 @@ jobs:
   # Both entries test every crate of the workspace and both block. The stable entry also
   # checks the formatting (rustfmt of that release, default style: there is no rustfmt.toml);
   # formatting is a property of the source, and rustfmt releases differ in details, so one
-  # pinned release decides. No clippy: the tree does not pass it today (docs/CI.md).
+  # pinned release decides. Both entries run clippy with -D warnings: the lints differ between
+  # releases, and the code must stay clean for the minimum version too (src_rust/clippy.toml
+  # gives clippy that version, so it proposes no newer API).
   rust:
     name: Rust port / workspace, Rust ${{ matrix.rust }} (${{ matrix.role }})
     needs: changes
@@ -290,8 +292,8 @@ jobs:
         # sha256: of https://static.rust-lang.org/dist/rust-<version>-x86_64-unknown-linux-gnu.tar.xz,
         # as published in <archive>.sha256, copied on 2026-12-20.
         include:
-          - { rust: "1.100.1", role: stable,          tools: rustfmt, sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea }
-          - { rust: "1.83.0",  role: minimum version, tools: "",      sha256: b6467a0e8a6c5dca35269785c994e4d80d89754d6c600162cc9146f90c87ee08 }
+          - { rust: "1.100.1", role: stable,          tools: "rustfmt,clippy", sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea }
+          - { rust: "1.83.0",  role: minimum version, tools: clippy,           sha256: b6467a0e8a6c5dca35269785c994e4d80d89754d6c600162cc9146f90c87ee08 }
     env:
       NC_RUST: ${{ matrix.rust }}
       NC_RUST_SHA256: ${{ matrix.sha256 }}
@@ -326,6 +328,14 @@ jobs:
           cargo fmt --all -- --check
           rustfmt --edition 2021 --check nc_snova/src/snova_core.rs
 
+      # Every target (library, tests, examples) of every crate, default features, as tested.
+      - name: Lints (cargo clippy -D warnings)
+        if: ${{ !cancelled() }}
+        working-directory: src_rust
+        run: |
+          cargo clippy --version
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+
       - name: Summary
         if: always()
         run: |
@@ -353,8 +363,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rust: "1.100.1", role: stable,          tools: rustfmt, sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea }
-          - { rust: "1.85.0",  role: minimum version, tools: "",      sha256: 6f8b323ed2a34ccf0031631b85d79e1133da662094566bc910432da9bd3a5b42 }
+          - { rust: "1.100.1", role: stable,          tools: "rustfmt,clippy", sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea }
+          - { rust: "1.85.0",  role: minimum version, tools: clippy,           sha256: 6f8b323ed2a34ccf0031631b85d79e1133da662094566bc910432da9bd3a5b42 }
     env:
       NC_RUST: ${{ matrix.rust }}
       NC_RUST_SHA256: ${{ matrix.sha256 }}
@@ -383,6 +393,14 @@ jobs:
         run: |
           rustfmt --version
           cargo fmt -- --check
+
+      # The crate itself; the src_rust crates it depends on are linted in the Rust port job.
+      - name: Lints (cargo clippy -D warnings)
+        if: ${{ !cancelled() }}
+        working-directory: integrations/rustls
+        run: |
+          cargo clippy --version
+          cargo clippy --all-targets --locked -- -D warnings
 
       - name: Summary
         if: always()

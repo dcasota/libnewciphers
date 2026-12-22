@@ -870,7 +870,6 @@ What this does not solve:
   is fixed after v0.1.0 (each level is a file of its own, no `..` in the paths, same public
   interface). No other assumption of this kind was found in the Rust workspace or in
   `integrations/rustls`.
-- **Clippy style lints remain** in some crates. The compiler itself reports no warnings.
 - **Rust SNOVA is not a line-by-line port:** it computes the same algebra without lookup
   tables. It is checked against all 100 official vectors of each of the nine sets.
 
