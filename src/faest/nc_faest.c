@@ -255,11 +255,11 @@ NC_FAEST_WRAP(em_256s, EM_256S)
 NC_FAEST_WRAP(em_256f, EM_256F)
 
 /* ------------------------------------------------------------------ selectors (tests only)
- * See nc_faest_internal.h. upstream/cpu.c and upstream/field_dispatch.c each carry one marked
- * addition for this: the capability mask and the backend override. */
+ * See nc_faest_internal.h. The capability mask is in nc_faest_cpu.c, the backend override in
+ * upstream/field_dispatch.c (marked change). */
 
-extern unsigned int nc_faest_cpu_mask;                    /* upstream/cpu.c */
-unsigned int nc_faest_cpu_detected(void);                 /* upstream/cpu.c: without the mask */
+extern unsigned int nc_faest_cpu_mask;                    /* nc_faest_cpu.c */
+unsigned int nc_faest_cpu_detected(void);                 /* nc_faest_cpu.c: what nc_cpu allows */
 extern const faest_field_backend_t *nc_faest_field_force; /* upstream/field_dispatch.c */
 
 int nc_faest_internal_set_fields(int backend) {

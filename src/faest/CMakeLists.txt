@@ -5,17 +5,20 @@ set(NC_FAEST_PARAMS 128s 128f 192s 192f 256s 256f em_128s em_128f em_192s em_192
 
 # Accelerated code: AES-NI and AES-NI+AVX2 (PRG, OWF), SSE2/AVX2 helpers and the
 # SSE2 and AVX2+PCLMULQDQ field arithmetic on x86-64; ARMv8 AES and the NEON helpers and field
-# arithmetic on AArch64. All of it is selected at RUN time (upstream/cpu.c; never
+# arithmetic on AArch64. All of it is selected at RUN time (nc_faest_cpu.c asks the shared
+# CPU feature module src/common/nc_cpu.h, so NC_CPU_DISABLE and its test mask apply; never
 # __builtin_cpu_supports(), see the note in upstream/cpu.h), the portable C code stays in the
 # library as the fallback and is run by the tests on every platform (nc_faest_internal.h).
 # ON by default under the rule of docs/CONVENTIONS.md; README.md, "Backends", says how each of
 # the four conditions is met. OFF builds the portable code only (the u64 field arithmetic and
 # upstream's C AES, or Windows CNG on Windows).
 option(NC_FAEST_HWACCEL "FAEST: build the run-time selected AES/SIMD code for x86-64 and AArch64" ON)
-# VAES (256-bit) for the AES of PRG and OWF on x86-64, also selected at run time. OFF: Valgrind
-# 3.20 cannot be made to run this code (nc_compat/config.h), so it has known-answer evidence
-# only, and the release workflow does not build it.
-option(NC_FAEST_VAES "FAEST: also build the VAES code for x86-64 (no constant-time evidence)" OFF)
+# VAES (256-bit) for the AES of PRG and OWF on x86-64, also selected at run time. OFF, and to be
+# left OFF where timing matters: this code has NO TIMING EVIDENCE. The Valgrind in use for the
+# constant-time check (3.20) presents a processor without VAES, so the library never selects
+# the code there and no ct_check target can execute it (nc_compat/config.h, README.md). It has
+# known-answer evidence from one machine only, and the release workflow does not build it.
+option(NC_FAEST_VAES "FAEST: also build the VAES code for x86-64. No timing evidence: the Valgrind used for the constant-time check has no VAES processor, so this code was never run under it" OFF)
 
 # The architecture is taken from the compiler, not from CMAKE_SYSTEM_PROCESSOR (which names the
 # build machine in some cross and macOS configurations): nc_compat/config.h decides with the
@@ -71,7 +74,7 @@ set(NC_FAEST_SOURCES
   ${NC_FAEST_UP}/compat_explicit_bzero.c
   ${NC_FAEST_UP}/compat_mempcpy.c
   ${NC_FAEST_UP}/compat_timingsafe_bcmp.c
-  ${NC_FAEST_UP}/cpu.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/nc_faest_cpu.c
   ${NC_FAEST_UP}/faest_impl.c
   ${NC_FAEST_UP}/field_dispatch.c
   ${NC_FAEST_UP}/fields_bf2.c
@@ -117,7 +120,7 @@ endif()
 function(nc_faest_configure target)
   target_include_directories(${target} BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/nc_compat)
   target_include_directories(${target} PRIVATE
-    ${NC_ROOT_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR} ${NC_FAEST_UP} ${NC_FAEST_UP}/sha3)
+    ${NC_ROOT_DIR}/include ${NC_ROOT_DIR}/src/common ${CMAKE_CURRENT_SOURCE_DIR} ${NC_FAEST_UP} ${NC_FAEST_UP}/sha3)
   target_compile_definitions(${target} PRIVATE ${NC_FAEST_DEFS})
   target_compile_options(${target} PRIVATE
     -Wno-psabi -include ${CMAKE_CURRENT_SOURCE_DIR}/nc_faest_namespace.h)
@@ -157,7 +160,8 @@ if(NC_BUILD_TESTS)
   add_executable(test_faest ${NC_ROOT_DIR}/tests/test_faest.c)
   target_link_libraries(test_faest PRIVATE nc_faest)
   # nc_faest_internal.h: the backend selectors (private header, test programs only)
-  target_include_directories(test_faest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  # nc_cpu.h: the test mask of the shared CPU feature module, which FAEST has to follow
+  target_include_directories(test_faest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NC_ROOT_DIR}/src/common)
   if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND NOT APPLE)
     # Allocation-failure test: GNU ld redirects malloc/free of everything linked into the test
     # to the counting wrappers in test_faest.c. No hook exists in the library itself.
@@ -167,4 +171,10 @@ if(NC_BUILD_TESTS)
   # KAT files are opened by relative name from this working directory
   add_test(NAME faest COMMAND test_faest WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/faest)
   set_tests_properties(faest PROPERTIES TIMEOUT 1800)
+  # The same program with NC_CPU_DISABLE=all in its environment (it sets the variable itself
+  # before its first call into the library): the library's own selection must then be the
+  # portable code (u64 fields, C helpers, C AES or Windows CNG) and must reproduce the known
+  # answers. With the C AES that is the first record of the six "f" sets.
+  add_test(NAME faest_cpu_env COMMAND test_faest cpu-env WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/faest)
+  set_tests_properties(faest_cpu_env PROPERTIES TIMEOUT 900)
 endif()
