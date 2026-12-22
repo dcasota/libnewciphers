@@ -2918,14 +2918,18 @@ measure the portable code again). Other targets that hash with SHA-256 (`hpke_*`
 `hybrid_*`) run whatever the library selects.
 
 Run: `ct-evidence` [50998368515](https://github.com/dcasota/libnewciphers/actions/runs/50998368515)
-(workflow_dispatch on commit `7b5f919`, levels `normal` / `extreme`).
+(workflow_dispatch on commit `7b5f919`, levels `normal` / `extreme`; that commit was on the
+`main` of 2026-12-22 before the AES-GCM, HQC and SDitH changes of `75ee889`, and was then
+rebased onto them as `ae99960` without a change to `src/hash`, `tests/test_hash.c` or the
+harness parts of this section). The dudect jobs of this run used the measurement loop without
+pool priming, the default before `205d781`.
 
 **Valgrind 3.28.1, normal mode, `-O2 -g`** (108 targets in each job):
 
 | Job | `hash` | `hash_hw` | `kdf_hmac` | `kdf_hmac_hw` | `kdf_hkdf` | `kdf_hkdf_hw` | whole job |
 |---|---|---|---|---|---|---|---|
 | linux-arm64, zig 0.17.1 | 0 | 0 | 0 | 0 | 0 | 0 | 99 with 0 contexts, 1 known residual (SQIsign), 8 not available (FAEST x86 targets), 0 not acceptable |
-| linux-arm64, GCC 13.3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 not acceptable: the six GCC findings of section 1a (`aead_aes_gcm`, `hqc_*`, `sdith_*`), unrelated to `nc_hash` |
+| linux-arm64, GCC 13.3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 not acceptable: the six GCC findings of section 1a (`aead_aes_gcm`, `hqc_*`, `sdith_*`), not in `nc_hash`, fixed on `main` by `75ee889` after this commit |
 | linux-x86_64, zig 0.17.1 | 0 | not available | 0 | not available | 0 | not available | 104 with 0 contexts, 1 known residual, 3 not available |
 | linux-x86_64, GCC 13.3 | 0 | not available | 0 | not available | 0 | not available | the same |
 
