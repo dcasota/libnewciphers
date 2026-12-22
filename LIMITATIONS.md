@@ -281,15 +281,13 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 - **Coverage inside the new libraries.** The HPKE targets cover five of the nine KEMs
   (X25519, P-256, ML-KEM-768, X-Wing, MLKEM1024-P384); the wrapped-key target covers KWP and the suites
   X-Wing, ML-KEM-1024, P-384 and X25519. The import checks of `nc_keys` have no target of
-  their own. The hardware backend was measured on x86-64 only; there is no timing
-  measurement on any ARM processor. The same holds for the native backends of ML-DSA: their
-  x86-64 AVX2 code was run under Valgrind and dudect (`docs/CT_EVIDENCE.md` section 10), their
-  AArch64 Neon code has no timing measurement of its own.
   their own. The hardware backend of `nc_aead` was measured on x86-64 only until 2026-12-20.
   Since then its arm64 code (AES and PMULL instructions) has run under Valgrind on
   linux-arm64 (`aead_aes_gcm_hw`, `aead_aes_kw_hw`: 0 contexts with zig and with GCC 13.3)
   and in dudect on the three arm64 platforms, on shared runners (see the first item of this
-  list).
+  list). The native backends of ML-DSA: their x86-64 AVX2 code was run under Valgrind and
+  dudect (`docs/CT_EVIDENCE.md` section 10); for their AArch64 Neon code see what the
+  workflow `ct-evidence` has measured since (`docs/CT_EVIDENCE.md`, section 5e).
 - **MLKEM1024-P384 inside HPKE (KEM 0x0051) got a Valgrind target of its own only now.** It
   is the KEM of the default wrapping suite of `nc_keys`; until it became the default, no
   timing target ran it inside HPKE (the TLS group built from the same two components has the
