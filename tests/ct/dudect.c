@@ -16,7 +16,7 @@
  *        sample levels: 5000 / 20000 / 100000 / 1000000 (default: normal)
  *        ct_dudect timer            name, frequency and measured granularity of the time source
  *        ct_dudect timer probe      arm64 only: also tries the other time sources of the platform
- * After the level: prime=0 (default) | prime=1, see "priming" below; on arm64 also
+ * After the level: prime=1 (default) | prime=0, see "priming" below; on arm64 also
  *        batch=auto (default) | batch=1, see "batching" below.
  */
 #if defined(__linux__) && defined(__aarch64__) && !defined(_GNU_SOURCE)
@@ -250,7 +250,7 @@ static double timer_freq;       /* ticks per second, 0 if unknown */
 static int batch_auto = 1;
 #endif
 
-/* ------------------------------------------------------------------ priming (argument "prime=1")
+/* ------------------------------------------------------------------ priming (default; "prime=0" switches it off)
  * prep() copies the secret of a sample from the pool into the working buffer: from entry 0
  * for class 0, from one of 16 other entries for class 1. The copy is outside the timed
  * region, but the two classes read from different addresses: entry 0 is used by half of all
@@ -265,11 +265,14 @@ static int batch_auto = 1;
  * the difference around instead of removing it: run 50636325336, docs/CT_EVIDENCE.md,
  * section 5e.) Priming does not make the two classes identical in what they read, it makes
  * them equal in how much; the remaining cure would be a pool in which the fixed secret is
- * stored 16 times as well. It is an option and not the default: the evidence in
- * docs/CT_EVIDENCE.md up to section 5d was measured without it. The measurement loop exists twice in the program, once
- * per setting (run_target_impl is inlined into two wrappers with a constant argument), so
- * that the loop of the default setting has no instruction that the option added. */
-static int prime_pool;
+ * stored 16 times as well. Priming is the default since 2026-12-22: without it the null
+ * controls were flagged on six of the processors the evidence runs met (section 5e). The
+ * evidence in docs/CT_EVIDENCE.md up to section 5d was measured without it; "prime=0" is that
+ * measurement loop, kept so that the old numbers can be reproduced and the two loops compared
+ * on one machine (section 5f). The measurement loop exists twice in the program, once per
+ * setting (run_target_impl is inlined into two wrappers with a constant argument), so that
+ * the unprimed loop has no instruction that priming added. */
+static int prime_pool = 1;
 #if defined(_MSC_VER)
 #define DUDECT_ALWAYS_INLINE static __forceinline
 #else
@@ -1606,8 +1609,8 @@ static int timer_report(int probe) {
 }
 
 /* The two copies of the measurement loop: prime is a constant in each. The primed copy is
- * kept out of line so that the code around the default copy is what it was before the option
- * existed (compared in the machine code, docs/CT_EVIDENCE.md, section 5e). */
+ * kept out of line so that the code around the unprimed copy ("prime=0") is what it was
+ * before priming existed (compared in the machine code, docs/CT_EVIDENCE.md, section 5e). */
 static double run_target(const target_t *t, size_t samples) { return run_target_impl(t, samples, 0); }
 #if defined(_MSC_VER)
 __declspec(noinline)
@@ -1667,7 +1670,8 @@ int main(int argc, char **argv) {
         fflush(stdout);
     }
 #else
-    if (prime_pool) { puts("# priming: on"); fflush(stdout); }
+    printf("# priming: %s\n", prime_pool ? "on" : "off");
+    fflush(stdout);
 #endif
     int worst = 0, found = 0;
     for (size_t i = 0; i < nt; i++) {
