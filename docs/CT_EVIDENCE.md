@@ -635,8 +635,10 @@ at the level `extreme` in 5a (`hpke_mlkem1024_p384_open_public`, `mlkem_1024_dec
 of this section still said 62 for the harness as a whole. On 2026-12-20 twelve controls
 were added with the arm64 work (section 5e): four for ML-KEM decapsulation that make both
 classes reject or both accept, and eight null controls (two for ML-KEM, one for UOV, five
-for the symmetric targets of `nc_aead` and `nc_kdf`). That made 78; the four `_native` targets of ML-DSA (section 10) made 82, and five
-two-fixed-values controls (section 5e) were added on 2026-12-22. **The harness has 87 targets** (the
+for the symmetric targets of `nc_aead` and `nc_kdf`). That made 78; the four `_native` targets of ML-DSA (section 10) made 82, six targets that came with the
+hardware code of `nc_aead` and `nc_hash` (`aead_aes_gcm_encrypt_long_hw`, `aead_aes_gcm_decrypt_long_hw`, `hash_sha256`,
+`hash_sha256_hw`, `kdf_hmac_sha256_hw`, `kdf_hkdf_sha256_hw`) made 88, and five
+two-fixed-values controls (section 5e) were added on 2026-12-22. **The harness has 93 targets** (the
 entries of the table `TARGETS` in `tests/ct/dudect.c`; `ct_dudect list` prints them). Where
 this file says 62, it describes a run of the harness of commit `cc7e61f`; where it says 66,
 70 or 73, one of the runs of section 5e, which lists the count of each. A target prepares 17 secrets, one fixed (class 0) and a pool of 16 random ones
@@ -2234,7 +2236,8 @@ computes on A and class 1 always on B:
 | `_null` | A against A | nothing |
 | `_fix2` | A against B | the value only: both classes repeat |
 
-The harness has 87 targets with them (82 since the native ML-DSA targets). Run 51025598745
+The harness had 87 targets with them when that run was made (82 since the native ML-DSA
+targets); with the six that `main` received in the meantime it has 93. Run 51025598745
 (`b35a4d5` on `main` at `c0bdb35`; the library is that of run 50995693591 with the entry
 wrappers of section 12 on the three arm64 platforms) had them in its analysis passes,
 100,000 samples, passes 1 / 2 primed and 3 / 4 with `prime=0`. Machines: Neoverse-N2, Apple
