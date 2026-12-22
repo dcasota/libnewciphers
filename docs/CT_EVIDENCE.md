@@ -1,4 +1,4 @@
-# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 1a and 5e added 2026-12-20: arm64, and all six platforms on GitHub-hosted runners; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code; section 9 the same day for the native ML-KEM build and section 10 for the ML-DSA native backends)
+# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 1a and 5e added 2026-12-20: arm64, and all six platforms on GitHub-hosted runners; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code; section 9 the same day for the native ML-KEM build and section 10 for the ML-DSA native backends; section 11 added 2026-12-22 for the hardware SHA-224 / SHA-256 compression)
 
 **FAEST:** the FAEST code was replaced on 2026-12-20 (faest-ref 3.1.0). Everything that sections
 1 to 6 say about FAEST was measured on the code before that and is superseded by section 8,
@@ -2900,6 +2900,63 @@ accept/reject pattern is upstream's HOL Light claim. memcheck does not see instr
 latency. And nothing in this section ran on an ARM processor: the AArch64 Neon code has **no
 timing evidence of its own** (no Valgrind, no dudect; the arm64 evidence workflow of pull
 request 2 was not merged when this was measured).
+
+## 11. Hardware SHA-224 / SHA-256 compression (SHA-NI, ARMv8 SHA-256; 2026-12-22)
+
+Since this change `nc_hash` computes the SHA-256 compression with SHA-NI on x86-64 and the
+ARMv8 SHA-256 instructions on AArch64 where the processor has them (`src/hash/README.md`,
+"Hardware SHA-224 / SHA-256 compression"). The `ct_check` targets `hash`, `kdf_hmac` and
+`kdf_hkdf` now force the portable compression with the CPU test mask, so they keep measuring
+the code of sections 1 and 6; `hash_hw`, `kdf_hmac_hw` and `kdf_hkdf_hw` run the same steps on
+the hardware compression and print `[ct] nc_hash SHA-256 compression: hardware`, or end with
+exit code 2 and "no nc_hash hardware SHA-256 compression on this machine" (counted as "not
+available here" by `tools/ct/ct_results.py`). In dudect, `kdf_hmac_sha256`, `kdf_hkdf_sha256`
+and `kdf_hkdf_sha256_null` force the portable compression, and four targets were added:
+`hash_sha256` (SHA-256 of a secret 128-byte message, portable), `hash_sha256_hw`,
+`kdf_hmac_sha256_hw` and `kdf_hkdf_sha256_hw` (hardware; where there is none they say so and
+measure the portable code again). Other targets that hash with SHA-256 (`hpke_*`, `keys`,
+`hybrid_*`) run whatever the library selects.
+
+Run: `ct-evidence` [50998368515](https://github.com/dcasota/libnewciphers/actions/runs/50998368515)
+(workflow_dispatch on commit `7b5f919`, levels `normal` / `extreme`).
+
+**Valgrind 3.28.1, normal mode, `-O2 -g`** (108 targets in each job):
+
+| Job | `hash` | `hash_hw` | `kdf_hmac` | `kdf_hmac_hw` | `kdf_hkdf` | `kdf_hkdf_hw` | whole job |
+|---|---|---|---|---|---|---|---|
+| linux-arm64, zig 0.17.1 | 0 | 0 | 0 | 0 | 0 | 0 | 99 with 0 contexts, 1 known residual (SQIsign), 8 not available (FAEST x86 targets), 0 not acceptable |
+| linux-arm64, GCC 13.3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 not acceptable: the six GCC findings of section 1a (`aead_aes_gcm`, `hqc_*`, `sdith_*`), unrelated to `nc_hash` |
+| linux-x86_64, zig 0.17.1 | 0 | not available | 0 | not available | 0 | not available | 104 with 0 contexts, 1 known residual, 3 not available |
+| linux-x86_64, GCC 13.3 | 0 | not available | 0 | not available | 0 | not available | the same |
+
+(numbers: contexts, every one with exit code 0.) On arm64 the hardware compression ran under
+memcheck: Valgrind executes `SHA256H`, `SHA256H2`, `SHA256SU0` and `SHA256SU1` and shows
+`HWCAP_SHA2` (section 1a). **On x86-64 the SHA-NI code cannot be checked with Valgrind**: the
+runners have SHA-NI (`sha_ni` in the job's `lscpu`), but under memcheck the program does not
+see it (the CPUID that Valgrind presents does not report it), so the library selects the
+portable compression and the `_hw` targets end with "not available here". The only timing evidence for the SHA-NI code is therefore dudect.
+
+**dudect, binaries of the release compiler (zig 0.17.1), level `normal`, three runs per
+platform** (max|t| of each of the three runs; threshold 4.5):
+
+| Platform | `hash_sha256` | `hash_sha256_hw` | `kdf_hmac_sha256` | `kdf_hmac_sha256_hw` | `kdf_hkdf_sha256` | `kdf_hkdf_sha256_hw` |
+|---|---|---|---|---|---|---|
+| linux-x86_64 | 0.55 / 1.54 / 1.16 | 0.97 / 0.35 / 1.38 | 1.45 / 1.54 / 1.37 | 1.98 / 0.94 / 2.74 | 0.94 / 1.40 / 1.24 | 1.54 / 0.94 / 2.91 |
+| windows-x86_64 | 1.42 / 1.10 / 1.52 | 1.69 / 1.45 / 3.14 | 1.21 / 2.56 / 1.86 | 1.20 / 1.05 / 0.81 | 2.02 / 1.46 / 1.12 | 0.58 / 1.32 / 1.85 |
+| macos-x86_64 (no SHA-NI: portable in both) | 1.01 / 2.80 / 1.48 | 0.56 / 1.32 / 1.97 | 1.87 / 2.33 / 1.99 | 0.81 / 1.41 / 1.88 | 1.55 / 1.52 / 1.96 | 3.46 / 2.39 / 0.51 |
+| linux-arm64 | 1.34 / 0.89 / 0.82 | 1.28 / 1.36 / 0.80 | 2.00 / 1.60 / 1.55 | 1.44 / 1.82 / 0.62 | 0.86 / 1.05 / 1.79 | 1.03 / 2.92 / 0.58 |
+| windows-arm64 | 0.86 / 2.68 / 2.28 | 1.09 / 0.39 / 0.48 | 2.33 / 0.69 / 0.91 | 1.98 / 1.54 / 1.12 | 1.11 / 1.11 / 1.24 | 1.98 / 1.14 / 2.00 |
+| macos-arm64 | 1.13 / 1.83 / 1.93 | 2.21 / 1.12 / 1.34 | 1.40 / 0.90 / 1.32 | 1.70 / 1.92 / 1.51 | 2.46 / 2.84 / 0.80 | 2.43 / 1.60 / 2.42 |
+
+
+No SHA-256 target was flagged on any platform. On macos-x86_64 the runner has no SHA-NI, so
+its `_hw` rows measured the portable code a second time (the program printed so).
+
+What this section does not show: memcheck does not see instruction latency, and the x86-64
+SHA-NI code has no Valgrind result at all. dudect on shared runners can only fail to find a
+difference; the SHA-NI code was measured on one kind of x86-64 processor (Intel Xeon Platinum
+8573C on the linux-x86_64 and windows-x86_64 runners) and the ARMv8 code on the arm64 runners
+of linux, windows and macOS. Strict and audit modes were not run for the new targets.
 
 ## Residual leakage (known, documented)
 

@@ -84,6 +84,15 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   and `ct_check` has the targets `mlkem512_native`, `mlkem768_native` and `mlkem1024_native`.
   What is missing for its AArch64 half (no timing measurement on an ARM processor) is stated in
   `src/mlkem/README.md` and `LIMITATIONS.md`.
+  `NC_HASH_HWACCEL` (`src/hash`: the SHA-224 / SHA-256 compression with SHA-NI on x86-64 and
+  the ARMv8 SHA-256 instructions on AArch64, intrinsics in functions with `target` attributes,
+  `nc_hash_sha256_hw.h`) is ON by default under the same rule: every `nc_hash_update` /
+  `nc_hash_final` asks `nc_cpu_has()` once, the portable compression stays the fallback,
+  `test_hash` runs every vector on both and compares them, and `ct_check` / `ct_dudect` have
+  `_hw` targets. Stated gap, as for `NC_FAEST_HWACCEL`: the `_hw` targets of `ct_check` execute
+  the AArch64 code only; under Valgrind the program does not see SHA-NI, so the x86-64 code has
+  dudect evidence and no Valgrind result (`src/hash/README.md`, `LIMITATIONS.md`,
+  `docs/CT_EVIDENCE.md` section 11).
 - Build & test in your own dir: `cmake -S . -B build-<scheme> -G Ninja -DNC_ONLY=<scheme> && cmake --build build-<scheme> && ctest --test-dir build-<scheme> --output-on-failure`
   - `NC_ONLY` takes one scheme or a semicolon list (`-DNC_ONLY="mlkem;mldsa"`); an unknown name is a
     configuration error. `NC_EXCLUDE` (semicolon list) skips schemes. A scheme that another one needs

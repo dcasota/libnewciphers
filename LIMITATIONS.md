@@ -591,8 +591,19 @@ has the details and the sources.
 
 - Not implemented: SHA-1, SHA-512/224, cSHAKE, KMAC, TupleHash and ParallelHash
   (SP 800-185), messages that are not whole bytes, the one-step KDF of SP 800-56C, the modes
-  of SP 800-108, PBKDF2, an incremental HKDF. No hardware acceleration and no vectorised
-  Keccak: the code is the plain word-oriented one and is not tuned for speed.
+  of SP 800-108, PBKDF2, an incremental HKDF. No hardware acceleration of SHA-384 / SHA-512
+  or of Keccak, no vectorised Keccak: apart from the SHA-256 compression the code is the plain
+  word-oriented one and is not tuned for speed.
+- **Hardware SHA-224 / SHA-256 compression is on by default** (`NC_HASH_HWACCEL`: SHA-NI on
+  x86-64, the ARMv8 SHA-256 instructions on AArch64), under the same rule of
+  `docs/CONVENTIONS.md` as hardware AES. It is chosen per call at run time; the portable code
+  stays the fallback (`NC_CPU_DISABLE=sha_ni,sha2`, `-DNC_HASH_HWACCEL=OFF`). The Rust port
+  and the pure-Python backend do not have it. Its timing
+  evidence (`docs/CT_EVIDENCE.md`, section 11): on AArch64 Valgrind (0 contexts with zig and
+  GCC on linux-arm64) and dudect on the three arm64 runners; **on x86-64 dudect only**, on one
+  processor model (Intel Xeon Platinum 8573C of the linux and windows runners), because the
+  SHA-NI code cannot run under Valgrind's emulated CPUID. The Intel macOS runner has no SHA-NI,
+  so the release dry run executed the SHA-NI code on two of the six platforms only.
 - **HMAC accepts a key of any length, including 0,** and HKDF does not stretch a weak
   secret. Key strength, one tag length per key and distinct `info` values are the caller's
   duty. HKDF is not a password hash.
