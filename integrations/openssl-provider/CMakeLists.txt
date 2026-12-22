@@ -20,6 +20,17 @@ option(NCPROV_USE_INSTALLED_NEWCIPHERS "Use find_package(newciphers) instead of 
 option(NCPROV_BUILD_TESTS "Build the provider tests" ON)
 set(NCPROV_NEWCIPHERS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH
     "Root of the libnewciphers source tree")
+# The same switch as in the library (CMakeLists.txt there): warnings as errors, for CI, OFF by
+# default. Here it covers the provider and its tests; the library from the source tree reads
+# the same cache variable.
+option(NC_WERROR "Treat compiler warnings as errors (GCC and clang; meant for CI)" OFF)
+if(NC_WERROR)
+  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options("$<$<COMPILE_LANGUAGE:C>:-Werror>")
+  else()
+    message(FATAL_ERROR "ncprovider: NC_WERROR=ON supports GCC and clang only, not ${CMAKE_C_COMPILER_ID}")
+  endif()
+endif()
 
 find_package(OpenSSL 3.0 REQUIRED)
 message(STATUS "ncprovider: OpenSSL ${OPENSSL_VERSION} (${OPENSSL_CRYPTO_LIBRARY})")

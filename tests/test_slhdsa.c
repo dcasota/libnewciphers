@@ -5,7 +5,7 @@
  *      the context / deterministic / pre-hash / internal interfaces is left out to keep the
  *      run time down: those interfaces are instead checked bit-exactly for every "s" set by
  *      the ACVP sigGen vectors below (hedged and deterministic).
- *   2. NIST ACVP vectors (ACVP-Server v1.1.0.44, trimmed, tests/kat/slhdsa/*.txt):
+ *   2. NIST ACVP vectors (ACVP-Server v1.1.0.44, trimmed, the .txt files in tests/kat/slhdsa):
  *      keyGen (all 12 sets), sigGen (deterministic + hedged; pure, pre-hash and internal interface;
  *      all 12 sets; slhdsa_siggen_ext.txt adds all 12 pre-hash functions and every interface for
  *      the 192s / 256s sets), sigVer (valid and negative cases, all 12 sets).

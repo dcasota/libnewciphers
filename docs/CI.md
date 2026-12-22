@@ -171,7 +171,7 @@ after a passing run on the current `main`.
 
 ### C library
 
-Covers: the whole tree with `-DNC_BUILD_SHARED=ON` and the default options otherwise,
+Covers: the whole tree with `-DNC_BUILD_SHARED=ON -DNC_WERROR=ON` and the default options otherwise,
 built with Ninja, and the complete suite of `ctest` (37 tests in the measured run below; 47
 in each of the four entries in run 51015260380, whose tree is that of `main` at `c0bdb35`), with
 four compilers: GCC and clang on Linux x86_64 (the two compilers of the README), GCC on
@@ -197,14 +197,18 @@ Does not cover:
 - Options other than the defaults (`NC_QRUOV_SPEC_COMPAT`, the key-generation consistency
   tests, `NC_AEAD_HWACCEL=OFF`, ...), `NC_FULL_KAT=1`, the install rules and the CMake
   package, the library as a subproject.
-- Compiler warnings: they are counted on the page of the run and do not fail the job (see
-  [Known defects](#known-defects-found-by-this-workflow)).
+- Warnings beyond the default set of each compiler. The jobs build with `-DNC_WERROR=ON`
+  (`-Werror`: any compiler warning fails the build; the count is still written on the page
+  of the run), but the build adds no `-Wall` or `-Wextra`, because the library does not set
+  warning options (README, "Build options"); the OpenSSL provider sets its own
+  (`-Wall -Wextra -Wpedantic -Wshadow`). See
+  [Compiler warnings on Linux](#compiler-warnings-on-linux-fixed).
 - Timing. No job measures or checks constant-time behaviour.
 
 ### C library under the sanitizers
 
 Covers: the complete suite (35 tests in the measured run, 45 in run 51015260380: without
-the shared library there are no `*_shared` tests) built with clang, `-O2 -g`, once with `-fsanitize=address` (memory errors; leak
+the shared library there are no `*_shared` tests) built with clang, `-O2 -g` and `-DNC_WERROR=ON`, once with `-fsanitize=address` (memory errors; leak
 detection on) and once with `-fsanitize=undefined`. Nothing is left out. The suite under
 UndefinedBehaviorSanitizer is spread over two runners, because the tests `uov` and
 `qruov_spec_kat` took 17 to 18 minutes each while they shared a runner with the other tests.
@@ -276,7 +280,8 @@ suites there); the timing checks of `native/ct_timing.py`.
 
 ### OpenSSL provider
 
-Covers: the provider built with GCC against one OpenSSL per entry, and its four tests
+Covers: the provider built with GCC and `-DNC_WERROR=ON` (a warning in the provider, its
+tests or the library parts it builds fails the entry) against one OpenSSL per entry, and its four tests
 (`evp`, `tls`, `cli`, `python`).
 
 | Entry | OpenSSL | Blocks | Why |
@@ -399,19 +404,34 @@ algorithm, all known-answer tests unchanged:
 | UOV `utils_hash.c` | `src/ov.c` calls `hash_final_digest(NULL, 0, ctx)` to release a hash context; the portable branch then computes `out += 0` on the null pointer. | None in practice (adding 0); it is undefined in C, and a compiler may infer from it that `out` is not null. | Unchanged at the vendored commit, which is upstream's latest. | The addition is skipped when no full block was squeezed. |
 | SNOVA `symmetric.c` | `shake256()` copies the last partial input block with `memcpy(block, in, inlen)`; the library's wrapper `nc_snova_api.c` passed an empty message as `(NULL, 0)`. `memcpy` with a null pointer is undefined also for length 0. | None in practice; the same kind of inference as above. | Upstream's own API is not reached with a null message by its harness; upstream code unchanged at its latest commit. | In the library's wrapper (no change of upstream code): a null message of length 0 is passed to `shake256()` as a valid pointer to an empty array. |
 
-### Compiler warnings on Linux
+### Compiler warnings on Linux (fixed)
 
 `LIMITATIONS.md` reports 0 warnings for MinGW-w64 GCC 13.2, and the Windows entry of the
 workflow (MinGW-w64 GCC 14.2.0) has 0 as well. On Linux the build log of run 50652600171
 has 0 warnings with GCC 13.3.0 (x86_64 and arm64) and 1298 with clang 18.1.3: 1296 of them
 `-Wunknown-warning-option` (a warning option of GCC that clang does not know) and 2
 `-Wcomment`. (Before the update of FAEST to faest-ref 3.1.0 both compilers had 25 more, all
-`"faest_explicit_bzero" redefined` in FAEST's `compat.h`.) The jobs count the warnings and do
-not fail on them.
+`"faest_explicit_bzero" redefined` in FAEST's `compat.h`.) Run 51003523112 (`main` at
+`d7053c0`) has the same: 0 with GCC on x86_64, arm64 and MinGW, 1298 with clang in the
+entry `clang, linux-x86_64` and in each of the three sanitizer entries, 0 in all five
+entries of the OpenSSL provider. (The one warning of the provider's `tests/test_tls.c` with
+OpenSSL 4.0.4 and 4.1.1, "assignment discards 'const' qualifier", is no longer there.)
 
-With OpenSSL 4.0.4 and 4.1.1 the provider's test program has one warning,
-`tests/test_tls.c:62: assignment discards 'const' qualifier from pointer target type`; with
-OpenSSL 3.0.13, 3.5.10 and 3.6.5 it has none.
+The fixes are in the library's own files, none in vendored code:
+
+- `src/mqom/CMakeLists.txt` gave every MQOM object library `-Wno-stringop-overflow` and
+  `-Wno-stringop-overread`, which silence false positives of GCC on the upstream code.
+  clang does not know the two options: two warnings for each of the 36 files of each of the
+  18 parameter sets, 1296 in all. They are now passed to GCC only. Warning options do not
+  change the generated code.
+- `tests/test_slhdsa.c` and `tests/test_snova.c`: a file pattern with `/*` in the comment at
+  the top of the file (`-Wcomment`); reworded.
+
+Since then the jobs `c`, `c-sanitizers` and `openssl-provider` configure with
+`-DNC_WERROR=ON` (option of `CMakeLists.txt` and of `integrations/openssl-provider/CMakeLists.txt`,
+`OFF` by default): `-Werror` for GCC and clang on the C sources (and the preprocessed
+assembly of the library) of the tree, so a new warning fails the job. The feature checks of
+CMake do not get the option.
 
 ### Checks that were left out because the tree does not pass them
 
