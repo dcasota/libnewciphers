@@ -9,6 +9,17 @@ The full list of commits is on the release page of each version.
 
 ### Added
 
+- **OpenSSL provider: ML-DSA external mu and CMS KEMRecipientInfo with ML-KEM keys**, with
+  OpenSSL's parameter names and semantics. The signature parameter `mu` (ML-DSA only, as in
+  OpenSSL 3.5 and later) signs and verifies a 64-byte mu computed elsewhere (FIPS 204
+  Algorithm 7 line 6); the result is an ordinary ML-DSA signature of the message. ML-KEM keys
+  report `ri-type` (KEMRecipientInfo) and `kemri-kdf-alg` (HKDF-SHA256), as OpenSSL 3.6 and
+  later's own ML-KEM, so CMS encrypts to and decrypts with them (module built for OpenSSL 3.6
+  or later). The signature operations also offer `EVP_PKEY_sign_message_init()` /
+  `EVP_PKEY_verify_message_init()` (OpenSSL 3.4 and later), through which OpenSSL documents
+  external mu. Tested against OpenSSL's own ML-DSA and ML-KEM in both directions
+  (`integrations/openssl-provider/README.md`, "Use" and "CMS").
+
 - **SLH-DSA's SHA2 sets use the processor's SHA-256 instructions where it has them.** The
   SHA-256 compression of slhdsa-c (`src/slhdsa/upstream/sha2_256.c`, a small patch marked
   `libnewciphers:`) now calls the hardware compression of `nc_hash` (SHA-NI on x86-64, ARMv8
