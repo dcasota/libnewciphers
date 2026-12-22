@@ -274,6 +274,31 @@ SKIP_MACROS = {
 # of scheme functions.
 COMMON_FUNCTIONS = ("nc_randombytes", "nc_randombytes_set_hook", "nc_memzero", "nc_cpu_features")
 
+# Arm DIT (src/common/nc_dit.h): every public function of a scheme header gets an entry wrapper
+# that sets PSTATE.DIT. The functions of nc_common.h do not, each for the reason given here.
+# gen_bindings.py refuses to run if this table and COMMON_FUNCTIONS name different functions,
+# so a new function of nc_common.h needs a decision.
+# A wrapper is compiled into the library that DEFINES its function. That is the target of
+# EXPORT_TARGETS, except for the functions of src/keys/nc_keys_envelope.c and
+# nc_keys_hierarchy.c, which are declared in nc_keys.h and live in nc_keys_envelope (a library
+# of its own, so that nc_keys depends on nc_common alone). A function of those two files that
+# is missing here gets its wrapper in nc_keys, and a program that links nc_keys without
+# nc_keys_envelope then fails to link: tests/test_keys.c is such a program.
+DIT_TARGETS = (
+    (r"nc_keys_(kwp_wrap|kwp_unwrap|wrap|unwrap|rewrap|rewrap_bufsize|wrapped_len|wrapped_parse|derive|derive_info)",
+     "nc_keys_envelope"),
+)
+
+DIT_NOT_WRAPPED = {
+    "nc_cpu_features": "reports CPU features; handles no secret, and the wrappers themselves ask this module",
+    "nc_randombytes_set_hook": "stores a function pointer; handles no secret",
+    "nc_randombytes": "asks the operating system for random bytes (a system call) or calls the hook; "
+                      "no secret-dependent computation of this library. It is called inside wrapped "
+                      "functions, where DIT is already set",
+    "nc_memzero": "writes zeros over a buffer of public length; its time does not depend on the old "
+                  "content. It is called inside wrapped functions, where DIT is already set",
+}
+
 # The export list of the shared library (src/common/nc_exports.txt) names, for every public
 # function, the CMake target that must be part of the build for the function to exist: nc_common
 # for the functions of nc_common.h, nc_<scheme> for those of nc_<scheme>.h, and the targets
