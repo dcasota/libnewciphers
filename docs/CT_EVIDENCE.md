@@ -308,6 +308,52 @@ same pinned build, the two compilers as above:
 - Every other number is the one of the table further up: no change in the 73 targets that
   are not FAEST.
 
+**After the native builds of ML-KEM and ML-DSA: 105 targets, and their Neon code under
+memcheck.** Run 50981586864 (`36d0294` on `main` at `66758a4`) is the first on the tree with
+both native builds (sections 9 and 10). `ct_check` lists 105 targets there: the 96, three
+`mlkem*_native` and six `mldsa*_native` targets. Valgrind 3.28.1, normal mode:
+
+| Platform | CPU as reported | Compiler | 0 contexts, exit code 0 | SQIsign (known residual) | Forced implementation not on this processor | Findings |
+|---|---|---|---|---|---|---|
+| `linux-arm64` | Neoverse-N2 | zig 0.17.1 (clang 22.1.8) | 96 of 105 | 8,289 contexts | 8 (FAEST `_sse2`, `_avx2`) | none |
+| `linux-arm64` | Neoverse-N2 | GCC 13.3.0 | 90 of 105 | 14,641 contexts | 8 | the six of the first table, same context counts |
+| `linux-x86_64` | Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz | zig 0.17.1 (clang 22.1.8) | 104 of 105 | 9,459 contexts | 0 | none |
+| `linux-x86_64` | AMD EPYC 9V74 80-Core Processor | GCC 13.3.0 | 104 of 105 | 14,404 contexts | 0 | none |
+
+The native targets on arm64, with what each printed about the build it ran:
+
+| Target | Build printed by `ct_check` | zig 0.17.1: contexts, exit code | GCC 13.3: contexts, exit code |
+|---|---|---|---|
+| `mlkem512_native` | `nc_mlkem build: native` | 0, 0 | 0, 0 |
+| `mlkem768_native` | `nc_mlkem build: native` | 0, 0 | 0, 0 |
+| `mlkem1024_native` | `nc_mlkem build: native` | 0, 0 | 0, 0 |
+| `mldsa44_native` | `ML-DSA build: AArch64 Neon` | 0, 0 | 0, 0 |
+| `mldsa65_native` | `ML-DSA build: AArch64 Neon` | 0, 0 | 0, 0 |
+| `mldsa87_native` | `ML-DSA build: AArch64 Neon` | 0, 0 | 0, 0 |
+| `mldsa44_ext_native` | `ML-DSA build: AArch64 Neon` | 0, 0 | 0, 0 |
+| `mldsa65_ext_native` | `ML-DSA build: AArch64 Neon` | 0, 0 | 0, 0 |
+| `mldsa87_ext_native` | `ML-DSA build: AArch64 Neon` | 0, 0 | 0, 0 |
+
+- **This is the first memcheck run of the AArch64 Neon kernels of mlkem-native and
+  mldsa-native in this repository**, which sections 9 and 10 list as missing: no
+  secret-dependent branch and no secret-dependent address in key generation,
+  encapsulation, both decapsulations, signing and the extended ML-DSA entry points, with
+  the markings in place (normal mode), with both compilers. No instruction that Valgrind
+  3.28.1 could not execute.
+- The targets without the suffix print `nc_mlkem build: portable` and
+  `ML-DSA build: portable C` on both architectures and are clean as before, so the portable
+  builds keep their evidence on the tree that contains both.
+- The targets built on ML-KEM (`hybrid_*`, `hpke_mlkem_768`, `hpke_xwing`,
+  `hpke_mlkem1024_p384`, `keys`, `keys_env`) run what the library selects and are among
+  the clean targets on both architectures; they do not print the build, so this run does
+  not show by itself which one they ran under Valgrind on arm64.
+- On x86_64 the same nine targets print `native` and `x86-64 AVX2` and are clean with both
+  compilers under Valgrind 3.28.1 (section 9 and 10 have Valgrind 3.20).
+- One machine, normal mode only: no strict mode and no marking audit on arm64.
+- Run 50977289728 (`main` at `d4206fc`, native ML-KEM only, 99 targets) had given the same
+  for the three `mlkem*_native` targets on another Neoverse-N2 job: 0 contexts with both
+  compilers.
+
 **The instrumented build has the optimisation level of the release archives.** Earlier
 versions of this file and of `tools/release/README.md` said that the instrumented build uses
 `-O2` and the release `-O3`. For the release compiler that difference does not exist:
@@ -832,7 +878,8 @@ not show.
 ### 5e. arm64, and all six platforms on GitHub-hosted runners (2026-12-20)
 
 **Which ML-KEM code these runs measured.** Every run of this section up to and including
-50972937536 was made on a tree without the native ML-KEM build (section 9): what the ML-KEM,
+50972937536 was made on a tree without the native ML-KEM build (section 9; the runs with it
+are in the subsection "The native builds of ML-KEM and ML-DSA"): what the ML-KEM,
 HPKE and hybrid targets measured here is the portable C build of mlkem-native. Since that
 build was added, the same targets run the native build wherever the processor has it (AVX2
 on the x86_64 runners, Neon on the arm64 runners), so the ML-KEM results of this section
@@ -1017,12 +1064,15 @@ builds the head commit merged into the base branch; the last column names that b
 | 50953018768 | `096e04a` | base `a35433d` | 78 | nothing; the branch rebased | complete; see "The runs after the FAEST update" |
 | 50958713973 | `d9c42a2` | `main` at `366fb97`, with faest-ref 3.1.0; `ct_check` has 96 targets | 78 | `ct_results.py` knows a forced implementation that the processor does not have | complete; see "The runs after the FAEST update" and section 1a |
 | 50965550252 | `badce7a` | `main` at `366fb97` | 78 | nothing (documentation) | complete, the macos-arm64 job at its second attempt; see "Run 50965550252" |
+| 50972937536 | `0e44a6a` | `main` at `183adc1` | 78 | the workflow also starts for changes under `src/` | complete; see "The native builds of ML-KEM and ML-DSA" |
+| 50977289728 | `31f7272` | `main` at `d4206fc`, with the native ML-KEM build; 99 `ct_check` targets | 78 | `ct_results.py` knows the native ML-KEM targets | complete except for the files of the macos-x86_64 job; see there |
+| 50981586864 | `36d0294` | `main` at `66758a4`, with the native ML-KEM and ML-DSA builds; 105 `ct_check` targets | 82 | the eight ML-DSA-65 signing targets in the analysis passes | complete; see there and section 1a |
 
 (One more run, 50633140142, started no job: the workflow file of commit `0116b3d` had a
 duplicated key and GitHub rejected it; the next commit removed it.)
 
 The head commits are named as they were when the runs were made. The branch was rebased onto
-`main` twice afterwards, to keep the history linear, so the same commits now have other
+`main` several times afterwards, to keep the history linear, so the same commits now have other
 identifiers, with the same subjects in the same order; the run pages on GitHub keep the
 identifiers of the table.
 
@@ -1857,6 +1907,133 @@ What this run shows:
   (400 samples per run; that value on the M1, 1.32 and 1.15 at most on the other two), at
   most 1.54 on the x86_64 ones.
 
+##### The native builds of ML-KEM and ML-DSA: the first measurements of their Neon code (run 50981586864)
+
+`main` received the native build of ML-KEM (section 9) and then that of ML-DSA (section 10)
+while this work was under review. Three runs belong to this step:
+
+- 50972937536 (`0e44a6a` on `main` at `183adc1`): the last run before the native builds.
+  Memcheck as in section 1a (96 targets). dudect on a Neoverse-N2, the M1, a Cobalt 100, a
+  Xeon 6973P-C under Linux, an EPYC 9V45 under Windows and the Core i7: with priming both
+  ML-KEM null controls and all 13 targets are below the threshold on all six machines
+  (largest 3.20); UOV is flagged with priming on the Cobalt 100 (target 6.92 and 7.65, null
+  control 5.62 and 9.23); on the EPYC 9V45 `aead_chacha20_poly1305_decrypt` 6.19 and, primed,
+  5.32, `aead_aes_gcm_decrypt_hw` 4.88, 6.00 and, primed, 5.24, `aead_aes_gcm_reject_hw`
+  14.2, `aead_aes_gcm_reject` 6.26.
+- 50977289728 (`31f7272` on `main` at `d4206fc`): the first with the native ML-KEM build
+  (99 `ct_check` targets). Its macos-x86_64 job measured and then lost its files (the upload
+  failed: `Failed to CreateArtifact: Unable to make request: ENOTFOUND`). Its results are
+  given below where they add something.
+- **50981586864 (`36d0294` on `main` at `66758a4`): both native builds; 105 `ct_check`
+  targets and 82 dudect targets** (the four `mldsa_65_*_native` targets came with the ML-DSA
+  build). The memcheck part is in section 1a. The tables below are from this run.
+
+The machines of run 50981586864, each with the line the harness now prints about the CPU
+features the library uses:
+
+| Platform | Runner label and image | CPU as reported | System | `cpu features in use` |
+|---|---|---|---|---|
+| `linux-arm64` | `ubuntu-24.04-arm`, 20261213.212.1 | Neoverse-N2, 4 CPUs | Ubuntu 24.04.5, Linux 7.0.0-1020-azure | `asimd aes pmull sha2 sha512 sha3` |
+| `macos-arm64` | `macos-15`, 20261215.0602.1 | Apple M1 (Virtual) | macOS 15.8.3 | `asimd aes pmull sha2 sha512 sha3 dit` |
+| `windows-arm64` | `windows-11-arm`, 20261213.244.1 | Cobalt 100 | Windows 11 Enterprise 10.0.26200 | `asimd aes pmull sha2 sha512 sha3` |
+| `linux-x86_64` | `ubuntu-24.04`, 20261129.29.1 | Intel(R) Xeon(R) 6975P-C | Ubuntu 24.04.5, Linux 7.0.0-1018-aws | `sse2 ssse3 sse4_1 aes pclmulqdq avx avx2 bmi1 bmi2 adx sha_ni vaes vpclmulqdq rdrand rdseed popcnt` |
+| `windows-x86_64` | `windows-2022`, 20261213.394.1 | AMD EPYC 9V45 96-Core Processor | Windows Server 2022 Datacenter 10.0.20348 | the same |
+| `macos-x86_64` | `macos-15-intel`, 20261215.0925.1 | Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz | macOS 15.8.3 | `sse2 ssse3 sse4_1 aes pclmulqdq avx avx2 bmi1 bmi2 adx rdrand rdseed popcnt` |
+
+So on all six machines the ML-KEM, HPKE and hybrid targets ran the native ML-KEM build (Neon
+on the three arm64 machines, AVX2 on the others), and the `_native` ML-DSA targets ran the
+native ML-DSA build (their set-up fails where it is not selected). The running times show
+it: the median of `mlkem_768_decaps_secret` on the Neoverse-N2 is 15.7 µs (about 30 µs with the
+portable build in run 50640696661), of `mldsa_65_sign_native` 110 µs against 276 µs for
+`mldsa_65_sign`, which forces the portable build.
+
+**ML-DSA-65 signing, native (Neon on arm64, AVX2 on x86_64) and portable.** max|t| of the
+three runs at the level `normal` (2,000 samples; the third with `prime=1`), then of the four
+analysis passes (10,000 samples; the last two with `prime=1`):
+
+| Target | `linux-arm64` | `macos-arm64` | `windows-arm64` | `linux-x86_64` | `windows-x86_64` | `macos-x86_64` |
+|---|---|---|---|---|---|---|
+| `mldsa_65_sign_native` | 1.24 / 1.65 / 1.24; 2.40 / 2.40 / 2.40 / 2.40 | 1.99 / 1.25 / 0.80; 2.14 / 2.46 / 2.53 / 2.31 | 1.30 / 1.90 / 1.24; 2.38 / 2.44 / 2.49 / 2.52 | 1.50 / 1.60 / 1.58; 0.88 / 0.84 / 1.10 / 0.94 | 1.70 / 1.56 / 1.84; 0.89 / 1.03 / 1.04 / 0.72 | 0.99 / 1.30 / 1.96; 0.85 / 0.99 / 0.79 / 0.77 |
+| `mldsa_65_hash_sign_digest_native` | 2.36 / 1.49 / 2.70; 1.06 / 1.06 / 1.14 / 1.04 | 1.52 / 0.97 / 2.66; 1.05 / 0.99 / 0.90 / 0.86 | 2.50 / 1.52 / 2.39; 1.07 / 1.11 / 1.14 / 1.10 | 1.57 / 1.49 / 1.81; 1.33 / 1.44 / 1.12 / 1.31 | 1.53 / 1.52 / 1.54; 1.05 / 1.57 / 1.22 / 1.58 | 1.34 / 1.48 / 1.60; 1.76 / 0.98 / 1.31 / 1.23 |
+| `mldsa_65_sign_extmu_native` | 0.92 / 0.48 / 0.94; 1.37 / 1.39 / 1.42 / 1.39 | 1.15 / 0.74 / 0.64; 1.51 / 1.51 / 1.31 / 1.37 | 0.84 / 0.45 / 0.95; 1.84 / 1.39 / 1.33 / 1.38 | 0.78 / 1.20 / 1.07; 2.18 / 2.22 / 2.07 / 2.13 | 0.63 / 0.75 / 0.67; 2.22 / 2.04 / 2.10 / 1.82 | 0.70 / 1.20 / 0.67; 2.01 / 1.89 / 2.08 / 2.14 |
+| `mldsa_65_sign_ctx_det_native` | 1.32 / 1.23 / 1.29; 0.88 / 0.92 / 0.91 / 0.90 | 1.67 / 1.63 / 1.11; 1.03 / 0.93 / 0.94 / 0.80 | 1.47 / 1.20 / 1.27; 0.87 / 0.96 / 0.87 / 0.84 | 1.47 / 1.21 / 1.40; 1.16 / 1.11 / 1.29 / 1.15 | 1.38 / 1.34 / 1.30; 0.99 / 0.78 / 1.26 / 1.10 | 1.41 / 1.48 / 1.41; 1.07 / 1.02 / 0.72 / 0.83 |
+| `mldsa_65_sign` | 1.51 / 1.54 / 1.50; 2.74 / 2.60 / 2.67 / 2.56 | 1.58 / 1.82 / 1.91; 2.62 / 1.79 / 2.37 / 2.41 | 1.51 / 1.57 / 1.54; 2.38 / 2.55 / 2.42 / 2.57 | 1.53 / 1.81 / 1.65; 1.09 / 0.84 / 1.07 / 0.94 | 1.66 / 1.57 / 1.65; 1.40 / 0.79 / 1.09 / 1.20 | 1.64 / 1.26 / 1.23; 1.24 / 0.70 / 0.97 / 1.33 |
+| `mldsa_65_hash_sign_digest` | 1.27 / 1.49 / 1.28; 1.00 / 0.99 / 0.99 / 1.00 | 1.50 / 0.68 / 1.43; 0.96 / 0.83 / 0.94 / 1.59 | 1.26 / 1.47 / 1.07; 0.94 / 0.97 / 1.00 / 0.98 | 1.43 / 1.59 / 1.51; 1.28 / 1.31 / 1.32 / 1.24 | 1.48 / 1.44 / 1.48; 1.16 / 1.35 / 1.47 / 1.36 | 2.59 / 1.15 / 1.49; 1.35 / 1.49 / 1.18 / 1.20 |
+| `mldsa_65_sign_extmu` | 1.71 / 2.51 / 1.72; 1.43 / 1.46 / 1.46 / 1.45 | 2.78 / 2.13 / 2.21; 1.42 / 1.41 / 1.37 / 1.49 | 1.72 / 2.38 / 1.67; 1.42 / 1.42 / 1.42 / 1.41 | 2.31 / 2.11 / 1.98; 2.26 / 2.08 / 2.32 / 2.23 | 2.14 / 1.97 / 2.21; 2.02 / 2.02 / 2.03 / 2.13 | 1.97 / 2.64 / 2.35; 2.09 / 2.09 / 2.08 / 2.15 |
+| `mldsa_65_sign_ctx_det` | 1.26 / 0.95 / 1.25; 0.89 / 0.87 / 0.89 / 0.88 | 1.12 / 1.55 / 1.40; 0.94 / 0.89 / 0.81 / 0.91 | 1.14 / 0.97 / 1.14; 0.90 / 0.91 / 0.86 / 0.89 | 0.93 / 1.04 / 1.01; 1.08 / 1.09 / 0.92 / 1.12 | 0.91 / 1.08 / 1.03; 1.02 / 1.14 / 1.23 / 1.22 | 0.99 / 1.70 / 1.00; 1.41 / 2.03 / 0.87 / 1.10 |
+
+None of the 336 values is above 2.78; the largest for a native target on arm64 is 2.70. The
+values of one target repeat from pass to pass on the arm64 Linux and Windows runners (2.40
+four times for `mldsa_65_sign_native` on the Neoverse-N2): the harness is deterministic, the
+number of rejection rounds of a signature dominates its time, and so the statistic mostly
+reflects the same sequence of rounds. These targets vary the whole key pair, like every
+signature target of the harness; there is no null control and no secret-only variant for
+ML-DSA. What the result says: no gross timing difference between the classes for ML-DSA-65
+signing with the Neon code on three arm64 processors, at 2,000 and 10,000 samples, on
+shared machines. ML-DSA-44 and ML-DSA-87, key generation and verification have no dudect
+target.
+
+**ML-KEM with the native build.** The targets other than the eleven public-data targets at
+the level `normal`:
+
+| Platform | Run 1 | Run 2 | Run 3 (`prime=1`) |
+|---|---|---|---|
+| `linux-arm64` | 6 flagged: `mlkem_1024_decaps_secret_rej` 7.57, `mlkem_768_decaps_secret_rej` 6.62, `mlkem_1024_decaps_null` 6.32, `mlkem_768_decaps_null` 5.38, `mlkem_1024_decaps_secret` 5.38, `mlkem_768_decaps_secret` 4.52 | 3 flagged: `mlkem_768_decaps_null` 7.07, `mlkem_1024_decaps_secret_rej` 5.30, `mlkem_768_decaps_secret` 4.84 | none; largest 4.33 |
+| `macos-arm64` | none; largest 3.22 | none; largest 3.29 | none; largest 2.81 |
+| `windows-arm64` | 6 flagged: `mlkem_1024_decaps_null` 10.74, `mlkem_1024_decaps_secret_rej` 9.70, `mlkem_1024_decaps_secret` 9.29, `uov_ip_sign_null` 5.88, `uov_ip_sign` 5.83, `mlkem_1024_decaps_ct` 5.39 | 3 flagged: `mlkem_1024_decaps_secret` 9.48, `mlkem_1024_decaps_secret_rej` 7.22, `mlkem_1024_decaps_null` 6.33 | 1 flagged: `qruov_sign` 5.21 |
+| `linux-x86_64` | none; largest 3.11 | none; largest 3.41 | none; largest 2.72 |
+| `windows-x86_64` | 3 flagged: `aead_aes_gcm_decrypt_hw` 6.00, `aead_aes_gcm_decrypt` 5.55, `ascon_aead128_ex_dec` 5.11 | 4 flagged: `aead_chacha20_poly1305_decrypt` 10.44, `aead_aes_gcm_reject` 6.84, `ascon_aead128_ex_dec` 6.81, `aead_aes_gcm_decrypt` 5.32 | 1 flagged: `aead_aes_gcm_decrypt_hw` 5.16 |
+| `macos-x86_64` | none; largest 3.12 | none; largest 2.92 | none; largest 3.01 |
+
+The analysis targets (largest max|t| of the group; passes 1 / 2 unprimed, passes 3 / 4 with
+`prime=1`):
+
+| Platform | the two ML-KEM null controls, unprimed | primed | the 13 ML-KEM targets without a public difference, unprimed | primed | `uov_ip_sign_null`, unprimed | primed | `uov_ip_sign`, unprimed | primed |
+|---|---|---|---|---|---|---|---|---|
+| `linux-arm64` | **12.99** / **9.13** | 1.64 / 1.95 | **12.51** / **11.74** | 3.59 / 3.78 | **6.90** / 4.37 | 4.21 / 2.79 | **4.96** / 3.21 | **7.60** / **5.69** |
+| `macos-arm64` | 3.67 / 1.71 | 1.41 / 2.49 | 2.80 / 2.79 | 2.62 / 2.47 | 1.36 / 0.98 | 2.46 / 1.03 | 1.06 / 1.34 | 2.55 / 1.71 |
+| `windows-arm64` | **18.47** / **22.59** | 1.61 / 2.93 | **21.26** / **22.20** | 1.96 / 1.93 | **10.21** / **7.49** | **4.64** / **4.73** | **11.06** / **4.65** | **6.66** / **5.31** |
+| `linux-x86_64` | 1.92 / 3.66 | 2.14 / 1.91 | 2.16 / 1.63 | 2.87 / 2.75 | 2.22 / 2.22 | 1.75 / 1.55 | 2.86 / 2.39 | 1.88 / 1.91 |
+| `windows-x86_64` | 2.52 / 1.51 | 1.95 / 2.31 | 2.76 / 3.58 | 2.44 / 3.46 | **7.44** / 1.01 | 2.05 / 1.93 | 2.20 / 1.73 | 1.83 / 1.84 |
+| `macos-x86_64` | 1.96 / 2.56 | 1.43 / 1.11 | 3.52 / 3.80 | 2.30 / 3.54 | 3.02 / 1.45 | 2.59 / 1.54 | 1.46 / 1.11 | 2.05 / 1.31 |
+
+- **With priming, both null controls and all 13 ML-KEM targets that hold the public key
+  material fixed are below the threshold on all six machines in this run** (largest 3.78),
+  now with the Neon and the AVX2 code. Without priming the Neoverse-N2 and the Cobalt 100
+  flag the null controls and the secret-only targets as they did with the portable build.
+- **In run 50977289728 that did not hold on one machine.** The Linux x86_64 job there got an
+  EPYC 9V74, the processor on which run 50965550252 had flagged null controls. With priming
+  it flagged both ML-KEM null controls in one pass (8.89 and 8.29) and, in the two primed
+  passes, `mlkem_1024_decaps_secret_rej` 9.89, `mlkem_1024_decaps_ct` 6.28 and
+  `mlkem_768_decaps_secret_rej` 9.75; unprimed `mlkem_768_decaps_secret` 12.5 and 9.06,
+  `mlkem_1024_decaps_secret` 16.1 and four more targets between 5.00 and 8.17, with the
+  null controls below the threshold in those two passes (at most 4.43). The unprimed passes
+  also flag the symmetric null control `aead_aes_gcm_decrypt_null` (15.0, 12.8). So on that
+  machine in that job the measurement produced differences with identical input, primed
+  and unprimed, and the ML-KEM flags cannot be separated from it; **they are not cleared
+  either.** The other four machines of that run (Neoverse-N2, M1, Cobalt 100, EPYC 9V45
+  under Windows) have both null controls and all 13 targets below the threshold with
+  priming (largest 2.93). No run has yet put the AVX2 ML-KEM code on an EPYC 9V74 a second
+  time.
+- **The public-data effect is weaker with the native build, and it is still there.** In run
+  50981586864 `mlkem_1024_decaps_public` is flagged in every run and pass on every machine
+  (5.6 to 318), `mlkem_768_decaps` on the three arm64 machines (16.5 to 180, once 4.1 on the
+  M1), on the EPYC 9V45 and the Core i7. On the Xeon 6975P-C `mlkem_768_decaps` is not
+  flagged in any of its seven runs (1.1 to 2.5) while `mlkem_768_decaps_valid` is (4.9 to
+  17.9). The HPKE and hybrid targets with public variation, at 1,000 samples, are flagged
+  on the Neoverse-N2 and the Cobalt 100 and mostly not on the x86_64 machines.
+- **UOV**: flagged with priming on the Cobalt 100 (target 6.66 and 5.31, null control 4.64
+  and 4.73) and, in this run, on the Neoverse-N2 under Linux as well (target 7.60 and 5.69,
+  null control 4.21 and 2.79). Item 1 is unchanged.
+- **QR-UOV**: `qruov_sign` 5.21 in the primed run on the Cobalt 100; `qruov_q7_sign` 5.26 on
+  the Neoverse-N2 in run 50977289728.
+- **The symmetric family**: on the EPYC 9V45 under Windows `aead_aes_gcm_decrypt` 5.55 and
+  5.32, `aead_aes_gcm_decrypt_hw` 6.00 and, primed, 5.16, `ascon_aead128_ex_dec` 5.11 and
+  6.81, `aead_chacha20_poly1305_decrypt` 10.4, `aead_aes_gcm_reject` 6.84 and 5.64, and the
+  null control `aead_aes_gcm_decrypt_null` 10.1 in one pass; on the Cobalt 100
+  `aead_aes_kw_wrap` 8.90, unprimed. The EPYC 7763 was not assigned in any of these three
+  runs.
+
 ##### What this says about the library, and what it does not
 
 What it says:
@@ -2165,8 +2342,9 @@ Everything below ran on x86_64 only: WSL, Photon OS 5, Valgrind 3.20.0, Core i9-
 commit `765f302` (the first version of the pull request that added the native build, before it
 was rebased onto `main`; `src/mlkem`, `src/common` and `tests/ct` are unchanged since, apart
 from documentation and the build rule of a test).
-The AArch64 kernels have **no timing evidence of their own** in this repository (see the end of
-this section).
+The AArch64 kernels had **no timing evidence of their own** in this repository when this
+section was written (see the end of this section); run 50981586864 of the workflow
+`ct-evidence` has since run them under Valgrind and in dudect on arm64 (sections 1a and 5e).
 
 **Can Valgrind run the native build?** The kernels use AVX2, BMI1/BMI2 (`pext`), POPCNT and
 SSE4.1 instructions; Valgrind 3.20 implements all of them on amd64. Checked by running, not
@@ -2257,8 +2435,14 @@ of the release compiler on `mlkem_1024_decaps_public` at 365 to 624 and on
 `mlkem_1024_decaps_secret` at 0.60 to 2.14 at the same level.
 
 **What is missing.**
-- **AArch64 (the Neon kernels): no timing evidence of their own.** No Valgrind run and no dudect
-  run on an ARM processor exists in this repository; the arm64 evidence workflow is still an open
+- **AArch64 (the Neon kernels): no timing evidence of their own when this was written; since
+  run 50981586864 of the workflow `ct-evidence` there is some, from shared runners.** That
+  run executed `mlkem512_native`, `mlkem768_native` and `mlkem1024_native` under Valgrind
+  3.28.1 on a Neoverse-N2 with zig 0.17.1 and GCC 13.3 (0 contexts, normal mode; section 1a)
+  and the ML-KEM targets of dudect on three arm64 processors with the Neon build selected
+  (section 5e). No strict mode, no audit and no dedicated machine. The rest of this item
+  describes the state before that run. No Valgrind run and no dudect
+  run on an ARM processor existed in this repository; the arm64 evidence workflow is still an open
   pull request (#2, not merged when the native build was added). For the AArch64 kernels the
   constant-time property rests on upstream's HOL Light proofs (`SOUNDNESS.md`, A2: functional
   correctness, memory safety and secret-independent timing, at the object-code level), which
@@ -2406,6 +2590,6 @@ request 2 was not merged when this was measured).
 | Symmetric targets of `nc_aead` and `nc_kdf` (and `ascon_aead128_ex_dec`) in dudect on the Windows x86_64 runner | **not resolved; on the EPYC 7763 not explained by the harness.** In run 50958713973, the first with null controls on that processor, `aead_chacha20_poly1305_encrypt` (7.38 to 30.9 in four passes of 100,000 samples, two of them primed), `aead_aes_gcm_encrypt` (5.02 to 6.24) and `aead_aes_kw_wrap` are flagged while their null controls are at 0.56 to 1.88 (section 5e, "The runs after the FAEST update"). Open and unexplained; it needs a dedicated Zen 3 machine and a control with two different fixed values. On the EPYC 9V74, under Linux and Windows, targets of the family and the null control `aead_aes_gcm_decrypt_null` are flagged, some of them also with priming (run 50965550252). Earlier: flagged in some of the runs on the label `windows-2022` and not in others (table in section 5e). On the EPYC 9V45 machine of run 50648117602 the null control `aead_aes_gcm_decrypt_null` is flagged as strongly as the decryption targets and priming removes both: the harness artefact of the row above. On the EPYC 7763 machines of the other runs the flags also hit encryption targets and stayed with priming, and no null control has run on that processor |
 | Parameter sets not run under Valgrind | FAEST 192s / 256s / EM-192s / EM-256s (the level-3 and level-5 "f" sets were added on 2026-12-20, section 8), SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
 | Valgrind does not model variable-latency instructions | division/modulo on secrets reviewed per scheme |
-| ML-DSA native build, AArch64 Neon code | no timing evidence of any kind (section 10); upstream's HOL Light claim only |
+| ML-DSA native build, AArch64 Neon code | Valgrind 3.28.1 in normal mode on one Neoverse-N2 with zig 0.17.1 and GCC 13.3: 0 contexts on the six `_native` targets (section 1a). dudect: ML-DSA-65 signing on three arm64 runners, 2,000 and 10,000 samples, nothing flagged (section 5e). No strict mode, no audit, no dedicated machine, no dudect target for ML-DSA-44/87, key generation or verification |
 | ML-DSA native build, `rej_uniform_eta2` / `_eta4` assembly | not checked by Valgrind in normal mode (input marked public by upstream); upstream's proof claim; strict mode shows the expected reject-pattern-dependent branches and loads (section 10) |
 | Power / EM side channels | out of scope |

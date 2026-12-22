@@ -286,8 +286,12 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   linux-arm64 (`aead_aes_gcm_hw`, `aead_aes_kw_hw`: 0 contexts with zig and with GCC 13.3)
   and in dudect on the three arm64 platforms, on shared runners (see the first item of this
   list). The native backends of ML-DSA: their x86-64 AVX2 code was run under Valgrind and
-  dudect (`docs/CT_EVIDENCE.md` section 10); for their AArch64 Neon code see what the
-  workflow `ct-evidence` has measured since (`docs/CT_EVIDENCE.md`, section 5e).
+  dudect (`docs/CT_EVIDENCE.md` section 10); their AArch64 Neon code, and that of ML-KEM, ran under Valgrind 3.28.1 on one linux-arm64
+  runner (0 contexts on the nine `_native` targets with zig and with GCC 13.3) and in dudect
+  on three arm64 runners (ML-DSA-65 signing: nothing flagged at 2,000 and 10,000
+  measurements; ML-KEM: see the first item of this list), in run 50981586864 of the workflow
+  `ct-evidence` (`docs/CT_EVIDENCE.md`, sections 1a and 5e). Shared machines, normal mode
+  only.
 - **MLKEM1024-P384 inside HPKE (KEM 0x0051) got a Valgrind target of its own only now.** It
   is the KEM of the default wrapping suite of `nc_keys`; until it became the default, no
   timing target ran it inside HPKE (the TLS group built from the same two components has the
