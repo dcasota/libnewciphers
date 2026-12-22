@@ -10,13 +10,16 @@
  *  6. Parameter checks (NULL, lengths, limits); nonce generators; RNG failure
  *  7. The AES and GHASH implementations themselves: FIPS 197 examples, a Monte-Carlo cross-check
  *     of the bitsliced and the hardware AES against the independent Rijndael core of
- *     src/rijndael256, and the three GHASH multiplications against each other
- *  8. The CPU feature mask of nc_common (src/common/nc_cpu.h): with the AES instructions
+ *     src/rijndael256, and the GHASH implementations against each other
+ *  8. A differential test of the hardware AES-GCM (eight-block GCTR, aggregated GHASH) against
+ *     the portable code on random inputs, lengths, IV lengths and buffer offsets
+ *  9. The CPU feature mask of nc_common (src/common/nc_cpu.h): with the AES instructions
  *     masked the automatic selection is the portable code and the hardware backend is refused;
  *     AES-GCM and AES key wrap give the same bytes with and without the mask
  * Everything that involves AES runs once per available backend (portable, hardware), selected
  * through the private header nc_aead_internal.h.
- * `test_aead bench` measures the speed of every backend instead.
+ * `test_aead bench` measures the speed of every backend instead; `test_aead speed` (ctest
+ * aead_speed) only compares the hardware backend with its previous version, briefly, for the logs.
  * `test_aead cpu-env` puts NC_CPU_DISABLE=aes into the environment of the process before the
  * first call into the library and runs everything: the whole suite on the automatic selection
  * of a process in which a user switched the AES instructions off. */
@@ -849,12 +852,12 @@ static void test_aes_montecarlo(int backend)
 /* The GHASH multiplications against each other: random and special H and blocks */
 static void test_ghash_cross(void)
 {
-    uint8_t h[16], blk[80], a[16], b[16], c[16];
+    uint8_t h[16], blk[16 * 20], a[16], b[16], c[16];
     int it, bad = 0, n = 0, have_hw = nc_aead_internal_set_backend(NC_AEAD_BACKEND_HW) == NC_OK;
     size_t i;
     nc_aead_internal_set_backend(NC_AEAD_BACKEND_AUTO);
     for (it = 0; it < 3000; it++) {
-        size_t nb = 1 + (size_t)(it % 5);
+        size_t nb = 1 + (size_t)(it % 20);     /* 1 .. 20: every remainder of the eight-block groups */
         prng_fill(h, 16); prng_fill(blk, 16 * nb);
         if (it < 300) {                        /* special patterns: sparse, dense, single bits */
             memset(it % 2 ? h : blk, (it % 3 == 0) ? 0x00 : (it % 3 == 1) ? 0xFF : 0x80, 16);
@@ -865,15 +868,70 @@ static void test_ghash_cross(void)
         if (nc_aead_internal_ghash(NC_AEAD_GHASH_CTMUL, h, blk, nb, a) ||
             nc_aead_internal_ghash(NC_AEAD_GHASH_BITWISE_IMPL, h, blk, nb, b) || memcmp(a, b, 16)) bad++;
         if (have_hw && (nc_aead_internal_ghash(NC_AEAD_GHASH_HW, h, blk, nb, c) || memcmp(a, c, 16))) bad++;
+        if (have_hw && (nc_aead_internal_ghash(NC_AEAD_GHASH_HW_AGGR, h, blk, nb, c) || memcmp(a, c, 16))) bad++;
     }
     /* H = 1 (the block 80 00 .. 00) is the identity: GHASH of one block is the block */
     memset(h, 0, 16); h[0] = 0x80;
     prng_fill(blk, 16);
-    for (i = 0; i < 2; i++)
-        if (nc_aead_internal_ghash((int)i, h, blk, 1, a) || memcmp(a, blk, 16)) bad++;
+    for (i = 0; i < 4; i++)
+        if ((i < 2 || have_hw) && (nc_aead_internal_ghash((int)i, h, blk, 1, a) || memcmp(a, blk, 16))) bad++;
     CHECK(bad == 0, "GHASH cross-check: %d of %d wrong", bad, n);
     printf("ghash integer-multiplication vs bit-by-bit%s (%d random and special inputs): %d wrong\n",
-           have_hw ? " vs hardware" : "", n, bad);
+           have_hw ? " vs hardware (one block at a time and eight per reduction)" : "", n, bad);
+}
+
+/* Differential test of the hardware backend (eight-block GCTR, aggregated GHASH, interleaved
+ * encryption loop) against the portable code and against the hardware code as it was before
+ * (nc_aead_internal_gcm_hw_ref: one-block GHASH, GCTR built in memory), on random inputs: every
+ * length 0 .. 300 and some long ones up to 70000 bytes, AAD-only messages up to 69668 bytes and
+ * AAD of 0 .. 300 bytes, 96-bit and other IV lengths, all three key sizes, buffers at every
+ * offset 0 .. 15 from a 16-byte boundary, in place.  Each case: the three encryptions must give
+ * the same ciphertext and tag, each backend must decrypt the other's output, and a modified tag
+ * must be rejected on the hardware backend. */
+#define DIFF_MAX 70000
+static void test_gcm_differential(int have_hw)
+{
+    static uint8_t dp[DIFF_MAX + 32], dc1[DIFF_MAX + 32], dc2[DIFF_MAX + 32], dd[DIFF_MAX + 32], da[DIFF_MAX + 32];
+    static const size_t KL[3] = {16, 24, 32};
+    static const size_t LONG[] = {511, 512, 1023, 1024, 1025, 4096, 4111, 65536, 65552, DIFF_MAX};
+    uint8_t k[32], ivb[80], t1[16], t2[16];
+    int bad = 0, n = 0, c;
+    if (!have_hw) { printf("gcm differential hardware vs portable: no hardware backend, not run\n"); return; }
+    for (c = 0; c < 3 * 301 + 3 * 10 + 300; c++) {
+        size_t kl = KL[c % 3], len, al, il, oi, oo, oa;
+        uint8_t *p, *q, *r, *a;
+        if (c < 3 * 301) { len = (size_t)c / 3; al = (size_t)((c * 37) % 301); }
+        else if (c < 3 * 301 + 30) { len = LONG[(c - 3 * 301) / 3]; al = (size_t)(c % 7) * 33; }
+        else { len = 0; al = (size_t)(c - 3 * 301 - 30) * 233 + 1; }   /* AAD only */
+        il = (c % 5 == 0) ? 1 + (size_t)(c % 64) : 12;
+        oi = (size_t)c % 16; oo = (size_t)(c / 16) % 16; oa = (size_t)(c / 3) % 16;
+        p = dp + oi; q = dc1 + oo; r = dc2 + (15 - oo); a = da + oa;
+        prng_fill(k, kl); prng_fill(ivb, il); prng_fill(p, len); prng_fill(a, al);
+        n++;
+        if (nc_aead_internal_set_backend(NC_AEAD_BACKEND_PORTABLE) ||
+            nc_aead_aes_gcm_encrypt_iv(k, kl, ivb, il, a, al, p, len, q, t1, 16)) { bad++; continue; }
+        if (nc_aead_internal_set_backend(NC_AEAD_BACKEND_HW) ||
+            nc_aead_aes_gcm_encrypt_iv(k, kl, ivb, il, a, al, p, len, r, t2, 16) ||
+            memcmp(q, r, len) || memcmp(t1, t2, 16)) { bad++; continue; }
+        /* the hardware code before this change (one-block GHASH, GCTR built in memory) */
+        if (nc_aead_internal_gcm_hw_ref(k, kl, ivb, il, a, al, p, len, dd + oo, t2) ||
+            memcmp(dd + oo, q, len) || memcmp(t1, t2, 16)) { bad++; continue; }
+        /* hardware decrypts the portable output (into an unaligned buffer), then in place */
+        if (nc_aead_aes_gcm_decrypt_iv(k, kl, ivb, il, a, al, q, len, dd + oa, t1, 16) || memcmp(dd + oa, p, len)) bad++;
+        memcpy(dd + oi, p, len);
+        if (nc_aead_aes_gcm_encrypt_iv(k, kl, ivb, il, a, al, dd + oi, len, dd + oi, t2, 16) ||
+            memcmp(dd + oi, q, len) || memcmp(t1, t2, 16)) bad++;
+        if (nc_aead_aes_gcm_decrypt_iv(k, kl, ivb, il, a, al, dd + oi, len, dd + oi, t2, 16) || memcmp(dd + oi, p, len)) bad++;
+        t2[c % 16] ^= (uint8_t)(1u << (c % 8));
+        if (nc_aead_aes_gcm_decrypt_iv(k, kl, ivb, il, a, al, q, len, dd, t2, 16) == NC_OK) bad++;
+        /* portable decrypts the hardware output */
+        if (nc_aead_internal_set_backend(NC_AEAD_BACKEND_PORTABLE) ||
+            nc_aead_aes_gcm_decrypt_iv(k, kl, ivb, il, a, al, r, len, dd, t1, 16) || memcmp(dd, p, len)) bad++;
+    }
+    nc_aead_internal_set_backend(NC_AEAD_BACKEND_AUTO);
+    CHECK(bad == 0, "gcm differential hardware vs portable vs previous hardware code: %d of %d wrong", bad, n);
+    printf("gcm differential hardware vs portable vs previous hardware code (%d random cases: lengths 0..300 and up to %d, AAD only, "
+           "IV 1..64 bytes, unaligned, in place): %d wrong\n", n, DIFF_MAX, bad);
 }
 
 /* ------------------------------------------------------------ speed */
@@ -913,6 +971,57 @@ static void bench(int backend)
         BENCH("Poly1305 (64 KiB)", N, nc_aead_poly1305(k, b, N, t));
     }
     nc_aead_internal_set_backend(NC_AEAD_BACKEND_AUTO);
+}
+
+/* The hardware backend against the hardware code as it was before the eight-block GCTR and the
+ * aggregated GHASH (nc_aead_internal_gcm_hw_ref, raw NC_AEAD_GHASH_HW), on the same machine in
+ * the same process.  `test_aead speed` (ctest aead_speed) measures each line for 0.25 s and
+ * always passes: it is a measurement for the logs, not a test.  The reference has no decryption
+ * function; its decryption runs the same steps as its encryption (GHASH over the ciphertext,
+ * then GCTR), so the decryption line is compared with the reference's encryption. */
+static void speed_compare(double secs)
+{
+    enum { N = 1 << 16 };
+    static uint8_t b[N + 16], b2[N + 16];
+    uint8_t k[32] = {1}, n12[12] = {2}, t[16], dt16[16], h[16] = {3}, o[16];
+    int reps;
+    double t0, dt, vn, vr;
+#define RATE(var, bytes, call) do { \
+        reps = 0; t0 = now_s(); \
+        do { call; reps++; dt = now_s() - t0; } while (dt < secs); \
+        var = (double)(bytes) * reps / dt / 1e6; } while (0)
+#define CMP(label, bytes, newcall, refcall) do { \
+        RATE(vn, bytes, newcall); RATE(vr, bytes, refcall); \
+        printf("  %-36s %9.2f MB/s %9.2f MB/s   x %.2f\n", label, vn, vr, vr > 0 ? vn / vr : 0.0); } while (0)
+    if (nc_aead_internal_set_backend(NC_AEAD_BACKEND_HW) != NC_OK) {
+        printf("speed: no hardware backend in this build or on this CPU\n");
+        return;
+    }
+    printf("speed: %s, this version against the previous hardware code\n", nc_aead_internal_backend_name(NC_AEAD_BACKEND_HW));
+    printf("  %-36s %14s %14s %s\n", "", "now", "previous", "speed-up");
+    CMP("AES-128-GCM encrypt (64 KiB)", N, nc_aead_aes_gcm_encrypt(k, 16, n12, NULL, 0, b, N, b, t, 16),
+        nc_aead_internal_gcm_hw_ref(k, 16, n12, 12, NULL, 0, b, N, b, t));
+    CMP("AES-256-GCM encrypt (64 KiB)", N, nc_aead_aes_gcm_encrypt(k, 32, n12, NULL, 0, b, N, b, t, 16),
+        nc_aead_internal_gcm_hw_ref(k, 32, n12, 12, NULL, 0, b, N, b, t));
+    nc_aead_aes_gcm_encrypt(k, 32, n12, NULL, 0, b, N, b, dt16, 16);
+    CMP("AES-256-GCM decrypt (64 KiB)", N, nc_aead_aes_gcm_decrypt(k, 32, n12, NULL, 0, b, N, b2, dt16, 16),
+        nc_aead_internal_gcm_hw_ref(k, 32, n12, 12, NULL, 0, b, N, b2, t));
+    CMP("AES-256-GCM encrypt (1 KiB)", 1024, nc_aead_aes_gcm_encrypt(k, 32, n12, NULL, 0, b, 1024, b, t, 16),
+        nc_aead_internal_gcm_hw_ref(k, 32, n12, 12, NULL, 0, b, 1024, b, t));
+    CMP("AES-256-GCM encrypt (64 bytes)", 64, nc_aead_aes_gcm_encrypt(k, 32, n12, NULL, 0, b, 64, b, t, 16),
+        nc_aead_internal_gcm_hw_ref(k, 32, n12, 12, NULL, 0, b, 64, b, t));
+    CMP("AES-256-GCM, AAD only (64 KiB)", N, nc_aead_aes_gcm_encrypt(k, 32, n12, b, N, NULL, 0, NULL, t, 16),
+        nc_aead_internal_gcm_hw_ref(k, 32, n12, 12, b, N, NULL, 0, NULL, t));
+    CMP("raw GHASH (64 KiB)", N, nc_aead_internal_ghash(NC_AEAD_GHASH_HW_AGGR, h, b, N / 16, o),
+        nc_aead_internal_ghash(NC_AEAD_GHASH_HW, h, b, N / 16, o));
+    RATE(vn, N, nc_aead_aes_gcm_encrypt(k, 32, n12, NULL, 0, b, N, b, t, 16));
+    nc_aead_internal_set_backend(NC_AEAD_BACKEND_PORTABLE);
+    RATE(vr, N, nc_aead_aes_gcm_encrypt(k, 32, n12, NULL, 0, b, N, b, t, 16));
+    printf("  %-36s %9.2f MB/s %9.2f MB/s   x %.2f  (against the portable code)\n", "AES-256-GCM encrypt (64 KiB)",
+           vn, vr, vr > 0 ? vn / vr : 0.0);
+    nc_aead_internal_set_backend(NC_AEAD_BACKEND_AUTO);
+#undef CMP
+#undef RATE
 }
 
 /* everything that uses AES, for the backend that is selected */
@@ -1016,6 +1125,14 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "bench")) {
         bench(NC_AEAD_BACKEND_PORTABLE);
         bench(NC_AEAD_BACKEND_HW);
+        speed_compare(1.0);
+        return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "speed")) {
+        char cpu[256];
+        nc_cpu_features(cpu, sizeof cpu);
+        printf("cpu features in use: %s\n", cpu[0] ? cpu : "(none)");
+        speed_compare(0.25);
         return 0;
     }
     {
@@ -1052,6 +1169,7 @@ int main(int argc, char **argv)
     CHECK(nc_aead_internal_backend() == def, "automatic selection changed");
     run_aes_tests(def);
     test_cpu_mask(have_hw);
+    test_gcm_differential(have_hw);
 
     printf("---- independent of the backend\n");
     test_ghash_cross();

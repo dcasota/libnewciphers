@@ -39,6 +39,11 @@ if(NC_BUILD_TESTS)
   # must still give the same result.
   add_test(NAME aead_cpu_env COMMAND test_aead cpu-env
            WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/aead)
+  # A measurement, not a test (it always passes): the hardware AES-GCM against the hardware code
+  # before the eight-block GCTR and the aggregated GHASH, on the machine that runs the suite,
+  # about 4 s.  The numbers are in the test log (release runs: artifact test-logs-<platform>).
+  add_test(NAME aead_speed COMMAND test_aead speed
+           WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/aead)
 
   # The other compile-time variant: no hardware backend, bit-by-bit GHASH.  Same test program,
   # same vectors, so both GHASH multiplications and a build without NC_AEAD_HWACCEL stay tested.

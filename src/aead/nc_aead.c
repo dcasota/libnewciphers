@@ -166,6 +166,13 @@ typedef struct {
     aead_key key;
     uint64_t h[2];      /* hash subkey H = E_K(0^128); h[0] = bytes 0..7 big-endian */
     uint64_t y[2];      /* GHASH accumulator */
+#if defined(AEAD_HW)
+    /* hardware backend only: H^1 .. H^8 for the aggregated GHASH (aead_hw.h, 256 bytes), computed
+     * when the first input of eight or more blocks comes (hready = 1; a function of the public
+     * lengths); wiped with the rest of the state by aead_gcm_clear */
+    uint8_t htab[AEAD_HW_HTAB_BYTES];
+    int hready;
+#endif
 } aead_gcm;
 
 static int aead_gcm_setkey(aead_gcm *g, const uint8_t *key, size_t keylen)
@@ -177,11 +184,26 @@ static int aead_gcm_setkey(aead_gcm *g, const uint8_t *key, size_t keylen)
     g->h[0] = aead_ld64be(hb);
     g->h[1] = aead_ld64be(hb + 8);
     g->y[0] = g->y[1] = 0;
+#if defined(AEAD_HW)
+    g->hready = 0;
+#endif
     nc_memzero(hb, 16);
     return NC_OK;
 }
 
 static void aead_gcm_clear(aead_gcm *g) { nc_memzero(g, sizeof *g); }
+
+#if defined(AEAD_HW)
+/* the table of powers of H, computed on first use */
+static const uint8_t *aead_gcm_htab(aead_gcm *g)
+{
+    if (!g->hready) {
+        aead_hw_ghash_init(g->htab, g->h);
+        g->hready = 1;
+    }
+    return g->htab;
+}
+#endif
 
 static void aead_gcm_encrypt_block(const aead_gcm *g, uint8_t out[16], const uint8_t in[16])
 {
@@ -233,7 +255,11 @@ static void aead_gcm_ctr32(const aead_gcm *g, const uint8_t j0[16], uint32_t ctr
 static void aead_ghash_blocks(aead_gcm *g, const uint8_t *data, size_t nblocks)
 {
 #if defined(AEAD_HW)
-    if (g->key.hw) { aead_hw_ghash_blocks(g->y, g->h, data, nblocks); return; }
+    if (g->key.hw) {           /* the table for eight blocks or more, or if it is there already */
+        const uint8_t *t = (nblocks >= AEAD_HW_HPOW) ? aead_gcm_htab(g) : (g->hready ? g->htab : NULL);
+        aead_hw_ghash_aggr(g->y, t, g->h, data, nblocks);
+        return;
+    }
 #endif
 #if defined(NC_AEAD_GHASH_BITWISE)
     aead_ghash_blocks_bitwise(g->y, g->h, data, nblocks);
@@ -286,6 +312,12 @@ int nc_aead_internal_ghash(int impl, const uint8_t h[16], const uint8_t *blocks,
     else if (impl == NC_AEAD_GHASH_BITWISE_IMPL) aead_ghash_blocks_bitwise(y, hh, blocks, nblocks);
 #if defined(AEAD_HW)
     else if (impl == NC_AEAD_GHASH_HW && aead_hw_available()) aead_hw_ghash_blocks(y, hh, blocks, nblocks);
+    else if (impl == NC_AEAD_GHASH_HW_AGGR && aead_hw_available()) {
+        uint8_t htab[AEAD_HW_HTAB_BYTES];
+        aead_hw_ghash_init(htab, hh);  /* used from eight blocks on, as in AES-GCM */
+        aead_hw_ghash_aggr(y, nblocks >= AEAD_HW_HPOW ? htab : NULL, hh, blocks, nblocks);
+        nc_memzero(htab, sizeof htab);
+    }
 #endif
     else return NC_ERR;
     aead_st64be(out, y[0]);
@@ -293,6 +325,75 @@ int nc_aead_internal_ghash(int impl, const uint8_t h[16], const uint8_t *blocks,
     nc_memzero(hh, sizeof hh);
     nc_memzero(y, sizeof y);
     return NC_OK;
+}
+
+/* AES-GCM encryption with the hardware code as it was before the aggregated GHASH: GHASH one
+ * block at a time, GCTR with counter blocks built in memory.  For the differential test and the
+ * speed comparison only (nc_aead_internal.h). */
+#if defined(AEAD_HW)
+static void aead_ghash_ref(uint64_t y[2], const uint64_t h[2], const uint8_t *d, size_t n)
+{
+    uint8_t blk[16];
+    if (n / 16) aead_hw_ghash_blocks(y, h, d, n / 16);
+    if (n % 16) {
+        memset(blk, 0, 16);
+        memcpy(blk, d + 16 * (n / 16), n % 16);
+        aead_hw_ghash_blocks(y, h, blk, 1);
+        nc_memzero(blk, 16);
+    }
+}
+#endif
+
+int nc_aead_internal_gcm_hw_ref(const uint8_t *key, size_t keylen, const uint8_t *iv, size_t ivlen,
+                                const uint8_t *aad, size_t aadlen, const uint8_t *pt, size_t len,
+                                uint8_t *ct, uint8_t tag[16])
+{
+#if defined(AEAD_HW)
+    aead_aes k;
+    uint64_t h[2], y[2] = {0, 0};
+    uint8_t j0[16], blk[16];
+    uint32_t ctr;
+    int i;
+    if (key == NULL || iv == NULL || tag == NULL || (aad == NULL && aadlen) || ((pt == NULL || ct == NULL) && len))
+        return NC_ERR;
+    if (!aead_hw_available() || ivlen == 0 || (uint64_t)ivlen > NC_AEAD_AES_GCM_MAX_IV_BYTES ||
+        (uint64_t)len > NC_AEAD_AES_GCM_MAX_PT_BYTES || (uint64_t)aadlen > NC_AEAD_AES_GCM_MAX_AAD_BYTES)
+        return NC_ERR;
+    if (aead_aes_setkey(&k, key, keylen, 0) != NC_OK) { nc_memzero(&k, sizeof k); return NC_ERR; }
+    memset(blk, 0, 16);
+    aead_hw_encrypt_block(k.rk, k.nr, blk, blk);
+    h[0] = aead_ld64be(blk);
+    h[1] = aead_ld64be(blk + 8);
+    if (ivlen == 12) {
+        memcpy(j0, iv, 12);
+        j0[12] = 0; j0[13] = 0; j0[14] = 0; j0[15] = 1;
+    } else {
+        aead_ghash_ref(y, h, iv, ivlen);
+        aead_st64be(blk, 0);
+        aead_st64be(blk + 8, (uint64_t)ivlen << 3);
+        aead_hw_ghash_blocks(y, h, blk, 1);
+        aead_st64be(j0, y[0]);
+        aead_st64be(j0 + 8, y[1]);
+        y[0] = y[1] = 0;
+    }
+    ctr = ((uint32_t)j0[12] << 24) | ((uint32_t)j0[13] << 16) | ((uint32_t)j0[14] << 8) | j0[15];
+    aead_ghash_ref(y, h, aad, aadlen);
+    aead_hw_ctr32_ref(k.rk, k.nr, j0, ctr + 1u, pt, ct, len);
+    aead_ghash_ref(y, h, ct, len);
+    aead_st64be(blk, (uint64_t)aadlen << 3);
+    aead_st64be(blk + 8, (uint64_t)len << 3);
+    aead_hw_ghash_blocks(y, h, blk, 1);
+    aead_hw_encrypt_block(k.rk, k.nr, blk, j0);
+    aead_st64be(tag, y[0]);
+    aead_st64be(tag + 8, y[1]);
+    for (i = 0; i < 16; i++) tag[i] ^= blk[i];
+    nc_memzero(&k, sizeof k); nc_memzero(h, sizeof h); nc_memzero(y, sizeof y);
+    nc_memzero(j0, sizeof j0); nc_memzero(blk, sizeof blk);
+    return NC_OK;
+#else
+    (void)key; (void)keylen; (void)iv; (void)ivlen; (void)aad; (void)aadlen; (void)pt; (void)len; (void)ct; (void)tag;
+    return NC_ERR;
+#endif
 }
 
 /* ============================== GCM mode ============================== */
@@ -332,6 +433,9 @@ static int aead_gcm_core(const uint8_t *key, size_t keylen, const uint8_t *iv, s
     aead_gcm g;
     uint8_t j0[16], s[16], ek[16];
     uint32_t ctr;
+    size_t done = 0;            /* bytes already encrypted and hashed by the hardware bulk loop */
+    const uint8_t *rin = in;    /* the rest of the input and output after them */
+    uint8_t *rout = out;
     int pass, rc = NC_OK, j;
 
     if (key == NULL || iv == NULL || (aad == NULL && aadlen) || ((in == NULL || out == NULL) && len))
@@ -355,12 +459,24 @@ static int aead_gcm_core(const uint8_t *key, size_t keylen, const uint8_t *iv, s
 
     aead_ghash_data(&g, aad, aadlen);
 
+#if defined(AEAD_HW)
+    /* Hardware encryption: the whole 128-byte groups with GCTR and GHASH interleaved in one loop
+     * (aead_hw_gcm_encrypt_bulk); the two steps below then do the remaining 0 .. 127 bytes.
+     * Decryption keeps the two separate steps: the tag is verified before any plaintext is
+     * written. */
+    if (!dec && g.key.hw && len >= 128) {
+        done = aead_hw_gcm_encrypt_bulk(g.key.aes.rk, g.key.aes.nr, aead_gcm_htab(&g), g.y, j0, ctr + 1u, in, out, len);
+        if (done) { rin += done; rout += done; }
+    }
+#endif
+
     /* Two steps, GCTR and tag; encryption runs GCTR first, decryption the tag first. */
     for (pass = 0; pass < 2 && rc == NC_OK; pass++) {
         if (pass == dec) {
-            aead_gcm_ctr32(&g, j0, ctr + 1u, in, out, len);       /* inc32(J0), wraps mod 2^32 */
+            /* inc32(J0) + the blocks already done, wraps mod 2^32 (done / 16 < 2^32) */
+            aead_gcm_ctr32(&g, j0, ctr + 1u + (uint32_t)(done / 16), rin, rout, len - done);
         } else {
-            aead_ghash_data(&g, dec ? in : out, len);
+            aead_ghash_data(&g, dec ? rin : rout, len - done);
             aead_ghash_lengths(&g, (uint64_t)aadlen, (uint64_t)len);
             aead_st64be(s, g.y[0]);
             aead_st64be(s + 8, g.y[1]);

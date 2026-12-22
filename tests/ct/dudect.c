@@ -1199,6 +1199,36 @@ static void op_aead_gcm_dec(void) { nc_aead_aes_gcm_decrypt(wdkey, 32, ANONCE, M
 static void op_aead_chapoly_dec(void) { nc_aead_chacha20_poly1305_decrypt(wdkey, ANONCE, MSG, 16, wdct, 100, dout, wdtag); }
 static void op_aead_kw_unwrap(void) { nc_aead_aes_kw_unwrap(wdkey, 32, wakwct, 48, dout); }
 
+/* aead_aes_gcm_encrypt_long_hw / aead_aes_gcm_decrypt_long_hw: the hardware backend on a 512-byte
+ * message (four groups of eight blocks) with 200 bytes of AAD, so that the table of powers of H,
+ * the aggregated GHASH, the interleaved encryption loop and the eight-block GCTR of decryption
+ * are what is timed (the 100-byte targets above stay below eight blocks of message). Secret:
+ * key and plaintext (encrypt), key (decrypt, each key with its own valid ciphertext and tag). */
+static const uint8_t LAAD[200] = {5};
+static uint8_t lpt[POOL + 1][512], wlpt[512], lsout[512];
+static uint8_t lct[POOL + 1][512], ltag[POOL + 1][16], wlct[512], wltag[16], ldout[512];
+static int aead_long_setup_hw(void) {
+    if (aead_backend(1)) return -1;
+    for (int i = 0; i <= POOL; i++) { rnd_fill(skey[i], 32); rnd_fill(lpt[i], 512); }
+    return 0;
+}
+static void prep_aead_long(int i) { memcpy(wkey, skey[i], sizeof wkey); memcpy(wlpt, lpt[i], sizeof wlpt); }
+static void op_aead_gcm_long(void) { nc_aead_aes_gcm_encrypt(wkey, 32, ANONCE, LAAD, sizeof LAAD, wlpt, 512, lsout, stag, 16); }
+static int aead_long_dec_setup_hw(void) {
+    uint8_t pt[512];
+    if (aead_backend(1)) return -1;
+    rnd_fill(pt, sizeof pt);
+    for (int i = 0; i <= POOL; i++) {
+        rnd_fill(dkey[i], 32);
+        if (nc_aead_aes_gcm_encrypt(dkey[i], 32, ANONCE, LAAD, sizeof LAAD, pt, 512, lct[i], ltag[i], 16)) return -1;
+    }
+    return 0;
+}
+static void prep_aead_long_dec(int i) {
+    memcpy(wdkey, dkey[i], sizeof wdkey); memcpy(wlct, lct[i], sizeof wlct); memcpy(wltag, ltag[i], sizeof wltag);
+}
+static void op_aead_gcm_long_dec(void) { nc_aead_aes_gcm_decrypt(wdkey, 32, ANONCE, LAAD, sizeof LAAD, wlct, 512, ldout, wltag, 16); }
+
 /* ---- Null controls for the symmetric targets of nc_aead and nc_kdf: all 17 pool entries hold
  * the same key and plaintext (for decryption the same key, ciphertext and tag), so the timed
  * call gets identical input in both classes; see the comment above setup_mlkem_null for what
@@ -1232,6 +1262,8 @@ static const target_t TARGETS[] = {
     {"aead_aes_gcm_reject_hw", dec_setup_aead_reject_hw, prep_dec, op_aead_gcm_dec, 1},
     {"aead_aes_kw_wrap_hw", aead_sym_setup_hw, prep_sym, op_aead_kw_wrap, 1},
     {"aead_aes_kw_unwrap_hw", dec_setup_aead_kw_hw, prep_aead_kw, op_aead_kw_unwrap, 1},
+    {"aead_aes_gcm_encrypt_long_hw", aead_long_setup_hw, prep_aead_long, op_aead_gcm_long, 1},
+    {"aead_aes_gcm_decrypt_long_hw", aead_long_dec_setup_hw, prep_aead_long_dec, op_aead_gcm_long_dec, 1},
     {"rijndael256", sym_setup, prep_sym, op_r256, 1},
     {"hctr2_aes256", sym_setup, prep_sym, op_hctr2, 1},
     {"wgcm", sym_setup, prep_sym, op_wgcm, 1},

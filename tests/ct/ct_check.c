@@ -653,8 +653,10 @@ static int run_aead(const char *t) {
     uint8_t key[32], nonce[13], aad[37], buf[100], ct[120], out[120], tag[16];
     size_t i, wl = 0, ul = 0;
     int r, r1, r2;
+    int hw = 0;
     if (!strcmp(t, "aead_aes_gcm_hw") || !strcmp(t, "aead_aes_kw_hw")) {
         if (nc_aead_internal_set_backend(2)) { fprintf(stderr, "no nc_aead hardware backend\n"); return 2; }
+        hw = 1;
         t = !strcmp(t, "aead_aes_gcm_hw") ? "aead_aes_gcm" : "aead_aes_kw";
     } else if (nc_aead_internal_set_backend(1)) {
         return 2;
@@ -679,7 +681,29 @@ static int run_aead(const char *t) {
         /* combined form */
         if (nc_aead_aes_gcm_seal(key, 32, nonce, aad, sizeof aad, buf, 100, ct)) return 2;
         PUBLIC(ct, 116);
-        return nc_aead_aes_gcm_open(key, 32, nonce, aad, sizeof aad, ct, 116, out) ? 2 : 0;
+        if (nc_aead_aes_gcm_open(key, 32, nonce, aad, sizeof aad, ct, 116, out)) return 2;
+        if (hw) {
+            /* Hardware backend only: a message and AAD of eight blocks and more, so that the
+             * table of powers of H, the aggregated GHASH, the interleaved encryption loop and
+             * the eight-block GCTR of decryption run, each with a partial last group (300 =
+             * 2 x 128 + 44 bytes, AAD 200 = 12.5 blocks). The plain target keeps its steps. */
+            static uint8_t lpt[300], lct[300], lout[300], laad[200];
+            memset(lpt, 2, sizeof lpt); memset(laad, 3, sizeof laad);
+            SECRET(lpt, sizeof lpt);
+            for (int v = 0; v < 2; v++) {
+                size_t il = v ? 13 : 12;
+                fprintf(stderr, "[ct] aes-gcm hw long: key 32 iv %u, 300 bytes, aad 200\n", (unsigned)il);
+                r = nc_aead_aes_gcm_encrypt_iv(key, 32, nonce, il, laad, sizeof laad, lpt, sizeof lpt, lct, tag, 16);
+                PUBLIC(lct, sizeof lct); PUBLIC(tag, 16); PUBLIC(&r, sizeof r);
+                if (r) return 2;
+                r1 = nc_aead_aes_gcm_decrypt_iv(key, 32, nonce, il, laad, sizeof laad, lct, sizeof lct, lout, tag, 16);
+                tag[0] ^= 1;
+                r2 = nc_aead_aes_gcm_decrypt_iv(key, 32, nonce, il, laad, sizeof laad, lct, sizeof lct, lout, tag, 16);
+                PUBLIC(lout, sizeof lout);          /* rejected: wiped to zero by contract */
+                if (r1 != 0 || r2 == 0) { fprintf(stderr, "aes-gcm hw long: verdict wrong\n"); return 2; }
+            }
+        }
+        return 0;
     }
     if (!strcmp(t, "aead_chacha20_poly1305")) {
         uint8_t otk[32], mac[16];
