@@ -38,7 +38,7 @@ excluded. "Active" = compiled into the default build with `NC_CT_TESTING`.
 | – | ML-KEM | 6 | `indcpa.c:495/573`, `kem.c:98/100/184/253`. Since 2026-12-20 the same six lines are compiled twice, in the portable and in the native build of `nc_mlkem` (`src/mlkem/README.md`, "Native backends"); the imported assembly backends contain no marking |
 | – | ML-DSA | 19 (+2 in the native build) | `poly.c:1003`, `poly_kl.c:242/250/259/266`, `sign.c` 13, `nc_mldsa.c:98` (added 2026-12-20, see "ML-DSA" below); native build (since 2026-12-20, see below): `native/x86_64/meta.h:109/140` on x86-64, `native/aarch64/meta.h:101/132` on AArch64 |
 | – | SLH-DSA | 7 | `nc_slhdsa_api.c:107`, `upstream/slh_dsa.c:323/531/566/630/675/727` |
-| new | `nc_aead` | 5 | `nc_aead.c:482/833/946/1034/1042` |
+| new | `nc_aead` | 5 | `nc_aead.c:489/840/953/1041/1049` |
 | new | `nc_ecdh` | 6 | `ecdh_curve.inc:304/308/344/379/421/434` (one template, compiled once per curve, P-256 and P-384: 12 in the object code) |
 | new | `nc_hpke` | 1 | `nc_hpke.c:450` |
 | new | `nc_keys` | 4 | `nc_keys_pem.c:63/243`, `nc_keys_check_util.h:19`, `nc_keys_envelope.c:49` |
