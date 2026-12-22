@@ -301,8 +301,8 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
     the test.
   - This library's glue (the second build, the dispatcher, the constant capability function,
     the Keccak backend selection) is not covered by any proof; it is covered by the tests: all
-    ACVP vectors on both builds, a differential test of the two builds, and the forced-portable
-    run, on the four CI platforms and the six release platforms.
+    ACVP and Wycheproof vectors on both builds, a differential test of the two builds, and the
+    forced-portable run, on the four CI platforms and the six release platforms.
   - On AArch64 only the Armv8.0-A kernels are used. Upstream's Armv8.4-A SHA3 Keccak, faster on
     Apple processors, is left out because upstream selects it by compiler macro, which the rule
     for default paths does not allow.

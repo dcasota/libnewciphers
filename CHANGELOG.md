@@ -22,11 +22,13 @@ The full list of commits is on the release page of each version.
   upstream proves in HOL Light. Every operation chooses it at run time when the processor
   reports the features it needs (x86_64: AVX2, SSE4.1, BMI2, POPCNT; AArch64: Advanced SIMD);
   otherwise the unchanged portable C build runs. Results are bit-identical (all ACVP and
-  Wycheproof vectors on both builds, differential test). Measured speed-up on the GitHub runners: about 2.6x to 3.5x
-  on x86_64 and 1.4x to 2.0x on arm64 (`src/mlkem/README.md`, "Performance"). Off at run time with
-  `NC_CPU_DISABLE=avx2,asimd`, off at build time with `-DNC_MLKEM_NATIVE=OFF`. Timing evidence
-  exists for x86_64 only; see `LIMITATIONS.md`. The Rust port and the pure-Python port are
-  unchanged.
+  Wycheproof vectors on both builds, differential test). Measured speed-up on the GitHub
+  runners: about 2.6x to 3.5x on x86_64 and 1.4x to 2.0x on arm64 (`src/mlkem/README.md`,
+  "Performance"). Off at run time with `NC_CPU_DISABLE=avx2,asimd`, off at build time with
+  `-DNC_MLKEM_NATIVE=OFF`. On windows-x86_64 the kernels are called with the System V
+  convention that upstream declares for them; a test checks that the Microsoft x64 callee-saved
+  registers are preserved. Timing evidence exists for x86_64 only; see `LIMITATIONS.md`. The
+  Rust port and the pure-Python port are unchanged.
 - `nc_cpu_features()` reports the new feature name `popcnt` (x86-64), which
   `NC_CPU_DISABLE` accepts as well.
 
