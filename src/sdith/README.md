@@ -111,6 +111,23 @@ Changes (outputs unchanged: all 12 KATs still match byte for byte):
   into branches; `div_rem_u32` (secret dividend, used to reduce the secret solution positions and in
   the mux encoding) had an `if (rem >= d)` per bit -> branch-free conditional subtract. No other `/`
   or `%` touches secret data (grepped: all remaining ones are on public dimensions/indices).
+- `ct/ct_rijndael.c` `aes128_nocarry_ct` (2026-12-22): the loop that prepares up to four counter
+  blocks computes `c = lo + i + b` from the secret-derived low half of the counter block. GCC 13.3
+  at `-O2` for AArch64 ran the loop on `c`, ended it by comparing `c` with `lo + i + n` and
+  addressed the three pointer arrays through `c` (memcheck on linux-arm64, `sdith_cat1_fast` and
+  `sdith_cat1_short`: one branch at `:326`, three stores at `:329` to `:331`). Iterations and
+  addresses were the same for every secret, but they were computed from secret-derived values.
+  `lo` now passes an optimisation barrier (`SDITH_CT_OPAQUE`, an empty `asm` statement) in every
+  iteration, so the public `b` stays the loop counter and the index. Outputs unchanged (all KATs).
+- `upstream/src/vole_expansion.c` `prover_midsize_to_fullsize_std_vole_ct_ref` (**local change to
+  an upstream file**, 2026-12-22): `sdith_sign` calls it with `out_u == in_u`, and the function
+  copied with `memcpy(out_u, in_u, ...)`, i.e. onto itself, which `memcpy` does not allow.
+  memcheck reported it where the call is not inlined ("Source and destination overlap in
+  memcpy", GCC 13.3 on linux-arm64; it was the fifth context of the two targets there and is a
+  memory-rule finding, not a timing one). The copy is skipped when the two pointers, both public,
+  are equal. After both changes: 0 contexts for `sdith_cat1_fast` and `sdith_cat1_short` with
+  GCC 13.3 and with zig 0.17.1 on linux-arm64 and linux-x86_64 (run [50995693591](https://github.com/dcasota/libnewciphers/actions/runs/50995693591);
+  `docs/CT_EVIDENCE.md`, section 1a).
 - `rsd.c` (keygen): the rejection test of the position sampler is computed branch-free and only the
   1-bit reject flag is declassified (see below).
 

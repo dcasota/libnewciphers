@@ -67,6 +67,16 @@ adds masked operations and moves the one declassification):
   consumption are the same for every key. Verified: the sampler against a model of the upstream
   loop on random seeds with `SUPPORT1_EXTRA_DRAWS` = 64 and = 0 (0 forces the completion loop),
   and all 300 KAT vectors with both values.
+- `ref/gf.c` `gf_carryless_mul` (**local change to an upstream file**, 2026-12-22): the two loops
+  that select one of four table entries with masks run `i` from 0 to 3 and compare it with two
+  secret bits of the multiplicand. GCC 13.3 at `-O2` for AArch64 ran these loops on the
+  secret-derived value `tmp - i` instead and ended them by comparing it with `tmp - 4`: four
+  iterations as before, but a jump on secret-derived operands (memcheck on linux-arm64: `hqc_1`,
+  `hqc_3`, `hqc_5`, 50 contexts each, at `gf.c:117` and `:130`; not with GCC 13.3 on x86-64, not
+  with clang). The secret bits now pass `CT_OPAQUE` in every iteration (`s1`, `s3`), so the
+  compiler keeps the public counter. No instruction is added and the result is unchanged (all
+  KATs). After the change: 0 contexts for the three targets with GCC 13.3 and with zig 0.17.1 on
+  linux-arm64 and linux-x86_64 (run [50995693591](https://github.com/dcasota/libnewciphers/actions/runs/50995693591); `docs/CT_EVIDENCE.md`, section 1a).
 - The message-derived sampling of `r1`, `r2`, `e` in encrypt (also the re-encryption in decaps, the
   target of the Guo-Hlauschek-Johansson-Lahr-Nilsson-Schroeder 2022 "Don't Reject This" timing
   attack on HQC round 3) uses `vect_generate_random_support2`, the fixed-iteration (Sendrier 2021,

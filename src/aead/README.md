@@ -199,6 +199,14 @@ verdict.
   operands, and memcheck reported it (target `aead_aes_gcm`). The loop was restructured: all
   four counter blocks of a pass are always written and the counter is advanced afterwards. No
   marking was added.
+  GCC 13.3 at `-O2` for AArch64 then did the same to the loop of four: it ran it on the counter
+  value `c + b` and ended it with a comparison against `c + 4` (memcheck on linux-arm64, target
+  `aead_aes_gcm`, 2 contexts, only with an IV that is not 96 bits long; `docs/CT_EVIDENCE.md`,
+  section 1a). Since 2026-12-22 the counter passes the optimisation barrier `AEAD_CT_OPAQUE` in
+  every iteration, so the compiler cannot run the loop on it and the public block index stays
+  the loop counter. The barrier emits no instruction; outputs are unchanged. Checked in the
+  machine code of GCC 13 for AArch64 (the exit is `cmp x1, 4`) and by memcheck with GCC 13.3
+  and zig 0.17.1 on linux-arm64 and linux-x86_64: 0 contexts (run [50995693591](https://github.com/dcasota/libnewciphers/actions/runs/50995693591)).
 
 Verification status:
 

@@ -265,8 +265,8 @@ static int batch_auto = 1;
  * the difference around instead of removing it: run 50636325336, docs/CT_EVIDENCE.md,
  * section 5e.) Priming does not make the two classes identical in what they read, it makes
  * them equal in how much; the remaining cure would be a pool in which the fixed secret is
- * stored 16 times as well. Priming is the default since 2026-12-22: without it the null
- * controls were flagged on six of the processors the evidence runs met (section 5e). The
+ * stored 16 times as well. Priming is the default since 2026-12-22: without it null
+ * controls were flagged on most of the processors the evidence runs met (section 5e). The
  * evidence in docs/CT_EVIDENCE.md up to section 5d was measured without it; "prime=0" is that
  * measurement loop, kept so that the old numbers can be reproduced and the two loops compared
  * on one machine (section 5f). The measurement loop exists twice in the program, once per

@@ -70,6 +70,9 @@ The full list of commits is on the release page of each version.
   static libraries are unchanged. The upstream API functions of SQIsign inside `nc_sqisign` no
   longer carry default visibility. The unexported version string `nc_common_shared_version` is
   no longer in the export table.
+- `ct_dudect` primes the key pool by default (`prime=0` selects the earlier measurement
+  loop); `ct_check` prints the ML-KEM / ML-DSA build that its hybrid, HPKE and `keys`
+  targets run.
 - **`NC_CPU_DISABLE` now applies to FAEST.** FAEST's accelerated code (AES-NI, AVX2 and
   PCLMULQDQ on x86-64, ARMv8 AES and NEON on AArch64) is selected through the shared CPU
   feature module like every other accelerated path; before, FAEST had a detection of its own
@@ -131,6 +134,16 @@ The full list of commits is on the release page of each version.
   DHKEM(P-256) and DHKEM(X25519), as the C library and the Rust port already did.
 
 ### Fixed
+
+- **AES-GCM, HQC, SDitH: no loop control derived from secret data with GCC 13 on AArch64.**
+  GCC 13.3 at `-O2` for AArch64 ran three small loops (`aead_gcm_ctr32`, HQC's
+  `gf_carryless_mul`, the counter loop of SDitH's AES-CTR) on a secret-derived value and
+  ended them by comparing two such values. Iteration counts and addresses did not depend on
+  the secret, but Valgrind reported the jumps (`docs/CT_EVIDENCE.md`, section 1a). The
+  secret operand now passes an optimisation barrier. Outputs are unchanged. Not affected:
+  the release binaries (built with zig) and GCC 13.3 on x86-64.
+- SDitH signing no longer calls `memcpy` with identical source and destination
+  (`prover_midsize_to_fullsize_std_vole_ct_ref`).
 
 - Rust port: the `nc_sqisign` crate did not compile on Linux and macOS (module paths through a
   non-existent directory); fixed, and the whole Rust workspace is now tested on Linux in CI
