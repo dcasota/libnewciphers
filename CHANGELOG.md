@@ -16,8 +16,9 @@ The full list of commits is on the release page of each version.
   instructions on AArch64. Every call chooses it at run time when the processor reports the
   instructions; otherwise the unchanged portable code runs. Results are bit-identical (every
   NIST vector on both, differential test). Measured on
-  the GitHub runners for 1 MB: about 5.6x to 6x on the Intel Xeon runners and the Linux and
-  Windows arm64 runners, 10x on the Apple M1 runner; less for short messages (`src/hash/README.md`, "Performance"). The
+  the GitHub runners for 1 MB: about 5.7x to 6.5x on the x86-64 runners with SHA-NI (AMD EPYC
+  9V74 in the final dry run; 5.3x to 7.1x on Intel Xeon and AMD EPYC runners in earlier ones)
+  and on the Linux and Windows arm64 runners, 9.5x to 14x on the Apple M1 runner; less for short messages (`src/hash/README.md`, "Performance"). The
   Intel macOS runner has no SHA-NI and keeps the portable code. Off at run time with
   `NC_CPU_DISABLE=sha_ni,sha2`, off at build time with `-DNC_HASH_HWACCEL=OFF`. SHA-384,
   SHA-512, SHA-3 and SHAKE are unchanged. The Rust port and the pure-Python backend are

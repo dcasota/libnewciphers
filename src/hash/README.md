@@ -66,32 +66,33 @@ The selection is reported by the private test entry points of `nc_hash_internal.
 ### Performance
 
 Measured by `test_hash bench` (ctest `hash_bench`) in the release dry run
-[50996729533](https://github.com/dcasota/libnewciphers/actions/runs/50996729533) of 2026-12-22
-(commit `7b5f919`, the first commit of this change; the code of `src/hash` is unchanged since),
-on the GitHub runner of each platform, binaries of the release compiler (zig 0.17.1). Method:
-`nc_hash_sha256()` one-shot, wall-clock time per call, median of 15 batches of at least 10 ms
-each; both compressions in the same process, the portable one selected with the test mask. The
-runners ran two tests at a time, so single values are noisy (windows-x86_64 most of all).
-Processor as the program read it.
+[51071896829](https://github.com/dcasota/libnewciphers/actions/runs/51071896829) of 2026-12-22
+(commit `6bb0bf6`, this change rebased onto `main` `93de135`; then rebased onto `bcde110`, whose
+changes are in the Rust port and CI only, and given a documentation commit), on the GitHub
+runner of each platform, binaries of the release compiler (zig 0.17.1). Method: `nc_hash_sha256()` one-shot, wall-clock time per call, median of 15
+batches of at least 10 ms each; both compressions in the same process, the portable one
+selected with the test mask. The runners ran two tests at a time, so single values are noisy.
+Processor as the program read it. GitHub assigns different machines from run to run: the dry
+runs of this change on earlier bases measured 5.3x to 7.1x at 1,000,000 bytes on Intel Xeon
+(Platinum 8573C, 8370C, 6975P-C, 6973P-C) and AMD EPYC 7763 runners, and 9.9x to 14.4x on the M1.
 
 MB/s, hardware / portable (speed-up):
 
 | Platform (runner) | Processor | 64 bytes | 1024 bytes | 16384 bytes | 1,000,000 bytes |
 |---|---|---|---|---|---|
-| linux-x86_64 (`ubuntu-24.04`) | Intel Xeon Platinum 8573C | 407 / 124 (3.28x) | 1441 / 270 (5.34x) | 1708 / 293 (5.83x) | 1736 / 292 (5.94x) |
-| windows-x86_64 (`windows-2022`) | Intel Xeon Platinum 8573C | 384 / 72 (5.30x) | 1188 / 166 (7.14x) | 1438 / 170 (8.47x) | 1468 / 244 (6.01x) |
-| macos-x86_64 (`macos-15-intel`) | Intel Core i7-8700B, **no SHA-NI** | - / 99 | - / 251 | - / 277 | - / 276 |
-| linux-arm64 (`ubuntu-24.04-arm`) | Arm, CPU part 0xd49 (Neoverse-N2) | 497 / 129 (3.86x) | 1456 / 272 (5.35x) | 1655 / 293 (5.65x) | 1666 / 294 (5.67x) |
-| windows-arm64 (`windows-11-arm`) | ARMv8 Family 8 Model D84 | 170 / 67 (2.52x) | 1037 / 235 (4.41x) | 1524 / 278 (5.48x) | 1570 / 281 (5.60x) |
-| macos-arm64 (`macos-15`) | Apple M1 (Virtual) | 606 / 87 (6.97x) | 1754 / 186 (9.44x) | 1969 / 203 (9.69x) | 1986 / 198 (10.02x) |
+| linux-x86_64 (`ubuntu-24.04`) | AMD EPYC 9V74 | 482 / 125 (3.87x) | 1542 / 259 (5.95x) | 1786 / 278 (6.42x) | 1803 / 279 (6.45x) |
+| windows-x86_64 (`windows-2022`) | AMD EPYC 9V74 | 479 / 118 (4.06x) | 1545 / 258 (5.99x) | 1802 / 280 (6.43x) | 1821 / 282 (6.46x) |
+| macos-x86_64 (`macos-15-intel`) | Intel Core i7-8700B, **no SHA-NI** | - / 93 | - / 220 | - / 261 | - / 246 |
+| linux-arm64 (`ubuntu-24.04-arm`) | Arm, CPU part 0xd49 (Neoverse-N2) | 498 / 129 (3.86x) | 1456 / 272 (5.35x) | 1655 / 293 (5.65x) | 1662 / 294 (5.66x) |
+| windows-arm64 (`windows-11-arm`) | ARMv8 Family 8 Model D49 | 172 / 71 (2.43x) | 1080 / 246 (4.40x) | 1617 / 290 (5.57x) | 1663 / 293 (5.67x) |
+| macos-arm64 (`macos-15`) | Apple M1 (Virtual) | 526 / 90 (5.85x) | 1603 / 179 (8.94x) | 1958 / 193 (10.15x) | 1919 / 201 (9.54x) |
 
-Long messages: about 5.6x to 6x on the Xeon and the two other ARM runners, 10x on the Apple M1.
-Short messages gain less, because the call itself (context set-up, padding, wiping) is not
-accelerated: 32 bytes, 1.9x to 4.9x. The Intel macOS runner has no SHA-NI and runs the
+Long messages: about 5.7x to 6.5x on the x86-64 and the two other ARM runners, 9.5x on the
+Apple M1. Short messages gain less, because the call itself (context set-up, padding, wiping)
+is not accelerated: 32 bytes, 1.8x to 4.7x. The Intel macOS runner has no SHA-NI and runs the
 portable code (as the `cpu` test of earlier dry runs already showed, `LIMITATIONS.md`); the
-SHA-NI code was therefore executed on two x86-64 runners (both an Intel Xeon Platinum 8573C)
-and on the developer machine (Intel Core i9-13905H, MinGW-w64 GCC 13.2 and clang 16: 6.1x and
-6.9x at 1,000,000 bytes).
+SHA-NI code was executed on the two other x86-64 runners and on the developer machine (Intel
+Core i9-13905H, MinGW-w64 GCC 13.2 and clang 16: 6.1x and 6.9x at 1,000,000 bytes).
 
 ## Behaviour worth knowing
 
@@ -148,18 +149,26 @@ measurements below are the evidence for the processors that were measured.
   `kdf_hkdf_sha256_null` now force the portable compression. Where a machine has no hardware
   compression, the `_hw` targets print so and measure the portable code again.
 
-Results (`docs/CT_EVIDENCE.md`, section 11; `ct-evidence` run 50998368515 on commit `7b5f919`):
+Results (`docs/CT_EVIDENCE.md`, section 11; `ct-evidence` run 51071917399, `ci` run 51071917310
+and release dry run 51071896829, all on commit `6bb0bf6`, the change rebased onto `main` `93de135`):
 
+- Machine-code audit: passed in the four C jobs of `ci` (GCC and clang on linux-x86_64, GCC
+  on linux-arm64, MinGW GCC on windows-x86_64) and in the six release builds (zig 0.17.1),
+  on x86-64 ELF, COFF and Mach-O and AArch64 ELF, COFF and Mach-O. In each release build the
+  function has two conditional branches, the test of the block count before the loop and the
+  loop branch on it.
 - Valgrind 3.28.1, normal mode, on linux-arm64 with zig 0.17.1 and with GCC 13.3: 0 contexts on
   all six targets, the `_hw` ones on the ARMv8 SHA-256 instructions. On linux-x86_64 (zig and
   GCC 13.3) `hash`, `kdf_hmac`, `kdf_hkdf` have 0 contexts, and the `_hw` targets are "not
-  available here": under memcheck the program does not see SHA-NI. For the SHA-NI
-  code the machine-code audit takes the place of memcheck.
+  available here": under memcheck the program does not see SHA-NI. For the SHA-NI code the
+  machine-code audit takes the place of memcheck.
 - dudect, release compiler, three runs at the level `normal` on each of the six release
-  platforms: no SHA-256 target above the threshold of 4.5 (largest max|t| 3.46, on the Intel
-  macOS runner, which has no SHA-NI and measured the portable code in its `_hw` rows; largest on
-  the hardware compression 3.14, windows-x86_64). For the SHA-NI code these are measurements on Intel Xeon server processors of the GitHub
-  runners only.
+  platforms, and four analysis passes with 100,000 samples: no hardware (`_hw`) target above
+  the threshold of 4.5 in any run or pass (largest 3.64, linux-arm64). Two portable targets,
+  whose code is unchanged, were above it in one pass of four each (`kdf_hkdf_sha256` 4.52 on
+  windows-x86_64, `kdf_hmac_sha256` 7.89 on windows-arm64), in passes where targets without a
+  secret were flagged as well (`docs/CT_EVIDENCE.md`, sections 5e and 11). The SHA-NI code was measured on two runner
+  processors (Intel Xeon Platinum 8573C, AMD EPYC 9V74).
 - Strict and audit modes were not run for the new targets.
 
 ## Tests

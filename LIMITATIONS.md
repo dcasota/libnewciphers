@@ -607,8 +607,9 @@ has the details and the sources.
   nor memcheck sees the timing of the instructions themselves: Intel documents the SHA
   instructions as data operand independent timing, on Ice Lake and later only with the mode bit
   DOITM set by the operating system, which the library does not do; for the ARMv8 instructions
-  no such statement is relied on. dudect measured the SHA-NI code on Intel Xeon server
-  processors of the GitHub runners only. The Intel macOS runner has no SHA-NI,
+  no such statement is relied on. dudect measured the SHA-NI code on two runner
+  processors only (Intel Xeon Platinum 8573C, AMD EPYC 9V74); for AMD processors no vendor
+  statement on instruction timing is cited. The Intel macOS runner has no SHA-NI,
   so the release dry run executed the SHA-NI code on two of the six platforms only.
 - **HMAC accepts a key of any length, including 0,** and HKDF does not stretch a weak
   secret. Key strength, one tag length per key and distinct `info` values are the caller's

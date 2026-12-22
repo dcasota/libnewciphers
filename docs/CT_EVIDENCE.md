@@ -2917,19 +2917,21 @@ and `kdf_hkdf_sha256_null` force the portable compression, and four targets were
 measure the portable code again). Other targets that hash with SHA-256 (`hpke_*`, `keys`,
 `hybrid_*`) run whatever the library selects.
 
-Run: `ct-evidence` [50998368515](https://github.com/dcasota/libnewciphers/actions/runs/50998368515)
-(workflow_dispatch on commit `7b5f919`, levels `normal` / `extreme`; that commit was on the
-`main` of 2026-12-22 before the AES-GCM, HQC and SDitH changes of `75ee889`, and was then
-rebased onto them as `ae99960` without a change to `src/hash`, `tests/test_hash.c` or the
-harness parts of this section). The dudect jobs of this run used the measurement loop without
-pool priming, the default before `205d781`.
+Run: `ct-evidence` [51071917399](https://github.com/dcasota/libnewciphers/actions/runs/51071917399)
+(pull request run on commit `6bb0bf6`, this change rebased onto `main` `93de135`; levels
+`normal` and, for the four analysis passes, `thorough`; runs 1 and 2 and passes 1 and 2 prime
+the pool, run 3 and passes 3 and 4 use the unprimed loop of the evidence before 2026-12-22,
+the control of section 5). The change was then rebased onto `bcde110` (Rust and CI changes of
+`main`, nothing in the C library, its tests or the harness) and given a documentation commit.
+Earlier runs on earlier bases found the same for the SHA-256 targets (50998368515 on
+`7b5f919`, 51044071700 on `3e46bb8`, 51061544721 on `b5780ab`).
 
 **Valgrind 3.28.1, normal mode, `-O2 -g`** (108 targets in each job):
 
 | Job | `hash` | `hash_hw` | `kdf_hmac` | `kdf_hmac_hw` | `kdf_hkdf` | `kdf_hkdf_hw` | whole job |
 |---|---|---|---|---|---|---|---|
 | linux-arm64, zig 0.17.1 | 0 | 0 | 0 | 0 | 0 | 0 | 99 with 0 contexts, 1 known residual (SQIsign), 8 not available (FAEST x86 targets), 0 not acceptable |
-| linux-arm64, GCC 13.3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 not acceptable: the six GCC findings of section 1a (`aead_aes_gcm`, `hqc_*`, `sdith_*`), not in `nc_hash`, fixed on `main` by `75ee889` after this commit |
+| linux-arm64, GCC 13.3 | 0 | 0 | 0 | 0 | 0 | 0 | the same |
 | linux-x86_64, zig 0.17.1 | 0 | not available | 0 | not available | 0 | not available | 104 with 0 contexts, 1 known residual, 3 not available |
 | linux-x86_64, GCC 13.3 | 0 | not available | 0 | not available | 0 | not available | the same |
 
@@ -2938,23 +2940,47 @@ memcheck: Valgrind executes `SHA256H`, `SHA256H2`, `SHA256SU0` and `SHA256SU1` a
 `HWCAP_SHA2` (section 1a). **On x86-64 the SHA-NI code cannot be checked with Valgrind**: the
 runners have SHA-NI (`sha_ni` in the job's `lscpu`), but under memcheck the program does not
 see it (the CPUID that Valgrind presents does not report it), so the library selects the
-portable compression and the `_hw` targets end with "not available here". For the SHA-NI code the
-machine-code audit below takes the place of memcheck, and dudect measures it.
+portable compression and the `_hw` targets end with "not available here". For the SHA-NI code
+the machine-code audit below takes the place of memcheck, and dudect measures it.
 
 **dudect, binaries of the release compiler (zig 0.17.1), level `normal`, three runs per
-platform** (max|t| of each of the three runs; threshold 4.5):
+platform** (max|t| of runs 1 / 2 / 3; threshold 4.5). Processors: Intel Xeon Platinum 8573C
+(linux-x86_64), AMD EPYC 9V74 (windows-x86_64), Intel Core i7-8700B (macos-x86_64, no
+SHA-NI), Neoverse-N2 (linux-arm64), the Windows and macOS arm64 runners as in section 1a.
 
 | Platform | `hash_sha256` | `hash_sha256_hw` | `kdf_hmac_sha256` | `kdf_hmac_sha256_hw` | `kdf_hkdf_sha256` | `kdf_hkdf_sha256_hw` |
 |---|---|---|---|---|---|---|
-| linux-x86_64 | 0.55 / 1.54 / 1.16 | 0.97 / 0.35 / 1.38 | 1.45 / 1.54 / 1.37 | 1.98 / 0.94 / 2.74 | 0.94 / 1.40 / 1.24 | 1.54 / 0.94 / 2.91 |
-| windows-x86_64 | 1.42 / 1.10 / 1.52 | 1.69 / 1.45 / 3.14 | 1.21 / 2.56 / 1.86 | 1.20 / 1.05 / 0.81 | 2.02 / 1.46 / 1.12 | 0.58 / 1.32 / 1.85 |
-| macos-x86_64 (no SHA-NI: portable in both) | 1.01 / 2.80 / 1.48 | 0.56 / 1.32 / 1.97 | 1.87 / 2.33 / 1.99 | 0.81 / 1.41 / 1.88 | 1.55 / 1.52 / 1.96 | 3.46 / 2.39 / 0.51 |
-| linux-arm64 | 1.34 / 0.89 / 0.82 | 1.28 / 1.36 / 0.80 | 2.00 / 1.60 / 1.55 | 1.44 / 1.82 / 0.62 | 0.86 / 1.05 / 1.79 | 1.03 / 2.92 / 0.58 |
-| windows-arm64 | 0.86 / 2.68 / 2.28 | 1.09 / 0.39 / 0.48 | 2.33 / 0.69 / 0.91 | 1.98 / 1.54 / 1.12 | 1.11 / 1.11 / 1.24 | 1.98 / 1.14 / 2.00 |
-| macos-arm64 | 1.13 / 1.83 / 1.93 | 2.21 / 1.12 / 1.34 | 1.40 / 0.90 / 1.32 | 1.70 / 1.92 / 1.51 | 2.46 / 2.84 / 0.80 | 2.43 / 1.60 / 2.42 |
+| linux-x86_64 | 1.22 / 1.11 / 0.74 | 0.65 / 2.83 / 2.04 | 1.57 / 1.29 / 1.92 | 0.91 / 0.89 / 2.59 | 1.93 / 2.72 / 0.74 | 1.68 / 1.35 / 1.47 |
+| windows-x86_64 | 0.67 / 1.04 / 1.18 | 0.34 / 0.93 / 1.55 | 1.76 / 2.35 / 1.94 | 0.92 / 2.85 / 1.29 | 3.61 / 1.29 / 1.50 | 0.30 / 1.64 / 2.32 |
+| macos-x86_64 (no SHA-NI: portable in both) | 1.30 / 1.95 / 1.04 | 2.11 / 2.43 / 1.92 | 1.92 / 1.86 / 1.75 | 1.49 / 1.18 / 1.26 | 2.17 / 1.28 / 1.49 | 1.08 / 0.96 / 2.03 |
+| linux-arm64 | 1.60 / 0.68 / 2.27 | 1.34 / 2.24 / 0.95 | 0.68 / 1.36 / 1.53 | 0.95 / 1.32 / 1.94 | 0.93 / 0.76 / 0.73 | 1.17 / 1.71 / 1.79 |
+| windows-arm64 | 2.10 / 1.23 / 0.91 | 0.99 / 0.41 / 1.95 | 1.18 / 1.08 / 1.94 | 0.73 / 0.67 / 1.66 | 0.75 / 2.84 / 2.90 | 1.37 / 2.30 / 0.57 |
+| macos-arm64 | 0.90 / 0.99 / 1.71 | 1.48 / 0.81 / 1.66 | 1.34 / 0.56 / 2.10 | 2.46 / 1.28 / 1.18 | 1.08 / 2.65 / 1.27 | 1.36 / 1.29 / 2.54 |
 
+**Analysis passes** (four passes with 100,000 samples, level `thorough`; max|t| of passes
+1 / 2 / 3 / 4; the SHA-256 targets except `kdf_hkdf_sha256` were added to the pass list by this
+change, after `hash_sha256` (6.35) and `kdf_hmac_sha256_hw` (6.09) were above the threshold
+once each, in the unprimed run 3 on windows-x86_64 of run 51061544721, together with public-only
+controls such as `mlkem_768_decaps_public` at 15.37):
 
-No SHA-256 target was flagged on any platform. On macos-x86_64 the runner has no SHA-NI, so
+| Platform | `hash_sha256` | `hash_sha256_hw` | `kdf_hmac_sha256` | `kdf_hmac_sha256_hw` | `kdf_hkdf_sha256` | `kdf_hkdf_sha256_hw` | `kdf_hkdf_sha256_null` |
+|---|---|---|---|---|---|---|---|
+| linux-x86_64 | 1.83 / 1.52 / 1.24 / 1.35 | 1.08 / 0.79 / 3.05 / 1.81 | 1.28 / 0.47 / 2.07 / 0.79 | 1.66 / 1.42 / 0.63 / 1.92 | 0.34 / 1.29 / 0.75 / 1.70 | 1.01 / 1.78 / 1.77 / 1.82 | 2.03 / 1.03 / 2.84 / 1.99 |
+| windows-x86_64 | 1.64 / 1.07 / 2.47 / 1.37 | 2.30 / 1.05 / 2.89 / 1.32 | 3.89 / 1.45 / 0.90 / 0.81 | 1.47 / 1.09 / 2.24 / 1.49 | 1.92 / **4.52** / 1.63 / 1.36 | 0.36 / 2.56 / 1.58 / 3.31 | 2.93 / 1.42 / 1.79 / 1.60 |
+| macos-x86_64 | 2.58 / 2.05 / 1.32 / 1.25 | 2.17 / 2.07 / 0.93 / 1.86 | 1.50 / 0.81 / 1.22 / 1.50 | 1.62 / 2.17 / 1.32 / 2.00 | 1.06 / 2.38 / 1.65 / 2.36 | 0.56 / 0.49 / 1.53 / 1.77 | 2.64 / 0.82 / 0.70 / 3.03 |
+| linux-arm64 | 0.80 / 1.25 / 1.86 / 2.18 | 3.64 / 1.40 / 2.10 / 1.06 | 0.72 / 2.25 / 1.43 / 1.61 | 2.77 / 0.91 / 1.04 / 2.14 | 2.91 / 2.43 / 2.43 / 0.77 | 1.81 / 2.08 / 2.20 / 1.44 | 1.34 / 0.76 / 1.24 / 1.57 |
+| windows-arm64 | 1.58 / 1.77 / 2.96 / 4.18 | 2.14 / 0.71 / 1.60 / 0.85 | 2.42 / 2.17 / **7.89** / 1.59 | 1.39 / 2.34 / 1.64 / 1.92 | 1.07 / 1.69 / 1.22 / 1.20 | 1.66 / 1.08 / 1.03 / 1.61 | 1.01 / 1.69 / 1.14 / 3.11 |
+| macos-arm64 | 1.58 / 1.56 / 2.51 / 0.96 | 1.34 / 1.28 / 1.89 / 1.88 | 1.27 / 1.78 / 1.21 / 2.08 | 1.30 / 0.59 / 1.00 / 0.70 | 2.72 / 0.98 / 1.91 / 1.06 | 3.35 / 1.53 / 1.70 / 0.38 | 1.56 / 1.51 / 1.26 / 0.61 |
+
+No hardware (`_hw`) target was above the threshold in any run or pass (largest 3.64,
+`hash_sha256_hw`, pass 1 on linux-arm64). Two values of portable targets, whose code this change
+does not alter, were above it once each: `kdf_hkdf_sha256` 4.52 in pass 2 on windows-x86_64 and
+`kdf_hmac_sha256` 7.89 in the unprimed pass 3 on windows-arm64. Each is one pass of four (the other
+three at most 3.89 and 2.42), and in the same pass of the same job targets that handle no secret
+were flagged too (pass 2 on windows-x86_64: `mlkem_768_decaps_public` 34.48 and the null control
+`mlkem_1024_decaps_null` 5.85; pass 3 on windows-arm64: `uov_ip_sign_null`,
+`mlkem_768_decaps_public`, `hpke_mlkem1024_p384_open_public`), the pattern that section 5e shows to come from the
+machine and the measurement, not from a secret. On macos-x86_64 the runner has no SHA-NI, so
 its `_hw` rows measured the portable code a second time (the program printed so).
 
 **Machine-code audit (ctest `hash_hw_disasm`, `tools/ct/disasm_audit.py`).** Because the SHA-NI
@@ -2995,12 +3021,17 @@ pointer plus a constant or a counter. Checked locally (MinGW GCC 13.2, clang 16;
 registered wherever the hardware compression is compiled (GCC or clang, x86-64 or AArch64) and
 Python 3 and a disassembler are found, except in sanitizer builds (`-fsanitize=` in `CMAKE_C_FLAGS`:
 AddressSanitizer adds a shadow-memory load and a branch to every access, so the code would not
-be that of a normal build; the first CI run of the audit flagged exactly these in the ASan job); `NC_HASH_REQUIRE_DISASM_AUDIT=ON` makes their absence a
-configuration error. The C jobs of `ci` (GCC and clang on linux-x86_64, GCC on linux-arm64,
+be that of a normal build; the first CI run of the audit flagged exactly these in the ASan job);
+`NC_HASH_REQUIRE_DISASM_AUDIT=ON` makes their absence a configuration error. The C jobs of `ci` (GCC and clang on linux-x86_64, GCC on linux-arm64,
 MinGW GCC on windows-x86_64) and the six zig builds of the release workflow
 (`tools/release/build.sh`, `NC_REQUIRE_DISASM_AUDIT`, default `ON`) set it, so there the
-audit always runs. It audits the code for both instruction sets on every platform that
-compiles it, including macos-x86_64, whose runner has no SHA-NI and never executes it.
+audit always runs. Each build audits the code of its own instruction set, also on
+macos-x86_64, whose runner has no SHA-NI and never executes it. On commit `6bb0bf6` it passed
+in the four C jobs of `ci` run 51071917310 (llvm-objdump 18 on Linux, llvm-objdump of the LLVM
+installation on Windows) and in the six builds of the release dry run 51071896829: x86-64 ELF
+(189 instructions), COFF (211) and Mach-O (189), AArch64 ELF and COFF (140 each) and Mach-O
+(138), each with two conditional branches, the test of the block count before the loop and the
+loop branch on it.
 
 What the audit cannot show: how long each instruction takes. It reads the instructions the
 processor runs, not their timing. Intel lists `SHA256RNDS2`, `SHA256MSG1` and `SHA256MSG2`, the vector
@@ -3013,8 +3044,11 @@ Timing ISA Guidance" (ID 768873, updated 2026-11-13), on processors that enumera
 Core from Ice Lake, Intel Atom from Gracemont) this holds when the bit
 `IA32_UARCH_MISC_CTL[DOITM]` is set; processors that do not enumerate it behave as if it were
 set. Setting the bit is a privileged operation of the operating system; the library does not
-set it and cannot see whether it is set. The x86-64 runners of the measurements (Xeon Platinum
-8573C, 8370C, Xeon 6975P-C) are server processors of Ice Lake or later generations. For AArch64, Arm defines
+set it and cannot see whether it is set. The Intel runner that executed the SHA-NI code in dudect
+(Xeon Platinum 8573C, linux-x86_64) is a server processor of an Ice Lake or later generation.
+The dudect job of windows-x86_64 and both x86-64 jobs of the release dry run ran on an AMD EPYC
+9V74 (it has SHA-NI): Intel's list does not apply to it, and this document cites no statement of
+AMD on the timing of these instructions. For AArch64, Arm defines
 `PSTATE.DIT`; the library does not set it, and this document does not establish which
 instructions Arm's DIT guarantee covers. Intel also says that the list does not cover power,
 thermal or frequency side channels.
@@ -3022,9 +3056,9 @@ thermal or frequency side channels.
 What this section does not show: memcheck does not see instruction latency; the
 SHA-NI code has the audit above instead of a memcheck run (the audit, like memcheck, checks
 branches and addresses, not instruction timing). dudect on shared runners can only fail to find a
-difference; the SHA-NI code was measured on one kind of x86-64 processor (Intel Xeon Platinum
-8573C on the linux-x86_64 and windows-x86_64 runners) and the ARMv8 code on the arm64 runners
-of linux, windows and macOS. Strict and audit modes were not run for the new targets.
+difference; the SHA-NI code was measured on two x86-64 processors (Intel Xeon Platinum 8573C,
+linux-x86_64; AMD EPYC 9V74, windows-x86_64) and the ARMv8 code on the arm64 runners of
+linux, windows and macOS. Strict and audit modes were not run for the new targets.
 
 ## Residual leakage (known, documented)
 
