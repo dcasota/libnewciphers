@@ -105,8 +105,9 @@ Python test files. The whole suites ran on the pull-request checks.
 Every test that was run passed. Not applicable: the ACVP Ascon tests whose lengths in bits are
 not whole bytes (the interface takes byte strings; `tests/kat/ascon/README.md`). Not imported:
 the ACVP set `X-WING-encapDecap-1.0`, whose expected values contradict FIPS 203 and
-draft-connolly-cfrg-xwing-kem-11 (`tests/kat/hybrid/README.md` lists the 25 encapsulation and
-10 decapsulation tests concerned).
+draft-connolly-cfrg-xwing-kem-11 because of a defect in the ACVP test generator
+(`tests/kat/hybrid/README.md` lists the 25 encapsulation and 10 decapsulation tests concerned
+and the evidence).
 
 Carried over from the audit of the sixteen schemes (commit `42ab79c`), not repeated on the
 tree with the new libraries:

@@ -235,7 +235,7 @@
   "acvp:HMAC-SHA-1-2.0": {"status": "not applicable", "reason": "SHA-1 is not implemented (include/nc_hash.h)"},
   "acvp:HMAC-SHA2-512-224-1.0": {"status": "not applicable", "reason": "SHA-512/224 is not implemented (include/nc_hash.h)"},
   "acvp:HMAC-SHA2-512-224-2.0": {"status": "not applicable", "reason": "SHA-512/224 is not implemented (include/nc_hash.h)"},
-  "acvp:X-WING-encapDecap-1.0": {"status": "not imported (upstream data contradict the specifications)", "reason": "at ACVP-Server commit c719d09: eseed[0..31] is zero in all 25 encapsulation tests although the ML-KEM part of ct encrypts another m; the 5 'modified ctM' tests expect the key without the FIPS 203 implicit rejection; the 5 'modified ctX' tests match no draft-11 combiner of the given ct (tests/kat/hybrid/README.md)"}
+  "acvp:X-WING-encapDecap-1.0": {"status": "not imported (defect in the upstream data)", "reason": "ACVP-Server c719d09 test generator defect, the library follows FIPS 203 and draft-11: the 10 modified-ciphertext tests (tcId 26-30, 32, 33, 36, 39, 40) expect the shared secret of the unmodified ciphertext (the generator never decapsulates the modified one, so 'modified ctM' expects no implicit rejection); in the 25 encapsulation tests eseed[0..31] is zero, not the m that made ct (tests/kat/hybrid/README.md)"}
  },
  "external_suites_none": {
   "accordion": "no Wycheproof file or ACVP directory of the catalogue concerns HCTR2 or its variants",

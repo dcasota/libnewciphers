@@ -184,7 +184,7 @@ Per algorithm, the catalogue entries that `external_suites` in the configuration
 | hpke | Wycheproof | `hpke_x25519_decrypt_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_x25519_decrypt_test.txt |
 | hpke | Wycheproof | `hpke_x25519_encap_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_x25519_encap_test.txt |
 | hpke | Wycheproof | `hpke_x25519_sequence_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_x25519_sequence_test.txt |
-| hybrid | ACVP | `X-WING-encapDecap-1.0` | not imported (upstream data contradict the specifications) | at ACVP-Server commit c719d09: eseed[0..31] is zero in all 25 encapsulation tests although the ML-KEM part of ct encrypts another m; the 5 'modified ctM' tests expect the key without the FIPS 203 implicit rejection; the 5 'modified ctX' tests match no draft-11 combiner of the given ct (tests/kat/hybrid/README.md) |
+| hybrid | ACVP | `X-WING-encapDecap-1.0` | not imported (defect in the upstream data) | ACVP-Server c719d09 test generator defect, the library follows FIPS 203 and draft-11: the 10 modified-ciphertext tests (tcId 26-30, 32, 33, 36, 39, 40) expect the shared secret of the unmodified ciphertext (the generator never decapsulates the modified one, so 'modified ctM' expects no implicit rejection); in the 25 encapsulation tests eseed[0..31] is zero, not the m that made ct (tests/kat/hybrid/README.md) |
 | hybrid | ACVP | `X-WING-keyGen-1.0` | in repository, read | tests/kat/hybrid/acvp_xwing_keygen.txt |
 | kdf | Wycheproof | `hkdf_sha1_test.json` | not applicable | SHA-1 is not implemented (include/nc_hash.h) |
 | kdf | Wycheproof | `hkdf_sha256_test.json` | in repository, read | tests/kat/kdf/hkdf_sha256_test.json |
