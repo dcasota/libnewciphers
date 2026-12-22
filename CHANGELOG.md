@@ -92,6 +92,20 @@ The full list of commits is on the release page of each version.
   calls into the SysV assembly). `ct_check` and
   `ct_dudect` have `_native` ML-DSA targets; their existing ML-DSA targets now always run the
   portable code.
+- Development: the Claude Code project skill `integration-hardening`
+  (`.claude/skills/integration-hardening/`) and the workflow `integration-hardening.yml` for
+  the OpenSSL provider. Reading parts: a shared-state audit of the provider sources (writes
+  to a reference-counted key that an entry point can reach after the key is shared, with the
+  chain to the write and the readers), proposals of life-cycle and concurrent mutator tests,
+  and a comparison of the parameters and TLS capabilities the provider offers with OpenSSL's
+  own implementation of the same algorithms. Run parts, on GitHub: the provider and its tests
+  against OpenSSL 3.0.22, 3.2.6, 3.4.8, 3.5.10, 3.6.5, 4.0.4 and 4.1.1 with GCC and clang, and
+  under ThreadSanitizer and AddressSanitizer + UndefinedBehaviorSanitizer against OpenSSL
+  3.5.10 and 4.1.1 built with the same sanitizer. Weekly, by hand and on pull requests that
+  change the provider; not a required check (`docs/CI.md`). Run against the provider sources
+  before keys became immutable, it reports the defects fixed then (immutable keys, DTLS 1.3,
+  `security-category`). No library or provider code changed. `tools/ci/build-openssl.sh`
+  takes optional Configure options for the instrumented builds.
 
 ### Changed
 
