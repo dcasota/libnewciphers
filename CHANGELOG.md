@@ -19,6 +19,16 @@ The full list of commits is on the release page of each version.
 
 ### Changed
 
+- **`NC_CPU_DISABLE` now applies to FAEST.** FAEST's accelerated code (AES-NI, AVX2 and
+  PCLMULQDQ on x86-64, ARMv8 AES and NEON on AArch64) is selected through the shared CPU
+  feature module like every other accelerated path; before, FAEST had a detection of its own
+  and ignored the variable. `NC_CPU_DISABLE=avx2` gives FAEST its SSE2 field arithmetic and
+  AES-NI, `NC_CPU_DISABLE=aes` or `all` its portable code. Mind the cost: without AES
+  instructions FAEST uses a C AES that is slower by two orders of magnitude (one signature
+  0.7 s to 80 s instead of milliseconds; on Windows the AES of the operating system is used
+  and the difference is small). Keys, signatures and known answers do not depend on the
+  selection. A process that already set `NC_CPU_DISABLE` for AES-GCM gets the slower FAEST
+  with this version.
 - **ML-DSA: every signing function refuses a secret key in which a coefficient of s1 or s2 is
   outside [-eta, eta].** Affected: `sign`, `sign_ctx`, `sign_ctx_deterministic`,
   `sign_internal`, `hash_sign_digest`, `hash_sign_digest_deterministic`, `sign_extmu` and
