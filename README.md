@@ -1206,7 +1206,7 @@ public block count, so the loop was restructured.
 After P-521 and an Ed25519 library that the tree held for a short time were removed, the
 targets whose code that removal touched (`keys`, `keys_env`, `ecdh_p256`, `ecdh_p384`,
 `hpke_p256`, `hpke_mlkem1024_p384`, `x25519`) were run again with GCC in normal mode:
-Valgrind reports nothing for any of them. `ct_check` has 77 targets and `ct_dudect` 78.
+Valgrind reports nothing for any of them. `ct_check` has 96 targets since the FAEST update (77 before) and `ct_dudect` 78.
 
 Limits of these measurements: the strict mode and the marking audit were not run on the
 new targets, and with GCC and clang the 55 older targets were not run again on the tree that
@@ -1226,7 +1226,8 @@ code into a secret-dependent jump, which was found this way and fixed.
 
 **arm64 (2026-12-20).** Both checks have now run on arm64, on GitHub-hosted machines
 (shared virtual machines, not dedicated hardware). Valgrind on linux-arm64 with the release
-compiler: nothing on 76 of the 77 targets, SQIsign as above, the same as on x86-64. With
+compiler: nothing on any target but SQIsign, as on x86-64 (76 of 77 targets; 87 of 96
+after the FAEST update, the other eight being x86 code that cannot run there). With
 GCC 13.3 on arm64 six targets (`aead_aes_gcm`, `hqc_1`, `hqc_3`, `hqc_5`,
 `sdith_cat1_fast`, `sdith_cat1_short`) have reports that GCC 13.3 on x86-64 does not have:
 loops that this compiler ends by comparing two values derived from the same secret. The

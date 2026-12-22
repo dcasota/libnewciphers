@@ -270,8 +270,41 @@ New on arm64, beyond the architecture itself:
   ran (Valgrind keeps `HWCAP_AES` and `HWCAP_PMULL` visible, table above). 0 contexts with
   both compilers. This closes the item "the ARM hardware backend of `nc_aead`" of section 6
   for memcheck.
-- **FAEST's generic AES**, which is what `linux-arm64` and `macos-arm64` run (section 5a):
-  the four FAEST targets report 0 contexts on arm64 with both compilers.
+- **FAEST's generic AES**, which is what `linux-arm64` and `macos-arm64` ran with faest-ref
+  3.0.0 (section 5a): the four FAEST targets report 0 contexts on arm64 with both
+  compilers. That code has been replaced; the next paragraph has the new one.
+
+**After the FAEST update: 96 targets, and the ARM code of FAEST under memcheck.** Run
+50958713973 (`d9c42a2` on `main` at `366fb97`) is the first on the tree with faest-ref 3.1.0,
+on which `ct_check` lists 96 targets, 23 of them FAEST (section 8a). Valgrind 3.28.1 from the
+same pinned build, the two compilers as above:
+
+| Platform | CPU as reported | Compiler | 0 contexts, exit code 0 | SQIsign (known residual) | Forced implementation not on this processor | Findings |
+|---|---|---|---|---|---|---|
+| `linux-arm64` | Neoverse-N2 | zig 0.17.1 (clang 22.1.8) | 87 of 96 | 8,289 contexts | 8 | none |
+| `linux-arm64` | Neoverse-N2 | GCC 13.3.0 | 81 of 96 | 14,641 contexts | 8 | the six of the table above, with the same context counts (2, 50, 50, 50, 5, 5) |
+| `linux-x86_64` | AMD EPYC 7763 64-Core Processor | zig 0.17.1 (clang 22.1.8) | 95 of 96 | 9,459 contexts | 0 | none |
+| `linux-x86_64` | AMD EPYC 9V74 80-Core Processor | GCC 13.3.0 | 95 of 96 | 14,404 contexts | 0 | none |
+
+- **The ARMv8 AES and NEON code of FAEST is clean under memcheck with both compilers.**
+  The nine FAEST targets that leave the selection to the library (`faest_128s`,
+  `faest_128f`, `faest_em_128s`, `faest_em_128f`, `faest_192f`, `faest_256f`,
+  `faest_em_192f`, `faest_em_256f`, `faest_128f_ext`) print
+  `fields=neon aes=armv8-aes simd=neon` on the arm64 runner and report 0 contexts with exit
+  code 0; the six `_portable` targets print `fields=u64 aes=c simd=c` and are clean as
+  well. This is the Valgrind run that section 8e lists as missing for ARM. It is one
+  machine, normal mode only.
+- **Eight targets measure nothing on arm64, and the table says so:** the `_sse2` and `_avx2`
+  targets of FAEST end with exit code 2 because the processor does not have the
+  implementation. `tools/ct/ct_results.py` lists them as "not available here" and counts
+  them separately; any other exit code than 0 is still a failure of the job.
+- **On x86_64 all 23 FAEST targets are clean with both compilers**, the plain and `_avx2`
+  targets with `fields=avx2 aes=aesni+avx2 simd=avx2`, `_sse2` with
+  `fields=sse2 aes=aesni simd=sse2`. That includes `faest_192f` and `faest_192f_avx2` built
+  with zig, which Valgrind 3.20 could not execute (section 8b): Valgrind 3.28.1 runs them
+  to the end, exit code 0, 0 contexts. GCC 13.3 is new for the FAEST 3.1.0 code as well.
+- Every other number is the one of the table further up: no change in the 73 targets that
+  are not FAEST.
 
 **The instrumented build has the optimisation level of the release archives.** Earlier
 versions of this file and of `tools/release/README.md` said that the instrumented build uses
@@ -971,12 +1004,14 @@ builds the head commit merged into the base branch; the last column names that b
 | 50640696661 | `5019d5e` | base `169e56f` | 73 | priming in its final form, on all six platforms | complete; **the tables of this section** |
 | 50648117602 | `740731f` | base `364b38a` (`main` with the CPU detection module, which `nc_aead` uses) | 78 | null controls for the symmetric targets | complete; see "The repetition on the current `main`" |
 | 50660430535 | `5b1ed03` | base `a35433d` | 78 | nothing in the harness; analysis passes at the level `thorough`; other arm64 processors | complete; see "A third complete run, on other arm64 processors" |
+| 50953018768 | `096e04a` | base `a35433d` | 78 | nothing; the branch rebased | complete; see "The runs after the FAEST update" |
+| 50958713973 | `d9c42a2` | `main` at `366fb97`, with faest-ref 3.1.0; `ct_check` has 96 targets | 78 | `ct_results.py` knows a forced implementation that the processor does not have | complete; see "The runs after the FAEST update" and section 1a |
 
 (One more run, 50633140142, started no job: the workflow file of commit `0116b3d` had a
 duplicated key and GitHub rejected it; the next commit removed it.)
 
 The head commits are named as they were when the runs were made. The branch was rebased onto
-`main` afterwards, to keep the history linear, so the same commits now have other
+`main` twice afterwards, to keep the history linear, so the same commits now have other
 identifiers, with the same subjects in the same order; the run pages on GitHub keep the
 identifiers of the table.
 
@@ -1403,8 +1438,11 @@ Reported as they are; none of these was explained away, and none was confirmed a
    the same machine); the null controls that exist are flagged on this machine too; and
    the Windows program is not pinned to a CPU. What speaks against dismissing it: the flags
    keep to one family of targets and return in every run on that processor, priming does
-   not remove them, and these targets had no null control. They have one now, in the run
-   described next.
+   not remove them, and these targets had no null control. They have one now. The run
+   described next got another processor; run 50958713973 got the EPYC 7763 again, and
+   there the targets are flagged and the null controls are not ("The runs after the
+   FAEST update" below). The item is open, and the harness artefact does not explain it
+   on that processor.
 
 ##### The repetition on the current `main`, with null controls for the symmetric targets
 
@@ -1601,6 +1639,119 @@ What this run adds, and what it does not:
   backend, is at 2.24, 1.42, 3.66 and 2.71 there. Reported, not explained.
 - **Memcheck** gave the table of section 1a once more, number for number.
 
+##### The runs after the FAEST update: memcheck on the ARM code, and null controls on the EPYC 7763
+
+Two more complete runs followed. Run 50953018768 (`096e04a` merged into `a35433d`, the tree
+of the run above) is summarised in one paragraph at the end. Run 50958713973 (`d9c42a2`, on
+`main` at `366fb97`) is the first on the tree with faest-ref 3.1.0 (section 8), on which
+`ct_check` lists 96 targets; its Valgrind part is in section 1a. The dudect harness is
+unchanged (78 targets), the analysis passes are at the level `thorough`. The machines of
+run 50958713973:
+
+| Platform | Runner label and image | CPU as reported | System | Pinned |
+|---|---|---|---|---|
+| `linux-arm64` | `ubuntu-24.04-arm`, 20261213.212.1 | Neoverse-N2, 4 CPUs | Ubuntu 24.04.5, Linux 7.0.0-1020-azure | `taskset -c 2` |
+| `macos-arm64` | `macos-15`, 20261215.0602.1 | Apple M1 (Virtual), 3 CPUs | macOS 15.8.3 | no |
+| `windows-arm64` | `windows-11-arm`, 20261213.244.1 | Cobalt 100, 4 logical processors | Windows 11 Enterprise 10.0.26200 | no |
+| `linux-x86_64` | `ubuntu-24.04`, 20261129.29.1 | Intel(R) Xeon(R) 6975P-C, 4 CPUs | Ubuntu 24.04.5, Linux 7.0.0-1018-aws | `taskset -c 2` |
+| `windows-x86_64` | `windows-2022`, 20261213.394.1 | AMD EPYC 7763 64-Core Processor, 4 logical processors | Windows Server 2022 Datacenter 10.0.20348 | no |
+| `macos-x86_64` | `macos-15-intel`, 20261215.0925.1 | Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz, 4 CPUs | macOS 15.8.3 | no |
+
+The targets other than the eleven public-data targets at the level `normal` (the
+public-data targets are flagged in all 18 runs, except `hpke_mlkem1024_p384_open` and its
+public-only control at 1,000 samples in five of the six runs on the two macOS runners):
+
+| Platform | Run 1 | Run 2 | Run 3 (`prime=1`) |
+|---|---|---|---|
+| `linux-arm64` | 7 flagged: `mlkem_1024_decaps_null` 17.26, `mlkem_1024_decaps_secret_rej` 15.74, `mlkem_1024_decaps_secret` 15.36, `mlkem_768_decaps_null` 9.44, `mlkem_768_decaps_secret` 8.59, `mlkem_768_decaps_secret_rej` 7.98, `mlkem_1024_decaps_ct` 4.85 | 11 flagged: `mlkem_1024_decaps_null` 17.35, `mlkem_1024_decaps_secret_rej` 17.25, `mlkem_1024_decaps_secret` 15.42, `mlkem_768_decaps_secret` 12.26, `mlkem_768_decaps_null` 11.43, `mlkem_768_decaps_secret_rej` 10.79, `mlkem_768_decaps_ct` 5.87, `aead_aes_kw_wrap` 5.43, `mlkem_1024_decaps_ct` 5.38, `mlkem_768_decaps_reject` 5.09, `uov_ip_sign_null` 4.64 | none; largest 4.23 |
+| `macos-arm64` | none; largest 2.98 | none; largest 3.75 | none; largest 3.54 |
+| `windows-arm64` | 7 flagged: `uov_ip_sign_null` 9.26, `uov_ip_sign` 7.89, `qruov_sign` 4.98, `mlkem_768_decaps_secret` 4.82, `mlkem_1024_decaps_secret_rej` 4.81, `mlkem_768_decaps_secret_rej` 4.70, `mlkem_768_decaps_reject` 4.62 | 5 flagged: `uov_ip_sign` 9.78, `uov_ip_sign_null` 8.11, `mlkem_1024_decaps_secret` 7.57, `mlkem_1024_decaps_secret_rej` 7.13, `mlkem_1024_decaps_null` 4.79 | none; largest 3.27 |
+| `linux-x86_64` | none; largest 2.81 | none; largest 2.64 | none; largest 3.54 |
+| `windows-x86_64` | 3 flagged: `ascon_aead128_ex_dec` 16.54, `aead_aes_kw_unwrap` 9.21, `aead_aes_kw_wrap` 6.63 | 3 flagged: `aead_aes_gcm_decrypt` 9.10, `aead_aes_gcm_reject_hw` 6.43, `kdf_hmac_verify` 5.80 | 5 flagged: `aead_chacha20_poly1305_encrypt` 15.90, `aead_aes_kw_wrap` 9.45, `aead_aes_kw_unwrap` 9.17, `ascon_aead128_ex_dec` 6.94, `aead_aes_gcm_reject_hw` 5.82 |
+| `macos-x86_64` | none; largest 4.10 | none; largest 2.99 | none; largest 3.08 |
+
+The analysis targets (largest max|t| of the group; passes 1 / 2 unprimed, passes 3 / 4 with
+`prime=1`):
+
+| Platform | the two ML-KEM null controls, unprimed | primed | the 13 ML-KEM targets without a public difference, unprimed | primed | `uov_ip_sign_null`, unprimed | primed | `uov_ip_sign`, unprimed | primed |
+|---|---|---|---|---|---|---|---|---|
+| `linux-arm64` | **33.47** / **28.66** | 1.59 / 1.63 | **35.80** / **29.83** | 2.44 / 2.88 | **6.10** / **5.58** | 3.63 / 1.72 | **7.96** / **5.98** | 4.04 / 2.94 |
+| `macos-arm64` | 1.66 / 1.14 | 1.20 / 1.81 | 1.98 / 2.45 | 2.53 / 2.60 | 2.22 / 0.97 | 1.39 / 1.00 | 2.44 / 1.59 | 1.76 / 1.60 |
+| `windows-arm64` | **11.33** / **13.44** | 1.33 / 1.90 | **14.17** / **13.38** | 2.27 / 2.37 | **23.58** / **23.53** | **9.82** / 3.25 | **7.73** / **7.28** | **8.42** / **12.37** |
+| `linux-x86_64` | 1.44 / 1.70 | 1.45 / 1.98 | 2.05 / 2.51 | 2.11 / 2.48 | 1.22 / 2.14 | 1.07 / 1.46 | 2.00 / 1.97 | 1.32 / 1.74 |
+| `windows-x86_64` | 1.95 / 4.31 | 3.12 / 2.30 | **5.67** / 3.87 | 2.44 / 3.20 | **6.11** / **10.37** | 2.82 / 1.91 | 4.15 / 1.84 | 1.60 / 2.37 |
+| `macos-x86_64` | 1.51 / 1.45 | 1.82 / 1.22 | 3.27 / 3.31 | 3.19 / 3.27 | 1.43 / 1.38 | 1.12 / 2.20 | 2.13 / 1.08 | 1.96 / 1.73 |
+
+The symmetric targets and their null controls, 100,000 samples, passes 1 / 2 / 3 / 4 (the
+last two with `prime=1`):
+
+| Target | `linux-arm64` | `macos-arm64` | `windows-arm64` | `linux-x86_64` | `windows-x86_64` | `macos-x86_64` |
+|---|---|---|---|---|---|---|
+| `aead_aes_gcm_encrypt_null` | 1.48 / 1.06 / 1.85 / 1.14 | 1.47 / 1.03 / 1.21 / 1.22 | 1.04 / 0.84 / 1.78 / 1.95 | 0.77 / 0.61 / 1.45 / 1.51 | 1.31 / 0.82 / 1.88 / 1.02 | 1.78 / 2.14 / 2.18 / 1.33 |
+| `aead_aes_gcm_decrypt_null` | 1.10 / 1.59 / 1.08 / 1.76 | 1.06 / 1.48 / 1.49 / 1.44 | 1.95 / 0.95 / 1.17 / 0.67 | 0.65 / 2.70 / 2.36 / 1.29 | 2.08 / 1.23 / 1.07 / 2.31 | 1.83 / 2.38 / 1.14 / 2.03 |
+| `aead_chacha20_poly1305_encrypt_null` | 1.54 / 1.13 / 1.12 / 0.59 | 0.94 / 0.68 / 1.89 / 0.65 | 0.62 / 1.59 / 0.80 / 0.66 | 0.79 / 1.52 / 0.65 / 1.29 | 0.89 / 1.10 / 1.39 / 1.49 | 1.28 / 1.19 / 1.97 / 1.35 |
+| `aead_aes_kw_wrap_null` | **9.04** / 0.90 / 2.18 / 1.50 | 1.37 / 1.43 / 1.57 / 1.47 | 0.79 / 1.93 / 2.25 / 0.65 | 1.79 / 1.59 / 0.99 / 1.24 | 1.67 / 0.56 / 1.02 / 1.33 | 0.68 / 1.49 / 1.31 / 1.15 |
+| `kdf_hkdf_sha256_null` | 2.11 / 1.32 / 1.17 / 1.75 | 0.89 / 1.48 / 0.66 / 1.82 | 2.75 / 1.18 / 0.54 / 2.00 | 2.17 / 1.31 / 1.69 / 1.09 | 1.28 / 1.67 / 2.23 / 1.99 | 1.19 / 1.73 / 2.07 / 1.07 |
+| `aead_aes_gcm_encrypt` | 1.47 / 0.53 / 1.18 / 3.66 | 2.07 / 1.06 / 1.30 / 2.61 | 3.68 / 3.92 / 0.85 / 2.51 | 1.60 / 2.47 / 1.67 / 1.18 | **5.22** / **6.24** / **5.03** / **5.02** | 1.70 / 1.33 / 1.40 / 1.14 |
+| `aead_aes_gcm_decrypt` | 1.68 / 0.77 / 1.45 / 0.69 | 1.65 / 2.15 / 2.07 / 2.95 | 1.88 / 1.47 / 0.47 / 2.24 | 1.25 / 1.96 / 0.79 / 1.47 | 2.17 / 2.21 / **5.05** / 3.91 | 1.97 / 2.22 / 3.19 / 1.54 |
+| `aead_aes_gcm_reject` | 1.60 / 2.10 / 1.15 / 0.90 | 1.87 / 1.15 / 1.46 / 1.31 | 1.50 / 1.64 / 1.65 / 1.25 | 1.54 / 2.29 / 2.24 / 2.12 | 0.94 / 2.15 / 2.45 / 2.33 | 1.56 / 0.74 / 1.19 / 1.51 |
+| `aead_chacha20_poly1305_encrypt` | 0.53 / 1.90 / 1.30 / 0.81 | 2.47 / 1.22 / 2.30 / 0.67 | 0.67 / 2.57 / 1.44 / 1.57 | 1.39 / 1.08 / 0.98 / 1.43 | **30.85** / **8.01** / **7.38** / **21.82** | 1.27 / 1.52 / 0.91 / 1.01 |
+| `aead_aes_kw_wrap` | 1.14 / 0.83 / 1.81 / 0.97 | 1.76 / 1.65 / 0.60 / 1.57 | 2.37 / **8.16** / 2.62 / 2.83 | 1.22 / 2.44 / 1.77 / 1.80 | 3.40 / 3.81 / **5.22** / **7.18** | 1.42 / 1.35 / 2.20 / 1.61 |
+| `kdf_hkdf_sha256` | 2.72 / 1.42 / 0.59 / 0.60 | 1.12 / 1.62 / 0.82 / 1.29 | 1.57 / 0.93 / 1.56 / 1.64 | 2.37 / 2.30 / 1.87 / 1.00 | 0.57 / 0.86 / 1.48 / 2.22 | 1.12 / 1.57 / 1.22 / 2.03 |
+
+What this run shows:
+
+- **On the EPYC 7763 under Windows, symmetric targets are flagged while their null controls
+  are not. This is a finding that the harness artefact does not explain.** It is the first
+  run with null controls on that processor (item 3 of "What is not resolved").
+  `aead_chacha20_poly1305_encrypt` is flagged in all four passes, primed or not (30.9, 8.01,
+  7.38, 21.8), and its null control is at 0.89 to 1.49 in the same four passes of the same
+  job. `aead_aes_gcm_encrypt` is flagged in all four passes (5.02 to 6.24; null control 0.82
+  to 1.88), `aead_aes_kw_wrap` in the two primed passes (5.22, 7.18; null control at most
+  1.67) and `aead_aes_gcm_decrypt` in one (5.05; null control at most 2.31). At the level
+  `normal` the same job flags `ascon_aead128_ex_dec` (16.5 and, primed, 6.94),
+  `aead_aes_kw_wrap` and `aead_aes_kw_unwrap` (6.63 to 9.45), `aead_aes_gcm_decrypt` (9.10),
+  `aead_aes_gcm_reject_hw` (6.43, 5.82), `kdf_hmac_verify` (5.80) and
+  `aead_chacha20_poly1305_encrypt` (15.9 in the primed run; 3.88 and 1.37 before).
+  What the comparison with the null controls says: with identical bytes in both classes
+  the measurement is quiet on this machine, so the differences come with the *values* of
+  key and plaintext, or with the fact that one class repeats one value and the other does
+  not, which a null control cannot tell apart. What speaks against a property of the code:
+  the same binary flags nothing of this family on the Xeon under Windows and one target
+  once on the EPYC 9V74 (above); on the Linux and macOS machines no target of this family
+  was flagged with priming in the last four runs; the code of these targets has no
+  secret-dependent branch or address under memcheck (section 1a, x86_64, both compilers),
+  ChaCha20-Poly1305 has no table and no data-dependent instruction, and the values change
+  between passes on identical input (30.9 and 8.01). What speaks for taking it seriously:
+  it is the same family of targets in every run on this processor and in none of the null
+  controls. **It is not resolved, and it is no longer covered by the explanation given for
+  the EPYC 9V45.** To settle it: this processor (Zen 3) under Windows and under Linux on a
+  dedicated machine, and a control whose two classes hold two different fixed values.
+- **ML-KEM**: with priming, both null controls and all 13 targets below the threshold on
+  all six machines once more (largest 3.27), also on the EPYC 7763.
+- **UOV**: on the Cobalt 100 flagged with priming again (target 8.42 and 12.4, null control
+  9.82 and 3.25); on the Neoverse-N2 under Linux not flagged with priming at these 5,000
+  samples (target 4.04 and 2.94, null control 3.63 and 1.72), where 50,000 samples flagged
+  both in the two runs at the level `extreme`. Item 1 is unchanged.
+- **QR-UOV**: `qruov_sign` 4.98 on the Cobalt 100 in one run; 4.23 (primed) on the
+  Neoverse-N2 is the largest value below the threshold of that job.
+- **FAEST with the ARM code** (ARMv8 AES, NEON; the memcheck logs of section 1a show
+  that selection on linux-arm64): `faest_128f_sign`, 400 samples per run, max|t| 0.98, 1.26, 1.25
+  (Neoverse-N2), 1.76, 1.65, 1.39 (M1), 1.36, 1.56, 0.51 (Cobalt 100), and 1.16 to 2.13 on
+  the three x86_64 machines. Median time per signature: 11.1 ms on the Neoverse-N2, 7.6 to
+  10.4 ms on the M1, 11.4 ms on the Cobalt 100 (0.40 s, 0.65 s and 0.036 s with the code
+  before the update). At 400 samples this can show a gross difference only.
+
+Run 50953018768, on the earlier tree (Neoverse-V3, Cobalt 100, M1, EPYC 9V74 under Linux,
+Xeon Platinum 8573C under Windows, Core i7-8700B): memcheck as in section 1a. With priming
+both ML-KEM null controls and the 13 targets are below the threshold on all six machines
+(largest 3.63). `uov_ip_sign` and its null control are flagged on the Cobalt 100 with
+priming (9.88 and 14.4; 3.94 and 7.26). On the Neoverse-V3 `qruov_q7_sign` 8.97 and, primed,
+4.96, `qruov_sign` 8.49. On the EPYC 9V74 under Linux `aead_chacha20_poly1305_decrypt` 7.54
+and `kdf_hkdf_sha256` 6.70 in the two unprimed runs at the level `normal`, the first flags
+of this family on an x86_64 Linux machine; nothing in the primed run and nothing of this
+family in the analysis passes of that job. The Windows x86_64 job (Xeon) flagged nothing but public-data targets.
+
 ##### What this says about the library, and what it does not
 
 What it says:
@@ -1622,6 +1773,9 @@ What it says:
   the Core i7 under macOS in any run. That includes the arm64 code that no earlier
   measurement had run: the AES and PMULL backend of `nc_aead` (the five `_hw` targets: at
   most 2.85 on the three arm64 platforms) and FAEST's generic AES (`faest_128f_sign`).
+- **One group of flags is not explained by the measurement:** symmetric targets on the EPYC
+  7763 under Windows, flagged with clean null controls in run 50958713973 (above). No other
+  machine shows it, memcheck shows nothing in that code, and it is not resolved.
 - **The measurement itself**: the harness as it was produces class-dependent times on some
   machines with identical input, and a null control is needed next to every secret-only
   target before a flag, or the absence of one, means anything.
@@ -1858,20 +2012,27 @@ cores:
 
 One run per level. The median time per signature in these runs was 7.0 to 13.1 million
 cycles; the spread shows how loaded the machine was. The forced implementations (`_sse2`,
-`_portable`) have no dudect target, and there is no measurement on ARM (the harness reads
-the x86 time-stamp counter).
+`_portable`) have no dudect target. When this section was written there was no measurement
+on ARM; run 50958713973 of the workflow `ct-evidence` has one since (section 5e, "The runs
+after the FAEST update": `faest_128f_sign` with the ARM code on three arm64 runners, 400
+samples per run, max|t| at most 1.76).
 
 ### 8e. Not measured for the new FAEST code
 
-- **ARM.** The ARMv8 AES code and the NEON helpers and field arithmetic have no Valgrind run
-  and no timing measurement. They were executed on three arm64 runners (Linux, macOS,
-  Windows; known answers only, release dry run 50639132881).
+- **ARM.** When this section was written the ARMv8 AES code and the NEON helpers and field
+  arithmetic had no Valgrind run and no timing measurement. Since run 50958713973 they
+  have both, from shared runners: Valgrind 3.28.1 in normal mode on a Neoverse-N2 with zig
+  0.17.1 and GCC 13.3 (15 FAEST targets, 0 contexts; section 1a) and `faest_128f_sign` in
+  dudect at 400 samples (section 5e). Still missing on ARM: strict mode, the audit mode,
+  more than 400 samples, a dedicated machine, and memcheck on macOS and Windows.
 - **VAES** (opt-in) and upstream's AVX-512 and GFNI code (not compiled): nothing.
 - **Windows CNG** as the AES fallback: Valgrind runs on Linux only. Known answers only.
 - **Parameter sets:** `192s`, `256s`, `em_192s`, `em_256s` under Valgrind (same code as the
   `f` sets, other parameters and tables).
-- **Compilers:** clang 22.1 of the distribution, GCC 13, GCC 15, MinGW GCC under Valgrind:
-  not run for the new code. With zig: strict mode, and the two targets named in 8b.
+- **Compilers:** clang 22.1 of the distribution, GCC 15, MinGW GCC under Valgrind: not run
+  for the new code. GCC 13.3 and the two zig-built targets named in 8b were run in normal
+  mode by run 50958713973 with Valgrind 3.28.1 (all 23 targets clean on x86_64, section
+  1a). With zig: no strict mode.
 - **`ct_audit`** (audit mode: values of the markings over many keys): not run again. The
   one marked value that is new (key-rule verdict of signing) has not been through it.
 - **Independent review:** the new and the moved markings are not reviewed by a second
@@ -2137,7 +2298,7 @@ request 2 was not merged when this was measured).
 | dudect: class-dependent pool reads in the harness | **open, with a workaround.** `prep()` reads pool entry 0 for class 0 and one of 16 others for class 1. Null controls (identical input in both classes) are flagged on some machines: up to 71 on a Neoverse-N2 at 500,000 samples. The option `prime=1` removes the effect for the ML-KEM targets on all six machines measured, not for UOV on the Neoverse-N2. The default is unchanged, and no number of sections 5a to 5d was measured with a null control (section 5e) |
 | `uov_ip_sign` in dudect on the Neoverse-N2 runners | **not resolved.** Flagged with and without priming; its null control is flagged as well. Mixed target (fresh key pair per sample), no secret-only variant. Not flagged with priming on the other four machines, nor on a Neoverse-V3 and a Cobalt 200 at a tenth of the samples (section 5e) |
 | `qruov_q7_sign`, `qruov_sign` in dudect on the arm64 server processors | **not resolved.** Flagged in a minority of the runs at 400 samples on the Neoverse-N2, Cobalt 100, Neoverse-V3 and Cobalt 200 runners (4.56 to 8.99, three of the flags in primed runs) and on no other machine; mixed targets of a scheme with a possible public-data effect; no isolating variant (section 5e) |
-| Symmetric targets of `nc_aead` and `nc_kdf` in dudect on the Windows x86_64 runner | **partly resolved.** Flagged in some of the runs on the label `windows-2022` and not in others (table in section 5e). On the EPYC 9V45 machine of run 50648117602 the null control `aead_aes_gcm_decrypt_null` is flagged as strongly as the decryption targets and priming removes both: the harness artefact of the row above. On the EPYC 7763 machines of the other runs the flags also hit encryption targets and stayed with priming, and no null control has run on that processor |
+| Symmetric targets of `nc_aead` and `nc_kdf` (and `ascon_aead128_ex_dec`) in dudect on the Windows x86_64 runner | **not resolved; on the EPYC 7763 not explained by the harness.** In run 50958713973, the first with null controls on that processor, `aead_chacha20_poly1305_encrypt` (7.38 to 30.9 in four passes of 100,000 samples, two of them primed), `aead_aes_gcm_encrypt` (5.02 to 6.24) and `aead_aes_kw_wrap` are flagged while their null controls are at 0.56 to 1.88 (section 5e, "The runs after the FAEST update"). Earlier: flagged in some of the runs on the label `windows-2022` and not in others (table in section 5e). On the EPYC 9V45 machine of run 50648117602 the null control `aead_aes_gcm_decrypt_null` is flagged as strongly as the decryption targets and priming removes both: the harness artefact of the row above. On the EPYC 7763 machines of the other runs the flags also hit encryption targets and stayed with priming, and no null control has run on that processor |
 | Parameter sets not run under Valgrind | FAEST 192s / 256s / EM-192s / EM-256s (the level-3 and level-5 "f" sets were added on 2026-12-20, section 8), SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
 | Valgrind does not model variable-latency instructions | division/modulo on secrets reviewed per scheme |
 | ML-DSA native build, AArch64 Neon code | no timing evidence of any kind (section 10); upstream's HOL Light claim only |
