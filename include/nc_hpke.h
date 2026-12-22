@@ -119,9 +119,14 @@ typedef struct {
 #define NC_HPKE_NN          12   /* nonce length of the three AEADs */
 #define NC_HPKE_NT          16   /* tag length of the three AEADs: ciphertext = plaintext + 16 */
 #define NC_HPKE_MAX_IKME    160  /* longest input of the deterministic encapsulation */
-/* A PSK must have at least 32 bytes of entropy (RFC 9180 section 5.1.2 / 9.5); a shorter one
- * cannot and is refused. RFC 9180 recommends a length of Nh bytes or more. A password is NOT
- * a PSK: the PSK mode allows an offline dictionary attack on a low-entropy value. */
+/* A PSK must have at least 32 bytes of entropy (RFC 9180 sections 5.1.2 and 9.5); a shorter
+ * one cannot and is refused. RFC 9180 section 9.5 continues: the PSK "SHOULD be of length Nh
+ * bytes or longer. Using a PSK longer than 32 bytes but shorter than Nh bytes is permitted."
+ * Decision: the minimum is 32 bytes for every KDF, not Nh. 32 bytes of entropy (256 bits)
+ * meet the security level of every suite of this library, and the RFC's own test vectors use
+ * 32-byte PSKs with HKDF-SHA512 (Nh = 64), which a minimum of Nh would refuse. Callers that
+ * can should use Nh bytes (nc_hpke_kdf_nh). A password is NOT a PSK: the PSK mode allows an
+ * offline dictionary attack on a low-entropy value. */
 #define NC_HPKE_MIN_PSKBYTES 32
 /* One-stage KDFs: psk, psk_id and info are length-prefixed with two bytes, and an exported
  * value has a two-byte length field (draft-ietf-hpke-hpke-05 section 7.2.1). */
@@ -157,10 +162,14 @@ int nc_hpke_generate_key_pair(uint16_t kem, uint8_t *pk, uint8_t *sk);
  * ikm parameter given to DeriveKeyPair() SHOULD have length at least Nsk, and SHOULD have at
  * least Nsk bytes of entropy." This library enforces the length for every KEM, as a
  * hardening: ikmlen < Nsk is NC_HPKE_ERR_FAIL (Nsk = nc_hpke_kem_nsk(kem): 32 for P-256,
- * X25519 and the hybrid KEMs, 48 for P-384, 64 for ML-KEM; see src/hpke/README.md). For
- * P-256/384 this is
- * rejection sampling: NC_HPKE_ERR_KEY after 256 rejected candidates (never happens in
- * practice); that a candidate was rejected is the only thing the timing reveals. */
+ * X25519 and the hybrid KEMs, 48 for P-384, 64 for ML-KEM; see src/hpke/README.md). The
+ * upper limit 2^61 - 84 bytes of RFC 9180 table 4 applies to the DHKEMs with HKDF-SHA256; the
+ * ML-KEM and hybrid KEMs derive with SHAKE256, which has no input limit.
+ * CALLER's duty, RFC 9180 section 9.2.3: "An ikm input to DeriveKeyPair() (Section 7.1.3)
+ * MUST NOT be reused elsewhere, in particular not with DeriveKeyPair() of a different KEM."
+ * Use an ikm for one key pair of one KEM only. For P-256/384 this is rejection sampling:
+ * NC_HPKE_ERR_KEY after 256 rejected candidates (never happens in practice); that a
+ * candidate was rejected is the only thing the timing reveals. */
 int nc_hpke_derive_key_pair(uint16_t kem, uint8_t *pk, uint8_t *sk,
                             const uint8_t *ikm, size_t ikmlen);
 
@@ -205,7 +214,14 @@ typedef struct {
  *                   anything else is NC_HPKE_ERR_FAIL. psklen >= NC_HPKE_MIN_PSKBYTES.
  *   skS, skSlen     the sender's private key in the Auth and AuthPSK modes, otherwise NULL, 0
  * pkR is validated (NC_HPKE_ERR_KEY). Draws the encapsulation randomness with one call of
- * nc_randombytes() (NC_HPKE_ERR_RNG on failure). */
+ * nc_randombytes() (NC_HPKE_ERR_RNG on failure).
+ * Lengths: psk, psk_id and info are accepted up to the limits of RFC 9180 table 4 (HKDF-SHA256:
+ * about 2^61 bytes; one-stage KDFs: NC_HPKE_ONESTAGE_MAX_INPUT). RFC 9180 section 7.2.1: "The
+ * RECOMMENDED limit for these values is 64 bytes. This would enable interoperability with
+ * implementations that statically allocate memory for these inputs to avoid memory
+ * allocations." This library does not impose 64 bytes, so that it can talk to every peer
+ * that uses longer values; a caller that must interoperate with such implementations keeps
+ * psk, psk_id, info and exporter_context (nc_hpke_context_export) within 64 bytes. */
 int nc_hpke_setup_sender(nc_hpke_ctx *ctx, uint8_t *enc, const nc_hpke_suite *suite, int mode,
                          const uint8_t *pkR, size_t pkRlen,
                          const uint8_t *info, size_t infolen,
@@ -249,7 +265,11 @@ int nc_hpke_setup_receiver(nc_hpke_ctx *ctx, const nc_hpke_suite *suite, int mod
  * sequence number is kept in 64 bits, which RFC 9180 allows; the context stays refused).
  * The usage limits of the AEAD itself (amount of data under one key) are lower and are the
  * CALLER's to respect: see src/hpke/README.md, "Limits". If the call fails, ct is zeroed
- * (with ct == pt that wipes the plaintext too). */
+ * (ptlen + NC_HPKE_NT bytes; with ct == pt that wipes the plaintext too), unless ct is NULL or
+ * ptlen + NC_HPKE_NT does not fit a size_t. RFC 9180 section 9.7.1: "Whatever information
+ * is used to determine the ordering of HPKE-encrypted messages SHOULD be included in the
+ * associated data passed to ContextS.Seal() and ContextR.Open()." The CALLER puts its message
+ * number (or whatever orders its messages) into aad, on both sides. */
 int nc_hpke_context_seal(nc_hpke_ctx *ctx, const uint8_t *aad, size_t aadlen,
                          const uint8_t *pt, size_t ptlen, uint8_t *ct);
 

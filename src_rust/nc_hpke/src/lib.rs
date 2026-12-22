@@ -149,8 +149,13 @@ pub const NN: usize = 12;
 /// Tag length of the three AEADs.
 pub const NT: usize = 16;
 pub const MAX_IKME: usize = 160;
-/// A PSK must have at least 32 bytes of entropy (RFC 9180 section 5.1.2); shorter ones are
-/// refused.
+/// A PSK must have at least 32 bytes of entropy (RFC 9180 sections 5.1.2 and 9.5); shorter
+/// ones are refused. RFC 9180 section 9.5 continues: the PSK "SHOULD be of length Nh bytes or
+/// longer. Using a PSK longer than 32 bytes but shorter than Nh bytes is permitted."
+/// Decision: the minimum is 32 bytes for every KDF, not Nh. 32 bytes of entropy (256 bits)
+/// meet the security level of every suite of this library, and the RFC's own test vectors use
+/// 32-byte PSKs with HKDF-SHA512 (Nh = 64), which a minimum of Nh would refuse. Callers that
+/// can should use Nh bytes (`kdf_nh`). A password is not a PSK.
 pub const MIN_PSKBYTES: usize = 32;
 /// One-stage KDFs: longest psk, psk_id, info and exported value.
 pub const ONESTAGE_MAX_INPUT: usize = 65535;
@@ -533,6 +538,14 @@ const SHA256_MAX_PSK_ID: u64 = (1u64 << 61) - 93;
 const SHA256_MAX_INFO: u64 = (1u64 << 61) - 91;
 const SHA256_MAX_EXPCTX: u64 = (1u64 << 61) - 120;
 const SHA256_MAX_IKM: u64 = (1u64 << 61) - 84;
+
+/// The `ikm` limit of table 4 applies to the DHKEMs with HKDF-SHA256 only: the ML-KEM and
+/// hybrid KEMs derive with SHAKE256 (draft-ietf-hpke-pq-05 sections 3 and 4), which has no
+/// input limit, and their `hash` field is not used. Checked in `dhkem_derive`, before `ikm` is
+/// read, as in C and Python.
+fn ikm_too_long(k: &KemDesc, len: u64) -> bool {
+    k.kind == Kind::Dh && k.hash == HashId::Sha256 && len > SHA256_MAX_IKM
+}
 
 // ---- two-stage KDF (RFC 9180 section 4) ----------------------------------------------------
 
@@ -931,11 +944,12 @@ fn mlkem_check_pk(m: Ml, pk: &[u8]) -> bool {
 /// have length at least Nsk, and SHOULD have at least Nsk bytes of entropy." This library makes
 /// the length part a requirement for the DHKEMs: `ikm` shorter than Nsk is `HpkeError::Fail`
 /// (an empty `ikm` would give a fixed key pair that anyone can compute). The entropy cannot be
-/// checked. Every DHKEM derivation comes through here: `derive_key_pair`, `generate_key_pair`
-/// (always Nsk random bytes) and the deterministic encapsulation, whose `ikm_e` is the `ikm`
-/// of the ephemeral key pair.
+/// checked. The upper limit of RFC 9180 table 4 (`ikm_too_long`) is checked here too. Every
+/// DHKEM derivation comes through here, so both rules hold on every path: `derive_key_pair`,
+/// `generate_key_pair` (always Nsk random bytes), `kem_encap_derand` and the setup functions,
+/// whose `ikm_e` is the `ikm` of the ephemeral key pair.
 fn dhkem_derive(k: &KemDesc, ikm: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
-    if ikm.len() < k.nsk {
+    if ikm.len() < k.nsk || ikm_too_long(k, ikm.len() as u64) {
         return Err(HpkeError::Fail);
     }
     let sid = kem_suite_id(k.id);
@@ -1240,11 +1254,11 @@ pub fn deserialize_private_key(kem: u16, input: &[u8]) -> Res<Vec<u8>> {
 /// every KEM, as a hardening: `ikm.len() < kem_nsk(kem)` is `HpkeError::Fail` (Nsk = 32 for
 /// P-256, X25519 and the hybrid KEMs, 48 for P-384, 64 for ML-KEM; RFC 9180 section 7.1.3:
 /// "the ikm parameter given to DeriveKeyPair() SHOULD have length at least Nsk").
+/// The caller's duty, RFC 9180 section 9.2.3: "An ikm input to DeriveKeyPair() (Section 7.1.3)
+/// MUST NOT be reused elsewhere, in particular not with DeriveKeyPair() of a different KEM."
+/// Use an `ikm` for one key pair of one KEM only.
 pub fn derive_key_pair(kem: u16, ikm: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
     let k = kem_find(kem).ok_or(HpkeError::Unsupported)?;
-    if k.hash == HashId::Sha256 && ikm.len() as u64 > SHA256_MAX_IKM {
-        return Err(HpkeError::Fail);
-    }
     if k.kind == Kind::Dh {
         return dhkem_derive(k, ikm);
     }
@@ -1566,7 +1580,10 @@ impl Context {
     }
 
     /// ContextS.Seal: returns `ciphertext || tag`. The sequence number advances only on
-    /// success. `Limit` once 2^64 - 1 messages were sealed.
+    /// success. `Limit` once 2^64 - 1 messages were sealed. The caller's duty, RFC 9180
+    /// section 9.7.1: "Whatever information is used to determine the ordering of
+    /// HPKE-encrypted messages SHOULD be included in the associated data passed to
+    /// ContextS.Seal() and ContextR.Open()." Put the message number into `aad`, on both sides.
     pub fn seal(&mut self, aad: &[u8], pt: &[u8]) -> Res<Vec<u8>> {
         if self.role != Some(Role::Sender) {
             return Err(HpkeError::Fail);
@@ -1709,12 +1726,7 @@ fn setup_sender_inner(
     let k = setup_checks(suite, mode, info, psk, psk_id, sk_s)?;
     let mut rnd = [0u8; MAX_IKME];
     let ikm: &[u8] = match ikm_e {
-        Some(i) => {
-            if k.hash == HashId::Sha256 && k.kind == Kind::Dh && i.len() as u64 > SHA256_MAX_IKM {
-                return Err(HpkeError::Fail);
-            }
-            i
-        }
+        Some(i) => i,
         None => {
             // validate the recipient key before randomness is drawn
             if !kem_validate_public(k, pk_r) {
@@ -1735,6 +1747,14 @@ fn setup_sender_inner(
 /// Setup<MODE>S (RFC 9180 section 5.1): returns `(enc, sender context)`. `psk` and `psk_id`
 /// are both empty (Base, Auth) or both non-empty (PSK, AuthPSK; `psk.len() >= 32`); `sk_s` is
 /// `Some` exactly in the Auth and AuthPSK modes. One call of `randombytes`.
+///
+/// Lengths: `psk`, `psk_id` and `info` are accepted up to the limits of RFC 9180 table 4
+/// (HKDF-SHA256: about 2^61 bytes; one-stage KDFs: `ONESTAGE_MAX_INPUT`). RFC 9180 section
+/// 7.2.1: "The RECOMMENDED limit for these values is 64 bytes. This would enable
+/// interoperability with implementations that statically allocate memory for these inputs to
+/// avoid memory allocations." This library does not impose 64 bytes, so that it can talk to
+/// every peer that uses longer values; a caller that must interoperate with such
+/// implementations keeps `psk`, `psk_id`, `info` and the exporter context within 64 bytes.
 pub fn setup_sender(
     suite: &Suite,
     mode: u8,
@@ -1965,6 +1985,34 @@ pub fn open_auth_psk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `ikm` limit of RFC 9180 table 4 (2^61 - 84 bytes) holds for the DHKEMs with
+    /// HKDF-SHA256 only; the ML-KEM and hybrid KEMs derive with SHAKE256 (draft-ietf-hpke-pq-05
+    /// sections 3 and 4) and have no limit, as in C and Python. (A slice of 2^61 bytes cannot be
+    /// made, so the predicate is tested; `dhkem_derive` is the only place that uses it.)
+    #[test]
+    fn ikm_limit_only_for_sha256_dhkems() {
+        let mut limited = Vec::new();
+        for k in KEMS.iter() {
+            assert!(
+                !ikm_too_long(k, SHA256_MAX_IKM),
+                "kem {:04x} at the limit",
+                k.id
+            );
+            if ikm_too_long(k, SHA256_MAX_IKM + 1) {
+                limited.push(k.id);
+            }
+            assert!(
+                !ikm_too_long(k, u64::MAX) || k.kind == Kind::Dh,
+                "kem {:04x}",
+                k.id
+            );
+        }
+        assert_eq!(
+            limited,
+            [KEM_DHKEM_P256_HKDF_SHA256, KEM_DHKEM_X25519_HKDF_SHA256]
+        );
+    }
 
     /// Sequence-number limit and nonce computation (needs the private fields).
     #[test]

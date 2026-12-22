@@ -392,6 +392,22 @@ class TestIkmLength(unittest.TestCase):
             for n in (0, hpke.hpke_kem_nsk(kem) - 1):
                 self.assertEqual(code(hpke.hpke_derive_key_pair, kem, IKM[:n]), -1)
 
+    def test_upper_limit_only_for_sha256_dhkems(self):
+        """RFC 9180 table 4: ikm <= 2^61 - 84 bytes for the DHKEMs with HKDF-SHA256. The ML-KEM
+        and hybrid KEMs derive with SHAKE256 (draft-ietf-hpke-pq-05 sections 3 and 4) and have
+        no limit, as in C and Rust. A bytes object of 2^61 bytes cannot be made, so the
+        predicate of the pure port is tested; _dhkem_derive is the only place that uses it."""
+        from newciphers.hpke import core
+
+        limit = (1 << 61) - 84
+        limited = []
+        for kem in KEMS:
+            k = core._kem(kem)
+            self.assertFalse(core._ikm_too_long(k, limit), kem)
+            if core._ikm_too_long(k, limit + 1):
+                limited.append(kem)
+        self.assertEqual(limited, [0x0010, 0x0020])
+
 
 class TestNegative(unittest.TestCase):
     def test_tampering_and_confusion(self):

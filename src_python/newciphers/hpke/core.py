@@ -68,6 +68,13 @@ MAX_NK = 32
 NN = 12
 NT = 16
 MAX_IKME = 160
+# A PSK must have at least 32 bytes of entropy (RFC 9180 sections 5.1.2 and 9.5); shorter ones
+# are refused. RFC 9180 section 9.5 continues: the PSK "SHOULD be of length Nh bytes or longer.
+# Using a PSK longer than 32 bytes but shorter than Nh bytes is permitted." Decision: the
+# minimum is 32 bytes for every KDF, not Nh. 32 bytes of entropy (256 bits) meet the security
+# level of every suite of this library, and the RFC's own test vectors use 32-byte PSKs with
+# HKDF-SHA512 (Nh = 64), which a minimum of Nh would refuse. Callers that can should use Nh
+# bytes (hpke_kdf_nh). A password is not a PSK.
 MIN_PSKBYTES = 32
 ONESTAGE_MAX_INPUT = 65535
 
@@ -173,6 +180,13 @@ _SHA256_MAX_PSK_ID = (1 << 61) - 93
 _SHA256_MAX_INFO = (1 << 61) - 91
 _SHA256_MAX_EXPCTX = (1 << 61) - 120
 _SHA256_MAX_IKM = (1 << 61) - 84
+
+
+def _ikm_too_long(k, n):
+    """The ikm limit of table 4 applies to the DHKEMs with HKDF-SHA256 only: the ML-KEM and
+    hybrid KEMs derive with SHAKE256 (draft-ietf-hpke-pq-05 sections 3 and 4), which has no
+    input limit. Checked in _dhkem_derive, before ikm is read, as in C and Rust."""
+    return k.kind == "dh" and k.hash == "sha256" and n > _SHA256_MAX_IKM
 
 
 def _kem(kem):
@@ -402,7 +416,7 @@ def _dhkem_derive(k, ikm):
     whose ``ikmE`` is the ``ikm`` of the ephemeral key pair."""
     if len(ikm) < k.nsk:
         raise HpkeError(ERR_FAIL, "ikm must be at least Nsk = %d bytes for this KEM" % k.nsk)
-    if k.hash == "sha256" and len(ikm) > _SHA256_MAX_IKM:  # input limit of SHA-256, as in C and Rust
+    if _ikm_too_long(k, len(ikm)):  # RFC 9180 table 4, as in C and Rust
         raise HpkeError(ERR_FAIL, "ikm too long")
     prk =_labeled_extract(k.hash, b"", k.suite_id, b"dkp_prk", ikm)
     if k.grp is _X:
@@ -574,7 +588,11 @@ def hpke_derive_key_pair(kem, ikm):
     for every KEM, as a hardening: ``len(ikm) < hpke_kem_nsk(kem)`` raises ``HpkeError`` with
     ``ERR_FAIL`` (Nsk = 32 for P-256, X25519 and the hybrid KEMs, 48 for P-384, 64 for ML-KEM;
     RFC 9180 section 7.1.3: "the ikm parameter given to DeriveKeyPair() SHOULD have length at
-    least Nsk")."""
+    least Nsk").
+
+    The caller's duty, RFC 9180 section 9.2.3: "An ikm input to DeriveKeyPair() (Section 7.1.3)
+    MUST NOT be reused elsewhere, in particular not with DeriveKeyPair() of a different KEM."
+    Use an ``ikm`` for one key pair of one KEM only."""
     k = _kem(kem)
     ikm = _b(ikm, "ikm")
     if k.kind == "dh":
@@ -710,7 +728,12 @@ class HpkeContext:
             raise HpkeError(ERR_LIMIT, "message limit reached")
 
     def seal(self, aad, pt):
-        """ContextS.Seal -> ``ciphertext || tag``. The sequence number advances only on success."""
+        """ContextS.Seal -> ``ciphertext || tag``. The sequence number advances only on success.
+
+        The caller's duty, RFC 9180 section 9.7.1: "Whatever information is used to determine
+        the ordering of HPKE-encrypted messages SHOULD be included in the associated data passed
+        to ContextS.Seal() and ContextR.Open()." Put the message number into ``aad``, on both
+        sides."""
         aad, pt = _b(aad, "aad"), _b(pt, "plaintext")
         self._aead_ready(ROLE_SENDER)
         try:
@@ -829,7 +852,16 @@ def _setup_sender(suite, mode, pkR, info, psk, psk_id, skS, ikmE):
 
 def hpke_setup_sender(suite, mode, pkR, info=b"", psk=b"", psk_id=b"", skS=None):
     """Setup<MODE>S -> ``(enc, sender context)``. ``psk`` and ``psk_id`` both empty (Base, Auth)
-    or both non-empty (PSK, AuthPSK; at least 32 bytes of PSK); ``skS`` only in the Auth modes."""
+    or both non-empty (PSK, AuthPSK; at least 32 bytes of PSK); ``skS`` only in the Auth modes.
+
+    Lengths: ``psk``, ``psk_id`` and ``info`` are accepted up to the limits of RFC 9180 table 4
+    (HKDF-SHA256: about 2^61 bytes; one-stage KDFs: ``ONESTAGE_MAX_INPUT``). RFC 9180 section
+    7.2.1: "The RECOMMENDED limit for these values is 64 bytes. This would enable
+    interoperability with implementations that statically allocate memory for these inputs to
+    avoid memory allocations." This library does not impose 64 bytes, so that it can talk to
+    every peer that uses longer values; a caller that must interoperate with such
+    implementations keeps ``psk``, ``psk_id``, ``info`` and the exporter context within 64
+    bytes."""
     return _setup_sender(suite, mode, pkR, info, psk, psk_id, skS, None)
 
 
