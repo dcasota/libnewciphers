@@ -439,5 +439,10 @@ with GCC 12.5 and with clang 22.1, and again with GCC 12.5 on the tree with the 
 **Strict mode** (GCC 12.5, tree with the range check): 124 / 129 / 132 contexts (`_ext`: 159 /
 164 / 167), all at the sites of the portable list above (including the one branch on the
 range-check verdict per signing call) or in the three assembly rejection samplers; none in the
-other assembly routines. AArch64: not measured (no Valgrind or dudect run
-on ARM).
+other assembly routines. AArch64: measured on shared GitHub runners in run
+[50981586864](https://github.com/dcasota/libnewciphers/actions/runs/50981586864) of the workflow
+`ct-evidence`: Valgrind 3.28.1 on a Neoverse-N2, normal mode, zig 0.17.1 and GCC 13.3, **0 contexts**
+for the six native targets (they print `ML-DSA build: AArch64 Neon`); dudect, ML-DSA-65 signing with
+the Neon build on a Neoverse-N2, an Apple M1 and a Cobalt 100, nothing flagged at 2,000 and 10,000
+measurements (largest max|t| 2.70). No strict mode, no marking audit and no dedicated machine on
+AArch64 (`docs/CT_EVIDENCE.md`, sections 1a and 5e).

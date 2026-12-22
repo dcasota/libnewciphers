@@ -278,10 +278,17 @@ both builds. Developer machine, MinGW-w64 GCC 13.2: the same.
 - dudect (x86_64, clang 22.1, WSL): every secret-only target shows nothing on the native build
   (largest max|t| 2.49 at 1,000 to 10,000 measurements; 2.02 at 500,000); the fresh-key targets
   and the public-seed controls are flagged as for the portable build.
-- **AArch64: no timing evidence of its own in this repository.** The arm64 evidence workflow is
-  an open pull request (#2). The constant-time property of the Neon kernels rests on upstream's
-  proofs and upstream's Valgrind runs on arm64 Linux (`.github/workflows/ct-tests.yml` of the
-  tag), which are cited, not repeated.
+- **AArch64: measured on shared GitHub runners since run
+  [50981586864](https://github.com/dcasota/libnewciphers/actions/runs/50981586864) of the
+  workflow `ct-evidence`.** Valgrind 3.28.1 on a Neoverse-N2, normal mode, zig 0.17.1 and
+  GCC 13.3: `mlkem512_native`, `mlkem768_native` and `mlkem1024_native` (Neon build) report 0
+  contexts. dudect on a Neoverse-N2, an Apple M1 and a Cobalt 100 with the Neon build
+  selected: the secret-only targets and both null controls show nothing with the harness
+  option `prime=1` (largest max|t| 3.78 at 5,000 to 50,000 measurements). Not done on
+  AArch64: strict mode, the marking audit, a dedicated machine. Beyond that the
+  constant-time property of the Neon kernels rests on upstream's proofs and upstream's
+  Valgrind runs on arm64 Linux (`.github/workflows/ct-tests.yml` of the tag), which are
+  cited, not repeated.
 - Details and all numbers: `docs/CT_EVIDENCE.md`, section 9.
 
 ### Performance
