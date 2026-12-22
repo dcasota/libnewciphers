@@ -4,7 +4,17 @@
   This is **not** round-3 SPHINCS+ (which is incompatible: different domain separation / message encoding).
 - **Upstream:** https://github.com/pq-code-package/slhdsa-c (M.-J. Saarinen; derived from SLotH)
 - **Version:** `main` at commit `4d41884ab277ad7511fdc54123744a565b79b9a1` (2026-12-06,
-  "Zeroize sensitive intermediate values"). The repository has no release tags.
+  "Zeroize sensitive intermediate values"). The repository has no release tags. On 2026-12-22
+  this commit was still the head of `main`.
+- **To re-check at the next import** (from the review of OpenSSL's commits of 2024-12-20 to
+  2026-12-18, item L1): OpenSSL's own SLH-DSA got more wiping of secret temporaries
+  (`ce3acbd07e`, `8780b5bcff`, `7970e288ee`), two fixes of its heap handling (`066bfdc946`,
+  `dd59758d07`), an exact length for the key-generation seed (`6e770d38c7`) and a speed-up
+  that keeps the hash state of the public seed (`9f01bfa158`). The review found nothing to
+  change here: the pinned commit is the one that adds the wiping, the code allocates nothing on
+  the heap, and the API takes fixed lengths. Not determined: whether slhdsa-c keeps that hash
+  state as well (performance only). A new commit has to be checked for the wiping before it is
+  imported.
 - **License:** Apache-2.0 OR ISC OR MIT (`LICENSE`, copied verbatim from upstream).
 
 ## Parameter sets (all 12)

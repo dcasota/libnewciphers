@@ -18,7 +18,16 @@ Module-Lattice-Based Key-Encapsulation Mechanism, FIPS 203 (final, August 2024).
 - Release check: v2.1.0 was still the latest tag of the repository on 2026-12-20
   (`git ls-remote --tags`: v1.0.0 ... v2.0.0, v2.1.0), so the backends come from the release
   the portable code was taken from, and no version change was needed: the ACVP vectors and
-  every other test are unchanged.
+  every other test are unchanged. On 2026-12-22 v2.1.0 was still the latest release
+  (`gh api repos/pq-code-package/mlkem-native/releases/latest`).
+- To re-check at the next import (from the review of OpenSSL's commits of 2024-12-20 to
+  2026-12-18, item K1): OpenSSL's own ML-KEM was changed to wipe more of its secret
+  intermediate values (commits `9a79d4088f`, `5d44f67aaf`, `c9248e19dd`, `3d2b2f01f0`,
+  `febac4fbf3`, `6a95dcf9aa`, `e0b716092d`): the seed values `d` and `z`, the temporary
+  sampling buffers, the key of the implicit rejection on a failed decapsulation, and the seed
+  of a key generation. The review found nothing to change here because mlkem-native wipes its
+  own intermediate values (`mlk_zeroize`). A new release has to be checked for the same before
+  it is imported.
 
 ## Parameter sets (API in `include/nc_mlkem.h`)
 | set | NIST cat. | pk (ek) | sk (dk) | ct | ss | functions |

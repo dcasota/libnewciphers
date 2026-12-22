@@ -415,9 +415,9 @@ as a dry run only and has published nothing yet; what is known about the binarie
 
 Each scheme has exactly one public header, `include/nc_<scheme>.h`. Every exported symbol
 starts with `nc_<scheme>_`, so schemes never clash with each other or with your code. The
-shared library exports exactly the functions these headers declare on Windows and Linux
-(`src/common/nc_exports.txt`); on macOS it also exports the other `nc_*` symbols of the
-static libraries (see `LIMITATIONS.md`).
+shared library exports exactly the functions these headers declare, on every platform
+(`src/common/nc_exports.txt`); on macOS this rests on symbol visibility instead of a linker
+export list (see `LIMITATIONS.md`).
 
 #### Example
 
