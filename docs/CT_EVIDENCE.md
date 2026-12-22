@@ -1046,6 +1046,6 @@ request 2 was not merged when this was measured).
 | Multiplier timing in portable GHASH, Poly1305, X25519, ECDH | assumed constant-time; true for the x86-64 and ARMv8-A processors whose vendors say so, not for some small or old cores; `-DNC_AEAD_GHASH_BITWISE=ON` removes the assumption for GHASH only |
 | Parameter sets not run under Valgrind | FAEST 192s / 256s / EM-192s / EM-256s (the level-3 and level-5 "f" sets were added on 2026-12-20, section 8), SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
 | Valgrind does not model variable-latency instructions | division/modulo on secrets reviewed per scheme |
-| ML-DSA native build, AArch64 Neon code | no timing evidence of any kind (section 7); upstream's HOL Light claim only |
-| ML-DSA native build, `rej_uniform_eta2` / `_eta4` assembly | not checked by Valgrind in normal mode (input marked public by upstream); upstream's proof claim; strict mode shows the expected reject-pattern-dependent branches and loads (section 7) |
+| ML-DSA native build, AArch64 Neon code | no timing evidence of any kind (section 8); upstream's HOL Light claim only |
+| ML-DSA native build, `rej_uniform_eta2` / `_eta4` assembly | not checked by Valgrind in normal mode (input marked public by upstream); upstream's proof claim; strict mode shows the expected reject-pattern-dependent branches and loads (section 8) |
 | Power / EM side channels | out of scope |

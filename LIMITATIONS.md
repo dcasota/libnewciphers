@@ -246,7 +246,7 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   X-Wing, ML-KEM-1024, P-384 and X25519. The import checks of `nc_keys` have no target of
   their own. The hardware backend was measured on x86-64 only; there is no timing
   measurement on any ARM processor. The same holds for the native backends of ML-DSA: their
-  x86-64 AVX2 code was run under Valgrind and dudect (`docs/CT_EVIDENCE.md` section 7), their
+  x86-64 AVX2 code was run under Valgrind and dudect (`docs/CT_EVIDENCE.md` section 8), their
   AArch64 Neon code has no timing measurement of its own.
 - **MLKEM1024-P384 inside HPKE (KEM 0x0051) got a Valgrind target of its own only now.** It
   is the KEM of the default wrapping suite of `nc_keys`; until it became the default, no
@@ -407,7 +407,7 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
     covers it (it needs a set-user-ID binary), and the macOS and BSD branch (`issetugid()`)
     and the file-capability case were not executed.
 - **ML-DSA native backends (mldsa-native's x86-64 AVX2 and AArch64 Neon assembly), what is
-  not verified** (details: `src/mldsa/README.md`, `docs/CT_EVIDENCE.md` section 7):
+  not verified** (details: `src/mldsa/README.md`, `docs/CT_EVIDENCE.md` section 8):
   - The HOL Light proofs are upstream's; they were not re-run here. What this library checked
     is that the assembled routines are byte for byte the proved code: for the objects of
     zig 0.17.1 for all six release targets, GCC 12.5, clang 22.1 and MinGW GCC 13.2 by hand,
