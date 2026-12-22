@@ -134,6 +134,7 @@ def run_probes(files, judgements_path, check, out):
         with open(judgements_path, encoding="utf-8") as fh:
             judgements = json.load(fh)["judgements"]
     used = set()
+    hits = {}
     bad = 0
     w = out.append
     w("# Offered surface: ncprovider against OpenSSL's default provider")
@@ -160,23 +161,37 @@ def run_probes(files, judgements_path, check, out):
             if d["class"] == "only-ncprovider" and j is None:
                 info.append(d)
                 continue
-            status = ("judged: %s" % j["status"]) if j else "open"
             if j is None:
                 bad += 1
-            rows.append((status, d, j))
+                rows.append(d)
+            else:
+                k = judgements.index(j)
+                hits.setdefault(k, {}).setdefault(version, set()).add(d["name"])
         if rows:
-            w("| Status | Class | Kind | Name | List | Parameter / field | Difference | Reason |")
-            w("|---|---|---|---|---|---|---|---|")
-            for status, d, j in rows:
-                w("| %s | %s | %s | %s | %s | `%s` | %s | %s |" % (
-                    status, d["class"], d["kind"], d["name"], d["list"], d["item"], d["detail"],
-                    j["reason"] if j else ""))
+            w("Differences that are not judged:")
+            w("")
+            w("| Class | Kind | Name | List | Parameter / field | Difference |")
+            w("|---|---|---|---|---|---|")
+            for d in rows:
+                w("| %s | %s | %s | %s | `%s` | %s |" % (
+                    d["class"], d["kind"], d["name"], d["list"], d["item"], d["detail"]))
         else:
-            w("No difference.")
+            w("No difference that is not judged.")
         if info:
             w("")
             w("Only in ncprovider (information): " + "; ".join(
                 "%s %s %s `%s`" % (d["kind"], d["name"], d["list"], d["item"]) for d in info))
+    if hits:
+        w("")
+        w("## Judged differences")
+        w("")
+        w("| Status | Kind | List | Parameter / field | Versions (algorithms) | Reason |")
+        w("|---|---|---|---|---|---|")
+        for k in sorted(hits):
+            j = judgements[k]
+            vers = "; ".join("%s (%d)" % (v.split()[1] if v.startswith("OpenSSL ") else v, len(n))
+                             for v, n in hits[k].items())
+            w("| %s | %s | %s | `%s` | %s | %s |" % (j["status"], j["kind"], j.get("list", "*"), j["item"], vers, j["reason"]))
     stale = [j for i, j in enumerate(judgements) if i not in used]
     if stale:
         w("")
@@ -203,17 +218,29 @@ def read_headers(d):
     return res
 
 
-def run_headers(pairs, out):
+# The names that concern a provider of key management, KEM, signatures, encoders and TLS
+# capabilities; --all lists every name.
+RELEVANT = re.compile(r"^OSSL_(FUNC_(KEYMGMT|KEM|SIGNATURE|ENCODER|DECODER|PROVIDER|CORE)_|CAPABILITY_|"
+                      r"PKEY_PARAM_(?!RSA_|EC_|DH_|FFC_|DSA_|FIPS_)|SIGNATURE_PARAM_|KEM_PARAM_|ALG_PARAM_|"
+                      r"OBJECT_PARAM_|ENCODER_PARAM_|DECODER_PARAM_|PROV_PARAM_(?!.*_CHECK$|.*_DISABLED$))")
+
+
+def run_headers(pairs, out, everything=False):
     seq = []
     for p in pairs:
         if "=" not in p:
             raise SystemExit("surface_diff.py: --headers takes VERSION=INCLUDE_DIR")
         v, d = p.split("=", 1)
-        seq.append((v, read_headers(d)))
+        h = read_headers(d)
+        if not everything:
+            h = {k: x for k, x in h.items() if RELEVANT.match(k)}
+        seq.append((v, h))
     w = out.append
     w("# Provider interface between OpenSSL versions")
     w("")
-    w("`OSSL_FUNC_*` ids of core_dispatch.h and `OSSL_*` names of core_names.h, pairwise.")
+    w("`OSSL_FUNC_*` ids of core_dispatch.h and `OSSL_*` names of core_names.h, pairwise%s." % (
+        "" if everything else "; only the names that concern key management, KEM, signatures, encoders, "
+        "decoders and TLS capabilities (--all for every name)"))
     for (va, a), (vb, b) in zip(seq, seq[1:]):
         added = sorted(set(b) - set(a))
         removed = sorted(set(a) - set(b))
@@ -233,11 +260,12 @@ def main():
     ap.add_argument("--headers", nargs="+", metavar="VERSION=DIR")
     ap.add_argument("--judgements", default=DEFAULT_JUDGEMENTS)
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--all", action="store_true", help="--headers: every name, not only those concerning the provider")
     ap.add_argument("--output")
     a = ap.parse_args()
     out = []
     if a.headers:
-        rc = run_headers(a.headers, out)
+        rc = run_headers(a.headers, out, a.all)
     elif a.files:
         rc, bad, stale = run_probes(a.files, a.judgements, a.check, out)
         if a.check:
