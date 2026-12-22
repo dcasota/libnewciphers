@@ -217,11 +217,10 @@ jobs:
             size b/ct_check | tail -n 1
             echo '```'
             echo
-            echo "The implementation each FAEST target ran and the ML-KEM build of each target that prints it (from ct_check):"
+            echo "What ct_check printed about the implementation a target ran (FAEST, ML-KEM, ML-DSA):"
             echo
             echo '```'
-            grep -H '^\[ct\] FAEST implementation' ctlogs/faest_*.log | sed 's|^ctlogs/||; s|\.log:\[ct\] FAEST implementation||' || true
-            grep -H '^\[ct\] nc_mlkem build' ctlogs/*.log | sed 's|^ctlogs/||; s|\.log:\[ct\] nc_mlkem build||' || true
+            grep -HE '^\[ct\] (FAEST implementation|nc_mlkem build|ML-DSA build):' ctlogs/*.log | sed 's|^ctlogs/||; s|\.log:\[ct\] |: |' || true
             echo '```'
             echo
             python3 tools/ct/ct_results.py
@@ -298,6 +297,9 @@ jobs:
         hybrid_x25519mlkem768_decaps_valid_secret
         hpke_mlkem1024_p384_open_secret hpke_mlkem1024_p384_open_public
         uov_ip_sign
+        mldsa_65_sign mldsa_65_hash_sign_digest mldsa_65_sign_extmu mldsa_65_sign_ctx_det
+        mldsa_65_sign_native mldsa_65_hash_sign_digest_native mldsa_65_sign_extmu_native
+        mldsa_65_sign_ctx_det_native
         aead_aes_gcm_encrypt_null aead_aes_gcm_decrypt_null aead_chacha20_poly1305_encrypt_null
         aead_aes_kw_wrap_null kdf_hkdf_sha256_null
         aead_aes_gcm_encrypt aead_aes_gcm_decrypt aead_aes_gcm_reject
