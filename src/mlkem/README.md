@@ -188,7 +188,8 @@ listed under "Equivalence" below.
 - Symbols: the C functions of both builds are static. The 21 kernels of the architecture are
   global symbols `nc_mlkem_native_<kernel>` (assembly has no file-local linkage the C build can
   call), marked hidden on ELF and Mach-O so a shared library does not export them; on COFF they
-  are ordinary external symbols with the `nc_mlkem_` prefix. The seven entry points of the
+  are ordinary external symbols with the `nc_mlkem_` prefix, which the DLL of this library does
+  not export (its export list holds the public functions only, `src/common/nc_exports.txt`). The seven entry points of the
   native build (`nc_mlkem_native_<ps>_*`) and four test queries (`nc_mlkem_internal_*`) are
   hidden in the same way.
 

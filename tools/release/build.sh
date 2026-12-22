@@ -49,6 +49,9 @@
 #                  'ml*,hqc' or '!faest' (run_tests.py --filter; not a regular expression)
 #   NC_TESTS_LATER 1 = build and package now, run the C tests afterwards with "build.sh test"
 #   NC_REQUIRE_TOOLS 1 = fail if llvm-nm/llvm-readobj/llvm-objdump are missing (check_dist.py)
+#   NC_REQUIRE_EXPORT_CHECK 1 = fail if no tool can list the exports of the shared C library
+#                  (llvm-readobj/objdump for Windows, nm/llvm-nm for Linux and macOS), which
+#                  check_dist.py compares with src/common/nc_exports.txt
 #   NC_PYTHON      Python 3.11+ (default: python3, then python)
 #   NC_CLEAN       1 = delete the build trees of a platform once its archives are written
 #   NC_ALLOW_OTHER_ZIG  1 = accept a zig version other than the pinned one (never for a release)
@@ -286,7 +289,8 @@ write_buildinfo() {
 
 run_check_dist() {
   "$PY" "$(npath "$HERE/check_dist.py")" --dist "$(npath "$DIST")" --version "$VER" --platform "$p" \
-      --work "$(npath "$WORK/$p/check")" ${NC_REQUIRE_TOOLS:+--require-tools}
+      --work "$(npath "$WORK/$p/check")" ${NC_REQUIRE_TOOLS:+--require-tools} \
+      ${NC_REQUIRE_EXPORT_CHECK:+--require-export-check}
 }
 
 # Configures and builds the C tree of the platform that platform_vars has set (a fresh tree).

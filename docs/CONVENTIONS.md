@@ -156,6 +156,11 @@ thread-safely, with GCC and clang. The primary documentation for each is cited a
   via `target_compile_options(... PRIVATE -include ...)`, or upstream's own NAMESPACE macro.
 - Verify: `nm -g --defined-only build-<scheme>/src/<scheme>/libnc_<scheme>.a | grep -v ' nc_<scheme>_'` must print
   only archive member headers / nothing.
+- The shared library (`NC_BUILD_SHARED`) exports exactly the functions of `include/nc_*.h`, from the
+  list `src/common/nc_exports.txt`. A change of a public header is not complete until
+  `src_python/native/gen_bindings.py` has rewritten that list (and `_spec.py`); CI fails otherwise
+  (`gen_bindings.py --check`, and the export check of the C jobs). A function in `src/` that is not
+  declared in a public header is not exported on Windows and Linux.
 - Replace upstream randombytes with a call to `nc_randombytes()` from `nc_common.h`.
   `nc_randombytes()` can fail (it returns `NC_ERR`): check the return value and pass the failure
   on to the caller of the scheme function; never use the buffer after a failure.

@@ -173,9 +173,66 @@ if(NC_BUILD_SHARED)
   if(MSVC)
     message(FATAL_ERROR "NC_BUILD_SHARED is supported with GCC and Clang only (the public functions carry no __declspec(dllexport)).")
   endif()
-  # The exported interface is every external symbol of the static libraries; all of them start
-  # with nc_<scheme>_ (see docs/CONVENTIONS.md), so nothing can clash with the application.
   add_library(newciphers SHARED src/common/nc_shared.c)
+  # Exported interface: the public functions of include/nc_*.h, nothing else. The list is
+  # src/common/nc_exports.txt, which src_python/native/gen_bindings.py writes from the same parse
+  # of the headers that gives the API hash of the Python binding (its --check fails, in CI and
+  # in the release build, when the file and the headers disagree). Every line names the target
+  # that defines the function; with -DNC_ONLY / -DNC_EXCLUDE the functions of targets that are
+  # not built are left out. A listed function that the libraries do not define stops the link.
+  #   COFF (MinGW ld, zig's lld): a module-definition file. Without it the linker exports every
+  #        external symbol of the static libraries, because none of them is __declspec(dllexport).
+  #   ELF: a version script; everything else becomes local.
+  #   Mach-O: not restricted; every external nc_* symbol of the static libraries is exported.
+  #        zig's Mach-O linker (the release toolchain) accepts -exported_symbols_list and
+  #        ignores it, and rejects -unexported_symbol(s_list) (tools/release/README.md).
+  # tools/release/check_exports.py compares the export table of the built library with the list
+  # (CI: every job of the C library; release: every platform, tools/release/check_dist.py).
+  set(_nc_exports_txt "${NC_ROOT_DIR}/src/common/nc_exports.txt")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_nc_exports_txt}")
+  file(STRINGS "${_nc_exports_txt}" _nc_export_lines REGEX "^nc_[A-Za-z0-9_]+ nc_[A-Za-z0-9_]+$")
+  set(_nc_exports "")
+  set(_nc_exports_left_out 0)
+  foreach(_l ${_nc_export_lines})
+    string(REPLACE " " ";" _l "${_l}")
+    list(GET _l 0 _sym)
+    list(GET _l 1 _tgt)
+    if(TARGET ${_tgt})
+      list(APPEND _nc_exports ${_sym})
+    else()
+      math(EXPR _nc_exports_left_out "${_nc_exports_left_out} + 1")
+    endif()
+  endforeach()
+  list(LENGTH _nc_exports _nc_n)
+  if(_nc_n EQUAL 0)
+    message(FATAL_ERROR "${_nc_exports_txt} lists no function of the libraries of this build")
+  endif()
+  if(WIN32)
+    string(REPLACE ";" "\n  " _nc_body "${_nc_exports}")
+    set(_nc_export_file "${CMAKE_BINARY_DIR}/newciphers.def")
+    set(_nc_export_text "EXPORTS\n  ${_nc_body}\n")
+    set(_nc_export_how "module-definition file")
+  elseif(NOT APPLE)
+    string(REPLACE ";" ";\n    " _nc_body "${_nc_exports}")
+    set(_nc_export_file "${CMAKE_BINARY_DIR}/newciphers.map")
+    set(_nc_export_text "{\n  global:\n    ${_nc_body};\n  local: *;\n};\n")
+    set(_nc_export_how "version script")
+  endif()
+  if(_nc_export_file)
+    # written only when the content changes, so that a new configure run does not relink
+    file(WRITE "${_nc_export_file}.new" "${_nc_export_text}")
+    configure_file("${_nc_export_file}.new" "${_nc_export_file}" COPYONLY)
+    file(REMOVE "${_nc_export_file}.new")
+    if(WIN32)
+      target_link_options(newciphers PRIVATE "${_nc_export_file}")
+    else()
+      target_link_options(newciphers PRIVATE "-Wl,--version-script=${_nc_export_file}")
+    endif()
+    set_property(TARGET newciphers APPEND PROPERTY LINK_DEPENDS "${_nc_export_file}")
+    message(STATUS "libnewciphers: the shared library exports ${_nc_n} public functions (${_nc_export_how}; ${_nc_exports_left_out} functions of targets not built)")
+  else()
+    message(STATUS "libnewciphers: Mach-O, the shared library exports every external nc_* symbol (${_nc_n} of them public)")
+  endif()
   set(_nc_whole "")
   foreach(t nc_common ${NC_ALL_LIBS})
     if(APPLE)

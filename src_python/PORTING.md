@@ -103,8 +103,9 @@ What a scheme package must keep true so that the wiring stays mechanical:
 
 After a change to `../include/nc_*.h`:
 1. `python native/gen_bindings.py` (needs a C compiler for `cc -E`). It regenerates
-   `newciphers/_native/_spec.py`. If it stops with "no length rule", add the length of the named buffer to
-   `native/rules.py`; never add a default there. Commit `_spec.py`. What the generator reads from a
+   `newciphers/_native/_spec.py` and `../src/common/nc_exports.txt`, the export list of the shared C
+   library. If it stops with "no length rule", add the length of the named buffer to
+   `native/rules.py`; never add a default there. Commit both files. What the generator reads from a
    prototype and what a rule can say is listed at the top of `rules.py`: besides fixed sizes and sizes
    computed from input lengths, a capacity may be the result of a size function of the library itself
    (`("lookup", "nc_hash_digest_len", "id")`), an output may come with its capacity

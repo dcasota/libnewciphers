@@ -90,7 +90,9 @@ Not exposed: upstream's `signature_pre_hash_shake256` convenience (covered by `h
   `nc_mldsa_nup_*_asm`) have hidden visibility on ELF and Mach-O, so a shared library built from
   the archive (`NC_BUILD_SHARED`, the Python native library) exports only the 51 public
   functions of ML-DSA; `mldsa_asm_proved` checks the attribute on Linux. COFF (Windows) has no
-  such attribute: there the shared library's export table also lists the private ones. Custom hooks: `mld_zeroize` → `nc_memzero()`, `mld_randombytes` → `nc_randombytes()`
+  such attribute: the DLL of this library lists only the public functions in its export table
+  because it is linked with an export list (`src/common/nc_exports.txt`); a DLL that someone
+  else links from the archive with MinGW's export-all default lists the private ones too. Custom hooks: `mld_zeroize` → `nc_memzero()`, `mld_randombytes` → `nc_randombytes()`
   (failure → `MLD_ERR_RNG_FAIL` → `NC_ERR`). `MLD_CONFIG_CT_TESTING_ENABLED` iff `NC_CT_TESTING`.
 - **Upstream edits** (only these):
   1. `upstream/src/common.h`: `MLD_CT_TESTING_SECRET/DECLASSIFY` map to `NC_CT_SECRET/NC_CT_DECLASSIFY`

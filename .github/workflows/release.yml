@@ -115,6 +115,10 @@ jobs:
           # backend at run time: every release platform has them, and a broken detection would
           # otherwise pass on the portable code (tests/test_faest.c).
           NC_FAEST_REQUIRE_HW: 1
+          # The export table of the shared C library is compared with the list of public
+          # functions on every platform (Windows and Linux: exactly; macOS: nm -gU, every
+          # public function and nc_* only); a runner without a tool for it fails the job.
+          NC_REQUIRE_EXPORT_CHECK: 1
           NC_PYTHON: python
           NC_WORK: ${{ runner.temp }}/nc-release
           NC_PLATFORM: ${{ matrix.platform }}

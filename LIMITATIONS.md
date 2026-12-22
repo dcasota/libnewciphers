@@ -394,7 +394,9 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
     binaries are not built with BTI. x86_64 CET: upstream adds `endbr64` and the property note
     when `__CET__` is defined, so a CET build of the library stays CET-compatible.
   - The 21 kernel symbols of the architecture are global (prefix `nc_mlkem_native_`), hidden on
-    ELF and Mach-O; on Windows a DLL built with MinGW's export-all default exports them.
+    ELF and Mach-O. COFF has no hidden symbols: `libnewciphers.dll` does not export them
+    because it is linked with the list of public functions, but a DLL that someone else links
+    from the static library with MinGW's export-all default does.
 
 - **SQIsign big-integer sizes are not proven sufficient at levels 3 and 5.** The largest
   values observed use about 70 % of the capacity. An overflow now makes the operation fail
@@ -496,8 +498,9 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
     every public operation preserves all registers the Microsoft convention makes callee-saved.
     No unwind information for the routines: see the ML-KEM entry above ("Windows unwind
     information"), which covers the ML-DSA routines. The 53 private symbols of the native build
-    are hidden on ELF and Mach-O; a Windows DLL built with MinGW's export-all default exports
-    them.
+    are hidden on ELF and Mach-O; on Windows `libnewciphers.dll` does not export them (export
+    list), a DLL that someone else links from the static library with MinGW's export-all
+    default does.
   - The library is larger: the native build adds about 160 KB of code (MinGW GCC 13.2).
 - **SDitH:** two `abort()` calls remain in branches that no key, message or signature can
   reach. Little-endian targets only (a big-endian build is refused at compile time).
@@ -540,7 +543,16 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   GHASH only, and Poly1305, X25519 and ECDH have no such switch.
 - **Platforms:** Windows with MinGW-w64 and Linux were built and tested. The macOS and BSD
   random-number paths were compiled and run on Linux only. MSVC is not supported.
-- **The shared library** (`-DNC_BUILD_SHARED=ON`) exports every symbol of every scheme.
+- **The shared library on macOS exports more than the public API.** On Windows and Linux
+  `libnewciphers` (`-DNC_BUILD_SHARED=ON`) exports exactly the 761 functions of
+  `include/nc_*.h` (list `src/common/nc_exports.txt`; checked in CI and in the release dry
+  run). The dylib is linked without an export list: zig's Mach-O linker, the release
+  toolchain, accepts `-exported_symbols_list` and ignores it. It exports every external
+  `nc_*` symbol of the static libraries, internal helpers of the vendored code included; with
+  the two-level namespace of macOS they cannot interpose symbols of the application, but a
+  program can link against them, and they are not part of the API. The release check
+  (`nm -gU`) requires every public function and nothing outside `nc_*`. The symbols that the
+  sources mark hidden (ML-KEM and ML-DSA native code) are not exported.
 
 ## Classical primitives, hybrids, HPKE and key management
 
