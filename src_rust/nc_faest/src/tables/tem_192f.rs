@@ -3,6 +3,7 @@
 
 use super::Tables;
 
+#[rustfmt::skip]
 static F: [u64; 1512] = [
     0x0000000000000000, 0x0000000000000000, 0x4000000000000000, 0x0000000000000000,
     0x0000000000000000, 0x8000000000000000, 0x0000000000000000, 0x0000000000000000,
@@ -384,6 +385,7 @@ static F: [u64; 1512] = [
     0x08d355ace8e2a11a, 0x1508d355ace8e2a1, 0x3a38a8469aad6747, 0xab59d1c54234d56b,
 ];
 
+#[rustfmt::skip]
 static G: [u64; 1512] = [
     0xcb6388d061288c43, 0x627f889e6b984805, 0x009d770c23156239, 0x72bdf060becf0882,
     0x43aaf0ebb2d070f9, 0x0017a6083df983ae, 0xb9de78b0dfe784c1, 0x21d57875d94838fc,
@@ -765,6 +767,7 @@ static G: [u64; 1512] = [
     0x0042f13ee5f2ef48, 0x1afeb6914fe0ae21, 0xce3d60a0fa76ae37, 0x001a6ae034cbed0d,
 ];
 
+#[rustfmt::skip]
 static W_TREE: [u64; 576] = [
     0xa41643fa895d11a5, 0x9d3efc6686f0c17b, 0x00f5d43fefe95696, 0xd8abe81b19d90215,
     0x06ab9a49c6260d10, 0x003b102e97bed70e, 0x21d0bed839d12574, 0x31855e07478b94c6,
@@ -912,6 +915,7 @@ static W_TREE: [u64; 576] = [
     0x00e718250dc1b8b2, 0x48433777853110af, 0x1e69314275c38773, 0x00e95c2cac261d51,
 ];
 
+#[rustfmt::skip]
 static W_GATE: [u64; 1536] = [
     0x538a1f42d1efce7b, 0x527ff164af660d96, 0xaeddabaf01f4da57, 0x57b6cde785c30d6b,
     0x1da33180c2b0f500, 0xaebd9ecc3018003c, 0x87b3b5dd986f0ac6, 0x00006cc6daedb679,
@@ -1299,6 +1303,7 @@ static W_GATE: [u64; 1536] = [
     0x9862b76ec06c187a, 0xaeebb0aeb035b5dd, 0x8d437437b079bd5b, 0x000006f5c1ecddb5,
 ];
 
+#[rustfmt::skip]
 static W_CRT: [u64; 576] = [
     0xe47be0c07c9f1105, 0x8555e9d745e061f2, 0x002f4c187bd3475d, 0x2d8d214184a1330f,
     0x8ffe3a79ee20a317, 0x0071d4208c558966, 0x5a1a43820842671f, 0x1df87ce3dc01c72e,
@@ -1446,6 +1451,7 @@ static W_CRT: [u64; 576] = [
     0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
 ];
 
+#[rustfmt::skip]
 static TREE_MODULI: [u64; 25] = [
     0x11b, 0x11d, 0x12b, 0x12d,
     0x139, 0x13f, 0x14d, 0x15f,
@@ -1456,6 +1462,7 @@ static TREE_MODULI: [u64; 25] = [
     0xf1,
 ];
 
+#[rustfmt::skip]
 static M_TREE: [u64; 3] = [
     0x484f392db44b1de3, 0x6cec1321fcb01fd4, 0x01c45827b62b54b2,
 ];

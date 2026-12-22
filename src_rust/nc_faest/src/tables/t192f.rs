@@ -3,6 +3,7 @@
 
 use super::Tables;
 
+#[rustfmt::skip]
 static F: [u64; 1512] = [
     0x0000000000000000, 0x0000000000000000, 0x4000000000000000, 0x0000000000000000,
     0x0000000000000000, 0x8000000000000000, 0x0000000000000000, 0x0000000000000000,
@@ -384,6 +385,7 @@ static F: [u64; 1512] = [
     0xb2f4d97a6cbd365e, 0xe208f10478823c41, 0x208f10478823c411, 0x08f10478823c411e,
 ];
 
+#[rustfmt::skip]
 static G: [u64; 1512] = [
     0xe475f7281b62400b, 0xf805b4d5100c9790, 0x00102d0e6f191207, 0xc9eaef5136c48016,
     0xf00b68ab21192f20, 0x00225e1cde12248f, 0x2d9f18792da6c01d, 0x080edc7e3115b8b0,
@@ -765,6 +767,7 @@ static G: [u64; 1512] = [
     0x00105d036de9607b, 0x872195f2575b1660, 0xb6892e26a27545a3, 0x00063e19ebc6504a,
 ];
 
+#[rustfmt::skip]
 static W_TREE: [u64; 576] = [
     0xd6d3454238eb7e3e, 0xdaaec7b4c00c9bdc, 0x00b852930ca21b0b, 0x7b75cfc6493d8342,
     0x6ef248dd4115ac64, 0x00c8f3bd05c62d9c, 0x2039daceaa9078ba, 0x064b560e4226c315,
@@ -912,6 +915,7 @@ static W_TREE: [u64; 576] = [
     0x002e15a2cf3886c2, 0x6b6922211c75bf9f, 0xedd7e3dae086cdee, 0x005c2b4d8e510d85,
 ];
 
+#[rustfmt::skip]
 static W_GATE: [u64; 1536] = [
     0x658abb3771ff0702, 0xa78aff914b71b28f, 0xac51436351847914, 0x314679b618c2d170,
     0xc5b8015d6036ddaf, 0x79e02b745d830ddc, 0x619ecc60c3b5d6c6, 0x0000616dc1e17674,
@@ -1299,6 +1303,7 @@ static W_GATE: [u64; 1536] = [
     0xd81b51b0af016da3, 0x0006f516d005d73c, 0x3c2b000dab16862b, 0x00005b85745028a3,
 ];
 
+#[rustfmt::skip]
 static W_CRT: [u64; 576] = [
     0x93d5dfa36d88012d, 0xe016d05743335e41, 0x0046bc39bc24499f, 0xb47f61e4b6990376,
     0x203b70f8c555e2c2, 0x00cbc44ad44c9aa0, 0xfa2a1c6b01bb06c0, 0xa06030a7c8999bc4,
@@ -1446,6 +1451,7 @@ static W_CRT: [u64; 576] = [
     0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
 ];
 
+#[rustfmt::skip]
 static TREE_MODULI: [u64; 24] = [
     0x11b, 0x11d, 0x12b, 0x12d,
     0x139, 0x13f, 0x14d, 0x15f,
@@ -1455,6 +1461,7 @@ static TREE_MODULI: [u64; 24] = [
     0x9d, 0xa7, 0xab, 0xb9,
 ];
 
+#[rustfmt::skip]
 static M_TREE: [u64; 3] = [
     0xa9acb3027327849f, 0xc2044063b950dbf6, 0x013ec616b484050b,
 ];

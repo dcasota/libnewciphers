@@ -3,6 +3,7 @@
 
 use super::Tables;
 
+#[rustfmt::skip]
 static F: [u64; 624] = [
     0x0000000000000000, 0x4000000000000000, 0x0000000000000000, 0x8000000000000000,
     0x0000000000000000, 0xc000000000000000, 0x0000000000000000, 0x8000000000000000,
@@ -162,6 +163,7 @@ static F: [u64; 624] = [
     0x70553e16c31e2e0a, 0xc78b82a9f0b618f1, 0x0c78b82a9f0b618f, 0xc2d863c5c154f85b,
 ];
 
+#[rustfmt::skip]
 static G: [u64; 624] = [
     0xac23e3fb7fb4812b, 0x01d0f5fba52e1fde, 0x5847c7f4ff690a57, 0x01a1ebff4b5c1fb9,
     0xf464240f80dd8b7c, 0x00711e04ee720067, 0x5611f1fdbffa4495, 0x01e85af9d2970fef,
@@ -321,6 +323,7 @@ static G: [u64; 624] = [
     0x956cfaeea1107b62, 0x00a26d26dbce9bcf, 0xbbc5c25a6d0af551, 0x00c68d56ff4b9085,
 ];
 
+#[rustfmt::skip]
 static W_TREE: [u64; 256] = [
     0x4aaa08a7ed201f78, 0x01f95c18c3509412, 0xdf7e19e837602189, 0x000be42144f19c36,
     0xf4563b7583e0546a, 0x01eed45a4ab38c7f, 0xe82c66eb07c0a8d4, 0x01dde8bc956738fb,
@@ -388,6 +391,7 @@ static W_TREE: [u64; 256] = [
     0x8ca6582c5183a494, 0x006d62ed7e83acb6, 0x19cca058a3474129, 0x00da85dafd07796d,
 ];
 
+#[rustfmt::skip]
 static W_GATE: [u64; 640] = [
     0x8c00bb3a672e0219, 0x5c8ff16b0cbfeb45, 0x143d4019d1fa3391, 0xb19e158186b9bd73,
     0x0016ec18b6d033a2, 0x2e001f42d1d7071e, 0x4d281bdbfbb43ce6, 0xae861ebb560ee5e5,
@@ -551,6 +555,7 @@ static W_GATE: [u64; 640] = [
     0xefef5301bc7a6000, 0xa1e6286db0459537, 0x6c350f0d6e76b6e8, 0x007400f3cf375bb8,
 ];
 
+#[rustfmt::skip]
 static W_CRT: [u64; 256] = [
     0xb00f8fe9fed214af, 0x014397f697b83f76, 0xd010903a03363df1, 0x01c4f81bb9c8419f,
     0x102ebf9df8be6f4c, 0x00ca27c1e5289c4d, 0x90d2f0d20faeca36, 0x00d7d8755ce927e8,
@@ -618,12 +623,14 @@ static W_CRT: [u64; 256] = [
     0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
 ];
 
+#[rustfmt::skip]
 static TREE_MODULI: [u64; 11] = [
     0x805, 0x817, 0x82b, 0x82d,
     0x847, 0x863, 0x865, 0x871,
     0x87b, 0x88d, 0x895,
 ];
 
+#[rustfmt::skip]
 static M_TREE: [u64; 2] = [
     0x62c247a7a751124f, 0x021383f9101318ac,
 ];

@@ -3,6 +3,7 @@
 
 use super::Tables;
 
+#[rustfmt::skip]
 static F: [u64; 624] = [
     0x0000000000000000, 0x4000000000000000, 0x0000000000000000, 0x8000000000000000,
     0x0000000000000000, 0xc000000000000000, 0x0000000000000000, 0x8000000000000000,
@@ -162,6 +163,7 @@ static F: [u64; 624] = [
     0x6c22ebdbe1a6b6a0, 0xfbcddca944b4673c, 0x62b32fde6ee54a25, 0x80b1e87f90a7d570,
 ];
 
+#[rustfmt::skip]
 static G: [u64; 624] = [
     0x289534e3225d98c6, 0x000895a3b7768161, 0x311a27423c569084, 0x00f11ac2da5b3e3e,
     0x198f13a11e0b0842, 0x00f98f616d2dbf5f, 0x944a9a71810e8ce3, 0x000548d1dbbb40b0,
@@ -321,6 +323,7 @@ static G: [u64; 624] = [
     0x65668b0ea6bf92a7, 0x00491fba613b3aad, 0x1f30c2b17272a414, 0x00403f4d67f41c05,
 ];
 
+#[rustfmt::skip]
 static W_TREE: [u64; 256] = [
     0x7230390bb8923a67, 0x007f1d838395478a, 0x96544b0ce9b6cea9, 0x0081268484bf889e,
     0x5e9ca7024bbf2734, 0x007d54828aca16b6, 0xbd394e14973e4f69, 0x00faa90d05b46ded,
@@ -388,6 +391,7 @@ static W_TREE: [u64; 256] = [
     0x1d8d0e42fe04ee99, 0x00df4766e4e55182, 0x391a1c85dc495d33, 0x00be8ec5c9caa385,
 ];
 
+#[rustfmt::skip]
 static W_GATE: [u64; 640] = [
     0xdf4da6a5a64b0000, 0x9a1ae45c36a8571b, 0x006db062ea353cf1, 0x37ad780aebaded80,
     0x00745b7674616b6f, 0x185b6c7fc14d0000, 0x46946958990bd45f, 0x006cdedb60d92a57,
@@ -551,6 +555,7 @@ static W_GATE: [u64; 640] = [
     0x611cd0ee1f17ba35, 0x00061eaebb18c2ea, 0xe62861e6f6d40b40, 0x00daedb66ed61b0e,
 ];
 
+#[rustfmt::skip]
 static W_CRT: [u64; 256] = [
     0x60304e8458ada008, 0x00e03585a4b67c7c, 0xa254d38cc9b66019, 0x00225e86fdfac404,
     0x249de99deb81e13a, 0x00a68c804f63b475, 0x4b3bd33bd7034275, 0x004d1d088ec7686a,
@@ -618,6 +623,7 @@ static W_CRT: [u64; 256] = [
     0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
 ];
 
+#[rustfmt::skip]
 static TREE_MODULI: [u64; 17] = [
     0x11b, 0x83, 0x89, 0x8f,
     0x91, 0x9d, 0xa7, 0xab,
@@ -626,6 +632,7 @@ static TREE_MODULI: [u64; 17] = [
     0xf1,
 ];
 
+#[rustfmt::skip]
 static M_TREE: [u64; 2] = [
     0x5911f778fbea4d47, 0x0187bed9fc9b078d,
 ];
