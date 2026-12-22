@@ -1,6 +1,6 @@
 [package]
 name = "nc_common"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Shared foundation of the native Rust port of libnewciphers: RNG, NIST CTR_DRBG, Keccak, SHA-2, constant-time AES and helpers."
 license = "MIT"

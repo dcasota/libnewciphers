@@ -26,7 +26,7 @@
 
 #define NCPROV_NAME      "ncprovider"
 #define NCPROV_FULLNAME  "libnewciphers provider"
-#define NCPROV_VERSION   "0.1.0"
+#define NCPROV_VERSION   "0.1.1"
 #define NCPROV_PROPERTY  "provider=ncprovider"
 
 /* Parameter names that older <openssl/core_names.h> do not have (same strings as OpenSSL 3.5). */

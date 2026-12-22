@@ -1,6 +1,6 @@
 [package]
 name = "nc_accordion"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Native Rust port of libnewciphers accordion modes: HCTR2 (AES-128/192/256), CHCTR2 (AES-128/256) and experimental HCTR2 over Rijndael-256."
 license = "MIT"

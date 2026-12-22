@@ -1,6 +1,6 @@
 [package]
 name = "nc_faest"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Native Rust port of the FAEST (round 3, VOLE-in-the-head over AES) part of libnewciphers."
 license = "MIT"
