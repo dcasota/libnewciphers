@@ -82,9 +82,12 @@ jobs:
   # The whole tree with -DNC_BUILD_SHARED=ON and the complete test suite: gcc and clang on
   # Linux x86_64 (the two compilers of the README), gcc on Linux arm64, and MinGW-w64 gcc on
   # Windows (the compiler family the library is developed with). The compilers are those of
-  # the runner images. On arm64 the test "faest" is left out: FAEST has no hardware AES there
-  # and its test takes more than an hour (docs/RELEASING.md). macOS and the release compiler
-  # (zig) are covered by the dry run of the release workflow only (docs/CI.md).
+  # the runner images. (Until the update of FAEST to faest-ref 3.1.0 the arm64 entry left out
+  # the test "faest", which took more than an hour there without hardware AES; "exclude" is
+  # kept as the mechanism for such a case.) NC_FAEST_REQUIRE_HW: the FAEST test fails if the
+  # library did not select hardware AES and a SIMD field backend on the runner
+  # (tests/test_faest.c). macOS and the release compiler (zig) are covered by the dry run of
+  # the release workflow only (docs/CI.md).
   c:
     name: C library / ${{ matrix.name }}
     needs: changes
@@ -97,11 +100,12 @@ jobs:
         include:
           - { name: "gcc, linux-x86_64",         os: ubuntu-24.04,     cc: gcc,   exclude: "" }
           - { name: "clang, linux-x86_64",       os: ubuntu-24.04,     cc: clang, exclude: "" }
-          - { name: "gcc, linux-arm64",          os: ubuntu-24.04-arm, cc: gcc,   exclude: "^faest$" }
+          - { name: "gcc, linux-arm64",          os: ubuntu-24.04-arm, cc: gcc,   exclude: "" }
           - { name: "MinGW gcc, windows-x86_64", os: windows-2022,     cc: gcc,   exclude: "" }
     env:
       NC_CC: ${{ matrix.cc }}
       NC_EXCLUDE: ${{ matrix.exclude }}
+      NC_FAEST_REQUIRE_HW: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

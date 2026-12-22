@@ -11,10 +11,10 @@
 # is the one a developer uses to cross-build all six on one machine; there the binaries of
 # foreign platforms cannot be executed, here they can.
 #
-# One exception to "the complete C test suite": on linux-arm64 and macos-arm64 the test "faest"
-# is left out of the job that gates the release and runs in the job "faest-arm64", which does
-# not block publishing. The build record and the release notes of these two platforms say that
-# the suite was not complete. See the comments at the matrix and at that job.
+# The complete C test suite gates every platform. (Until the update of FAEST to faest-ref 3.1.0
+# the test "faest" ran in a separate, non-blocking job on linux-arm64 and macos-arm64: without
+# hardware AES it took 73 and 100 minutes there in run 50612059382. With ARMv8 AES it took 66
+# and 93 seconds in run 50636475083; see docs/RELEASING.md.)
 #
 # The procedure for a release is in docs/RELEASING.md.
 name: release
@@ -59,28 +59,18 @@ jobs:
         # macos-15-intel is announced to be retired on 2027-11-29; macos-26-intel exists.
         #
         # scale: factor on the time limits of the tests (slower machines than a developer's).
+        # The 10 of linux-arm64 and macos-arm64 dates from the time when FAEST had no hardware
+        # AES there; it is kept because a larger limit only matters for a test that hangs.
         #
-        # filter: NC_TEST_FILTER of build.sh for this platform ('' = the complete suite).
-        #
-        # linux-arm64 and macos-arm64 run the suite WITHOUT the test "faest" (filter '!faest').
-        # FAEST has no hardware AES there: its upstream code has AES-NI for x86 and uses Windows
-        # CNG on Windows, has no ARM path, and runs a bit-level portable AES otherwise (one
-        # signature takes 0.75 s to 47 s, depending on the parameter set, instead of 0.04 s).
-        # Its test is ESTIMATED at 1 to 2.5 hours on these runners - an estimate from x86_64
-        # with AES-NI switched off, not a measurement on arm64 (tools/release/README.md,
-        # "FAEST without hardware AES"). So that this one test cannot hold up or fail a release,
-        # it runs in the job "faest-arm64" below, which publishing does not wait for.
-        # build.sh then writes into the build record of these two platforms that the tests
-        # matching '!faest' passed and that this was NOT the complete suite, and the release
-        # notes quote that line: the gap is stated where a user reads it.
-        # Keep the quotes around '!faest': a bare ! starts a YAML tag.
+        # Every platform runs the complete suite: NC_TEST_FILTER is not set, and build.sh writes
+        # "complete C suite" into the build record only then.
         include:
-          - { platform: linux-x86_64,   os: ubuntu-24.04,     scale: 2,  filter: '' }
-          - { platform: linux-arm64,    os: ubuntu-24.04-arm, scale: 10, filter: '!faest' }
-          - { platform: windows-x86_64, os: windows-2022,     scale: 2,  filter: '' }
-          - { platform: windows-arm64,  os: windows-11-arm,   scale: 2,  filter: '' }
-          - { platform: macos-x86_64,   os: macos-15-intel,   scale: 2,  filter: '' }
-          - { platform: macos-arm64,    os: macos-15,         scale: 10, filter: '!faest' }
+          - { platform: linux-x86_64,   os: ubuntu-24.04,     scale: 2 }
+          - { platform: linux-arm64,    os: ubuntu-24.04-arm, scale: 10 }
+          - { platform: windows-x86_64, os: windows-2022,     scale: 2 }
+          - { platform: windows-arm64,  os: windows-11-arm,   scale: 2 }
+          - { platform: macos-x86_64,   os: macos-15-intel,   scale: 2 }
+          - { platform: macos-arm64,    os: macos-15,         scale: 10 }
     defaults:
       run:
         shell: bash
@@ -115,14 +105,16 @@ jobs:
       # can therefore never be published as "tested" without its tests having run here.
       # Release binaries use the default options only: no test instrumentation and no
       # specification-exact QR-UOV mode.
-      # NC_TEST_FILTER: empty = the complete suite (build.sh treats an empty value as unset).
       - name: Build, test, package, check
         env:
           NC_TESTS: run
           NC_JOBS: 4
           NC_TEST_JOBS: 2
           NC_TEST_TIMEOUT_SCALE: ${{ matrix.scale }}
-          NC_TEST_FILTER: ${{ matrix.filter }}
+          # The FAEST test fails if the library did not select hardware AES and a SIMD field
+          # backend at run time: every release platform has them, and a broken detection would
+          # otherwise pass on the portable code (tests/test_faest.c).
+          NC_FAEST_REQUIRE_HW: 1
           NC_PYTHON: python
           NC_WORK: ${{ runner.temp }}/nc-release
           NC_PLATFORM: ${{ matrix.platform }}
@@ -144,70 +136,6 @@ jobs:
             dist/*
             !dist/SHA256SUMS.txt
           if-no-files-found: error
-
-  # The test "faest" alone on the two platforms where the job above leaves it out.
-  #
-  # NOT a gate: continue-on-error keeps a failure or a timeout of this job from failing the
-  # run, and the job "release" does not list it in "needs", so a release is published without
-  # waiting for it. Its result is therefore NOT in the build record or in the release notes;
-  # read it on the page of the workflow run (and in the artifact with the test log) before
-  # telling anybody that FAEST passed on arm64.
-  #
-  # Time: the limit of the test is 1800 s (src/faest/CMakeLists.txt) times scale, 5 hours with
-  # scale 10, which leaves about 50 of the 350 minutes of the job for the build. "build-test"
-  # configures and builds the same tree as the job above and runs the selected tests; it
-  # packages nothing and writes no build record.
-  faest-arm64:
-    name: faest only, does not block (${{ matrix.platform }})
-    runs-on: ${{ matrix.os }}
-    continue-on-error: true
-    timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { platform: linux-arm64, os: ubuntu-24.04-arm, scale: 10 }
-          - { platform: macos-arm64, os: macos-15,         scale: 10 }
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - name: Install Ninja
-        run: |
-          python -m pip install --only-binary=:all: "ninja==1.13.2"
-
-      - name: Install the pinned zig
-        run: |
-          ZIG=$(bash tools/release/fetch-zig.sh "$RUNNER_TEMP/zig" | tail -n 1)
-          echo "NC_ZIG=$ZIG" >> "$GITHUB_ENV"
-
-      - name: Build, run the FAEST test
-        env:
-          NC_TESTS: run
-          NC_JOBS: 4
-          NC_TEST_JOBS: 1
-          NC_TEST_TIMEOUT_SCALE: ${{ matrix.scale }}
-          NC_TEST_FILTER: 'faest'
-          NC_PYTHON: python
-          NC_WORK: ${{ runner.temp }}/nc-release
-          NC_PLATFORM: ${{ matrix.platform }}
-        run: bash tools/release/build.sh build-test "$NC_PLATFORM"
-
-      - name: Keep the test log
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-logs-faest-${{ matrix.platform }}
-          path: ${{ runner.temp }}/nc-release/${{ matrix.platform }}/c/release-tests
-          if-no-files-found: ignore
 
   release:
     name: publish the release

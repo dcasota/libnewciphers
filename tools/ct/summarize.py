@@ -8,6 +8,12 @@ for f in sorted(os.listdir(d)):
     txt = open(os.path.join(d, f), encoding='utf-8', errors='replace').read()
     m = re.search(r'ERROR SUMMARY: (\d+) errors from (\d+) contexts', txt)
     tot = m.group(0) if m else 'no summary'
+    # ct_run.sh appends the exit code of ct_check. Anything but 0 means that the target did not
+    # run to its end (unknown instruction under Valgrind, implementation not available, failed
+    # functional check): its "0 errors" would be a false "clean".
+    e = re.search(r'^ct_check exit code: (\d+)$', txt, re.M)
+    if e and e.group(1) != '0':
+        tot += f' -- NOT VALID: ct_check exit code {e.group(1)}, the target did not run to its end'
     blocks = re.split(r'==\d+== \n', txt)
     agg = collections.Counter()
     for b in blocks:
