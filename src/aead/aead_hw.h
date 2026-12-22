@@ -31,7 +31,7 @@
  *   aead_hw_ctr32(rk, nr, j0, ctr0, in, out, len)                       GCTR
  *   aead_hw_ghash_init(htab, h), aead_hw_ghash_aggr(y, htab, data, nblocks)   GHASH
  *   aead_hw_gcm_encrypt_bulk(...)                                       GCTR and GHASH in one loop
- *   aead_hw_ghash_blocks(y, h, data, nblocks)        one block at a time   (test reference)
+ *   aead_hw_ghash_blocks(y, h, data, nblocks)        one block at a time   (short inputs; test reference)
  *   aead_hw_ctr32_ref(rk, nr, j0, ctr0, in, out, len) the previous GCTR    (test reference) */
 #ifndef NC_AEAD_HW_H
 #define NC_AEAD_HW_H
@@ -330,7 +330,7 @@ AEAD_HW_FN static void aead_hw_ctr32(const uint8_t *rk, unsigned nr, const uint8
         for (j = 0; j < m; j++) out[i + j] = (uint8_t)(in[i + j] ^ ks[j]);
     }
     nc_memzero(ks, sizeof ks);
-    nc_memzero(kv, sizeof kv);
+    if (i) nc_memzero(kv, sizeof kv);        /* written only by whole groups (i is public) */
 }
 
 /* the 255-bit sum of products lo + mid 2^64 + hi 2^128 (Karatsuba: mid is the middle product
@@ -387,24 +387,41 @@ AEAD_HW_FN static inline aead_v aead_hw_ghash_n(aead_v y, const uint8_t *htab, c
     return aead_hw_gf_reduce(lo, hi, mid);
 }
 
+/* Y <- (Y ^ X_i) * H one block at a time with scalar Karatsuba, as in aead_ghash_blocks_ctmul:
+ * the hardware GHASH before aggregation; the reference of the cross-check tests
+ * (nc_aead_internal_ghash, NC_AEAD_GHASH_HW) and the GHASH of inputs shorter than eight blocks */
+AEAD_HW_FN static void aead_hw_ghash_blocks(uint64_t y[2], const uint64_t h[2], const uint8_t *data, size_t nblocks)
+{
+    const uint64_t b1 = h[0], b0 = h[1], b2 = b0 ^ b1;
+    size_t b;
+    for (b = 0; b < nblocks; b++, data += 16) {
+        uint64_t a1 = y[0] ^ aead_gh_ld64be(data), a0 = y[1] ^ aead_gh_ld64be(data + 8);
+        uint64_t l0, l1, h0, h1, m0, m1;
+        aead_hw_clmul(a0, b0, &l0, &l1);
+        aead_hw_clmul(a1, b1, &h0, &h1);
+        aead_hw_clmul(a0 ^ a1, b2, &m0, &m1);
+        m0 ^= l0 ^ h0;
+        m1 ^= l1 ^ h1;
+        aead_ghash_reduce(y, l0, l1 ^ m0, h0 ^ m1, h1);
+    }
+}
+
 /* Y <- (Y ^ X_i) * H over nblocks blocks.  With htab (from aead_hw_ghash_init): eight blocks per
  * reduction, and the last 1 .. 7 blocks in one more aggregated step.  With htab == NULL: one
- * vector multiplication by H per block (Horner), for the short inputs for which nc_aead.c does
- * not compute the table (fewer than eight blocks): seven multiplications for the table would
- * cost more than they save there. */
+ * block at a time with the scalar code above (aead_hw_ghash_blocks, the GHASH before
+ * aggregation), for the short inputs for which nc_aead.c does not compute the table (fewer than
+ * eight blocks): there the seven multiplications for the table cost more than they save; with
+ * a vector multiplication per block instead, 64-byte messages were 5 to 22 % slower than before
+ * on the release runners (dry run 50998932951). */
 AEAD_HW_FN static void aead_hw_ghash_aggr(uint64_t y[2], const uint8_t *htab, const uint64_t h[2],
                                           const uint8_t *data, size_t nblocks)
 {
-    aead_v yv = AV_FROM64(y[0], y[1]);
-    if (htab != NULL) {
-        for (; nblocks >= AEAD_HW_HPOW; nblocks -= AEAD_HW_HPOW, data += 16 * AEAD_HW_HPOW)
-            yv = aead_hw_ghash_n(yv, htab, data, AEAD_HW_HPOW);
-        if (nblocks) yv = aead_hw_ghash_n(yv, htab, data, (unsigned)nblocks);
-    } else {
-        aead_v hv = AV_FROM64(h[0], h[1]);
-        for (; nblocks; nblocks--, data += 16)
-            yv = aead_hw_gf_mul(AV_XOR(yv, aead_hw_bswap(AV_LOAD(data))), hv);
-    }
+    aead_v yv;
+    if (htab == NULL) { aead_hw_ghash_blocks(y, h, data, nblocks); return; }
+    yv = AV_FROM64(y[0], y[1]);
+    for (; nblocks >= AEAD_HW_HPOW; nblocks -= AEAD_HW_HPOW, data += 16 * AEAD_HW_HPOW)
+        yv = aead_hw_ghash_n(yv, htab, data, AEAD_HW_HPOW);
+    if (nblocks) yv = aead_hw_ghash_n(yv, htab, data, (unsigned)nblocks);
     AV_TO64(yv, y[0], y[1]);
 }
 
@@ -438,25 +455,6 @@ AEAD_HW_FN static size_t aead_hw_gcm_encrypt_bulk(const uint8_t *rk, unsigned nr
     AV_TO64(yv, y[0], y[1]);
     nc_memzero(kv, sizeof kv);
     return done;
-}
-
-/* Y <- (Y ^ X_i) * H one block at a time with scalar Karatsuba, as in aead_ghash_blocks_ctmul:
- * the hardware GHASH before aggregation, kept as the reference of the cross-check tests
- * (nc_aead_internal_ghash, NC_AEAD_GHASH_HW) */
-AEAD_HW_FN static void aead_hw_ghash_blocks(uint64_t y[2], const uint64_t h[2], const uint8_t *data, size_t nblocks)
-{
-    const uint64_t b1 = h[0], b0 = h[1], b2 = b0 ^ b1;
-    size_t b;
-    for (b = 0; b < nblocks; b++, data += 16) {
-        uint64_t a1 = y[0] ^ aead_gh_ld64be(data), a0 = y[1] ^ aead_gh_ld64be(data + 8);
-        uint64_t l0, l1, h0, h1, m0, m1;
-        aead_hw_clmul(a0, b0, &l0, &l1);
-        aead_hw_clmul(a1, b1, &h0, &h1);
-        aead_hw_clmul(a0 ^ a1, b2, &m0, &m1);
-        m0 ^= l0 ^ h0;
-        m1 ^= l1 ^ h1;
-        aead_ghash_reduce(y, l0, l1 ^ m0, h0 ^ m1, h1);
-    }
 }
 
 /* GCTR as the hardware backend did it before the eight-block version: counter blocks written
