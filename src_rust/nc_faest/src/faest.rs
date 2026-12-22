@@ -127,11 +127,17 @@ pub(crate) fn validate_keypair(p: &Params, pk: &[u8], sk: &[u8]) -> bool {
     diff == 0
 }
 
-/// FAEST.Sign with caller-supplied randomness `rho` (any length), with the length check of
-/// the secret key.
+/// FAEST.Sign with caller-supplied randomness `rho` (any length), with the checks of the
+/// secret key: its length, and the key-generation rule on the OWF key. A key that breaks the
+/// rule is outside the domain of the scheme (signing with it gives a signature that does not
+/// verify); the C library refuses it since faest-ref 3.1.0, and so does this port.
 pub(crate) fn sign_with_randomness_checked(p: &Params, msg: &[u8], sk: &[u8], rho: &[u8]) -> Result<Vec<u8>, NcError> {
     if sk.len() != p.sk_size() {
         return Err(NcError::InvalidLength);
+    }
+    // public: an honestly generated key always passes; only a malformed key is revealed as such
+    if !valid_key(p, sk) {
+        return Err(NcError::InvalidInput);
     }
     Ok(sign_with_randomness(p, msg, sk, rho))
 }
@@ -147,9 +153,10 @@ pub(crate) fn sign(p: &Params, msg: &[u8], sk: &[u8]) -> Result<Vec<u8>, NcError
         memzero(&mut rho);
         return Err(e);
     }
-    let sig = sign_with_randomness(p, msg, sk, &rho[..lb]);
+    // like the C code: rho is drawn first, then the key is checked
+    let sig = sign_with_randomness_checked(p, msg, sk, &rho[..lb]);
     memzero(&mut rho);
-    Ok(sig)
+    sig
 }
 
 /// FAEST.Sign with the given randomness `rho`.

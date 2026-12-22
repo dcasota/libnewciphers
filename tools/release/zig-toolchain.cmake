@@ -83,17 +83,16 @@ set(CMAKE_C_ARCHIVE_FINISH "\"${NC_ZIG}\" ranlib <TARGET>")
 # before CMake's own flags on the command line, so a RelWithDebInfo build still gets its -g.
 set(CMAKE_C_FLAGS_INIT "-g0")
 
-if(NC_RELEASE_PLATFORM STREQUAL "linux-x86_64")
-  # zig 0.17.1 defect: on x86_64 Linux __builtin_cpu_supports() is always 0 (zig's compiler-rt
-  # never fills __cpu_model; checked with "aes", "avx2", "sse2", also after __builtin_cpu_init()).
-  # FAEST's upstream code (src/faest/upstream/cpu.h) selects its AES-NI / AVX2 code at run time
-  # with that builtin on Linux, so a zig-built library would silently always take the portable
-  # C path: correct results, but FAEST more than 50 times slower than the same source built by
-  # GCC or clang. WITHOUT_BUILTIN_CPU_SUPPORTS is upstream's own switch to its CPUID-based
-  # detection, the one the Windows and macOS builds use anyway. No other source reads the macro.
-  # build.sh puts the same definition into the one-file compiler it writes (cc-wrapper).
-  string(APPEND CMAKE_C_FLAGS_INIT " -DWITHOUT_BUILTIN_CPU_SUPPORTS")
-endif()
+# zig 0.17.1 defect, for whoever adds code: on x86_64 Linux __builtin_cpu_supports() is always 0
+# (zig's compiler-rt never fills __cpu_model; checked with "aes", "avx2", "sse2", also after
+# __builtin_cpu_init()). Code that selects an implementation with that builtin silently always
+# takes its portable path when built with this toolchain: correct results, wrong speed, and no
+# test fails. Nothing in the library uses the builtin: FAEST's upstream code did (faest-ref
+# 3.0.0, where this file set upstream's switch WITHOUT_BUILTIN_CPU_SUPPORTS for linux-x86_64);
+# since the update to faest-ref 3.1.0 src/faest/upstream/cpu.h routes every check to CPUID /
+# getauxval / IsProcessorFeaturePresent on every platform, and the FAEST test fails in the
+# release workflow if hardware AES was not selected (NC_FAEST_REQUIRE_HW). No compiler
+# definition is needed here any more.
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows" OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # The C start-up objects that zig links into every shared library have debug information of

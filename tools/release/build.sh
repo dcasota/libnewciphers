@@ -7,8 +7,6 @@
 # Building and testing only (nothing is packaged, no build record is written):
 #   bash tools/release/build.sh build-test <platform>         configure, build, run the C tests;
 #                                                             with NC_TEST_FILTER a part of them
-#                                                             (the release workflow runs FAEST
-#                                                             alone on arm64 this way)
 #
 # Re-running a check on the build tree a platform already has (nothing is rebuilt):
 #   bash tools/release/build.sh test <platform>               complete C suite; one log per test in
@@ -156,8 +154,7 @@ find_zig() {
 # One-file "zig cc" for a platform: gen_bindings.py and tools/ct/ct_build.sh want a single command.
 write_cc_wrapper() {  # <platform> <dir>
   local wtarget dir; wtarget="$(zig_target "$1")"; dir="$2"
-  # Same compiler definitions as zig-toolchain.cmake gives the platform (see the comment there).
-  if [ "$1" = linux-x86_64 ]; then wtarget="$wtarget -DWITHOUT_BUILTIN_CPU_SUPPORTS"; fi
+  # zig-toolchain.cmake gives no platform a compiler definition, so none is needed here either.
   mkdir -p "$dir"
   # Written under another name and renamed: a build that is using the wrapper never sees half of it.
   printf '#!/bin/sh\nexec "%s" cc -target %s "$@"\n' "$ZIG" "$wtarget" > "$dir/zig-cc.new"

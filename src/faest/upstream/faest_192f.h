@@ -29,16 +29,6 @@ FAEST_BEGIN_C_DECL
  */
 #define FAEST_192F_SIGNATURE_SIZE 11738
 
-/**
- * Unpacked private key with pre-computed OWF output and witness.
- */
-typedef struct {
-  uint8_t owf_input[16];
-  uint8_t owf_key[192 / 8];
-  uint8_t owf_output[32];
-  uint8_t witness[1728 / 8];
-} faest_192f_unpacked_private_key_t;
-
 /* Signature API */
 
 /**
@@ -51,15 +41,6 @@ typedef struct {
  * @return Returns 0 for success, or a nonzero value indicating an error.
  */
 FAEST_EXPORT int FAEST_CALLING_CONVENTION faest_192f_keygen(uint8_t* pk, uint8_t* sk);
-
-/**
- * Unpack a private key key.
- * Compute the internal witness for faster signing operations.
- *
- * @param[out] unpacked_sk  The unpacked private key.
- * @param[in] sk            The private key.
- */
-FAEST_EXPORT int FAEST_CALLING_CONVENTION faest_192f_unpack_private_key(faest_192f_unpacked_private_key_t* unpacked_sk, const uint8_t* sk);
 
 /**
  * Signature function.
@@ -100,10 +81,10 @@ FAEST_EXPORT int FAEST_CALLING_CONVENTION faest_192f_sign(const uint8_t* sk, con
 FAEST_EXPORT int FAEST_CALLING_CONVENTION faest_192f_sign_with_randomness(const uint8_t* sk, const uint8_t* message, size_t message_len, const uint8_t* rho, size_t rho_len, uint8_t* signature, size_t* signature_len);
 
 /**
- * Signature function.
- * Signs a message with the given private key. Samples rho internally.
+ * Signature function (deterministic).
+ * Signs a message with the given private key. Sets rho to 0.
  *
- * @param[in] unpacked_sk The signer's private key.
+ * @param[in] sk The signer's private key.
  * @param[in] message The message to be signed.
  * @param[in] message_len The length of the message, in bytes.
  * @param[out] signature A buffer to hold the signature. The specific max number of
@@ -113,29 +94,9 @@ FAEST_EXPORT int FAEST_CALLING_CONVENTION faest_192f_sign_with_randomness(const 
  *
  * @return Returns 0 for success, or a nonzero value indicating an error.
  *
- * @see faest_192f_verify(), faest_192f_keygen(), faest_192f_unpack_private_key()
+ * @see faest_192f_verify(), faest_192f_keygen()
  */
-FAEST_EXPORT int FAEST_CALLING_CONVENTION faest_192f_unpacked_sign(const faest_192f_unpacked_private_key_t* unpacked_sk, const uint8_t* message, size_t message_len, uint8_t* signature, size_t* signature_len);
-
-/**
- * Signature function (with custom randomness input).
- * Signs a message with the given private key.
- *
- * @param[in] unpacked_sk The signer's private key.
- * @param[in] message The message to be signed.
- * @param[in] message_len The length of the message, in bytes.
- * @param[in] rho     Additonal randomness; providing randomness renders the signature non-determinstic
- * @param[in] rho_len Length of rho, in bytes.
- * @param[out] signature A buffer to hold the signature. The specific max number of
- * bytes required for a parameter set is given by FAEST_192F_SIGNATURE_SIZE.
- * @param[in,out] signature_len The length of the provided signature buffer.
- * On success, this is set to the number of bytes written to the signature buffer.
- *
- * @return Returns 0 for success, or a nonzero value indicating an error.
- *
- * @see faest_192f_verify(), faest_192f_keygen(), faest_192f_unpack_private_key()
- */
-FAEST_EXPORT int FAEST_CALLING_CONVENTION faest_192f_unpacked_sign_with_randomness(const faest_192f_unpacked_private_key_t* unpacked_sk, const uint8_t* message, size_t message_len, const uint8_t* rho, size_t rho_len, uint8_t* signature, size_t* signature_len);
+FAEST_EXPORT int FAEST_CALLING_CONVENTION faest_192f_sign_deterministic(const uint8_t* sk, const uint8_t* message, size_t message_len, uint8_t* signature, size_t* signature_len);
 
 /**
  * Verification function.
@@ -156,6 +117,7 @@ FAEST_EXPORT int FAEST_CALLING_CONVENTION faest_192f_verify(const uint8_t* pk, c
 
 /**
  * Check that a key pair is valid.
+ * This functions is a helper and is not covered by constant-time guarantees.
  *
  * @param[in] sk The private key to check.
  * @param[in] pk The public key to check.
@@ -170,13 +132,6 @@ FAEST_EXPORT int FAEST_CALLING_CONVENTION faest_192f_validate_keypair(const uint
  * @param[out] key The private key to clear.
  */
 FAEST_EXPORT void FAEST_CALLING_CONVENTION faest_192f_clear_private_key(uint8_t* key);
-
-/**
- * Clear data of an unpacked private key.
- *
- * @param[out] unpacked_sk The private key to clear.
- */
-FAEST_EXPORT void FAEST_CALLING_CONVENTION faest_192f_clear_unpacked_private_key(faest_192f_unpacked_private_key_t* unpacked_sk);
 
 // clang-format on
 

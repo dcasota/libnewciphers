@@ -11,12 +11,30 @@
  *     regenerated and compared by SHA-256 with the official file.
  *  4. Allocation failure (GNU ld only): every heap allocation of sign and verify is made to
  *     fail in turn; the call must return an error, wipe its output and leak nothing.
+ *  5. Implementations. The library selects its AES code, its XOR / transpose helpers and its
+ *     field arithmetic backend at run time. 1 to 4 run with that selection, and the test
+ *     prints it. Then every other implementation that this build contains and this processor
+ *     can run is forced in turn (src/faest/nc_faest_internal.h) and has to reproduce the same
+ *     known-answer records byte for byte: the portable C code (u64 fields, C AES or Windows
+ *     CNG), and every instruction set level below the one the processor has.
+ *     With NC_FAEST_REQUIRE_HW=1 in the environment (the release workflow sets it) the test
+ *     fails if the library did not select hardware AES on x86-64 or AArch64, so a broken
+ *     detection cannot hide behind the (correct, but far slower) portable code.
+ *  6. Reduced run. If the library's OWN selection is upstream's C AES (a build with
+ *     -DNC_FAEST_HWACCEL=OFF, or a processor without AES instructions; not on Windows, where
+ *     the fallback is the AES of the operating system), one signature takes from a second to
+ *     more than a minute and the complete test would take hours. The test then says so and
+ *     runs 1 to 4 for the six "f" parameter sets only, with one key pair in the round trip,
+ *     the first known-answer record, and the allocation-failure test for two sets.
+ *     NC_FAEST_SLOW=1 in the environment runs everything regardless.
  * The test reads the vectors from the current directory (ctest runs it in tests/kat/faest). */
 #include "nc_faest.h"
+#include "nc_faest_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* ------------------------------------------------------------------ SHA-256 (test only) */
 typedef struct {
@@ -262,11 +280,12 @@ static int all_zero(const uint8_t* a, size_t n) {
 }
 
 /* ------------------------------------------------------------------ round trip */
-static int test_roundtrip(const ps_t* p) {
+/* first: 0 = three key pairs with messages of 0, 21 and 42 bytes; 2 = only the last of them */
+static int test_roundtrip(const ps_t* p, int first) {
   uint8_t pk[64], sk[64], msg[64];
   uint8_t* sig = malloc(p->siglen);
   int fails    = 0;
-  for (int it = 0; it < 3; it++) {
+  for (int it = first; it < 3; it++) {
     size_t siglen = 0, mlen = (size_t)(it * 21);
     nc_randombytes(msg, sizeof(msg));
     if (p->keypair(pk, sk) || p->sign(sig, &siglen, mlen ? msg : NULL, mlen, sk) || siglen != p->siglen) {
@@ -353,6 +372,17 @@ static int test_api(const ps_t* p) {
   memcpy(sk2, sk, p->sklen);
   sk2[p->sklen - p->lambda_bytes] |= 3;
   if (!p->validate(pk, sk2)) FAIL("[%s] validate_keypair accepted a malformed secret key", p->name);
+  /* ... and signing refuses such a key (faest-ref 3.1.0; before, it returned 0 and a signature
+   * that does not verify) */
+  memset(sig2, 0xEE, p->siglen);
+  siglen2 = 12345;
+  if (!p->sign(sig2, &siglen2, msg, sizeof(msg), sk2) || !all_zero(sig2, p->siglen) || siglen2 != 0)
+    FAIL("[%s] sign accepted a malformed secret key or left output behind", p->name);
+  memset(sig2, 0xEE, p->siglen);
+  siglen2 = 12345;
+  if (!p->sign_rnd(sig2, &siglen2, msg, sizeof(msg), sk2, rho, p->lambda_bytes) ||
+      !all_zero(sig2, p->siglen) || siglen2 != 0)
+    FAIL("[%s] sign_with_randomness accepted a malformed secret key or left output behind", p->name);
   memcpy(sk2, sk, p->sklen);
   sk2[p->sklen - 1] ^= 0x40;
   if (!p->validate(pk, sk2)) FAIL("[%s] validate_keypair accepted a wrong secret key", p->name);
@@ -440,9 +470,10 @@ static int test_alloc_failure(const ps_t* p) {
   const long n_verify = alloc_count;
   if (n_sign < 5 || n_verify < 5) FAIL("[%s] malloc is not wrapped (%ld, %ld)", p->name, n_sign, n_verify);
 
-  /* fail every allocation of the first 40, then a spread over the rest */
-  const long step_s = n_sign > 240 ? (n_sign - 40) / 200 + 1 : 1;
-  for (long n = 1; n <= n_sign; n += (n < 40 ? 1 : step_s)) {
+  /* Fail every single allocation in turn. A failed allocation is handed to the upstream code
+   * as NULL (src/faest/nc_faest.c), so an allocation that upstream did not check would be a
+   * NULL dereference here, not a silent pass. */
+  for (long n = 1; n <= n_sign; n++) {
     const long live = alloc_live;
     memset(sig, 0xEE, p->siglen);
     siglen        = 12345;
@@ -456,8 +487,7 @@ static int test_alloc_failure(const ps_t* p) {
     if (alloc_live != live)
       FAIL("[%s] sign leaked %ld blocks (allocation %ld failed)", p->name, alloc_live - live, n);
   }
-  const long step_v = n_verify > 240 ? (n_verify - 40) / 200 + 1 : 1;
-  for (long n = 1; n <= n_verify; n += (n < 40 ? 1 : step_v)) {
+  for (long n = 1; n <= n_verify; n++) {
     const long live = alloc_live;
     alloc_count     = 0;
     alloc_fail_at   = n;
@@ -614,7 +644,9 @@ static void kat_report_difference(const ps_t* p, const text_t* got, const char* 
          (unsigned)i);
 }
 
-static int test_kat(const ps_t* p, int full) {
+/* records: how many records are regenerated and compared field by field (KAT_N = the whole
+ * stored file; fewer = its beginning). */
+static int test_kat(const ps_t* p, int full, int records) {
   char path[128], hexd[65];
   text_t got = {0};
   int fails  = 0;
@@ -640,9 +672,10 @@ static int test_kat(const ps_t* p, int full) {
     FAIL("[%s] %s is not the first %d records of the official file (SHA-256 %s)", p->name, path, KAT_N, hexd);
 
   /* field by field: the regenerated text must be the file */
-  if (kat_regenerate(p, KAT_N, &got)) {
+  if (kat_regenerate(p, records, &got)) {
     FAIL("[%s] KAT: keypair/sign/verify failed", p->name);
-  } else if (got.len != explen || memcmp(got.p, exp, explen) != 0) {
+  } else if ((records == KAT_N ? got.len != explen : got.len >= explen) ||
+             memcmp(got.p, exp, got.len) != 0) {
     kat_report_difference(p, &got, exp, explen);
     fails++;
   }
@@ -662,35 +695,149 @@ static int test_kat(const ps_t* p, int full) {
   return fails;
 }
 
+/* ------------------------------------------------------------------ implementations
+ * What the library would use for the next call, as one line of text. */
+static const char* impl_describe(char* buf, size_t n) {
+  snprintf(buf, n, "fields=%s aes=%s simd=%s", nc_faest_internal_fields_name(),
+           nc_faest_internal_aes_name(), nc_faest_internal_simd_name());
+  return buf;
+}
+
+typedef struct {
+  const char* request;
+  int isa, fields;
+} impl_t;
+
+/* Every selection the private interface knows. One that this build does not contain or this
+ * processor cannot run is refused by the library and reported as "not available"; one that
+ * results in the same implementation as an earlier line is not run twice. */
+static const impl_t IMPLS[] = {
+    {"fields u64", NC_FAEST_ISA_AUTO, NC_FAEST_FIELDS_U64},
+    {"fields sse2", NC_FAEST_ISA_AUTO, NC_FAEST_FIELDS_SSE2},
+    {"fields avx2", NC_FAEST_ISA_AUTO, NC_FAEST_FIELDS_AVX2},
+    {"fields neon", NC_FAEST_ISA_AUTO, NC_FAEST_FIELDS_NEON},
+    {"level x86 vaes", NC_FAEST_ISA_X86_VAES, NC_FAEST_FIELDS_AUTO},
+    {"level x86 avx2", NC_FAEST_ISA_X86_AVX2, NC_FAEST_FIELDS_AUTO},
+    {"level x86 aesni", NC_FAEST_ISA_X86_AESNI, NC_FAEST_FIELDS_AUTO},
+    {"level x86 sse2", NC_FAEST_ISA_X86_SSE2, NC_FAEST_FIELDS_AUTO},
+    {"level arm aes", NC_FAEST_ISA_ARM_AES, NC_FAEST_FIELDS_AUTO},
+    {"level arm neon", NC_FAEST_ISA_ARM_NEON, NC_FAEST_FIELDS_AUTO},
+    {"portable", NC_FAEST_ISA_PORTABLE, NC_FAEST_FIELDS_U64},
+};
+#define N_IMPLS (sizeof(IMPLS) / sizeof(IMPLS[0]))
+
+static double seconds_since(clock_t t0) { return (double)(clock() - t0) / CLOCKS_PER_SEC; }
+
 int main(void) {
   int fails = 0;
-  /* NC_FULL_KAT=1: also regenerate all 100 records of every official file (digest comparison;
-   * takes a long time with this reference implementation) */
+  char automatic[96], desc[96];
+  char seen[N_IMPLS + 1][96];
+  size_t n_seen = 0;
+  /* NC_FULL_KAT=1: also regenerate all 100 records of every official file (digest comparison) */
   const char* env = getenv("NC_FULL_KAT");
   int full        = 0;
   if (env != NULL) full = strcmp(env, "1") == 0;
   aes_init_sbox();
+
+  impl_describe(automatic, sizeof(automatic));
+  printf("implementation selected by the library on this machine: %s\n", automatic);
+  env = getenv("NC_FAEST_REQUIRE_HW");
+  if (env != NULL && strcmp(env, "1") == 0) {
+    const char* aes = nc_faest_internal_aes_name();
+    if (strcmp(aes, "c") == 0 || strcmp(aes, "cng") == 0 ||
+        strcmp(nc_faest_internal_fields_name(), "u64") == 0)
+      FAIL("NC_FAEST_REQUIRE_HW=1, but the library did not select hardware AES and a SIMD field backend");
+  }
+  env = getenv("NC_FAEST_SLOW");
+  const int reduced = strcmp(nc_faest_internal_aes_name(), "c") == 0 && !(env != NULL && strcmp(env, "1") == 0);
+  if (reduced)
+    printf("REDUCED RUN: the library's own AES is the C AES (no AES instructions, or NC_FAEST_HWACCEL=OFF).\n"
+           "Only the six \"f\" parameter sets are tested, with one key pair and the first known-answer\n"
+           "record; the six \"s\" sets are NOT tested. NC_FAEST_SLOW=1 runs everything (hours).\n");
+  fflush(stdout);
+  snprintf(seen[n_seen++], sizeof(seen[0]), "%s", automatic);
+
+  clock_t t0 = clock();
   for (size_t i = 0; i < sizeof(PARAMS) / sizeof(PARAMS[0]); i++) {
     const ps_t* p = &PARAMS[i];
-    int rt        = test_roundtrip(p);
-    int api       = test_api(p);
-    int kat       = test_kat(p, full);
-    printf("faest_%-8s pk=%2u sk=%2u sig=%5u  roundtrip: %s  api: %s  KAT(%d records field by field%s): %s\n",
+    if (reduced && p->name[strlen(p->name) - 1] != 'f') {
+      printf("faest_%-8s not tested (reduced run)\n", p->name);
+      continue;
+    }
+    const int recs = reduced ? 1 : KAT_N;
+    int rt         = test_roundtrip(p, reduced ? 2 : 0);
+    int api        = test_api(p);
+    int kat        = test_kat(p, full && !reduced, recs);
+    printf("faest_%-8s pk=%2u sk=%2u sig=%5u  roundtrip: %s  api: %s  KAT(%d record%s field by field%s): %s\n",
            p->name, (unsigned)p->pklen, (unsigned)p->sklen, (unsigned)p->siglen, rt ? "FAIL" : "ok",
-           api ? "FAIL" : "ok", KAT_N, full ? ", 100 by digest" : "", kat ? "FAIL" : "ok");
+           api ? "FAIL" : "ok", recs, recs == 1 ? "" : "s", full && !reduced ? ", 100 by digest" : "",
+           kat ? "FAIL" : "ok");
     fflush(stdout);
     fails += rt + api + kat;
   }
-#if defined(NC_FAEST_TEST_WRAP_MALLOC)
-  /* the AES and the EM set of every security level; the "s" sets run the same code with other
-   * parameters and only take longer */
-  static const char* const alloc_sets[] = {"128f", "em_128f", "192f", "em_192f", "256f", "em_256f"};
-  for (size_t k = 0; k < sizeof(alloc_sets) / sizeof(alloc_sets[0]); k++) {
-    for (size_t i = 0; i < sizeof(PARAMS) / sizeof(PARAMS[0]); i++) {
-      if (strcmp(PARAMS[i].name, alloc_sets[k]) == 0) fails += test_alloc_failure(&PARAMS[i]);
+  printf("[%s] all tests above: %.1f s\n", automatic, seconds_since(t0));
+  fflush(stdout);
+
+  /* every other implementation: the same known-answer records, byte for byte */
+  for (size_t k = 0; k < N_IMPLS; k++) {
+    const impl_t* im = &IMPLS[k];
+    int dup          = 0, bad = 0;
+    if (nc_faest_internal_set_isa(im->isa) != NC_OK || nc_faest_internal_set_fields(im->fields) != NC_OK) {
+      printf("implementation \"%s\": not available (build or processor)\n", im->request);
+      nc_faest_internal_set_isa(NC_FAEST_ISA_AUTO);
+      nc_faest_internal_set_fields(NC_FAEST_FIELDS_AUTO);
+      continue;
+    }
+    impl_describe(desc, sizeof(desc));
+    for (size_t s = 0; s < n_seen; s++) dup |= strcmp(seen[s], desc) == 0;
+    if (dup) {
+      printf("implementation \"%s\": %s, already tested\n", im->request, desc);
+    } else {
+      /* Upstream's portable C AES computes every S-box arithmetically and is slower than the
+       * hardware AES by two orders of magnitude (it is the AES of the seed expansion, which
+       * dominates). With it only the first record of the six "f" sets is regenerated: every
+       * AES key size and every Rijndael block size of the scheme, in minutes instead of hours. */
+      const int slow = strcmp(nc_faest_internal_aes_name(), "c") == 0;
+      const int recs = slow ? 1 : KAT_N;
+      int sets       = 0;
+      snprintf(seen[n_seen++], sizeof(seen[0]), "%s", desc);
+      t0 = clock();
+      for (size_t i = 0; i < sizeof(PARAMS) / sizeof(PARAMS[0]); i++) {
+        if (slow && PARAMS[i].name[strlen(PARAMS[i].name) - 1] != 'f') continue;
+        bad += test_kat(&PARAMS[i], 0, recs);
+        sets++;
+      }
+      printf("implementation \"%s\": %s: KAT, %d parameter sets x %d record%s field by field: %s (%.1f s)\n",
+             im->request, desc, sets, recs, recs == 1 ? "" : "s", bad ? "FAIL" : "ok", seconds_since(t0));
+      fails += bad;
     }
     fflush(stdout);
+    nc_faest_internal_set_isa(NC_FAEST_ISA_AUTO);
+    nc_faest_internal_set_fields(NC_FAEST_FIELDS_AUTO);
   }
+  if (strcmp(impl_describe(desc, sizeof(desc)), automatic) != 0)
+    FAIL("the selection was not restored (%s)", desc);
+
+#if defined(NC_FAEST_TEST_WRAP_MALLOC)
+  /* The AES and the EM set of every security level; the "s" sets run the same code with other
+   * parameters. Once with the library's own selection and once with the portable field
+   * arithmetic (the backends are the same source, compiled per backend). */
+  static const char* const alloc_sets[] = {"128f", "em_128f", "192f", "em_192f", "256f", "em_256f"};
+  const size_t n_alloc_sets = reduced ? 2 : sizeof(alloc_sets) / sizeof(alloc_sets[0]);
+  for (int pass = 0; pass < (reduced ? 1 : 2); pass++) {
+    if (pass == 1) {
+      if (strcmp(nc_faest_internal_fields_name(), "u64") == 0) break;
+      nc_faest_internal_set_fields(NC_FAEST_FIELDS_U64);
+    }
+    printf("allocation failure with %s:\n", impl_describe(desc, sizeof(desc)));
+    for (size_t k = 0; k < n_alloc_sets; k++) {
+      for (size_t i = 0; i < sizeof(PARAMS) / sizeof(PARAMS[0]); i++) {
+        if (strcmp(PARAMS[i].name, alloc_sets[k]) == 0) fails += test_alloc_failure(&PARAMS[i]);
+      }
+      fflush(stdout);
+    }
+  }
+  nc_faest_internal_set_fields(NC_FAEST_FIELDS_AUTO);
 #else
   printf("allocation-failure test skipped (needs GNU ld --wrap)\n");
 #endif
