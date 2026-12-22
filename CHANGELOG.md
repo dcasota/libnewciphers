@@ -43,6 +43,15 @@ The full list of commits is on the release page of each version.
   Built with the new project skill `spec-conformance-audit`
   (`.claude/skills/spec-conformance-audit/`); `tools/ci/check-tree.sh` checks the matrix
   (check 5): it fails when a line it cites changes. (PR #28)
+- Development tooling, no change to the library: the Claude Code project skill
+  `api-misuse-and-parity` (`.claude/skills/api-misuse-and-parity/`). It maps the public API of
+  C, Rust and Python onto each other (from the export list and `_spec.py` that
+  `gen_bindings.py` writes), generates misuse cases from the limits the headers and READMEs
+  state (lengths, NULL and empty inputs, aliasing, reuse, error codes, zeroisation on error),
+  runs them in all three languages, compares the results and holds them against the
+  conformance matrix `docs/conformance/<module>.md`. Recipes for HPKE and ML-DSA. New check 6
+  of `tools/ci/check-tree.sh`: every exported C function has a Rust and a Python counterpart,
+  or the name map records why not. (PR #30)
 
 ### Changed
 

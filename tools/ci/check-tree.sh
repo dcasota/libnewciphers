@@ -17,6 +17,9 @@
 # 5. The conformance matrices docs/conformance/*.md hold: stable layout, valid verdicts, a
 #    section for every finding, and every cited path:line still has the text it had when
 #    the row was written (skill spec-conformance-audit). Same interpreter as check 4.
+# 6. The public API of C, Rust and Python is aligned: every exported C function has a Rust and
+#    a Python counterpart, every public Rust and Python function a C one, or an entry with its
+#    reason in the name map (skill api-misuse-and-parity). Same interpreter as check 4.
 #
 # Every check runs; the exit status is 1 if one of them failed.
 set -uo pipefail
@@ -103,6 +106,15 @@ if out="$("$py" -I "$cm" 2>&1)"; then
 else
   echo "$out"
   fail "conformance matrices (see the lines above; procedure in .claude/skills/spec-conformance-audit/SKILL.md)"
+fi
+
+# ---- 6. API surface of C, Rust and Python ---------------------------------------------------
+surf=.claude/skills/api-misuse-and-parity/scripts/api_surface.py
+if out="$("$py" -I "$surf" --check 2>&1)"; then
+  echo "ok   ${out##*$'\n'}"
+else
+  echo "$out"
+  fail "API surface of C, Rust and Python (see the lines above; procedure in .claude/skills/api-misuse-and-parity/SKILL.md)"
 fi
 
 exit "$bad"
