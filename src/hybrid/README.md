@@ -228,7 +228,8 @@ Verification status:
 - `tests/kat/hybrid/acvp_xwing_keygen.txt`: the 25 tests of the NIST ACVP set
   `X-WING-keyGen-1.0` (ACVP-Server commit `c719d09b`): `keypair_derand(seed)` gives `pk` and
   `sk`. The set `X-WING-encapDecap-1.0` of that commit is not used: its expected values
-  contradict FIPS 203 and the draft (`tests/kat/hybrid/README.md` lists every case).
+  contradict FIPS 203 and the draft because of a defect in the ACVP test generator
+  (`tests/kat/hybrid/README.md` lists every case and the evidence).
 - `tests/kat/hybrid/openssl_interop.txt`: RFC 10024 has no test vectors, and none were found in
   the working group's repository, in Project Wycheproof or in NIST ACVP. 36 samples created with OpenSSL
   3.5.8 and 3.5.9, all three groups, both directions (OpenSSL encapsulates to our key share;

@@ -19,7 +19,8 @@ The full list of commits is on the release page of each version.
   lengths run and 403 with lengths in bits are counted as not applicable), converted by
   `tools/acvp/convert_xwing_ascon.py`. Every test that runs passes; no library code changed.
   The ACVP X-Wing encapDecap set is not used: its expected values contradict FIPS 203 and the
-  draft (`tests/kat/hybrid/README.md`). Upstream files and SHA-256 are in
+  draft because of a defect in the ACVP test generator, not in the library
+  (`tests/kat/hybrid/README.md`). Upstream files and SHA-256 are in
   `tests/kat/hpke/README.md`, `tests/kat/ascon/README.md` and `tests/kat/hybrid/README.md`.
 - Tests: the Project Wycheproof vectors for ML-KEM (12 files, 1725 tests) and ML-DSA (9 files,
   1138 tests) are run by the C, Rust and Python test suites, next to the NIST ACVP vectors.
