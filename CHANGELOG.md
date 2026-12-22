@@ -9,6 +9,26 @@ The full list of commits is on the release page of each version.
 
 ### Added
 
+- **SLH-DSA's SHA2 sets use the processor's SHA-256 instructions where it has them.** The
+  SHA-256 compression of slhdsa-c (`src/slhdsa/upstream/sha2_256.c`, a small patch marked
+  `libnewciphers:`) now calls the hardware compression of `nc_hash` (SHA-NI on x86-64, ARMv8
+  SHA-256 on AArch64), chosen at run time at every compression; otherwise slhdsa-c's unchanged
+  portable code runs. Results are bit-identical: all ACVP vectors pass on both (ctests `slhdsa`
+  and `slhdsa_cpu_env`), and a differential test compares the compression, SHA-224 / SHA-256 and
+  keygen / sign / verify of the six SHA2 sets on both. Measured in the release dry run on the
+  GitHub runners (`src/slhdsa/README.md`, "Performance"): SLH-DSA-SHA2-128s and -128f sign and
+  verify 3.2x to 3.5x faster on the x86-64 runners with SHA-NI, 2.4x to 3.5x on the Linux and
+  Windows arm64 runners (Neoverse-N2 and -V3), 3.0x to 4.9x on the Apple M1 runner; the 192 and
+  256 sets gain less (mostly 1.9x to 3.6x), because their SHA-512 stays portable. The SHAKE sets are unchanged; so are the Rust
+  port and the pure-Python backend. Off with `NC_CPU_DISABLE=sha_ni,sha2` or
+  `-DNC_HASH_HWACCEL=OFF`. No function is added. Constant time: ct_check and dudect targets
+  `slhdsa_sha2_128f_hw` / `slhdsa_sha2_128f_sign_hw`, and the ctest `slhdsa_hw_disasm`, which
+  fails if `libnc_slhdsa.a` contains a SHA-256 instruction of its own (`docs/CT_EVIDENCE.md`,
+  section 13). With more samples dudect flags SLH-DSA-SHA2-128f signing on the Neoverse-N2
+  runners on both compressions; new null and two-fixed-keys controls show that the time depends
+  on the key, and a count of compressions shows a key-dependent number of WOTS+ chain steps,
+  set by values that verification recomputes from the signature (section 13 there;
+  `LIMITATIONS.md`).
 - **SHA-224 and SHA-256 use the processor's SHA instructions where it has them.** `nc_hash`
   (and with it HMAC and HKDF with these hashes in `nc_kdf`, and `nc_hpke`, `nc_keys`, the
   hybrids and the Python native backend wherever they hash with SHA-256) now has a second

@@ -633,6 +633,24 @@ has the details and the sources.
   processors only (Intel Xeon Platinum 8573C, AMD EPYC 9V74); for AMD processors no vendor
   statement on instruction timing is cited. The Intel macOS runner has no SHA-NI,
   so the release dry run executed the SHA-NI code on two of the six platforms only.
+- **The SHA2 sets of SLH-DSA use the same hardware compression** (since 2026-12-22, a marked
+  patch of slhdsa-c's `sha2_256.c`, `src/slhdsa/README.md`), with the same evidence and the same
+  gaps as above, plus: `ct_check` and dudect measure SLH-DSA-SHA2-128f only (keygen, sign, verify;
+  sign), not the other SHA2 sets, which run the same compression function; under Valgrind only
+  on arm64 (SHA-NI is not visible there). The selection is made at every compression;
+  `NC_CPU_DISABLE` is read once per process, so only the test mask of the library's own tests
+  can change it during a signature, and both compressions give the same result. slhdsa-c's
+  SHA-512 (the 192 and 256 sets) and the SHAKE sets have no hardware acceleration; nor does the
+  Rust port of SLH-DSA.
+- **dudect flags SLH-DSA-SHA2-128f signing on Neoverse-N2 runners**, portable and hardware
+  compression alike, primed passes included (max|t| up to 21.39 portable and 9.57 hardware with
+  5,000 samples), while the null control with one key is clean and the control with two fixed
+  keys is flagged too: the signing time depends on the key. A counted cause (`docs/CT_EVIDENCE.md`,
+  section 13): the number of WOTS+ chain steps, and so of SHA-256 compressions, depends on the
+  values signed in the hypertree, which verification recomputes from the signature; a time that
+  depends on them reveals nothing beyond the signature. Not shown: that this effect is the whole
+  measured difference. On the other processors: values near the threshold, a few just above it,
+  and one single 18.89 (two-keys control, hardware, AMD EPYC 7763 under Windows), not explained.
 - **HMAC accepts a key of any length, including 0,** and HKDF does not stretch a weak
   secret. Key strength, one tag length per key and distinct `info` values are the caller's
   duty. HKDF is not a password hash.

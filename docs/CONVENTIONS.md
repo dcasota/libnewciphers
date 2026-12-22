@@ -95,7 +95,13 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   disassembles the compression in the built library and fails on a branch, conditional move or
   address that depends on loaded data; CI and the release build configure with
   `NC_HASH_REQUIRE_DISASM_AUDIT=ON`, so it cannot be skipped there (`src/hash/README.md`,
-  `LIMITATIONS.md`, `docs/CT_EVIDENCE.md` section 11).
+  `LIMITATIONS.md`, `docs/CT_EVIDENCE.md` section 11). The SHA2 sets of SLH-DSA use the same
+  compression through `nc_hash_internal_sha256_hw_compress()` instead of a copy of the
+  intrinsics (a marked patch of slhdsa-c's `sha2_256.c`, `src/slhdsa/README.md`); the ctest
+  `slhdsa_hw_disasm` fails if `libnc_slhdsa.a` contains any SHA-256 instruction, `test_slhdsa`
+  runs every vector on both compressions (`slhdsa`, `slhdsa_cpu_env`) and compares them, and
+  `ct_check` / `ct_dudect` have `slhdsa_sha2_128f_hw` / `slhdsa_sha2_128f_sign_hw`
+  (`docs/CT_EVIDENCE.md` section 13).
 - Build & test in your own dir: `cmake -S . -B build-<scheme> -G Ninja -DNC_ONLY=<scheme> && cmake --build build-<scheme> && ctest --test-dir build-<scheme> --output-on-failure`
   - `NC_ONLY` takes one scheme or a semicolon list (`-DNC_ONLY="mlkem;mldsa"`); an unknown name is a
     configuration error. `NC_EXCLUDE` (semicolon list) skips schemes. A scheme that another one needs
