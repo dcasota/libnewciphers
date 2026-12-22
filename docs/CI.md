@@ -294,7 +294,7 @@ formatting of C, Python or Rust code; spelling; links in the documentation.
 - macOS, Windows on arm64 and the release compiler: the dry run of the release workflow.
 - Timing side channels: Valgrind and dudect are not part of this workflow. They are run by
   hand or by the workflow `ct-evidence` (`.github/workflows/ct-evidence.yml`, started by
-  hand, and by pull requests that change the timing harness), see
+  hand, and by pull requests that change the library sources or the timing harness), see
   [`CT_EVIDENCE.md`](CT_EVIDENCE.md).
 - `tools/release/` and `tools/ct/` themselves.
 - Performance.

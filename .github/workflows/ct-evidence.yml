@@ -23,9 +23,11 @@
 # - workflow_dispatch: the normal way to produce evidence for a commit ("Run workflow", any
 #   branch or tag). GitHub offers that button only for workflows that exist on the default
 #   branch.
-# - pull_request, restricted to the harness, its scripts and this file: a change to the
-#   measuring tools is the one change that must be shown to still build and run on all six
-#   platforms before it is merged, and arm64 cannot be run on a developer machine. No other
+# - pull_request, restricted to the library sources (src/**), the harness, its scripts and
+#   this file: a change to the code that is measured must be measured before it is merged
+#   (a compiler can turn an unchanged-looking loop into a secret-dependent one on one
+#   architecture only), and a change to the measuring tools must be shown to still build
+#   and run on all six platforms; arm64 cannot be run on a developer machine. No other
 #   pull request starts these jobs. (GitHub compares the paths with everything the pull
 #   request changes, so a pull request that touches these files runs the workflow on each
 #   of its pushes, also on one that changes other files only.) The event runs with a
@@ -54,6 +56,7 @@ on:
         default: extreme
   pull_request:
     paths:
+      - "src/**"
       - "tests/ct/**"
       - "tools/ct/**"
       - ".github/workflows/ct-evidence.yml"
