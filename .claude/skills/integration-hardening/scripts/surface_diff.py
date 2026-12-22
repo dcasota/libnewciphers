@@ -13,6 +13,8 @@ that both providers offer under the same name:
   type              the same parameter with another data type;
   field             a TLS-GROUP / TLS-SIGALG capability field with another value (for example
                     the DTLS version range), or present on one side only;
+  capability-missing  OpenSSL's own provider offers a TLS group or signature algorithm for an
+                    algorithm that ncprovider also has, and ncprovider does not offer it;
   only-ncprovider   the reverse of only-default; listed for information, never a failure.
 
 Fields that name the implementing algorithm inside a provider are not compared, because they
@@ -21,7 +23,8 @@ tls-sigalg-sig-name, tls-sigalg-hash-name, tls-sigalg-keytype.
 
 A difference is accepted only through reference/surface-judgements.json: an entry names the
 kind, a regular expression over the algorithm or capability name, the list (or "*"), the
-parameter or field, a status and the reason with its evidence. With --check the exit status
+parameter or field, optionally a regular expression the text of the difference must match
+("detail", for example the exact values), a status and the reason with its evidence. With --check the exit status
 is 1 if a difference that is not judged exists, or if a judgement matches nothing in any of
 the given files (a stale judgement hides nothing, but it is reported so that it is removed).
 
@@ -90,9 +93,19 @@ def differences(params, caps):
                 out.append({"kind": op, "name": alg, "list": lst, "item": p, "class": "type",
                             "detail": "ncprovider %s, OpenSSL's own %s" % (nc[p], df[p])})
     names = {(what, name) for (what, prov, name) in caps}
+    nc_algs = {k[2] for k in params if k[1] == "ncprovider"}
     for what, name in sorted(names):
         nc = caps.get((what, "ncprovider", name))
         df = caps.get((what, "default", name))
+        if nc is None and df is not None:
+            # OpenSSL's own group / signature algorithm for an algorithm ncprovider has too
+            alg = df.get("tls-group-alg" if what == "tls-group" else "tls-sigalg-name")
+            if alg in nc_algs:
+                out.append({"kind": what, "name": name, "list": "*", "item": "offered",
+                            "class": "capability-missing",
+                            "detail": "OpenSSL's own offers %s for %s; ncprovider has %s but not this capability" % (
+                                name, alg, alg)})
+            continue
         if nc is None or df is None:
             continue
         for fld in sorted(set(nc) | set(df)):
@@ -122,6 +135,8 @@ def judge(diff, judgements, used):
         if j.get("class") and j["class"] != diff["class"]:
             continue
         if not re.fullmatch(j["names"], diff["name"]):
+            continue
+        if "detail" in j and not re.fullmatch(j["detail"], diff["detail"]):
             continue
         used.add(i)
         return j
