@@ -266,210 +266,210 @@ Findings outside the table: F5
   visible (Party, Limit, notes), it does not validate it.
 
 <!-- anchors v1
-include/nc_hpke.h:122-124 9cb7fd6ee4d38898
-include/nc_hpke.h:125 cb2adf0d83d86e21
-include/nc_hpke.h:155-158 52c9c7af735e2424
-include/nc_hpke.h:216-219 068b786216e35a09
-include/nc_hpke.h:248-249 117fee001d2f1ced
-include/nc_hpke.h:259-261 199c83d83ba5a25f
-include/nc_hpke.h:307-309 2e3c0b7cab1832b6
-include/nc_hpke.h:34-37 de1e959dc1256ada
-include/nc_hpke.h:9-11 e6284c16893ea28e
-src/ecdh/ecdh_curve.inc:340 1a6c2b2f5123f4c0
-src/ecdh/ecdh_curve.inc:413 314dcd7c6ce8bcb8
-src/ecdh/ecdh_curve.inc:430-433 50f34ed8ed54814b
-src/ecdh/ecdh_curve.inc:437-440 919cdc943bb9b48f
-src/hash/nc_hash.c:314-317 d3a377ed4f1c7b77
-src/hpke/README.md:126-140 00e20580ce88a816
-src/hpke/README.md:166-170 d571e4493cbedb4c
-src/hpke/README.md:177-178 7a1bb5e7053dd5ae
-src/hpke/README.md:185-189 9d0d10377273da09
-src/hpke/README.md:204-205 02b8d46e9900e767
-src/hpke/README.md:23 df8d759fc6fee962
-src/hpke/README.md:231-233 75a1b6e7d034e24a
-src/hpke/README.md:35-38 4b7c7413db9e92f7
-src/hpke/nc_hpke.c:100 04c313e0f459d9ec
-src/hpke/nc_hpke.c:1077-1078 aaee92ef095fb33e
-src/hpke/nc_hpke.c:1085 df5a8a04289f4bdb
-src/hpke/nc_hpke.c:1088 750c03c94a576f0d
-src/hpke/nc_hpke.c:1187 6b666074b6bdb71b
-src/hpke/nc_hpke.c:1189 bb96065d7e5999bd
-src/hpke/nc_hpke.c:1217 af6357f7780d335f
-src/hpke/nc_hpke.c:1219 bb96065d7e5999bd
-src/hpke/nc_hpke.c:1220 ea8406b62d002ace
-src/hpke/nc_hpke.c:1234 4704a0cab7779019
-src/hpke/nc_hpke.c:1258 812e2ac804ce0aa3
-src/hpke/nc_hpke.c:1259 65052e0090ea2370
-src/hpke/nc_hpke.c:127-131 a5e1f2342af01ae3
-src/hpke/nc_hpke.c:146-160 fab25ab45561044b
-src/hpke/nc_hpke.c:197 61d23dafbd10e10f
-src/hpke/nc_hpke.c:37-39 44e3b783e48ee350
-src/hpke/nc_hpke.c:40-46 33c3800ca0b21dc2
-src/hpke/nc_hpke.c:420-421 2de9cf12e8bb2433
-src/hpke/nc_hpke.c:438 d819e0019b9147ce
-src/hpke/nc_hpke.c:521 06ea4f954db5b66b
-src/hpke/nc_hpke.c:525 f1058daaadcc8074
-src/hpke/nc_hpke.c:533 be5b0f34b7efe841
-src/hpke/nc_hpke.c:537-538 8b0ff4ed46d663c1
-src/hpke/nc_hpke.c:537-551 644b92595f0073d9
-src/hpke/nc_hpke.c:547 2a7bb64340285b84
-src/hpke/nc_hpke.c:592 48d958d70a15c9d7
-src/hpke/nc_hpke.c:611 428a9891e9a210f8
-src/hpke/nc_hpke.c:614 ab6daab2ce9b017a
-src/hpke/nc_hpke.c:643 f1058daaadcc8074
-src/hpke/nc_hpke.c:808-809 0161900485660bae
-src/hpke/nc_hpke.c:824-825 2f4446aa17cb9049
-src/hpke/nc_hpke.c:843-844 274216a9cd6b5a76
-src/hpke/nc_hpke.c:844 b1322290e80896c3
-src/hpke/nc_hpke.c:882-896 636e429585bc28b2
-src/hpke/nc_hpke.c:946 7db060ac4dd9110c
-src/hpke/nc_hpke.c:947 a8d6854a10ef090d
-src/hpke/nc_hpke.c:948 4cd156b7fc4b5931
-src/hpke/nc_hpke.c:949 7e40e52a51d21c5e
-src/hpke/nc_hpke.c:953-955 102d2754c6e87d50
-src_python/newciphers/ecdh/core.py:231 b2fca13a2358d457
-src_python/newciphers/ecdh/core.py:59 ec4a1b8c152343fc
-src_python/newciphers/hpke/README.md:19 4944e9e3191c0c67
-src_python/newciphers/hpke/README.md:33 3411da2edee665c4
-src_python/newciphers/hpke/README.md:33-37 0f8b6d2758bb6a71
-src_python/newciphers/hpke/README.md:59-61 a19de60bf9ecf7e4
-src_python/newciphers/hpke/core.py:110-111 8fdcf86c12b768dd
-src_python/newciphers/hpke/core.py:171-175 05ddb073f8a63b95
-src_python/newciphers/hpke/core.py:233-234 7bdf88ed5d8af2bc
-src_python/newciphers/hpke/core.py:281 4ad3197192f65bf8
-src_python/newciphers/hpke/core.py:403 d7423c6fed38fe8e
-src_python/newciphers/hpke/core.py:405 015a4ccb8e5bc629
-src_python/newciphers/hpke/core.py:407 83a92155f61e3971
-src_python/newciphers/hpke/core.py:409 d324ec2de8f613b5
-src_python/newciphers/hpke/core.py:411 6c1577cebd9dc828
-src_python/newciphers/hpke/core.py:411-418 c92917e81b5e2687
-src_python/newciphers/hpke/core.py:415 6f19c3e5c30e7e6f
-src_python/newciphers/hpke/core.py:418 7c69dcd96661f9b5
-src_python/newciphers/hpke/core.py:428 db75971ab39bf57b
-src_python/newciphers/hpke/core.py:437 15cdcc7d1f74abe2
-src_python/newciphers/hpke/core.py:440 77aef7122673bd9d
-src_python/newciphers/hpke/core.py:476 d7423c6fed38fe8e
-src_python/newciphers/hpke/core.py:541 5400ca3aa94711a3
-src_python/newciphers/hpke/core.py:559 da40397cf633df7d
-src_python/newciphers/hpke/core.py:564-567 86cb0b09f4c5ab81
-src_python/newciphers/hpke/core.py:570-576 4228fcf281bae375
-src_python/newciphers/hpke/core.py:646-647 260d1f40541f109b
-src_python/newciphers/hpke/core.py:648-649 cd3a4134ff7de333
-src_python/newciphers/hpke/core.py:650-651 b5824f569f437b8b
-src_python/newciphers/hpke/core.py:656-658 80a4b288f04b5ca3
-src_python/newciphers/hpke/core.py:705-706 ac9ca8413b0e1c0e
-src_python/newciphers/hpke/core.py:709-710 550a87b235ee96f7
-src_python/newciphers/hpke/core.py:727-728 95f1abb66781d56f
-src_python/newciphers/hpke/core.py:737-738 4d0081562bfee7b0
-src_python/newciphers/hpke/core.py:751 d8d0a4b80e35edd9
-src_python/newciphers/hpke/core.py:763-764 af3a4537465a4a07
-src_python/newciphers/hpke/core.py:808-810 bed7c1fae012129a
-src_python/newciphers/hpke/core.py:823 95ab525e06d9c095
-src_python/newciphers/hpke/core.py:837-838 ecbbdd3c2b6d29af
-src_python/newciphers/hpke/core.py:92 3325c896da62be10
-src_python/tests/test_hpke.py:199 b46ffdd28b0fd31f
-src_python/tests/test_hpke.py:244-246 1b8816bb4da44131
-src_python/tests/test_hpke.py:347 75f57aa0279be04c
-src_python/tests/test_hpke.py:498 eaf8dcc7bb86cc10
-src_python/tests/test_hpke.py:499 a72176af0b1762da
-src_python/tests/test_hpke.py:500-502 d29cb86580c9e48e
-src_python/tests/test_hpke.py:503 6ab1293c4b65d1d9
-src_python/tests/test_hpke.py:522-523 af984de5a392bf3b
-src_python/tests/test_hpke.py:526 ced4db492c50f646
-src_python/tests/test_hpke.py:528 fd356c38baf5e463
-src_python/tests/test_hpke.py:532-534 3e9bc7517dd76a17
-src_python/tests/test_hpke.py:544-546 fe4e0f5efb3d82ba
-src_python/tests/test_hpke.py:571-575 17ac4b41738bbd09
-src_python/tests/test_hpke.py:579 9bfc608f0aae4b64
-src_python/tests/test_hpke.py:579-581 68d6563f2c65c9ee
-src_python/tests/test_hpke.py:579-584 5ecd92182104909b
-src_python/tests/test_hpke.py:586-588 46a1bffff8d656e8
-src_rust/nc_ecdh/src/curve.rs:268 f357ab4a83444d68
-src_rust/nc_ecdh/src/curve.rs:394-398 fe4e7564caf3eb85
-src_rust/nc_hpke/README.md:19 2cde4d0007ae6b8e
-src_rust/nc_hpke/README.md:44 023a86cc3100747e
-src_rust/nc_hpke/src/lib.rs:1024 afe989b59ada2597
-src_rust/nc_hpke/src/lib.rs:1044 da663454107ad2b3
-src_rust/nc_hpke/src/lib.rs:1049 6486c8e999a9febb
-src_rust/nc_hpke/src/lib.rs:1069 7e160c018ddf60fb
-src_rust/nc_hpke/src/lib.rs:1226 268b77b55b060b80
-src_rust/nc_hpke/src/lib.rs:1233-1235 b26c1feb9df41378
-src_rust/nc_hpke/src/lib.rs:1239-1243 2155b951d53f4217
-src_rust/nc_hpke/src/lib.rs:1245 e7e7ff4dd2e637f0
-src_rust/nc_hpke/src/lib.rs:1283-1305 73c0a851166ce127
-src_rust/nc_hpke/src/lib.rs:1342 a916fe47bd9842ce
-src_rust/nc_hpke/src/lib.rs:1345 520e28d8f35c380d
-src_rust/nc_hpke/src/lib.rs:1355-1359 66767baa7128d5d1
-src_rust/nc_hpke/src/lib.rs:1571 f3d535972ec73c71
-src_rust/nc_hpke/src/lib.rs:1577 c12d2f5e131fb5ef
-src_rust/nc_hpke/src/lib.rs:1593-1595 2cf09c2ebec8c95b
-src_rust/nc_hpke/src/lib.rs:1597 3f7f6fa17fc1c263
-src_rust/nc_hpke/src/lib.rs:1603 c12d2f5e131fb5ef
-src_rust/nc_hpke/src/lib.rs:1606 31979890f57d8834
-src_rust/nc_hpke/src/lib.rs:1617-1618 ab3b700d7299dc44
-src_rust/nc_hpke/src/lib.rs:1631 4a05155648c231bb
-src_rust/nc_hpke/src/lib.rs:1632 8be73ccda496cb03
-src_rust/nc_hpke/src/lib.rs:1685-1687 89f78a2b5aba13ce
-src_rust/nc_hpke/src/lib.rs:1713 4bcb1df37f6b6919
-src_rust/nc_hpke/src/lib.rs:1720 9850c94ca246b9c7
-src_rust/nc_hpke/src/lib.rs:1750-1751 5649b004c3125581
-src_rust/nc_hpke/src/lib.rs:1991 d1bbe37ebf042d8b
-src_rust/nc_hpke/src/lib.rs:1993 cdeab2ffdb4a27db
-src_rust/nc_hpke/src/lib.rs:308 8def622396eb50f9
-src_rust/nc_hpke/src/lib.rs:476-477 a3d97010073e8932
-src_rust/nc_hpke/src/lib.rs:511-520 46712b2a490b4ea5
-src_rust/nc_hpke/src/lib.rs:531-535 6f0b302736433dd3
-src_rust/nc_hpke/src/lib.rs:572 f03bc6bc459b4f9e
-src_rust/nc_hpke/src/lib.rs:828-829 c6f940b3c73f1446
-src_rust/nc_hpke/src/lib.rs:843-844 7331e9e7727695c2
-src_rust/nc_hpke/src/lib.rs:938 7e160c018ddf60fb
-src_rust/nc_hpke/src/lib.rs:946 efefc1f5ba76af66
-src_rust/nc_hpke/src/lib.rs:948 35c98484a85962cb
-src_rust/nc_hpke/src/lib.rs:952 8a55e6aa3b873d0f
-src_rust/nc_hpke/src/lib.rs:952-966 32b365b9a54451f6
-src_rust/nc_hpke/src/lib.rs:962 6191060027f7dcf5
-src_rust/nc_hpke/src/lib.rs:966 78c9fe0a659f2386
-src_rust/nc_hpke/tests/kat.rs:1030 61f79fad6f41ab18
-src_rust/nc_hpke/tests/kat.rs:236 f03367118be9c481
-src_rust/nc_hpke/tests/kat.rs:355 d8b32e7573fc530f
-src_rust/nc_hpke/tests/kat.rs:361 d8b32e7573fc530f
-src_rust/nc_hpke/tests/kat.rs:693-697 bbe345b2b850c1f0
-src_rust/nc_hpke/tests/kat.rs:698-702 f3d537e5364de466
-src_rust/nc_hpke/tests/kat.rs:703-714 85e3d9088e5d8ecb
-src_rust/nc_hpke/tests/kat.rs:716-720 49b932602ece7ad0
-src_rust/nc_hpke/tests/kat.rs:764-768 e7dbd884b67453e1
-src_rust/nc_hpke/tests/kat.rs:772 f1736dae7fa963d5
-src_rust/nc_hpke/tests/kat.rs:774 e4106b80206a0976
-src_rust/nc_hpke/tests/kat.rs:778-781 1be7474a96dc00e8
-src_rust/nc_hpke/tests/kat.rs:859-869 2de47d993cdca06c
-src_rust/nc_hpke/tests/kat.rs:877 8b1276e4431a6021
-src_rust/nc_hpke/tests/kat.rs:877-882 aaddd6e83e8badf7
-src_rust/nc_hpke/tests/kat.rs:877-891 5428d3379c8ea04d
-src_rust/nc_hpke/tests/kat.rs:893-901 9111827f39f1698c
-tests/test_hpke.c:1005 6114f03eb213d6f0
-tests/test_hpke.c:1019 ad466e268634ac6a
-tests/test_hpke.c:1043 6114f03eb213d6f0
-tests/test_hpke.c:1505 2e14e15e8aa28e1e
-tests/test_hpke.c:491 74cdb241165f4a3b
-tests/test_hpke.c:496 daa148be41cfcaee
-tests/test_hpke.c:575-576 a0edc4cb420969c7
-tests/test_hpke.c:759 7850296e2870c7ef
-tests/test_hpke.c:761 4d44065fae4bad6f
-tests/test_hpke.c:763 fe330e2a1290c6c8
-tests/test_hpke.c:765 d109dfb2a189e1ec
-tests/test_hpke.c:768 cf833dff2641bbc8
-tests/test_hpke.c:770 5e19b9a04f0fd217
-tests/test_hpke.c:793 d8779218f5991712
-tests/test_hpke.c:795 ef858f1b98687cdf
-tests/test_hpke.c:798 cc1bae22848d288a
-tests/test_hpke.c:804 cbb8b4b9aa7bb362
-tests/test_hpke.c:806 f4cf90e922399fc4
-tests/test_hpke.c:812-814 c1a345e5e6bcbe55
-tests/test_hpke.c:827-833 c2a117bd28d3ba30
-tests/test_hpke.c:886-892 e1f05e577a61469e
-tests/test_hpke.c:903 de27040d7d1d681f
-tests/test_hpke.c:903-905 747f15396a24c17f
-tests/test_hpke.c:903-913 588950359f8a6d9a
-tests/test_hpke.c:915 beaae4c0ab1011f6
-tests/test_hpke.c:918 c1b8bb7129831431
+include/nc_hpke.h:122-124 9cb7fd6ee4d38898 8ea6473ab16f484f
+include/nc_hpke.h:125 cb2adf0d83d86e21 32191137f936c410
+include/nc_hpke.h:155-158 52c9c7af735e2424 ba084592fc129fd4
+include/nc_hpke.h:216-219 068b786216e35a09 931fefede31d176f
+include/nc_hpke.h:248-249 117fee001d2f1ced 7d17391ad4e55cea
+include/nc_hpke.h:259-261 199c83d83ba5a25f bb15306f9a3249fe
+include/nc_hpke.h:307-309 2e3c0b7cab1832b6 7d5a355c29a6ca2b
+include/nc_hpke.h:34-37 de1e959dc1256ada c93f70f5ce534a78
+include/nc_hpke.h:9-11 e6284c16893ea28e c55d923e812f208b
+src/ecdh/ecdh_curve.inc:340 1a6c2b2f5123f4c0 c173f569d6757e34
+src/ecdh/ecdh_curve.inc:413 314dcd7c6ce8bcb8 4f0eabfb48db8fe1
+src/ecdh/ecdh_curve.inc:430-433 50f34ed8ed54814b 4ddc9c9f33a2d2f4
+src/ecdh/ecdh_curve.inc:437-440 919cdc943bb9b48f 29c2e8691b14907f
+src/hash/nc_hash.c:314-317 d3a377ed4f1c7b77 8511aac2a807d77f
+src/hpke/README.md:126-140 00e20580ce88a816 178cbe7076a160d0
+src/hpke/README.md:166-170 d571e4493cbedb4c 77974adfbbc34037
+src/hpke/README.md:177-178 7a1bb5e7053dd5ae a530c0157d1cb3a7
+src/hpke/README.md:185-189 9d0d10377273da09 7429f90e3cdc5097
+src/hpke/README.md:204-205 02b8d46e9900e767 c4ac5bb1fe48a407
+src/hpke/README.md:23 df8d759fc6fee962 96f4fba6fb7220ee
+src/hpke/README.md:231-233 75a1b6e7d034e24a f1782d6e96b98377
+src/hpke/README.md:35-38 4b7c7413db9e92f7 ebddbc5f4e904936
+src/hpke/nc_hpke.c:100 04c313e0f459d9ec 1ceb8ab2ea1d619f
+src/hpke/nc_hpke.c:1077-1078 aaee92ef095fb33e f1083f5feaaa5556
+src/hpke/nc_hpke.c:1085 df5a8a04289f4bdb e6fe12045f569b48
+src/hpke/nc_hpke.c:1088 750c03c94a576f0d 838a216be3286b03
+src/hpke/nc_hpke.c:1187 6b666074b6bdb71b 470fcd8306260191
+src/hpke/nc_hpke.c:1189 bb96065d7e5999bd d6958eaca9343dee
+src/hpke/nc_hpke.c:1217 af6357f7780d335f baa945e61a6f9043
+src/hpke/nc_hpke.c:1219 bb96065d7e5999bd f917a3f7b915347d
+src/hpke/nc_hpke.c:1220 ea8406b62d002ace 5661d2521111a40a
+src/hpke/nc_hpke.c:1234 4704a0cab7779019 2b775be78fb771f5
+src/hpke/nc_hpke.c:1258 812e2ac804ce0aa3 24f3fa26891aa344
+src/hpke/nc_hpke.c:1259 65052e0090ea2370 df1594ae9fbf1fa3
+src/hpke/nc_hpke.c:127-131 a5e1f2342af01ae3 52b8b1e91b2ace84
+src/hpke/nc_hpke.c:146-160 fab25ab45561044b eb9c60e7c6d19f1e
+src/hpke/nc_hpke.c:197 61d23dafbd10e10f 8f3e323645e51a3a
+src/hpke/nc_hpke.c:37-39 44e3b783e48ee350 b89128ff0588f7c7
+src/hpke/nc_hpke.c:40-46 33c3800ca0b21dc2 2837873059b9e1c5
+src/hpke/nc_hpke.c:420-421 2de9cf12e8bb2433 5be46e6c6cf5fd0e
+src/hpke/nc_hpke.c:438 d819e0019b9147ce 171e45d4e8505df7
+src/hpke/nc_hpke.c:521 06ea4f954db5b66b fda4a0f88db78f07
+src/hpke/nc_hpke.c:525 f1058daaadcc8074 d385abdc1feedd25
+src/hpke/nc_hpke.c:533 be5b0f34b7efe841 adb511606ff75e06
+src/hpke/nc_hpke.c:537-538 8b0ff4ed46d663c1 5531d4b2bceb514b
+src/hpke/nc_hpke.c:537-551 644b92595f0073d9 6bd4d10d95e8d595
+src/hpke/nc_hpke.c:547 2a7bb64340285b84 54a3e42e90abcc5c
+src/hpke/nc_hpke.c:592 48d958d70a15c9d7 bbb986e9d7363622
+src/hpke/nc_hpke.c:611 428a9891e9a210f8 b08fafdd7e70ef86
+src/hpke/nc_hpke.c:614 ab6daab2ce9b017a 87c971909b9d6bf6
+src/hpke/nc_hpke.c:643 f1058daaadcc8074 c3fcdb9e12933f14
+src/hpke/nc_hpke.c:808-809 0161900485660bae c3d2efbf18fa673e
+src/hpke/nc_hpke.c:824-825 2f4446aa17cb9049 63221f5c0a23c968
+src/hpke/nc_hpke.c:843-844 274216a9cd6b5a76 0e0abeb058e12107
+src/hpke/nc_hpke.c:844 b1322290e80896c3 073e1fcc6662cc10
+src/hpke/nc_hpke.c:882-896 636e429585bc28b2 0a6e4d5924ce4703
+src/hpke/nc_hpke.c:946 7db060ac4dd9110c 045ed584d08a9acb
+src/hpke/nc_hpke.c:947 a8d6854a10ef090d 33c622b3e1490087
+src/hpke/nc_hpke.c:948 4cd156b7fc4b5931 bf97e121f3058bbf
+src/hpke/nc_hpke.c:949 7e40e52a51d21c5e 60e6295ee620936b
+src/hpke/nc_hpke.c:953-955 102d2754c6e87d50 4431f3182266dcf4
+src_python/newciphers/ecdh/core.py:231 b2fca13a2358d457 51cd9934cdccf477
+src_python/newciphers/ecdh/core.py:59 ec4a1b8c152343fc 3996862342b8ba73
+src_python/newciphers/hpke/README.md:19 4944e9e3191c0c67 3bf3a43613130fb9
+src_python/newciphers/hpke/README.md:33 3411da2edee665c4 b519a989b067805c
+src_python/newciphers/hpke/README.md:33-37 0f8b6d2758bb6a71 3a5fdb266f19ac5d
+src_python/newciphers/hpke/README.md:59-61 a19de60bf9ecf7e4 197e34a4871cb3e2
+src_python/newciphers/hpke/core.py:110-111 8fdcf86c12b768dd 00eb02a00364a0bc
+src_python/newciphers/hpke/core.py:171-175 05ddb073f8a63b95 8b734a944364040d
+src_python/newciphers/hpke/core.py:233-234 7bdf88ed5d8af2bc d7d77a52fbb5e6d8
+src_python/newciphers/hpke/core.py:281 4ad3197192f65bf8 56e4755f637c360e
+src_python/newciphers/hpke/core.py:403 d7423c6fed38fe8e d54eb3ff4ddd1767
+src_python/newciphers/hpke/core.py:405 015a4ccb8e5bc629 fee86be3f2d54fed
+src_python/newciphers/hpke/core.py:407 83a92155f61e3971 d51785d494ae7582
+src_python/newciphers/hpke/core.py:409 d324ec2de8f613b5 84c6309d0df2877b
+src_python/newciphers/hpke/core.py:411 6c1577cebd9dc828 32c1fa91551f55fc
+src_python/newciphers/hpke/core.py:411-418 c92917e81b5e2687 9c1eb5fd630d569c
+src_python/newciphers/hpke/core.py:415 6f19c3e5c30e7e6f ad35f1c44b9ca834
+src_python/newciphers/hpke/core.py:418 7c69dcd96661f9b5 6b9e5e86b369a37b
+src_python/newciphers/hpke/core.py:428 db75971ab39bf57b 0f6e924fb8d0db9a
+src_python/newciphers/hpke/core.py:437 15cdcc7d1f74abe2 552ccf8162c250b6
+src_python/newciphers/hpke/core.py:440 77aef7122673bd9d 12069f59f4d72e8d
+src_python/newciphers/hpke/core.py:476 d7423c6fed38fe8e 3b1f080dd05e323b
+src_python/newciphers/hpke/core.py:541 5400ca3aa94711a3 eb3cfde3d6e2e4c9
+src_python/newciphers/hpke/core.py:559 da40397cf633df7d 6cfffcc4cb218f72
+src_python/newciphers/hpke/core.py:564-567 86cb0b09f4c5ab81 9089cf68897571e3
+src_python/newciphers/hpke/core.py:570-576 4228fcf281bae375 f070795c275b5fe6
+src_python/newciphers/hpke/core.py:646-647 260d1f40541f109b 4c4ba662f9398a5c
+src_python/newciphers/hpke/core.py:648-649 cd3a4134ff7de333 068036a76c50f8d1
+src_python/newciphers/hpke/core.py:650-651 b5824f569f437b8b 00bac91f35bbb099
+src_python/newciphers/hpke/core.py:656-658 80a4b288f04b5ca3 5e135d684b4a6c43
+src_python/newciphers/hpke/core.py:705-706 ac9ca8413b0e1c0e 6e9f7c10dc0a6907
+src_python/newciphers/hpke/core.py:709-710 550a87b235ee96f7 a389db66eac19897
+src_python/newciphers/hpke/core.py:727-728 95f1abb66781d56f a8fdb4db7d260b63
+src_python/newciphers/hpke/core.py:737-738 4d0081562bfee7b0 3081eee04b54ddc8
+src_python/newciphers/hpke/core.py:751 d8d0a4b80e35edd9 c7dcb5e119274bc2
+src_python/newciphers/hpke/core.py:763-764 af3a4537465a4a07 590da57d25b3f7d3
+src_python/newciphers/hpke/core.py:808-810 bed7c1fae012129a bed52190fb50c733
+src_python/newciphers/hpke/core.py:823 95ab525e06d9c095 7a47dc7da3cc7b27
+src_python/newciphers/hpke/core.py:837-838 ecbbdd3c2b6d29af 78ef84a0e0c5dfda
+src_python/newciphers/hpke/core.py:92 3325c896da62be10 1e0df88530e423ca
+src_python/tests/test_hpke.py:199 b46ffdd28b0fd31f 3b783fd998710308
+src_python/tests/test_hpke.py:244-246 1b8816bb4da44131 f0e29ef65b113216
+src_python/tests/test_hpke.py:347 75f57aa0279be04c 2db3d2d691db9455
+src_python/tests/test_hpke.py:498 eaf8dcc7bb86cc10 98cb7d71a0a4135c
+src_python/tests/test_hpke.py:499 a72176af0b1762da 6eb12b77a438e16c
+src_python/tests/test_hpke.py:500-502 d29cb86580c9e48e 8f95b5736267cbea
+src_python/tests/test_hpke.py:503 6ab1293c4b65d1d9 588696c11e8691f5
+src_python/tests/test_hpke.py:522-523 af984de5a392bf3b c70eb81b6f94a517
+src_python/tests/test_hpke.py:526 ced4db492c50f646 5cc7f5b958d1bf15
+src_python/tests/test_hpke.py:528 fd356c38baf5e463 74cf189f830caf3e
+src_python/tests/test_hpke.py:532-534 3e9bc7517dd76a17 2886b53d0dd901d4
+src_python/tests/test_hpke.py:544-546 fe4e0f5efb3d82ba bdd59546aa60f883
+src_python/tests/test_hpke.py:571-575 17ac4b41738bbd09 1cb308680cc91978
+src_python/tests/test_hpke.py:579 9bfc608f0aae4b64 e067f63b990811fa
+src_python/tests/test_hpke.py:579-581 68d6563f2c65c9ee c435f21f061872a5
+src_python/tests/test_hpke.py:579-584 5ecd92182104909b c82aece7ec40642c
+src_python/tests/test_hpke.py:586-588 46a1bffff8d656e8 242479ba10f98650
+src_rust/nc_ecdh/src/curve.rs:268 f357ab4a83444d68 125face432748f0f
+src_rust/nc_ecdh/src/curve.rs:394-398 fe4e7564caf3eb85 b2826ca61acfef42
+src_rust/nc_hpke/README.md:19 2cde4d0007ae6b8e 524fb8966366eb0d
+src_rust/nc_hpke/README.md:44 023a86cc3100747e 5e05a722208a7953
+src_rust/nc_hpke/src/lib.rs:1024 afe989b59ada2597 a01712f6aa60728f
+src_rust/nc_hpke/src/lib.rs:1044 da663454107ad2b3 de6c7c47ec4abd2e
+src_rust/nc_hpke/src/lib.rs:1049 6486c8e999a9febb d16fdff0b77d04f4
+src_rust/nc_hpke/src/lib.rs:1069 7e160c018ddf60fb 9fd7869a3628aabf
+src_rust/nc_hpke/src/lib.rs:1226 268b77b55b060b80 76949df96ea00930
+src_rust/nc_hpke/src/lib.rs:1233-1235 b26c1feb9df41378 4942098a68da5252
+src_rust/nc_hpke/src/lib.rs:1239-1243 2155b951d53f4217 b4fc466d9fb47a6e
+src_rust/nc_hpke/src/lib.rs:1245 e7e7ff4dd2e637f0 b4105553896f7999
+src_rust/nc_hpke/src/lib.rs:1283-1305 73c0a851166ce127 b658cb3bf89f0b30
+src_rust/nc_hpke/src/lib.rs:1342 a916fe47bd9842ce a752cab6212e662b
+src_rust/nc_hpke/src/lib.rs:1345 520e28d8f35c380d f8e21e97038adf22
+src_rust/nc_hpke/src/lib.rs:1355-1359 66767baa7128d5d1 c6d8470cbaea7e18
+src_rust/nc_hpke/src/lib.rs:1571 f3d535972ec73c71 86688ed1adb81dfa
+src_rust/nc_hpke/src/lib.rs:1577 c12d2f5e131fb5ef 708f1af50204c6aa
+src_rust/nc_hpke/src/lib.rs:1593-1595 2cf09c2ebec8c95b f72cba7d4f727fcd
+src_rust/nc_hpke/src/lib.rs:1597 3f7f6fa17fc1c263 4473c5b524a8ce88
+src_rust/nc_hpke/src/lib.rs:1603 c12d2f5e131fb5ef 708f1af50204c6aa
+src_rust/nc_hpke/src/lib.rs:1606 31979890f57d8834 94a616662c6357fa
+src_rust/nc_hpke/src/lib.rs:1617-1618 ab3b700d7299dc44 a0faba18552809b5
+src_rust/nc_hpke/src/lib.rs:1631 4a05155648c231bb ca100399c58d52f1
+src_rust/nc_hpke/src/lib.rs:1632 8be73ccda496cb03 bea851f945cad433
+src_rust/nc_hpke/src/lib.rs:1685-1687 89f78a2b5aba13ce 17ed9f9928402c89
+src_rust/nc_hpke/src/lib.rs:1713 4bcb1df37f6b6919 bc85170c930d96f9
+src_rust/nc_hpke/src/lib.rs:1720 9850c94ca246b9c7 f83a480b898e09a5
+src_rust/nc_hpke/src/lib.rs:1750-1751 5649b004c3125581 01709840a940307c
+src_rust/nc_hpke/src/lib.rs:1991 d1bbe37ebf042d8b eb4181cffbebc46f
+src_rust/nc_hpke/src/lib.rs:1993 cdeab2ffdb4a27db 884bcdae3ca32fa0
+src_rust/nc_hpke/src/lib.rs:308 8def622396eb50f9 815cb1e96c8e503f
+src_rust/nc_hpke/src/lib.rs:476-477 a3d97010073e8932 4b9a4e0b33469494
+src_rust/nc_hpke/src/lib.rs:511-520 46712b2a490b4ea5 7ad183a57a1e0899
+src_rust/nc_hpke/src/lib.rs:531-535 6f0b302736433dd3 9e946935f0d41cd3
+src_rust/nc_hpke/src/lib.rs:572 f03bc6bc459b4f9e 4fb6867fc50a3aef
+src_rust/nc_hpke/src/lib.rs:828-829 c6f940b3c73f1446 fff94c22da2ed1f2
+src_rust/nc_hpke/src/lib.rs:843-844 7331e9e7727695c2 0cf807a11ae4ec75
+src_rust/nc_hpke/src/lib.rs:938 7e160c018ddf60fb 5ffa15746f660315
+src_rust/nc_hpke/src/lib.rs:946 efefc1f5ba76af66 1b2fb291d65be044
+src_rust/nc_hpke/src/lib.rs:948 35c98484a85962cb 3d7c5614b98a1930
+src_rust/nc_hpke/src/lib.rs:952 8a55e6aa3b873d0f ecf87e46c4273c4a
+src_rust/nc_hpke/src/lib.rs:952-966 32b365b9a54451f6 26fe1f3ee607515f
+src_rust/nc_hpke/src/lib.rs:962 6191060027f7dcf5 038102891f0fb9ca
+src_rust/nc_hpke/src/lib.rs:966 78c9fe0a659f2386 422468f7c0d09ca5
+src_rust/nc_hpke/tests/kat.rs:1030 61f79fad6f41ab18 2402a0b3d466aa79
+src_rust/nc_hpke/tests/kat.rs:236 f03367118be9c481 975906e2d1206b0a
+src_rust/nc_hpke/tests/kat.rs:355 d8b32e7573fc530f c74e5d304026137c
+src_rust/nc_hpke/tests/kat.rs:361 d8b32e7573fc530f 34f65a4ecff5d9d4
+src_rust/nc_hpke/tests/kat.rs:693-697 bbe345b2b850c1f0 a98b314ab14cbd78
+src_rust/nc_hpke/tests/kat.rs:698-702 f3d537e5364de466 39c9d043e081c7fb
+src_rust/nc_hpke/tests/kat.rs:703-714 85e3d9088e5d8ecb 36b8c8cfb66b448a
+src_rust/nc_hpke/tests/kat.rs:716-720 49b932602ece7ad0 f12c588f9d6f9864
+src_rust/nc_hpke/tests/kat.rs:764-768 e7dbd884b67453e1 ed99212447883382
+src_rust/nc_hpke/tests/kat.rs:772 f1736dae7fa963d5 8dc6ec9c46d05048
+src_rust/nc_hpke/tests/kat.rs:774 e4106b80206a0976 88d6459b61af1024
+src_rust/nc_hpke/tests/kat.rs:778-781 1be7474a96dc00e8 ce63463b70ea0464
+src_rust/nc_hpke/tests/kat.rs:859-869 2de47d993cdca06c b21836b9f17d3757
+src_rust/nc_hpke/tests/kat.rs:877 8b1276e4431a6021 7b71d617ae42cb13
+src_rust/nc_hpke/tests/kat.rs:877-882 aaddd6e83e8badf7 c2c24a2d40b51825
+src_rust/nc_hpke/tests/kat.rs:877-891 5428d3379c8ea04d 95659c1ec4f40792
+src_rust/nc_hpke/tests/kat.rs:893-901 9111827f39f1698c 8b6880d8f2a234a2
+tests/test_hpke.c:1005 6114f03eb213d6f0 9075c4f1f2fa79ce
+tests/test_hpke.c:1019 ad466e268634ac6a 44c94dbaf6e85153
+tests/test_hpke.c:1043 6114f03eb213d6f0 5345dbce637d32a9
+tests/test_hpke.c:1505 2e14e15e8aa28e1e 5fc8642b35001ecc
+tests/test_hpke.c:491 74cdb241165f4a3b 1ffae82eb49450b9
+tests/test_hpke.c:496 daa148be41cfcaee 240c99665687ead2
+tests/test_hpke.c:575-576 a0edc4cb420969c7 08e7e884dc3bf76f
+tests/test_hpke.c:759 7850296e2870c7ef 15ac2464b3d14a39
+tests/test_hpke.c:761 4d44065fae4bad6f f53addfa9a1cedcd
+tests/test_hpke.c:763 fe330e2a1290c6c8 735cb1942b7b6b59
+tests/test_hpke.c:765 d109dfb2a189e1ec 0f07a3cdc6d0d8bf
+tests/test_hpke.c:768 cf833dff2641bbc8 13338e5eb1f225bc
+tests/test_hpke.c:770 5e19b9a04f0fd217 a1307e1f87365ca0
+tests/test_hpke.c:793 d8779218f5991712 5cdcdf061b612ec6
+tests/test_hpke.c:795 ef858f1b98687cdf b1446103e2022684
+tests/test_hpke.c:798 cc1bae22848d288a 128590b1d01afec3
+tests/test_hpke.c:804 cbb8b4b9aa7bb362 ba8dab74873c2c7d
+tests/test_hpke.c:806 f4cf90e922399fc4 3a75fbb748fa5f12
+tests/test_hpke.c:812-814 c1a345e5e6bcbe55 6be05f601c7e9fcb
+tests/test_hpke.c:827-833 c2a117bd28d3ba30 da9c12016262fa09
+tests/test_hpke.c:886-892 e1f05e577a61469e 55e7e7f3ea258178
+tests/test_hpke.c:903 de27040d7d1d681f 50b855a6787d200a
+tests/test_hpke.c:903-905 747f15396a24c17f 8acc25a08836ca6e
+tests/test_hpke.c:903-913 588950359f8a6d9a cd94a3fbb4a80b98
+tests/test_hpke.c:915 beaae4c0ab1011f6 809cbbedd373b977
+tests/test_hpke.c:918 c1b8bb7129831431 6d696391c21210f2
 -->
