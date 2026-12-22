@@ -138,6 +138,8 @@ jobs:
   test:
     name: provider / OpenSSL ${{ matrix.version }} / ${{ matrix.cc }}
     needs: [plan, openssl]
+    # every cell whose OpenSSL build exists runs, also when another build failed
+    if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -201,6 +203,8 @@ jobs:
   sanitize:
     name: provider / OpenSSL ${{ matrix.version }} / ${{ matrix.mode }}
     needs: [plan, openssl]
+    # every cell whose OpenSSL build exists runs, also when another build failed
+    if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -270,7 +274,7 @@ jobs:
   report:
     name: report
     if: always() && needs.plan.result == 'success'
-    needs: [plan, test, sanitize]
+    needs: [plan, openssl, test, sanitize]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

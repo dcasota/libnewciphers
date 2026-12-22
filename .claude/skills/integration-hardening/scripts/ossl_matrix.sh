@@ -43,6 +43,7 @@ put mode "$mode"
 put compiler "$("$cc" --version | head -n 1)"
 put openssl_prefix "$prefix"
 
+# shellcheck disable=SC2329 # invoked by the EXIT trap below
 finish() {
   local rc=$?
   put seconds "$(( $(date +%s) - start ))"
