@@ -1,0 +1,141 @@
+{
+ "comment": "Modules, their governing specifications and the code a conformance matrix maps them to. Field meanings: reference/README.md. A specification with a sha256 has been fetched and audited from exactly that text; one without has not been audited yet.",
+ "modules": {
+  "hpke": {
+   "matrix": "docs/conformance/hpke.md",
+   "code": {
+    "c": ["include/nc_hpke.h", "src/hpke/nc_hpke.c"],
+    "rust": ["src_rust/nc_hpke/src/lib.rs"],
+    "python": ["src_python/newciphers/hpke/core.py", "src_python/newciphers/hpke/__init__.py"]
+   },
+   "tests": {
+    "c": ["tests/test_hpke.c"],
+    "rust": ["src_rust/nc_hpke/tests/kat.rs", "src_rust/nc_hpke/tests/wycheproof.rs", "src_rust/nc_hpke/src/lib.rs"],
+    "python": ["src_python/tests/test_hpke.py", "src_python/tests/test_hpke_wycheproof.py"]
+   },
+   "decisions": ["include/nc_hpke.h", "src/hpke/README.md", "src_python/newciphers/hpke/README.md", "LIMITATIONS.md"],
+   "python_backend": "The Python column is the pure port (NEWCIPHERS_BACKEND=pure). The default native backend calls the C library (src_python/newciphers/hpke/README.md, section Backend), so its verdict is the C column.",
+   "specifications": [
+    {
+     "id": "RFC9180",
+     "title": "RFC 9180, Hybrid Public Key Encryption (February 2022)",
+     "url": "https://www.rfc-editor.org/rfc/rfc9180.txt",
+     "sha256": "f45a8b7c30231b26d668b1e8168074e5ab514b174d656b67e859895117f1f8f6",
+     "sections": ["4", "5", "6", "7", "8", "9", "10"],
+     "sections_reason": "1 to 3 are introduction and notation, 11 is IANA, 12 references, Appendix A test vectors (used by the tests, tests/kat/hpke/README.md)",
+     "not_implemented": "DHKEM(P-521, HKDF-SHA512) 0x0012 and DHKEM(X448, HKDF-SHA512) 0x0021 (include/nc_hpke.h:9-11, src/hpke/README.md section 1)"
+    },
+    {
+     "id": "draft-ietf-hpke-pq-05",
+     "title": "Post-quantum and hybrid KEMs for HPKE, Internet-Draft -05 (6 July 2026)",
+     "url": "https://www.ietf.org/archive/id/draft-ietf-hpke-pq-05.txt",
+     "sha256": null
+    },
+    {
+     "id": "draft-ietf-hpke-hpke-05",
+     "title": "Hybrid Public Key Encryption (revision), Internet-Draft -05: one-stage KDFs",
+     "url": "https://www.ietf.org/archive/id/draft-ietf-hpke-hpke-05.txt",
+     "sha256": null
+    },
+    {
+     "id": "RFC9861",
+     "title": "RFC 9861, KangarooTwelve and TurboSHAKE (October 2025)",
+     "url": "https://www.rfc-editor.org/rfc/rfc9861.txt",
+     "sha256": null
+    }
+   ]
+  },
+  "hybrid": {
+   "matrix": null,
+   "code": {"c": ["include/nc_hybrid.h", "src/hybrid"], "rust": ["src_rust/nc_hybrid/src"], "python": ["src_python/newciphers/hybrid"]},
+   "tests": {"c": ["tests/test_hybrid.c"], "rust": ["src_rust/nc_hybrid/tests"], "python": ["src_python/tests/test_hybrid.py"]},
+   "decisions": ["include/nc_hybrid.h", "src/hybrid/README.md", "LIMITATIONS.md"],
+   "specifications": [
+    {"id": "draft-connolly-cfrg-xwing-kem-11", "title": "X-Wing, Internet-Draft -11", "url": "https://www.ietf.org/archive/id/draft-connolly-cfrg-xwing-kem-11.txt", "sha256": null},
+    {"id": "RFC10024", "title": "RFC 10024, PQ/T hybrid key agreement for TLS 1.3 (August 2026; the former draft-ietf-tls-ecdhe-mlkem, src/hybrid/README.md:9)", "url": "https://www.rfc-editor.org/rfc/rfc10024.txt", "sha256": null}
+   ]
+  },
+  "mlkem": {
+   "matrix": null,
+   "code": {"c": ["include/nc_mlkem.h", "src/mlkem"], "rust": ["src_rust/nc_mlkem/src"], "python": ["src_python/newciphers/mlkem"]},
+   "tests": {"c": ["tests/test_mlkem.c"], "rust": ["src_rust/nc_mlkem/tests"], "python": ["src_python/tests/test_mlkem.py"]},
+   "decisions": ["include/nc_mlkem.h", "src/mlkem/README.md", "LIMITATIONS.md"],
+   "specifications": [{"id": "FIPS203", "title": "FIPS 203, ML-KEM", "url": null, "sha256": null, "format": "PDF: extract_requirements.py reads plain text only"}]
+  },
+  "mldsa": {
+   "matrix": null,
+   "code": {"c": ["include/nc_mldsa.h", "src/mldsa"], "rust": ["src_rust/nc_mldsa/src"], "python": ["src_python/newciphers/mldsa"]},
+   "tests": {"c": ["tests/test_mldsa.c"], "rust": ["src_rust/nc_mldsa/tests"], "python": ["src_python/tests/test_mldsa.py"]},
+   "decisions": ["include/nc_mldsa.h", "src/mldsa/README.md", "LIMITATIONS.md"],
+   "specifications": [{"id": "FIPS204", "title": "FIPS 204, ML-DSA", "url": null, "sha256": null, "format": "PDF: extract_requirements.py reads plain text only"}]
+  },
+  "slhdsa": {
+   "matrix": null,
+   "code": {"c": ["include/nc_slhdsa.h", "src/slhdsa"], "rust": ["src_rust/nc_slhdsa/src"], "python": ["src_python/newciphers/slhdsa"]},
+   "tests": {"c": ["tests/test_slhdsa.c"], "rust": ["src_rust/nc_slhdsa/tests"], "python": ["src_python/tests/test_slhdsa.py"]},
+   "decisions": ["include/nc_slhdsa.h", "src/slhdsa/README.md", "LIMITATIONS.md"],
+   "specifications": [{"id": "FIPS205", "title": "FIPS 205, SLH-DSA", "url": null, "sha256": null, "format": "PDF: extract_requirements.py reads plain text only"}]
+  },
+  "aead": {
+   "matrix": null,
+   "code": {"c": ["include/nc_aead.h", "src/aead"], "rust": ["src_rust/nc_aead/src"], "python": ["src_python/newciphers/aead"]},
+   "tests": {"c": ["tests/test_aead.c"], "rust": ["src_rust/nc_aead/tests"], "python": ["src_python/tests/test_aead.py"]},
+   "decisions": ["include/nc_aead.h", "src/aead/README.md", "LIMITATIONS.md"],
+   "specifications": [
+    {"id": "RFC8439", "title": "RFC 8439, ChaCha20 and Poly1305", "url": "https://www.rfc-editor.org/rfc/rfc8439.txt", "sha256": null},
+    {"id": "RFC3394", "title": "RFC 3394, AES Key Wrap", "url": "https://www.rfc-editor.org/rfc/rfc3394.txt", "sha256": null},
+    {"id": "RFC5649", "title": "RFC 5649, AES Key Wrap with Padding", "url": "https://www.rfc-editor.org/rfc/rfc5649.txt", "sha256": null},
+    {"id": "SP800-38D", "title": "NIST SP 800-38D, GCM", "url": null, "sha256": null, "format": "PDF: extract_requirements.py reads plain text only"},
+    {"id": "SP800-38F", "title": "NIST SP 800-38F, key wrapping", "url": null, "sha256": null, "format": "PDF: extract_requirements.py reads plain text only"}
+   ]
+  },
+  "kdf": {
+   "matrix": null,
+   "code": {"c": ["include/nc_kdf.h", "src/kdf"], "rust": ["src_rust/nc_kdf/src"], "python": ["src_python/newciphers/kdf"]},
+   "tests": {"c": ["tests/test_kdf.c"], "rust": ["src_rust/nc_kdf/tests"], "python": ["src_python/tests/test_kdf.py"]},
+   "decisions": ["include/nc_kdf.h", "src/kdf/README.md", "LIMITATIONS.md"],
+   "specifications": [
+    {"id": "RFC2104", "title": "RFC 2104, HMAC", "url": "https://www.rfc-editor.org/rfc/rfc2104.txt", "sha256": null},
+    {"id": "RFC5869", "title": "RFC 5869, HKDF", "url": "https://www.rfc-editor.org/rfc/rfc5869.txt", "sha256": null}
+   ]
+  },
+  "keys": {
+   "matrix": null,
+   "code": {"c": ["include/nc_keys.h", "src/keys"], "rust": ["src_rust/nc_keys/src"], "python": ["src_python/newciphers/keys"]},
+   "tests": {"c": ["tests/test_keys.c"], "rust": ["src_rust/nc_keys/tests"], "python": ["src_python/tests/test_keys.py"]},
+   "decisions": ["include/nc_keys.h", "src/keys/README.md", "LIMITATIONS.md"],
+   "specifications": [
+    {"id": "RFC5958", "title": "RFC 5958, Asymmetric Key Packages", "url": "https://www.rfc-editor.org/rfc/rfc5958.txt", "sha256": null},
+    {"id": "RFC8410", "title": "RFC 8410, X25519 identifier and key formats (src/keys/README.md:21)", "url": "https://www.rfc-editor.org/rfc/rfc8410.txt", "sha256": null},
+    {"id": "RFC9881", "title": "RFC 9881, ML-DSA identifiers and key formats", "url": "https://www.rfc-editor.org/rfc/rfc9881.txt", "sha256": null},
+    {"id": "RFC9909", "title": "RFC 9909, SLH-DSA identifiers and key formats (src/keys/README.md:20)", "url": "https://www.rfc-editor.org/rfc/rfc9909.txt", "sha256": null},
+    {"id": "RFC9935", "title": "RFC 9935, ML-KEM identifiers and key formats", "url": "https://www.rfc-editor.org/rfc/rfc9935.txt", "sha256": null},
+    {"id": "RFC7468", "title": "RFC 7468, textual encodings (PEM)", "url": "https://www.rfc-editor.org/rfc/rfc7468.txt", "sha256": null}
+   ]
+  },
+  "x25519": {
+   "matrix": null,
+   "code": {"c": ["include/nc_x25519.h", "src/x25519"], "rust": ["src_rust/nc_x25519/src"], "python": ["src_python/newciphers/x25519"]},
+   "tests": {"c": ["tests/test_x25519.c"], "rust": ["src_rust/nc_x25519/tests"], "python": ["src_python/tests/test_x25519.py"]},
+   "decisions": ["include/nc_x25519.h", "src/x25519/README.md", "LIMITATIONS.md"],
+   "specifications": [{"id": "RFC7748", "title": "RFC 7748, Elliptic Curves for Security", "url": "https://www.rfc-editor.org/rfc/rfc7748.txt", "sha256": null}]
+  },
+  "ecdh": {
+   "matrix": null,
+   "code": {"c": ["include/nc_ecdh.h", "src/ecdh"], "rust": ["src_rust/nc_ecdh/src"], "python": ["src_python/newciphers/ecdh"]},
+   "tests": {"c": ["tests/test_ecdh.c"], "rust": ["src_rust/nc_ecdh/tests"], "python": ["src_python/tests/test_ecdh.py"]},
+   "decisions": ["include/nc_ecdh.h", "src/ecdh/README.md", "LIMITATIONS.md"],
+   "specifications": [
+    {"id": "SP800-56A", "title": "NIST SP 800-56A Rev. 3", "url": null, "sha256": null, "format": "PDF: extract_requirements.py reads plain text only"},
+    {"id": "RFC5903", "title": "RFC 5903, ECP groups for IKE and IKEv2", "url": "https://www.rfc-editor.org/rfc/rfc5903.txt", "sha256": null}
+   ]
+  },
+  "ascon": {
+   "matrix": null,
+   "code": {"c": ["include/nc_ascon.h", "src/ascon"], "rust": ["src_rust/nc_ascon/src"], "python": ["src_python/newciphers/ascon"]},
+   "tests": {"c": ["tests/test_ascon.c"], "rust": ["src_rust/nc_ascon/tests"], "python": ["src_python/tests/test_ascon.py"]},
+   "decisions": ["include/nc_ascon.h", "src/ascon/README.md", "LIMITATIONS.md"],
+   "specifications": [{"id": "SP800-232", "title": "NIST SP 800-232, Ascon", "url": null, "sha256": null, "format": "PDF: extract_requirements.py reads plain text only"}]
+  }
+ }
+}
