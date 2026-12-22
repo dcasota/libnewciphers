@@ -1161,6 +1161,21 @@ static int sha256_sym_setup_hw(void) { return sha256_compression(1) ? -1 : sym_s
  * (the same rule as above). Key generation of the pool runs on the same compression. */
 static int setup_slhdsa_sha2_128f_portable(void) { return sha256_compression(0) ? -1 : setup_nc_slhdsa_sha2_128f(); }
 static int setup_slhdsa_sha2_128f_hw(void) { return sha256_compression(1) ? -1 : setup_nc_slhdsa_sha2_128f(); }
+/* Controls for the two SLH-DSA targets, built as the "_null" and "_fix2" controls above
+ * (uov_ip_sign_null; the comment above sym_setup_fix2): "_null" puts the secret key of pool
+ * entry 0 into every entry (both classes sign with one key), "_fix2" key A into entry 0 and one
+ * other key B into all 16 others (both classes repeat one key, A against B). Signing is hedged
+ * in all of them (a fresh opt_rand per call from det_rng), as in the targets. Added after
+ * slhdsa_sha2_128f_sign and slhdsa_sha2_128f_sign_hw were flagged on a linux-arm64 runner
+ * (docs/CT_EVIDENCE.md, section 13). */
+static int slhdsa_pool_from(int from, int first) {
+    for (int i = first; i <= POOL; i++) memcpy(sig_sk[i], sig_sk[from], sig_skb);
+    return 0;
+}
+static int setup_slhdsa_sha2_128f_null(void) { return setup_slhdsa_sha2_128f_portable() ? -1 : slhdsa_pool_from(0, 1); }
+static int setup_slhdsa_sha2_128f_fix2(void) { return setup_slhdsa_sha2_128f_portable() ? -1 : slhdsa_pool_from(1, 2); }
+static int setup_slhdsa_sha2_128f_hw_null(void) { return setup_slhdsa_sha2_128f_hw() ? -1 : slhdsa_pool_from(0, 1); }
+static int setup_slhdsa_sha2_128f_hw_fix2(void) { return setup_slhdsa_sha2_128f_hw() ? -1 : slhdsa_pool_from(1, 2); }
 
 /* ---- nc_aead: AES-256-GCM, ChaCha20-Poly1305, AES-256 key wrap.
  * encrypt / wrap: secret = key and plaintext (sym_setup / prep_sym).
@@ -1416,6 +1431,11 @@ static const target_t TARGETS[] = {
     /* SLH-DSA-SHA2-128f signing on the hardware SHA-256 compression (portable: the target
      * slhdsa_sha2_128f_sign above); see the comment above setup_slhdsa_sha2_128f_hw */
     {"slhdsa_sha2_128f_sign_hw", setup_slhdsa_sha2_128f_hw, prep_sign, op_sign, 200},
+    /* their controls; see the comment above slhdsa_pool_from */
+    {"slhdsa_sha2_128f_sign_null", setup_slhdsa_sha2_128f_null, prep_sign, op_sign, 200},
+    {"slhdsa_sha2_128f_sign_fix2", setup_slhdsa_sha2_128f_fix2, prep_sign, op_sign, 200},
+    {"slhdsa_sha2_128f_sign_hw_null", setup_slhdsa_sha2_128f_hw_null, prep_sign, op_sign, 200},
+    {"slhdsa_sha2_128f_sign_hw_fix2", setup_slhdsa_sha2_128f_hw_fix2, prep_sign, op_sign, 200},
 };
 
 /* Sample-count presets: the command line only selects one of these compile-time constants, so
