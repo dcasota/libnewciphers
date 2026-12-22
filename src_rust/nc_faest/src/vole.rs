@@ -9,6 +9,7 @@ use crate::utils::{
     decode_all_chall_3, extract_bit_slice, insert_bit_slice, transpose_matrix, xor_into,
 };
 use nc_common::ct::memzero;
+use std::cmp::Ordering;
 
 const TWEAK_OFFSET: u32 = 0x8000_0000; // 2^31
 const MAX_DEPTH: usize = 12;
@@ -450,12 +451,12 @@ pub(crate) fn vole_reconstruct(
         let n_i = max_node_index(i, tau_1, k);
         let d_i = i_delta[i] as usize;
         for j in 0..n_i {
-            if j < d_i {
-                sd[(j ^ d_i) * lb..(j ^ d_i) * lb + lb]
-                    .copy_from_slice(&rec_s[sd_off + lb * j..sd_off + lb * (j + 1)]);
-            } else if j > d_i {
-                sd[(j ^ d_i) * lb..(j ^ d_i) * lb + lb]
-                    .copy_from_slice(&rec_s[sd_off + lb * (j - 1)..sd_off + lb * j]);
+            match j.cmp(&d_i) {
+                Ordering::Less => sd[(j ^ d_i) * lb..(j ^ d_i) * lb + lb]
+                    .copy_from_slice(&rec_s[sd_off + lb * j..sd_off + lb * (j + 1)]),
+                Ordering::Greater => sd[(j ^ d_i) * lb..(j ^ d_i) * lb + lb]
+                    .copy_from_slice(&rec_s[sd_off + lb * (j - 1)..sd_off + lb * j]),
+                Ordering::Equal => {}
             }
         }
         let ki = convert_to_vole(iv, &sd, true, i, ellhat_bytes, None, &mut qtmp, p);

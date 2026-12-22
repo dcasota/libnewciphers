@@ -9,6 +9,8 @@ use nc_common::{hex, set_randombytes_hook, set_randombytes_nist_drbg, NcError, N
 type Keypair = fn() -> Result<(Vec<u8>, Vec<u8>), NcError>;
 type Sign = fn(&[u8], &[u8]) -> Result<Vec<u8>, NcError>;
 type Verify = fn(&[u8], &[u8], &[u8]) -> bool;
+/// One record of a KAT file: msg, pk, sk, sig.
+type Record = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 
 struct Set {
     name: &'static str,
@@ -161,7 +163,7 @@ fn kat(s: &Set) -> usize {
     let text = std::fs::read_to_string(s.kat).unwrap_or_else(|e| panic!("{}: {}", s.kat, e));
     let mut done = 0;
     let mut mlen = 0usize;
-    let mut cur: Option<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)> = None; // msg, pk, sk, sig
+    let mut cur: Option<Record> = None;
     let mut count = String::new();
     for line in text.lines() {
         if let Some(v) = field(line, "count = ") {

@@ -131,8 +131,6 @@ pub fn ec_is_two_torsion(P: &EcPoint, E: &EcCurve) -> u32 {
         return 0;
     }
 
-    let x_is_zero: u32;
-    let tmp_is_zero: u32;
     let mut t0 = Fp2::default();
     let mut t1 = Fp2::default();
     let mut t2 = Fp2::default();
@@ -154,8 +152,8 @@ pub fn ec_is_two_torsion(P: &EcPoint, E: &EcCurve) -> u32 {
     fp2_add(&mut t1, &t1_, &t2_);
     fp2_add(&mut t0, &t1, &t2); // 4 (CX^2+CZ^2+AXZ)
 
-    x_is_zero = fp2_is_zero(&P.x);
-    tmp_is_zero = fp2_is_zero(&t0);
+    let x_is_zero: u32 = fp2_is_zero(&P.x);
+    let tmp_is_zero: u32 = fp2_is_zero(&t0);
 
     // two torsion if x or x^2 + Ax + 1 is zero
     return x_is_zero | tmp_is_zero;
@@ -396,7 +394,7 @@ fn xMUL(Q: &mut EcPoint, P: &EcPoint, k: &[u64], kbits: i32, curve: &EcCurve) {
         let t2_ = R1;
         ec_xDBLADD(&mut R0, &mut R1, &t1_, &t2_, P, &A24);
     }
-    swap = 0 ^ prevbit;
+    swap = prevbit;
     mask = 0u64.wrapping_sub(swap as u64);
     cswap_points(&mut R0, &mut R1, mask);
 
@@ -598,22 +596,14 @@ pub fn ec_ladder3pt(
     ec_copy_point(&mut X2, PQ);
 
     let mut t: u64;
-    for i in 0..NWORDS_ORDER {
+    for &mi in &m[..NWORDS_ORDER] {
         t = 1;
         for _j in 0..64 {
-            cswap_points(
-                &mut X1,
-                &mut X2,
-                0u64.wrapping_sub(((t & m[i]) == 0) as u64),
-            );
+            cswap_points(&mut X1, &mut X2, 0u64.wrapping_sub(((t & mi) == 0) as u64));
             let t1_ = X0;
             let t2_ = X1;
             ec_xDBLADD(&mut X0, &mut X1, &t1_, &t2_, &X2, &E.A24);
-            cswap_points(
-                &mut X1,
-                &mut X2,
-                0u64.wrapping_sub(((t & m[i]) == 0) as u64),
-            );
+            cswap_points(&mut X1, &mut X2, 0u64.wrapping_sub(((t & mi) == 0) as u64));
             t <<= 1;
         }
     }

@@ -481,7 +481,6 @@ fn kat_chctr2_third_party() {
 #[test]
 fn cap_hook_cannot_raise_the_cap() {
     for v in variants() {
-        let (_, cap) = v.mode.block_and_cap();
         let mut d = vec![7u8; 64];
         let key = vec![1u8; v.keylen];
         // u64::MAX as the requested cap behaves exactly like the default cap
@@ -489,6 +488,5 @@ fn cap_hook_cannot_raise_the_cap() {
         let mut e = vec![7u8; 64];
         (v.enc_ip)(&key, b"t", &mut e).unwrap();
         assert_eq!(d, e, "{}", v.name);
-        assert!(cap <= u64::MAX);
     }
 }

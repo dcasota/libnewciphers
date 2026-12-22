@@ -358,16 +358,15 @@ pub fn ibz_set_from_str(i: &mut Ibz, str: &str, base: i32) -> i32 {
 
     while p < bytes.len() {
         let c = bytes[p];
-        let d: i32;
-        if c.is_ascii_digit() {
-            d = (c - b'0') as i32;
+        let d: i32 = if c.is_ascii_digit() {
+            (c - b'0') as i32
         } else if base == 16 && (b'a'..=b'f').contains(&c) {
-            d = (c - b'a') as i32 + 10;
+            (c - b'a') as i32 + 10
         } else if base == 16 && (b'A'..=b'F').contains(&c) {
-            d = (c - b'A') as i32 + 10;
+            (c - b'A') as i32 + 10
         } else {
             return 0;
-        }
+        };
         if d >= base {
             return 0;
         }
@@ -1053,11 +1052,7 @@ fn multiple_mp_shiftl(x: &mut [u64], shift: u32, nwords: usize) {
     for i in (0..nwords as i32).rev() {
         let src = i - word_shift;
         let lo = if src >= 0 { x[src as usize] } else { 0 };
-        let hi = if src - 1 >= 0 {
-            x[(src - 1) as usize]
-        } else {
-            0
-        };
+        let hi = if src > 0 { x[(src - 1) as usize] } else { 0 };
         x[i as usize] = if bit_shift == 0 {
             lo
         } else {
@@ -1995,7 +1990,7 @@ fn mp_lehmer_inner(
 
         let n_c = a.wrapping_sub(w.wrapping_mul(c));
         let n_d = b.wrapping_sub(w.wrapping_mul(d));
-        if n_c > BOUND || n_c < -BOUND || n_d > BOUND || n_d < -BOUND {
+        if !(-BOUND..=BOUND).contains(&n_c) || !(-BOUND..=BOUND).contains(&n_d) {
             break;
         }
 
@@ -2789,7 +2784,7 @@ fn mp_mul_high(r: &mut [u64], a: &[u64], la: usize, b: &[u64], lb: usize, keep: 
     let next = la + lb - c0;
     let mut ext = vec![0u64; next];
     for i in 0..la {
-        let j0 = if c0 > i { c0 - i } else { 0 };
+        let j0 = c0.saturating_sub(i);
         if j0 >= lb {
             continue;
         }
@@ -2842,7 +2837,7 @@ pub fn ibz_sqrt_floor(sqrt: &mut Ibz, a: &Ibz) {
     }
 
     let n_eff = nl(b_eff);
-    let m = (n_eff + 1) / 2;
+    let m = n_eff.div_ceil(2);
 
     // Step 1: normalize.
     let z = 2 * NBL * (m as i32) - b_eff;
@@ -2886,7 +2881,7 @@ pub fn ibz_sqrt_floor(sqrt: &mut Ibz, a: &Ibz) {
         mp_sub_raw_inplace(&mut y, lout, &margin, 1);
         l = lout;
         lout = if 2 * l - 1 < m + 1 { 2 * l - 1 } else { m + 1 };
-        if l >= m + 1 {
+        if l > m {
             break;
         }
     }
@@ -3069,7 +3064,7 @@ fn mp_shl_ct(t: &mut [u64], nwords: i32, shift: i32, max_shift: i32) {
 
     for i in (0..nwords).rev() {
         let lo = t[i as usize];
-        let hi = if i - 1 >= 0 { t[(i - 1) as usize] } else { 0 };
+        let hi = if i > 0 { t[(i - 1) as usize] } else { 0 };
         t[i as usize] = (lo << bs) | ((hi >> 1) >> (63 - bs));
     }
 }

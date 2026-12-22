@@ -278,27 +278,22 @@ fn check_canonical_basis_change_matrix(sig: &Signature) -> i32 {
     let bound = scal_shl(&mid, 1);
 
     let mut normal = false;
-    for i in 0..2 {
-        for j in 0..2 {
-            let tmp = scal_copy_bits(
-                &sig.mat_Bchall_can_to_B_chall[i][j],
-                (NWORDS_ORDER * 64) as i32,
-            );
-            // (tmp is never negative)
-            if scal_cmp(&tmp, &bound) >= 0 {
-                return 0;
-            }
-
-            // normalized?
-            if normal {
-                continue;
-            }
-            let r = scal_cmp(&tmp, &mid);
-            if r > 0 {
-                return 0;
-            }
-            normal = r < 0 && !scal_is_zero(&tmp);
+    for coeff in sig.mat_Bchall_can_to_B_chall.iter().flatten() {
+        let tmp = scal_copy_bits(coeff, (NWORDS_ORDER * 64) as i32);
+        // (tmp is never negative)
+        if scal_cmp(&tmp, &bound) >= 0 {
+            return 0;
         }
+
+        // normalized?
+        if normal {
+            continue;
+        }
+        let r = scal_cmp(&tmp, &mid);
+        if r > 0 {
+            return 0;
+        }
+        normal = r < 0 && !scal_is_zero(&tmp);
     }
 
     return 1;
@@ -513,8 +508,8 @@ pub fn protocols_verify(sig: &mut Signature, pk: &PublicKey, m: &[u8]) -> i32 {
     hash_to_challenge(&mut chk_chall, pk, &E_com, m);
 
     // performing the final check
-    for i in 0..NWORDS_ORDER {
-        if sig.chall_coeff[i] != chk_chall[i] {
+    for (a, b) in sig.chall_coeff.iter().zip(&chk_chall) {
+        if a != b {
             return 0;
         }
     }

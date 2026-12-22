@@ -236,11 +236,12 @@ pub fn pairing_reduced_tate(
     let e_full: u32 = TORSION_EVEN_POWER as u32;
     let e_diff: u32 = e_full - e;
     let mut R = EcPoint::default();
-    let mut pairing_data = PairingParams::default();
-
     // Construct the structure for the Weil pairing
     // Set (PX/PZ : 1), (QX : QZ : 1), PZ/PX and QZ/QX
-    pairing_data.e = e;
+    let mut pairing_data = PairingParams {
+        e,
+        ..Default::default()
+    };
     cubical_normalization(&mut pairing_data, P, Q);
     ec_copy_point(&mut pairing_data.PQ, PQ);
 
@@ -716,14 +717,14 @@ fn tate_dlog_partial(
         fp2_mul(&mut w1[i], &t1_, &w2[i]);
     }
 
-    for i in 0..5 {
-        let t1_ = w1[i];
-        clear_cofac(&mut w1[i], &t1_);
+    for w in w1.iter_mut() {
+        let t1_ = *w;
+        clear_cofac(w, &t1_);
 
         // removes 2^e_diff
         for _j in 0..e_diff {
-            let t1_ = w1[i];
-            fp2_sqr(&mut w1[i], &t1_);
+            let t1_ = *w;
+            fp2_sqr(w, &t1_);
         }
     }
 
@@ -749,11 +750,13 @@ pub fn pairing_dlog_2_tate(
     // precomputing the correct curve data
     ec_curve_normalize_A24(curve);
 
-    let mut pairing_dlog_data = PairingDlogParams::default();
-    pairing_dlog_data.e = e as u32;
-    pairing_dlog_data.PQ = *PQ;
-    pairing_dlog_data.RS = *RS;
-    pairing_dlog_data.A24 = curve.A24;
+    let mut pairing_dlog_data = PairingDlogParams {
+        e: e as u32,
+        PQ: *PQ,
+        RS: *RS,
+        A24: curve.A24,
+        ..Default::default()
+    };
 
     compute_shared_difference_points(&mut pairing_dlog_data, curve);
     cubical_normalization_dlog(&mut pairing_dlog_data, curve);

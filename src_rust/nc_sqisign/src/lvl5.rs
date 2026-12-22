@@ -4,6 +4,8 @@
 #[cfg(feature = "ec")]
 #[path = "gf/fp_p664_17.rs"]
 pub(crate) mod fp_level;
+// Every level compiles the shared lvlx sources with its own parameters, as the C build does.
+#[allow(clippy::duplicate_mod)]
 #[path = "lvlx/mod.rs"]
 pub(crate) mod imp;
 #[path = "precomp/p664_17.rs"]

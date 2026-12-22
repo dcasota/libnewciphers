@@ -19,7 +19,8 @@ const C_TEST: &str = include_str!(concat!(
     "/../../tests/test_faest.c"
 ));
 
-type KeypairFn = fn() -> Result<(Vec<u8>, Vec<u8>), NcError>;
+type KeyPair = Result<(Vec<u8>, Vec<u8>), NcError>;
+type KeypairFn = fn() -> KeyPair;
 type SignFn = fn(&[u8], &[u8]) -> Result<Vec<u8>, NcError>;
 type SignRndFn = fn(&[u8], &[u8], &[u8]) -> Result<Vec<u8>, NcError>;
 type VerifyFn = fn(&[u8], &[u8], &[u8]) -> bool;
@@ -408,7 +409,7 @@ fn run_roundtrip(name: &str, iterations: usize) {
 /// is filled with 0xFF, a key that the key-generation rule rejects, so that key generation has
 /// to ask again: request 1 is the second OWF key (accepted), request 2 the OWF input. The hook
 /// is removed afterwards, also on a panic. Returns the result and the number of requests.
-fn keypair_with_failing_rng(p: &Ps, good: usize) -> (Result<(Vec<u8>, Vec<u8>), NcError>, usize) {
+fn keypair_with_failing_rng(p: &Ps, good: usize) -> (KeyPair, usize) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     struct Unhook;

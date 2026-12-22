@@ -53,19 +53,15 @@ impl<'a> Tok<'a> {
     }
     fn mat2(&mut self) -> IbzMat2x2 {
         let mut m = IbzMat2x2::default();
-        for i in 0..2 {
-            for j in 0..2 {
-                m.m[i][j] = self.ibz();
-            }
+        for x in m.m.iter_mut().flatten() {
+            *x = self.ibz();
         }
         m
     }
     fn mat4(&mut self) -> IbzMat4x4 {
         let mut m = IbzMat4x4::default();
-        for i in 0..4 {
-            for j in 0..4 {
-                m.m[i][j] = self.ibz();
-            }
+        for x in m.m.iter_mut().flatten() {
+            *x = self.ibz();
         }
         m
     }
@@ -112,8 +108,8 @@ impl Hs {
     }
     fn ibz(&mut self, a: &Ibz) {
         self.u64(a.bitlen as i64 as u64);
-        for i in 0..(NLIMBS(a.bitlen) as usize) {
-            self.u64(a.limbs[i]);
+        for &limb in &a.limbs[..(NLIMBS(a.bitlen) as usize)] {
+            self.u64(limb);
         }
     }
     fn vec2(&mut self, v: &IbzVec2) {
@@ -121,22 +117,18 @@ impl Hs {
         self.ibz(&v.v[1]);
     }
     fn vec4(&mut self, v: &IbzVec4) {
-        for i in 0..4 {
-            self.ibz(&v.v[i]);
+        for x in v.v.iter() {
+            self.ibz(x);
         }
     }
     fn mat2(&mut self, m: &IbzMat2x2) {
-        for i in 0..2 {
-            for j in 0..2 {
-                self.ibz(&m.m[i][j]);
-            }
+        for x in m.m.iter().flatten() {
+            self.ibz(x);
         }
     }
     fn mat4(&mut self, m: &IbzMat4x4) {
-        for i in 0..4 {
-            for j in 0..4 {
-                self.ibz(&m.m[i][j]);
-            }
+        for x in m.m.iter().flatten() {
+            self.ibz(x);
         }
     }
     fn elem(&mut self, e: &QuatAlgElem) {

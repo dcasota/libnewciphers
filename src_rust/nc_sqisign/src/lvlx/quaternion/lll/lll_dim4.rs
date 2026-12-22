@@ -51,17 +51,18 @@ fn fp_ldl_init_dual(
     p: &Ibz,
     pp: i32,
 ) {
-    for i in 0..4 {
-        for j in 0..4 {
-            ibz_set(&mut st.L[i][j], 0, 2);
-            ibz_set_bound_ct(&mut st.L[i][j], FP_L_BITS);
+    for row in st.L.iter_mut() {
+        for x in row.iter_mut() {
+            ibz_set(x, 0, 2);
+            ibz_set_bound_ct(x, FP_L_BITS);
         }
     }
-    for i in 0..4 {
-        ibz_set(&mut st.L[i][i], 1, 2);
-        let t = st.L[i][i];
-        ibz_mul_2exp(&mut st.L[i][i], &t, pp as u32);
-        ibz_set_bound_ct(&mut st.L[i][i], FP_L_BITS);
+    for (i, row) in st.L.iter_mut().enumerate() {
+        let lii = &mut row[i];
+        ibz_set(lii, 1, 2);
+        let t = *lii;
+        ibz_mul_2exp(lii, &t, pp as u32);
+        ibz_set_bound_ct(lii, FP_L_BITS);
     }
 
     // FP_D_SHIFT: floor-right-shift D entries by the same public amount.
@@ -89,10 +90,10 @@ fn fp_ldl_init_dual(
     set_neg_ratio(&mut st.L[3][1], b, &r, s2n, max_shift);
 
     // initialize Ainv (inverse unimodular transform)
-    for i in 0..4 {
-        for j in 0..4 {
-            ibz_set(&mut st.Ainv[i][j], if i == j { 1 } else { 0 }, 2);
-            ibz_set_bound_ct(&mut st.Ainv[i][j], FP_U_BITS);
+    for (i, row) in st.Ainv.iter_mut().enumerate() {
+        for (j, x) in row.iter_mut().enumerate() {
+            ibz_set(x, if i == j { 1 } else { 0 }, 2);
+            ibz_set_bound_ct(x, FP_U_BITS);
         }
     }
 
@@ -253,11 +254,11 @@ fn fp_update_block(st: &mut FpLdl, k: usize, u: &[[Ibz; 2]; 2], pp: i32) {
     }
 
     // STEP 4: right-tail projections (i > k+1), using the old mu captured above.
-    for i in (kp1 + 1)..4 {
+    for row in st.L[(kp1 + 1)..].iter_mut() {
         let mut old_lik = QB_IBZ_ZEROED;
         let mut old_likp1 = QB_IBZ_ZEROED;
-        ibz_copy(&mut old_lik, &st.L[i][k]);
-        ibz_copy(&mut old_likp1, &st.L[i][kp1]);
+        ibz_copy(&mut old_lik, &row[k]);
+        ibz_copy(&mut old_likp1, &row[kp1]);
 
         let mut m_ikp1 = QB_IBZ_ZEROED;
         ibz_ct_highmul_p(&mut m_ikp1, &mu_old, &old_likp1, pp, FP_L_BITS);
@@ -304,21 +305,21 @@ fn fp_update_block(st: &mut FpLdl, k: usize, u: &[[Ibz; 2]; 2], pp: i32) {
         ibz_add(&mut new_lik, &t_0, &hm);
         ibz_set_bound_ct(&mut new_lik, FP_L_BITS);
 
-        ibz_copy(&mut st.L[i][k], &new_lik);
-        ibz_set_bound_ct(&mut st.L[i][k], FP_L_BITS);
-        ibz_copy(&mut st.L[i][kp1], &new_likp1);
-        ibz_set_bound_ct(&mut st.L[i][kp1], FP_L_BITS);
+        ibz_copy(&mut row[k], &new_lik);
+        ibz_set_bound_ct(&mut row[k], FP_L_BITS);
+        ibz_copy(&mut row[kp1], &new_likp1);
+        ibz_set_bound_ct(&mut row[kp1], FP_L_BITS);
     }
 
     // Ainv column update. d = det_U (+-1); for every row r:
     //   Ainv[r][k]   = d*( u11*x - u01*y )
     //   Ainv[r][k+1] = d*(-u10*x + u00*y )
     // where x = Ainv[r][k], y = Ainv[r][k+1] (the OLD values).
-    for r in 0..4 {
+    for row in st.Ainv.iter_mut() {
         let mut x = QB_IBZ_ZEROED;
         let mut y = QB_IBZ_ZEROED;
-        ibz_copy(&mut x, &st.Ainv[r][k]);
-        ibz_copy(&mut y, &st.Ainv[r][kp1]);
+        ibz_copy(&mut x, &row[k]);
+        ibz_copy(&mut y, &row[kp1]);
 
         let mut p1 = QB_IBZ_ZEROED;
         let mut p2 = QB_IBZ_ZEROED;
@@ -338,10 +339,10 @@ fn fp_update_block(st: &mut FpLdl, k: usize, u: &[[Ibz; 2]; 2], pp: i32) {
         ibz_set_bound_ct(&mut newkp1, FP_U_BITS);
         qb_cneg_inplace(&mut newkp1, negate_det);
 
-        ibz_copy(&mut st.Ainv[r][k], &newk);
-        ibz_set_bound_ct(&mut st.Ainv[r][k], FP_U_BITS);
-        ibz_copy(&mut st.Ainv[r][kp1], &newkp1);
-        ibz_set_bound_ct(&mut st.Ainv[r][kp1], FP_U_BITS);
+        ibz_copy(&mut row[k], &newk);
+        ibz_set_bound_ct(&mut row[k], FP_U_BITS);
+        ibz_copy(&mut row[kp1], &newkp1);
+        ibz_set_bound_ct(&mut row[kp1], FP_U_BITS);
     }
 }
 
@@ -376,13 +377,13 @@ fn fp_size_reduce_from(st: &mut FpLdl, k: usize, pp: i32) {
             }
 
             // Mirror on Ainv: column j += q * column r.
-            for i in 0..4 {
+            for row in st.Ainv.iter_mut() {
                 let mut prod = QB_IBZ_ZEROED;
                 let mut newv = QB_IBZ_ZEROED;
-                mul_sb(&mut prod, &st.Ainv[i][r], &q, FP_U_BITS + FP_HEAD);
-                ibz_add(&mut newv, &st.Ainv[i][j], &prod);
+                mul_sb(&mut prod, &row[r], &q, FP_U_BITS + FP_HEAD);
+                ibz_add(&mut newv, &row[j], &prod);
                 ibz_set_bound_ct(&mut newv, FP_U_BITS);
-                ibz_copy(&mut st.Ainv[i][j], &newv);
+                ibz_copy(&mut row[j], &newv);
             }
         }
     }
@@ -444,6 +445,7 @@ fn ct_cneg_i8(mask: u64, v: i8) -> i8 {
 
 /// C `ct_mk_build_gram`: G[i][j] = Sum_{k=0}^{min(i,j)} D_k * L[i][k] * L[j][k].
 /// Only the lower-triangular part is constructed.
+#[allow(clippy::needless_range_loop)] // the index form is the formula above, as in the C code
 fn ct_mk_build_gram(g: &mut [[Ibz; 4]; 4], st: &FpLdl, pp: i32) {
     let mut dl = [[QB_IBZ_ZEROED; 4]; 4];
     for i in 0..4 {
@@ -656,11 +658,11 @@ fn select_basis(tout: &mut [[i8; 4]; 4], sorted_t: &[[i8; 4]; MK_N_TOTAL]) {
     }
 
     let mut slot_count: i32 = 0;
-    for idx in 0..MK_N_TOTAL {
-        let v0 = sorted_t[idx][0] as i32;
-        let v1 = sorted_t[idx][1] as i32;
-        let v2 = sorted_t[idx][2] as i32;
-        let v3 = sorted_t[idx][3] as i32;
+    for cand in &sorted_t[..MK_N_TOTAL] {
+        let v0 = cand[0] as i32;
+        let v1 = cand[1] as i32;
+        let v2 = cand[2] as i32;
+        let v3 = cand[3] as i32;
 
         // 2x2 minors candidate + row 0
         let (m1_0, m1_1, m1_2, m1_3) = (
@@ -726,10 +728,10 @@ fn select_basis(tout: &mut [[i8; 4]; 4], sorted_t: &[[i8; 4]; MK_N_TOTAL]) {
         let room = ct_barrier_i32((slot_count < 4) as i32);
         let accept = room & cur_test;
 
-        for dest in 0..4 {
+        for (dest, out_row) in tout.iter_mut().enumerate() {
             let mask = ct_barrier_i32(accept & ct_barrier_i32((slot_count == dest as i32) as i32));
-            for c in 0..4 {
-                tout[dest][c] = ct_sel8(mask, sorted_t[idx][c], tout[dest][c]);
+            for (o, &c) in out_row.iter_mut().zip(cand) {
+                *o = ct_sel8(mask, c, *o);
             }
         }
         slot_count += accept;
@@ -801,8 +803,8 @@ fn ct_mk_canonicalize_T(t: &mut [[i8; 4]; 4], g: &[[Ibz; 4]; 4]) {
         let mut ip = QB_IBZ_ZEROED;
         ct_mk_eval_inner(&mut ip, g, &t[0], &t[i]);
         let neg: u64 = qb_neg_mask(&ip); // all-ones iff < 0
-        for c in 0..4 {
-            t[i][c] = ct_cneg_i8(neg, t[i][c]);
+        for x in t[i].iter_mut() {
+            *x = ct_cneg_i8(neg, *x);
         }
     }
 }
@@ -810,6 +812,7 @@ fn ct_mk_canonicalize_T(t: &mut [[i8; 4]; 4], g: &[[Ibz; 4]; 4]) {
 /// C `ct_minkowski_reduce`: Minkowski-reduce an LLL-reduced state: generate the 27 candidates,
 /// sort by norm (bitonic network), select 4 independent ones, then compose
 /// out.Ainv_total = Ainv * T^-1.
+#[allow(clippy::needless_range_loop)] // matrix product indexed as in the C code
 fn ct_minkowski_reduce(out: &mut CtMkResult, st: &FpLdl, pp: i32) {
     let mut key = [QB_IBZ_ZEROED; MK_N_TOTAL];
     let mut tv = [[0i8; 4]; MK_N_TOTAL];
@@ -944,6 +947,7 @@ pub fn quat_lll_dual_reduce_ideal(
 
     // 4. materialise the primal basis: reduced.basis = hnf.basis * Aout
     let mut bout = [[QB_IBZ_ZEROED; 4]; 4];
+    #[allow(clippy::needless_range_loop)] // matrix product indexed as in the C code
     for r in 0..4 {
         for c in 0..4 {
             let mut acc = QB_IBZ_ZEROED;

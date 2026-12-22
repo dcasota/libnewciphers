@@ -35,6 +35,7 @@ pub(crate) struct Params {
     pub cipher_pow: bool,
 }
 
+#[allow(clippy::too_many_arguments)] // one positional row of the parameter table
 const fn ps(
     lambda: usize,
     kappa: usize,

@@ -107,8 +107,8 @@ pub fn splitting_to_elliptic_product(
             return false;
         }
 
-        for j in 0..numP {
-            ec_apply_isomorphism(&mut P12[j].P1, &M);
+        for p in P12[..numP].iter_mut() {
+            ec_apply_isomorphism(&mut p.P1, &M);
         }
     }
 
@@ -117,8 +117,8 @@ pub fn splitting_to_elliptic_product(
             return false;
         }
 
-        for j in 0..numP {
-            ec_apply_isomorphism(&mut P12[j].P2, &M);
+        for p in P12[..numP].iter_mut() {
+            ec_apply_isomorphism(&mut p.P2, &M);
         }
     }
 

@@ -546,9 +546,9 @@ fn quat_write_zi_column_pair(
     ibz_neg(&mut basis.m[2][c + 1], &z2.im);
     ibz_copy(&mut basis.m[3][c + 1], &z2.re);
 
-    for r in 0..4 {
-        ibz_set_bound_ct(&mut basis.m[r][c], wbits);
-        ibz_set_bound_ct(&mut basis.m[r][c + 1], wbits);
+    for row in basis.m.iter_mut() {
+        ibz_set_bound_ct(&mut row[c], wbits);
+        ibz_set_bound_ct(&mut row[c + 1], wbits);
     }
 }
 
@@ -586,7 +586,7 @@ pub fn quat_lll_reduce_O0_ideal(
     let in_bits = MAXB(bound, QUAT_SQRT_P_BITS + 1);
     let wbits = DIM2_VAL_BITS(in_bits);
     let hbits = DIM2I_HERM_BITS(in_bits);
-    debug_assert!(DIM2_WORK_BITS(in_bits) + 1 <= IBZ_MAX_BITS);
+    debug_assert!(DIM2_WORK_BITS(in_bits) < IBZ_MAX_BITS);
     debug_assert!(hbits <= IBZ_MAX_BITS);
 
     // 3. the rank-2 Z[i] basis. Columns 1 and 3 of the inert HNF are i times columns 0 and 2

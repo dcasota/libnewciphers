@@ -218,9 +218,9 @@ fn theta_chain_compute_impl(
             return 0;
         }
         // pushing the points
-        for j in 0..numP as usize {
-            let t1_ = pts[j];
-            theta_isogeny_eval(&mut pts[j], &step, &t1_, is_not_step2);
+        for pt in pts[..numP as usize].iter_mut() {
+            let t1_ = *pt;
+            theta_isogeny_eval(pt, &step, &t1_, is_not_step2);
         }
 
         // pushing the kernel

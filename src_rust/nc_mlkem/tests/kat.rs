@@ -6,6 +6,7 @@
 use nc_common::{hex, set_randombytes_hook, NcError};
 
 type KeyPair = Result<(Vec<u8>, Vec<u8>), NcError>;
+type Secret = Result<Vec<u8>, NcError>;
 
 struct Ps {
     name: &'static str,
@@ -17,7 +18,7 @@ struct Ps {
     keypair_derand: fn(&[u8; 64]) -> KeyPair,
     encaps: fn(&[u8]) -> KeyPair,
     encaps_derand: fn(&[u8], &[u8; 32]) -> KeyPair,
-    decaps: fn(&[u8], &[u8]) -> Result<Vec<u8>, NcError>,
+    decaps: fn(&[u8], &[u8]) -> Secret,
     check_pk: fn(&[u8]) -> Result<(), NcError>,
     check_sk: fn(&[u8]) -> Result<(), NcError>,
 }

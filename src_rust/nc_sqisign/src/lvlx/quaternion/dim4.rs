@@ -84,8 +84,8 @@ pub fn ibz_vec_4_sub(res: &mut IbzVec4, a: &IbzVec4, b: &IbzVec4) {
 /// C `ibz_vec_4_is_zero` (returns 1/0).
 pub fn ibz_vec_4_is_zero(x: &IbzVec4) -> i32 {
     let mut res: i32 = 1;
-    for i in 0..4 {
-        res &= ibz_is_zero(&x.v[i]);
+    for el in x.v.iter() {
+        res &= ibz_is_zero(el);
     }
     res
 }
@@ -130,20 +130,18 @@ pub fn ibz_mat_4x4_transpose(transposed: &mut IbzMat4x4, mat: &IbzMat4x4) {
 
 /// C `ibz_mat_4x4_zero`.
 pub fn ibz_mat_4x4_zero(zero: &mut IbzMat4x4) {
-    for i in 0..4 {
-        for j in 0..4 {
-            ibz_set(&mut zero.m[i][j], 0, 0);
-        }
+    for x in zero.m.iter_mut().flatten() {
+        ibz_set(x, 0, 0);
     }
 }
 
 /// C `ibz_mat_4x4_identity`.
 pub fn ibz_mat_4x4_identity(id: &mut IbzMat4x4) {
-    for i in 0..4 {
-        for j in 0..4 {
-            ibz_set(&mut id.m[i][j], 0, 0);
+    for (i, row) in id.m.iter_mut().enumerate() {
+        for x in row.iter_mut() {
+            ibz_set(x, 0, 0);
         }
-        ibz_set(&mut id.m[i][i], 1, 2);
+        ibz_set(&mut row[i], 1, 2);
     }
 }
 
@@ -171,11 +169,9 @@ pub fn ibz_mat_4x4_scalar_mul(prod: &mut IbzMat4x4, scalar: &Ibz, mat: &IbzMat4x
 pub fn ibz_mat_4x4_gcd(gcd: &mut Ibz, mat: &IbzMat4x4) {
     let mut d = QB_IBZ_INIT;
     ibz_copy(&mut d, &mat.m[0][0]);
-    for i in 0..4 {
-        for j in 0..4 {
-            let t = d;
-            ibz_gcd(&mut d, &t, &mat.m[i][j]);
-        }
+    for x in mat.m.iter().flatten() {
+        let t = d;
+        ibz_gcd(&mut d, &t, x);
     }
     ibz_copy(gcd, &d);
 }
@@ -335,11 +331,11 @@ pub fn ibz_mat_4x4_inv_with_det_as_denom(
                 );
             }
         }
-        for k in 2..4usize {
+        for (k, wjk) in work.m[j].iter_mut().enumerate().skip(2) {
             let k3 = (k == 3) as usize;
             if (k + j + 1) % 2 == 1 {
                 ibz_mat_4x4_inv_make_coeff_pmp(
-                    &mut work.m[j][k],
+                    wjk,
                     &mat.m[3 - k3][j0],
                     &s[6 - j - j0],
                     &mat.m[3 - k3][2 - jg1],
@@ -349,7 +345,7 @@ pub fn ibz_mat_4x4_inv_with_det_as_denom(
                 );
             } else {
                 ibz_mat_4x4_inv_make_coeff_mpm(
-                    &mut work.m[j][k],
+                    wjk,
                     &mat.m[3 - k3][j0],
                     &s[6 - j - j0],
                     &mat.m[3 - k3][2 - jg1],
@@ -379,8 +375,8 @@ pub fn ibz_mat_4x4_inv_with_det_as_denom(
 pub fn ibz_mat_4x4_eval(res: &mut IbzVec4, mat: &IbzMat4x4, vec: &IbzVec4) {
     let mut sum = IbzVec4::default();
     let mut prod = QB_IBZ_INIT;
-    for i in 0..4 {
-        ibz_set(&mut sum.v[i], 0, 0);
+    for el in sum.v.iter_mut() {
+        ibz_set(el, 0, 0);
     }
     for i in 0..4 {
         for j in 0..4 {
@@ -395,8 +391,8 @@ pub fn ibz_mat_4x4_eval(res: &mut IbzVec4, mat: &IbzMat4x4, vec: &IbzVec4) {
 pub fn ibz_mat_4x4_eval_t(res: &mut IbzVec4, vec: &IbzVec4, mat: &IbzMat4x4) {
     let mut sum = IbzVec4::default();
     let mut prod = QB_IBZ_INIT;
-    for i in 0..4 {
-        ibz_set(&mut sum.v[i], 0, 0);
+    for el in sum.v.iter_mut() {
+        ibz_set(el, 0, 0);
     }
     for i in 0..4 {
         for j in 0..4 {

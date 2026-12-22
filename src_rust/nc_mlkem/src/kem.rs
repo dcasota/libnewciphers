@@ -38,13 +38,13 @@ fn wipe_vec(v: &mut PolyVec) {
 
 /// Samples the matrix A (or its transpose) from the public seed `rho`.
 fn gen_matrix(a: &mut [PolyVec; KMAX], rho: &[u8], transposed: bool, k: usize) {
-    for i in 0..k {
-        for j in 0..k {
+    for (i, row) in a.iter_mut().enumerate().take(k) {
+        for (j, aij) in row.iter_mut().enumerate().take(k) {
             // A[i][j] = SampleNTT(rho || j || i)
             if transposed {
-                poly_rej_uniform(&mut a[i][j], rho, i as u8, j as u8);
+                poly_rej_uniform(aij, rho, i as u8, j as u8);
             } else {
-                poly_rej_uniform(&mut a[i][j], rho, j as u8, i as u8);
+                poly_rej_uniform(aij, rho, j as u8, i as u8);
             }
         }
     }
@@ -112,8 +112,8 @@ fn indcpa_enc(p: &Params, ct: &mut [u8], m: &[u8], pk: &[u8], coins: &[u8]) {
         poly_getnoise(&mut ep[i], coins, (k + i) as u8, p.eta2);
     }
     poly_getnoise(&mut epp, coins, (2 * k) as u8, p.eta2);
-    for i in 0..k {
-        poly_ntt(&mut sp[i]);
+    for spi in sp.iter_mut().take(k) {
+        poly_ntt(spi);
     }
 
     let mut b = ZERO_VEC;

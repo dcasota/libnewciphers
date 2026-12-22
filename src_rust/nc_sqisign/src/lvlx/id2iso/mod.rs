@@ -20,10 +20,10 @@ fn action_matrix(index: usize) -> IbzMat2x2 {
     let w = &CURVE_WITH_ENDOMORPHISMS[..];
     debug_assert_eq!(w.len(), 20 * NWORDS_FIELD + 1 + 24 * ibz_words);
     let mut mat = IbzMat2x2::default();
-    for i in 0..2 {
-        for j in 0..2 {
+    for (i, row) in mat.m.iter_mut().enumerate() {
+        for (j, x) in row.iter_mut().enumerate() {
             let off = base + (2 * i + j) * ibz_words;
-            mat.m[i][j] = Ibz::from_words(&w[off..off + ibz_words]);
+            *x = Ibz::from_words(&w[off..off + ibz_words]);
         }
     }
     mat
@@ -121,8 +121,8 @@ pub fn id2iso_endomorphism_application_even_basis(
     // decomposing theta on the basis
     ibz_mul_2exp(&mut two_e, &ibz_const_one(), f as u32);
     quat_alg_make_primitive(&mut coeffs, &mut content, theta, &maxord_o0());
-    for i in 0..4 {
-        mod_in_place(&mut coeffs.v[i], &two_e);
+    for x in coeffs.v.iter_mut() {
+        mod_in_place(x, &two_e);
     }
     mod_in_place(&mut content, &two_e);
 

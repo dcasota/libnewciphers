@@ -57,6 +57,7 @@ pub fn xof(p: &Params, tag: u8, parts: &[&[u8]], out: &mut [u8]) {
 }
 
 /// The lambda-bit block cipher of a parameter set, keyed.
+#[allow(clippy::large_enum_variant)] // a Box would put the round keys on the heap
 pub enum Cipher {
     /// Category 1: AES-128.
     Aes(Aes),

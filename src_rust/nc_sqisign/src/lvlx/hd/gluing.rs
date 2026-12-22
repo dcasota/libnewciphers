@@ -266,7 +266,7 @@ fn compute_symmetric_element(
     fp2_add(&mut r2, &T2_4.x, &T2_4.z);
     fp2_sub(&mut s2, &T2_4.x, &T2_4.z);
 
-    pos ^= (pos ^ 0) & fp2_is_zero(&s1);
+    pos ^= pos & fp2_is_zero(&s1);
     pos ^= (pos ^ 1) & fp2_is_zero(&r1);
     pos ^= (pos ^ 2) & fp2_is_zero(&s2);
     pos ^= (pos ^ 3) & fp2_is_zero(&r2);
@@ -530,10 +530,8 @@ pub fn gluing_compute(
     theta_DBL_couple_point(&mut K1_2, &K1_4, E12);
     theta_DBL_couple_point(&mut K2_2, &K2_4, E12);
 
-    if verify {
-        if verify_two_torsion(&K1_2, &K2_2, E12) == 0 {
-            return 0;
-        }
+    if verify && verify_two_torsion(&K1_2, &K2_2, E12) == 0 {
+        return 0;
     }
     gluing_basis_compute(&mut out.M, &K1_4, &K2_4);
 

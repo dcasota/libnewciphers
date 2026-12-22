@@ -106,8 +106,7 @@ pub(crate) fn prover_mux_circuit(e: &Ext, res: &mut [u8], c: &[u8], a: &[u8], ch
     let mut next_chall_power = 0;
     let mut c_pos = 0;
     let mut n_at_depth = num_inputs;
-    for d in 0..depth {
-        let ar = arities[d];
+    for (d, &ar) in arities[..depth].iter().enumerate() {
         if ar > 2 {
             cur_chall = if next_chall_power == 0 {
                 f.load(chall_c)
@@ -225,8 +224,7 @@ pub(crate) fn verifier_mux_circuit(e: &Ext, c: &[u8], a: &[u8], chall_c: &[u8]) 
     let mut next_chall_power = 0;
     let mut c_pos = 0;
     let mut n_at_depth = num_inputs;
-    for d in 0..depth {
-        let ar = arities[d];
+    for (d, &ar) in arities[..depth].iter().enumerate() {
         if ar > 2 {
             cur_chall = if next_chall_power == 0 {
                 f.load(chall_c)

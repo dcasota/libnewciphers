@@ -49,10 +49,10 @@ pub fn maxord_o0() -> QuatLattice {
     let mut basis = IbzMat4x4 {
         m: [[QT_IBZ_INIT; 4]; 4],
     };
-    for i in 0..4 {
-        for j in 0..4 {
+    for (i, row) in basis.m.iter_mut().enumerate() {
+        for (j, x) in row.iter_mut().enumerate() {
             let k = 1 + 4 * i + j;
-            basis.m[i][j] = qt_ibz_from_words(&w[k * n..(k + 1) * n]);
+            *x = qt_ibz_from_words(&w[k * n..(k + 1) * n]);
         }
     }
     QuatLattice { denom, basis }

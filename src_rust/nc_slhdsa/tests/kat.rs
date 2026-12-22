@@ -11,6 +11,9 @@ use std::collections::HashMap;
 
 type KeyPair = Result<(Vec<u8>, Vec<u8>), NcError>;
 type Sig = Result<Vec<u8>, NcError>;
+type SignInternal = fn(&[u8], &[u8], Option<&[u8]>) -> Sig;
+type VerifyCtx = fn(&[u8], &[u8], &[u8], &[u8]) -> bool;
+type HashVerify = fn(&[u8], &[u8], &[u8], Prehash, &[u8]) -> bool;
 
 struct Ps {
     name: &'static str,
@@ -26,10 +29,10 @@ struct Ps {
     sign_ctx_det: fn(&[u8], &[u8], &[u8]) -> Sig,
     hash_sign: fn(&[u8], &[u8], Prehash, &[u8]) -> Sig,
     hash_sign_det: fn(&[u8], &[u8], Prehash, &[u8]) -> Sig,
-    sign_internal: fn(&[u8], &[u8], Option<&[u8]>) -> Sig,
+    sign_internal: SignInternal,
     verify: fn(&[u8], &[u8], &[u8]) -> bool,
-    verify_ctx: fn(&[u8], &[u8], &[u8], &[u8]) -> bool,
-    hash_verify: fn(&[u8], &[u8], &[u8], Prehash, &[u8]) -> bool,
+    verify_ctx: VerifyCtx,
+    hash_verify: HashVerify,
     verify_internal: fn(&[u8], &[u8], &[u8]) -> bool,
 }
 

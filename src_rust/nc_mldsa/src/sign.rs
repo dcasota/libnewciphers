@@ -341,10 +341,10 @@ pub(crate) fn sign_mu(
             poly_reduce(w);
             poly_invntt_tomont(w);
             poly_caddq(w);
-            for j in 0..N {
-                let (hi, lo) = decompose(w[j], gamma2);
-                w[j] = hi;
-                w0[i][j] = lo;
+            for (wj, w0j) in w.iter_mut().zip(w0[i].iter_mut()) {
+                let (hi, lo) = decompose(*wj, gamma2);
+                *wj = hi;
+                *w0j = lo;
             }
             pack_w1(&mut w1_packed[i * wb..(i + 1) * wb], &w1[i], p);
         }
@@ -410,18 +410,18 @@ pub(crate) fn sign_mu(
 
         // sigEncode: c~ || z || h. From here on everything is part of the signature (public).
         let zb = p.z_bytes();
-        for i in 0..l {
+        for (i, zi) in z.iter().enumerate().take(l) {
             let o = p.ctilde + i * zb;
-            pack_bits(&mut sig[o..o + zb], &z[i], p.gamma1_bits + 1, |c| {
+            pack_bits(&mut sig[o..o + zb], zi, p.gamma1_bits + 1, |c| {
                 (gamma1 - c) as u32
             });
         }
         let hint = &mut sig[p.ctilde + l * zb..];
         hint.fill(0);
         let mut cnt = 0;
-        for i in 0..k {
-            for j in 0..N {
-                if h[i][j] != 0 {
+        for (i, hrow) in h.iter().enumerate().take(k) {
+            for (j, &hij) in hrow.iter().enumerate() {
+                if hij != 0 {
                     hint[cnt] = j as u8;
                     cnt += 1;
                 }
@@ -756,12 +756,12 @@ pub(crate) fn verify_mu(p: &Params, sig: &[u8], mu: &[u8; CRHBYTES], pk: &[u8]) 
 
     // sigDecode
     let mut z = vec![ZERO; l];
-    for i in 0..l {
+    for (i, zi) in z.iter_mut().enumerate() {
         let o = p.ctilde + i * zb;
-        unpack_bits(&mut z[i], &sig[o..o + zb], p.gamma1_bits + 1, |v| {
+        unpack_bits(zi, &sig[o..o + zb], p.gamma1_bits + 1, |v| {
             gamma1 - v as i32
         });
-        if poly_chknorm(&z[i], gamma1 - beta) != 0 {
+        if poly_chknorm(zi, gamma1 - beta) != 0 {
             return false;
         }
     }
@@ -811,8 +811,8 @@ pub(crate) fn verify_mu(p: &Params, sig: &[u8], mu: &[u8; CRHBYTES], pk: &[u8]) 
         poly_reduce(&mut w);
         poly_invntt_tomont(&mut w);
         poly_caddq(&mut w);
-        for j in 0..N {
-            w[j] = use_hint(w[j], h[i][j], gamma2);
+        for (wj, &hij) in w.iter_mut().zip(h[i].iter()) {
+            *wj = use_hint(*wj, hij, gamma2);
         }
         pack_w1(&mut w1_packed[i * wb..(i + 1) * wb], &w, p);
     }

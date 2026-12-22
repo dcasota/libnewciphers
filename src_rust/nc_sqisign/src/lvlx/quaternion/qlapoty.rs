@@ -332,7 +332,7 @@ pub fn quat_qlapoty_loop_one(
     ibz_sqrt_floor(&mut onebounds.v[0], &tmp);
     // rounding up
     ibz_mul(&mut sum, &onebounds.v[0], &onebounds.v[0]);
-    if !(ibz_cmp(&sum, &tmp) == 0) && ibz_is_even(&absq.v[0]) != 0 {
+    if ibz_cmp(&sum, &tmp) != 0 && ibz_is_even(&absq.v[0]) != 0 {
         let t = onebounds.v[0];
         ibz_add(&mut onebounds.v[0], &t, &IBZ_CONST_ONE);
     }
@@ -838,19 +838,13 @@ pub fn quat_qlapoty(
 
         quat_alg_normalize(beta1);
 
-        for i in 0..4 {
-            ibz_set_bound(
-                &mut beta1.coord.v[i],
-                (ibz_get_bound(&ideal.norm) + ibz_get_bound(d1)) / 2 + 3,
-            );
+        for x in beta1.coord.v.iter_mut() {
+            ibz_set_bound(x, (ibz_get_bound(&ideal.norm) + ibz_get_bound(d1)) / 2 + 3);
         }
         ibz_set_bound(&mut beta1.denom, 3);
 
-        for i in 0..4 {
-            ibz_set_bound(
-                &mut theta.coord.v[i],
-                2 * (ibz_get_bound(&beta1.coord.v[0]) + 1),
-            );
+        for x in theta.coord.v.iter_mut() {
+            ibz_set_bound(x, 2 * (ibz_get_bound(&beta1.coord.v[0]) + 1));
         }
         ibz_set_bound(&mut theta.denom, 4);
     }

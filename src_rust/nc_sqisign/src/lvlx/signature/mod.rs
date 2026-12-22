@@ -120,10 +120,8 @@ pub fn protocols_keygen(pk: &mut PublicKey, sk: &mut SecretKey) -> i32 {
     );
 
     // adjusting the size
-    for i in 0..2 {
-        for j in 0..2 {
-            mod2exp_in_place(&mut sk.mat_BAcan_to_BA0_two.m[i][j], CHALLENGE_BITS as u32);
-        }
+    for x in sk.mat_BAcan_to_BA0_two.m.iter_mut().flatten() {
+        mod2exp_in_place(x, CHALLENGE_BITS as u32);
     }
 
     // normalize the matrix (modulo sign)
@@ -144,13 +142,8 @@ pub fn protocols_keygen(pk: &mut PublicKey, sk: &mut SecretKey) -> i32 {
     ibz_set_bound(&mut sk.secret_ideal.norm, (8 * FP_ENCODED_BYTES + 1) as i32);
     ibz_set_bound(&mut sk.secret_ideal.x, (8 * FP_ENCODED_BYTES + 1) as i32);
     ibz_set_bound(&mut sk.secret_ideal.y, (8 * FP_ENCODED_BYTES + 1) as i32);
-    for i in 0..2 {
-        for j in 0..2 {
-            ibz_set_bound(
-                &mut sk.mat_BAcan_to_BA0_two.m[i][j],
-                (8 * CHALLENGE_BYTES + 1) as i32,
-            );
-        }
+    for x in sk.mat_BAcan_to_BA0_two.m.iter_mut().flatten() {
+        ibz_set_bound(x, (8 * CHALLENGE_BYTES + 1) as i32);
     }
 
     found
@@ -162,7 +155,7 @@ pub fn protocols_keygen(pk: &mut PublicKey, sk: &mut SecretKey) -> i32 {
 
 // ibz_t: only works for non-negative inputs
 fn sig_ibz_to_bytes(enc: &mut [u8], x: &Ibz, nbytes: usize) {
-    let digits = (nbytes + 7) / 8;
+    let digits = nbytes.div_ceil(8);
     let mut d = vec![0u64; digits];
     ibz_to_digits_n(&mut d, digits as i32, x); // fixed-length copy
     for (i, b) in enc[..nbytes].iter_mut().enumerate() {
@@ -174,7 +167,7 @@ fn sig_ibz_to_bytes(enc: &mut [u8], x: &Ibz, nbytes: usize) {
 }
 
 fn sig_ibz_from_bytes(x: &mut Ibz, enc: &[u8], nbytes: usize) {
-    let ndigits = (nbytes + 7) / 8;
+    let ndigits = nbytes.div_ceil(8);
     let mut d = vec![0u64; ndigits];
     for (i, b) in enc[..nbytes].iter().enumerate() {
         d[i / 8] |= (*b as u64) << (8 * (i % 8));

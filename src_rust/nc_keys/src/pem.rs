@@ -106,7 +106,7 @@ pub fn encoded_len(label: &str, derlen: usize) -> Option<usize> {
     } else {
         b64
     };
-    let lines = (b64 + LINE - 1) / LINE;
+    let lines = b64.div_ceil(LINE);
     (32 + 2 * label.len()).checked_add(b64)?.checked_add(lines)
 }
 

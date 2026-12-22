@@ -248,16 +248,11 @@ fn fors_sign(ctx: &Ctx, adrs: &mut Adrs, md: &[u8], sig: &mut [u8]) {
     let mut ind = [0u32; MAX_K];
     base_2b(&mut ind[..k], md, a);
     let mut pos = 0;
-    for i in 0..k {
-        fors_sk_gen(
-            ctx,
-            adrs,
-            ((i as u32) << a) + ind[i],
-            &mut sig[pos..pos + n],
-        );
+    for (i, &ind_i) in ind[..k].iter().enumerate() {
+        fors_sk_gen(ctx, adrs, ((i as u32) << a) + ind_i, &mut sig[pos..pos + n]);
         pos += n;
         for j in 0..a {
-            let s = (ind[i] >> j) ^ 1;
+            let s = (ind_i >> j) ^ 1;
             fors_node(
                 ctx,
                 adrs,
@@ -306,9 +301,9 @@ fn fors_pk_from_sig(ctx: &Ctx, adrs: &mut Adrs, sig: &[u8], md: &[u8], pk: &mut 
 
 /// Splits the message digest into (md, idx_tree, idx_leaf).
 fn split_digest<'a>(p: &Params, digest: &'a [u8]) -> (&'a [u8], u64, u32) {
-    let md_len = ((p.k * p.a + 7) / 8) as usize;
-    let tree_len = ((p.h - p.hp + 7) / 8) as usize;
-    let leaf_len = ((p.hp + 7) / 8) as usize;
+    let md_len = (p.k * p.a).div_ceil(8) as usize;
+    let tree_len = (p.h - p.hp).div_ceil(8) as usize;
+    let leaf_len = p.hp.div_ceil(8) as usize;
     let to_int = |b: &[u8]| b.iter().fold(0u64, |acc, &x| (acc << 8) | x as u64);
     let mut idx_tree = to_int(&digest[md_len..md_len + tree_len]);
     if p.h - p.hp != 64 {

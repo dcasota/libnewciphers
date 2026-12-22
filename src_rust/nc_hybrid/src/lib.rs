@@ -77,8 +77,11 @@ pub mod xwing {
     const PKM: usize = kem::PUBLICKEYBYTES;
     const CTM: usize = kem::CIPHERTEXTBYTES;
 
+    /// `(sk_M, sk_X, pk_M || pk_X)`, the output of [`expand`].
+    type Expanded = (Vec<u8>, [u8; 32], Vec<u8>);
+
     /// `expandDecapsulationKey` (draft Sec. 5.2): `(sk_M, sk_X, pk_M || pk_X)`.
-    fn expand(seed: &[u8]) -> Result<(Vec<u8>, [u8; 32], Vec<u8>), NcError> {
+    fn expand(seed: &[u8]) -> Result<Expanded, NcError> {
         let mut expanded = [0u8; 96];
         nc_hash::hash_shake256(&mut expanded, seed);
         let mut coins = [0u8; 64];
@@ -229,6 +232,11 @@ pub mod xwing {
     }
 }
 
+/// A byte string or an error, the result of most component functions of [`Group`].
+type BytesResult = Result<Vec<u8>, NcError>;
+/// Two byte strings (a key pair, or a ciphertext and a shared secret) or an error.
+type PairResult = Result<(Vec<u8>, Vec<u8>), NcError>;
+
 /// The description of one TLS group (RFC 10024): sizes, order, component functions.
 struct Group {
     ec_pk: usize,
@@ -239,14 +247,14 @@ struct Group {
     kem_ct: usize,
     /// ECDH part first in shares, private state and shared secret.
     ec_first: bool,
-    ec_keypair: fn() -> Result<(Vec<u8>, Vec<u8>), NcError>,
-    ec_public: fn(&[u8]) -> Result<Vec<u8>, NcError>,
-    ec_shared: fn(&[u8], &[u8]) -> Result<Vec<u8>, NcError>,
+    ec_keypair: fn() -> PairResult,
+    ec_public: fn(&[u8]) -> BytesResult,
+    ec_shared: fn(&[u8], &[u8]) -> BytesResult,
     /// `None`: no public validation exists (X25519; the all-zero check follows the computation).
     ec_validate: Option<fn(&[u8]) -> bool>,
-    kem_keypair_derand: fn(&[u8; 64]) -> Result<(Vec<u8>, Vec<u8>), NcError>,
-    kem_encaps_derand: fn(&[u8], &[u8; 32]) -> Result<(Vec<u8>, Vec<u8>), NcError>,
-    kem_decaps: fn(&[u8], &[u8]) -> Result<Vec<u8>, NcError>,
+    kem_keypair_derand: fn(&[u8; 64]) -> PairResult,
+    kem_encaps_derand: fn(&[u8], &[u8; 32]) -> PairResult,
+    kem_decaps: fn(&[u8], &[u8]) -> BytesResult,
     kem_check_pk: fn(&[u8]) -> Result<(), NcError>,
 }
 

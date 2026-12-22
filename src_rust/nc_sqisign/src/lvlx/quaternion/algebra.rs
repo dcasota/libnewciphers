@@ -15,8 +15,8 @@ pub fn quat_alg_coord_mul(res: &mut IbzVec4, a: &IbzVec4, b: &IbzVec4, alg: &Qua
     let mut prod = QB_IBZ_INIT;
     let mut sum = IbzVec4::default();
     ibz_set(&mut prod, 0, 0);
-    for i in 0..4 {
-        ibz_set(&mut sum.v[i], 0, 0);
+    for x in sum.v.iter_mut() {
+        ibz_set(x, 0, 0);
     }
 
     // compute 1 coordinate
@@ -175,9 +175,9 @@ pub fn quat_alg_make_primitive(
     ibz_vec_4_content(content, primitive_x);
     if ibz_is_zero(content) == 0 {
         let mut r = QB_IBZ_INIT;
-        for i in 0..4 {
-            let t = primitive_x.v[i];
-            ibz_div(&mut primitive_x.v[i], &mut r, &t, content);
+        for x in primitive_x.v.iter_mut() {
+            let t = *x;
+            ibz_div(x, &mut r, &t, content);
         }
     }
 }
