@@ -12,6 +12,17 @@ Lightweight cryptography standard (NIST LWC winner), final SP 800-232 (August 20
   `crypto_aead/asconaead128`, `crypto_hash/asconhash256`, `crypto_hash/asconxof128`,
   `crypto_cxof/asconcxof128`; prototype headers from `tests/`.
 - License: CC0 1.0 Universal (`LICENSE`, copied from upstream).
+- On 2026-12-22 this commit was still the head of `main`.
+- To re-check when OpenSSL 4.2 is released (from the review of OpenSSL's commits of
+  2024-12-20 to 2026-12-18, item I7): OpenSSL has its own Ascon-AEAD128 on its development
+  branch (commit `0038f3ef9d`, 2026-09-16, and the later commits `f218ddb6a5`, `f7db0e6d62`,
+  `c2651f0db8`, `c9ee84ba98`). Its `CHANGES.md` lists it under "Changes between 4.1 and 4.2";
+  it is not in 4.1.0 or 4.1.1 (checked on 2026-12-22: no Ascon source in
+  `providers/implementations/ciphers` at the tag `openssl-4.1.1`). It supports byte-aligned
+  input and the full 16-byte tag only. Once a release has it, `nc_ascon_aead128_encrypt` /
+  `_decrypt` can be cross-checked against OpenSSL's EVP cipher. OpenSSL's tests use further
+  vectors from `gitlab.com/platsec/sp800232-rit`; their licence was not checked, and they are
+  not taken into this repository before it is.
 
 ## Included algorithms (public API in `include/nc_ascon.h`)
 | SP 800-232 name | function |

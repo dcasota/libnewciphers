@@ -9,6 +9,14 @@
   clang, upstream's **native backends** (x86-64 AVX2 assembly, AArch64 Neon assembly) from the same
   tag, chosen at run time per operation by the CPU features, with the portable C as the fallback
   (section [Native backends](#native-backends-x86-64-avx2-aarch64-neon)).
+- **To re-check at the next import** (from the review of OpenSSL's commits of 2024-12-20 to
+  2026-12-18, item D3): OpenSSL's own ML-DSA got more wiping of secret intermediate values
+  (`63c17a531c`), AVX2 and Arm code for the NTT (`3c07701bf5`, `24486294f7`, `241114689e`) and a
+  digest for the external mu (`175cda569d`, `57887e7aed`). The review found nothing to change
+  here: the code is mldsa-native's, which wipes its own intermediate values (`mld_zeroize`) and
+  has its own native backends, and the external mu is in `include/nc_mldsa.h`. A new release
+  has to be checked for the wiping before it is imported. On 2026-12-22 v2.1.0 was still the
+  latest release (`gh api repos/pq-code-package/mldsa-native/releases/latest`).
 
 ## Parameter sets
 

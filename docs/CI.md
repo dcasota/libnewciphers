@@ -19,7 +19,7 @@ The workflow builds and publishes nothing. Releases are made by `release.yml`, s
 - [Known defects found by this workflow](#known-defects-found-by-this-workflow)
 - [Measured run](#measured-run)
 - [Security of the workflow](#security-of-the-workflow)
-- [Recommended repository settings](#recommended-repository-settings)
+- [Repository settings](#repository-settings)
 - [Decisions and rejected alternatives](#decisions-and-rejected-alternatives)
 - [Maintenance](#maintenance)
 
@@ -55,7 +55,7 @@ everything".
 | `C library / MinGW gcc, windows-x86_64` | C library | `windows-2022` | yes |
 | `C library / AddressSanitizer, clang, linux-x86_64` | C library, memory errors and leaks | `ubuntu-24.04` | yes |
 | `C library / UndefinedBehaviorSanitizer (uov, qruov_spec_kat), ...` | C library, undefined behaviour, the two slowest tests | `ubuntu-24.04` | yes |
-| `C library / UndefinedBehaviorSanitizer (all other tests), ...` | C library, undefined behaviour, the other tests (39 in pull request #9) | `ubuntu-24.04` | yes |
+| `C library / UndefinedBehaviorSanitizer (all other tests), ...` | C library, undefined behaviour, the other tests (43 in run 51015260380) | `ubuntu-24.04` | yes |
 | `Rust port / workspace, Rust 1.100.1 (stable)` | Rust port, every crate of the workspace | `ubuntu-24.04` | yes |
 | `Rust port / workspace, Rust 1.83.0 (minimum version)` | Rust port, every crate of the workspace | `ubuntu-24.04` | yes |
 | `rustls integration / Rust 1.100.1 (stable)` | `integrations/rustls` | `ubuntu-24.04` | yes |
@@ -130,8 +130,12 @@ them. When a pull request changes them, the page of the run says so; start the w
 that changes `src/`, `tests/ct/`, `tools/ct/` or `.github/workflows/ct-evidence.yml` also
 starts the separate workflow `ct-evidence`, which runs the constant-time checks on runners of
 the release platforms; what it does and what its results mean is in
-[`CT_EVIDENCE.md`](CT_EVIDENCE.md), sections 1a and 5e. It is not part of **PR CI result**,
-and one of its jobs is expected to fail at present (section 1a).
+[`CT_EVIDENCE.md`](CT_EVIDENCE.md), sections 1a and 5e. It is not part of **PR CI result**
+and not a required check. Its entry `ct_check under Valgrind (linux-arm64, gcc, O2)` failed
+until the six findings of section 1a were fixed on 2026-12-22; since then every job of it has
+passed (run 51015260371, the head of pull request #13). It does not run on a push to `main`:
+after a merge that changes code which depends on the processor, start it by hand on `main`
+(*Run workflow*).
 
 ## Which pull requests can go through together
 
@@ -155,17 +159,20 @@ nearly everything and overlaps with every other pull request of that kind.
 
 What the workflow does not do: it tests each pull request merged with the target branch as
 it was when the run started. Two pull requests that both pass can still break `main`
-together. The run on `main` after each merge shows that; requiring branches to be up to
-date before merging prevents it (see
-[Recommended repository settings](#recommended-repository-settings)).
+together. The run on `main` after each merge shows that. Branch protection prevents it: a
+pull request must be up to date with `main` before it can be merged, so one that has fallen
+behind is rebased and checked again, and the state that was tested is the state that lands
+(see [Repository settings](#repository-settings)). Pull requests whose sets of jobs do not
+overlap can therefore be reviewed together, but they are merged one after the other, each
+after a passing run on the current `main`.
 
 ## What each job covers and does not cover
 
 ### C library
 
 Covers: the whole tree with `-DNC_BUILD_SHARED=ON` and the default options otherwise,
-built with Ninja, and the complete suite of `ctest` (37 tests in the measured run below; 43,
-on arm64 42, since the ML-KEM native build, pull request #9; see below), with
+built with Ninja, and the complete suite of `ctest` (37 tests in the measured run below; 47
+in each of the four entries in run 51015260380, whose tree is that of `main` at `c0bdb35`), with
 four compilers: GCC and clang on Linux x86_64 (the two compilers of the README), GCC on
 Linux arm64, MinGW-w64 GCC on Windows x86_64. The compilers and CMake are those of the
 runner images; the job writes their versions on the page of the run. The ML-KEM test runs every
@@ -195,7 +202,7 @@ Does not cover:
 
 ### C library under the sanitizers
 
-Covers: the complete suite (35 tests in the measured run, 41 since pull request #9: without
+Covers: the complete suite (35 tests in the measured run, 45 in run 51015260380: without
 the shared library there are no `*_shared` tests) built with clang, `-O2 -g`, once with `-fsanitize=address` (memory errors; leak
 detection on) and once with `-fsanitize=undefined`. Nothing is left out. The suite under
 UndefinedBehaviorSanitizer is spread over two runners, because the tests `uov` and
@@ -397,6 +404,18 @@ Each of them can become a step of the workflow once the tree passes it.
 
 ## Measured run
 
+**Run times today.** The last 20 successful runs of the workflow before 2026-12-22
+09:42 UTC (run 50974918367 to run 51021345885, all of 2026-12-22: 6 on `main` after a merge,
+13 on pull requests, 1 started by hand) took **13 minutes 20 seconds to 22 minutes 47
+seconds** from the creation of the run to its last update, median 16 minutes 33 seconds; the
+6 runs on `main` took 14 minutes 3 seconds to 18 minutes 46 seconds. Every one of them ran
+the jobs of the C library (4 also left out the Rust and rustls jobs). The longest job of each
+run was a job of the C library, 12 minutes 50 seconds to 16 minutes 59 seconds, most often
+`UndefinedBehaviorSanitizer (all other tests)`; the rest of a run's time is waiting for
+runners while several runs were active at once. Measured with `gh run list --workflow ci.yml
+--status success` and `gh run view <id> --json createdAt,updatedAt,jobs`. The run below is
+the first one, from 2026-12-20, when the suite was smaller.
+
 Run [50630987416](https://github.com/dcasota/libnewciphers/actions/runs/50630987416) of
 2026-12-20 on the pull request that added the workflow (commit `a4f58ad`; the later commits
 of that pull request change documentation only). Every job ran, because the pull request
@@ -507,34 +526,56 @@ provider decides to support those series.
   including `tools/ci/changes.sh` and `tools/ci/result.py`. Such a change is visible in the
   diff (and makes every job run), but only a reviewer can refuse it. See the next section.
 
-## Recommended repository settings
+## Repository settings
 
-These are recommendations for the owner. Nothing of this is configured by the workflow or
-by the pull request that added it.
+The settings that are applied, read on 2026-12-22 with
+`gh api repos/dcasota/libnewciphers/branches/main/protection`,
+`gh api repos/dcasota/libnewciphers/rulesets/30054078` and
+`gh api repos/dcasota/libnewciphers/actions/permissions/...`. They are configured in the
+settings of the repository, not by any workflow; read them again with the same commands
+before relying on this table.
 
-Branch protection (or a ruleset) for `main`:
+Branch protection of `main`:
 
-| Setting | Recommendation | Why |
+| Setting | Applied | What it does |
 |---|---|---|
-| Require a pull request before merging | on | Nothing reaches `main` without the checks |
-| Required status checks | **`PR CI result` only** | It fails when any needed job fails. The other jobs must not be required one by one: their names change with the matrix, and the non-blocking entries would block |
-| Require branches to be up to date before merging | on | A pull request is tested merged with `main` as it was when its run started. Without this setting two pull requests that each pass can break `main` together. With one maintainer and few open pull requests the cost is one more run of about 11 minutes per merge |
-| Require approvals | 1, when a second person with write access exists | The only defence against a pull request that changes the checks themselves |
-| Require review from Code Owners, with a `CODEOWNERS` entry for `.github/` and `tools/ci/` | on, when a second person exists | The same, aimed at the files that define the checks |
-| Do not allow bypassing the above settings (include administrators) | on | Otherwise a direct push to `main` skips everything; the run on `main` would report it only afterwards |
-| Require linear history | on, with squash merging | Not needed for the checks. It makes every commit of `main` one merged pull request whose state was tested, which is what `git bisect` and the release notes (generated from the commits since the last tag) need |
-| Allow force pushes, allow deletions | off | |
+| Require a pull request before merging | on, 0 approvals required, stale approvals dismissed on a new push | Nothing reaches `main` except through a pull request, and so not without its checks. No approval is required: the repository has one person with write access, its owner |
+| Required status checks | **`PR CI result` only**, and only when reported by the app GitHub Actions (app id 15368) | A pull request can be merged only when this one check has passed on its head. The other jobs are not required one by one: their names change with the matrix, and the non-blocking entries would block. Because the source of the check is fixed, a status with the same name posted by anything else does not count |
+| Require branches to be up to date before merging (`strict`) | on (since 2026-12-22) | A pull request that is behind `main` cannot be merged; it has to be brought up to date (rebased) and its run has to pass again. So the state that was tested is the state that lands, and two pull requests that each pass cannot break `main` together. The cost is one more run per pull request whenever another one was merged first: in the 20 runs measured below, 13 minutes 20 seconds to 22 minutes 47 seconds, median 16 minutes 33 seconds. A merge queue, which would batch this, cannot be enabled for a repository owned by a user account |
+| Require conversation resolution before merging | on | Every review thread on the pull request must be marked resolved before it can be merged |
+| Do not allow bypassing the above settings (`enforce_admins`) | on | The rules apply to the owner and administrators as well: no direct push to `main`, no merge without the passing check |
+| Require linear history | on | `main` has no merge commits; a pull request is merged by squash or by rebase (the repository also allows merge commits, which this setting refuses for `main`). Every commit of `main` is then a commit of a pull request, which is what `git bisect` and the release notes, generated from the commits since the last tag, need |
+| Allow force pushes, allow deletions | off | `main` cannot be rewritten or deleted |
+| Require signed commits | off | |
+| Require review from Code Owners | off | The repository has no `CODEOWNERS` file |
 
-Settings of Actions (Settings, Actions, General):
+Not required checks: the workflows `ct-evidence` and `release`. `ct-evidence` runs on a pull
+request that changes `src/`, `tests/ct/`, `tools/ct/` or its own file, and when started by
+hand; it does **not** run on a push to `main`. After a merge that changes code which depends on
+the processor (hardware AES, assembly, CPU dispatch, random numbers), start it by hand on
+`main`. `release` runs on a pushed tag `v*` and when started by hand (a dry run, see
+[`RELEASING.md`](RELEASING.md)).
 
-| Setting | Recommendation |
+Ruleset "release tags are immutable" (id 30054078), active, for the tags `refs/tags/v*`,
+with nobody allowed to bypass it:
+
+| Rule | What it does |
 |---|---|
-| Fork pull request workflows from outside collaborators | "Require approval for all external contributors" (or at least for first-time contributors): a run of a fork cannot write or read secrets, but it uses runner time |
-| Workflow permissions | "Read repository contents and packages permissions" as the default; both workflows state their permissions themselves |
-| Allow GitHub Actions to create and approve pull requests | off |
+| Restrict deletions | A tag `v*` cannot be deleted |
+| Restrict updates | A tag `v*` cannot be moved to another commit |
+| Block force pushes | A tag `v*` cannot be overwritten by a force push |
 
-Tags `v*` start a release. A tag protection rule (ruleset for tags `v*`, creation restricted
-to the owner) keeps a collaborator from starting one.
+Creating a tag `v*` is not restricted by the ruleset: anyone with write access can push one
+and so start the workflow `release`. Today that is the owner only.
+
+Settings of Actions:
+
+| Setting | Applied | What it does |
+|---|---|---|
+| Default workflow permissions | read | The token of a run can read the repository and nothing more, unless a workflow asks for more; the three workflows state `contents: read` themselves, and only the publishing job of `release` asks for write access |
+| Allow GitHub Actions to create and approve pull requests | off | A workflow cannot open or approve a pull request |
+| Approval of runs of fork pull requests | first-time contributors | The run of a pull request from a fork by someone who has not contributed before waits until the owner approves it. Such a run gets a read-only token and no secrets in any case; the approval protects runner time |
+| Allowed actions | all; pinning to a commit id is not enforced by GitHub | `tools/ci/check-tree.sh` enforces it instead: the hygiene job fails on an action reference that is not a full commit id |
 
 ## Decisions and rejected alternatives
 
