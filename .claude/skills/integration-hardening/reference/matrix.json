@@ -1,26 +1,61 @@
 {
   "about": "The OpenSSL version matrix of the provider (scripts/plan_matrix.py turns it into the jobs of .github/workflows/integration-hardening.yml). One entry per release series the provider is built and tested against: the newest release of the series. sha256 is the digest of openssl-<version>.tar.gz as published next to it (openssl-<version>.tar.gz.sha256 of the GitHub release), and it was compared with the digest GitHub reports for the release asset. SKILL.md, step 'matrix', says how to update an entry.",
   "read": "2026-12-22: tags and releases of github.com/openssl/openssl (gh api repos/openssl/openssl/releases and git/matching-refs/tags/openssl-); both digests agreed for every entry",
-  "compilers": ["gcc", "clang"],
+  "compilers": [
+    "gcc",
+    "clang"
+  ],
   "openssl": [
-    {"version": "3.0.22", "sha256": "67ebca7e50d17383028045486653492195b83db95f8558709701bb47b5c1ef81"},
-    {"version": "3.2.6", "sha256": "89681a9ddaa9ed7cf25ea8ef61338db805200bae47d00510490623547380c148"},
-    {"version": "3.4.8", "sha256": "9de9ce2f29e584044ae07ab93fc601637be01fdc91d109c5a655ec7419e6022b"},
-    {"version": "3.5.10", "sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"},
-    {"version": "3.6.5", "sha256": "a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98"},
-    {"version": "4.0.4", "sha256": "88224ea8adb1e1802465e2c9095decc7ab8b44b55b9bcf734745bfc2acfa4cd2"},
-    {"version": "4.1.1", "sha256": "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62"}
+    {
+      "version": "3.0.22",
+      "sha256": "67ebca7e50d17383028045486653492195b83db95f8558709701bb47b5c1ef81"
+    },
+    {
+      "version": "3.2.6",
+      "sha256": "89681a9ddaa9ed7cf25ea8ef61338db805200bae47d00510490623547380c148"
+    },
+    {
+      "version": "3.4.8",
+      "sha256": "9de9ce2f29e584044ae07ab93fc601637be01fdc91d109c5a655ec7419e6022b"
+    },
+    {
+      "version": "3.5.10",
+      "sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+    },
+    {
+      "version": "3.6.5",
+      "sha256": "a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98"
+    },
+    {
+      "version": "4.0.4",
+      "sha256": "88224ea8adb1e1802465e2c9095decc7ab8b44b55b9bcf734745bfc2acfa4cd2"
+    },
+    {
+      "version": "4.1.1",
+      "sha256": "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62"
+    }
   ],
   "not_in_matrix": {
     "3.1.8": "newest 3.1 release (2025-02-11); the series is not in the matrix of the skills analysis and the provider README lists 3.1 as not tested",
     "3.3.7": "newest 3.3 release (2026-04-07); the same"
   },
   "sanitize": {
-    "versions": ["3.5.10", "4.1.1"],
+    "versions": [
+      "3.5.10",
+      "4.1.1"
+    ],
     "compiler": "clang",
     "modes": {
       "tsan": "-fsanitize=thread -g",
       "asan": "enable-asan enable-ubsan -g"
+    },
+    "exceptions": {
+      "3.5.10": {
+        "asan": {
+          "options": "-fno-sanitize=function",
+          "reason": "OpenSSL 3.5.10 itself, built with clang 18 and enable-ubsan, stops in its own 'openssl version' with: crypto/stack/stack.c:440:13: runtime error: call to function module_free through pointer to incorrect function type 'void (*)(void *)' (module_free defined at crypto/conf/conf_mod.c:561). That is OpenSSL's internal cast of a typed free function for OPENSSL_sk_pop_free, not code of this repository (run 51143558927, job 'OpenSSL 3.5.10 (asan)', 2026-12-22). Only OpenSSL's own build leaves out -fsanitize=function; the provider, the library and the tests keep the full -fsanitize=undefined. The 4.1.1 build needs no exception."
+        }
+      }
     }
   }
 }

@@ -35,6 +35,14 @@ for v in san["versions"]:
 for mode, opts in san["modes"].items():
     if mode not in ("tsan", "asan") or not opt_re.fullmatch(opts):
         sys.exit("plan_matrix.py: bad sanitizer mode %r" % mode)
+# per-version additions to the OpenSSL build of a mode, each with its reason
+exc = san.get("exceptions", {})
+for v, modes in exc.items():
+    if v not in san["versions"]:
+        sys.exit("plan_matrix.py: exception for %s, which is not a sanitizer version" % v)
+    for mode, e in modes.items():
+        if mode not in san["modes"] or not opt_re.fullmatch(e["options"]) or len(e.get("reason", "")) < 40:
+            sys.exit("plan_matrix.py: bad exception %s/%s (options, or a reason is missing)" % (v, mode))
 
 
 def plain(v):
@@ -44,7 +52,11 @@ def plain(v):
 
 
 def instrumented(v, mode):
-    return {"version": v, "sha256": sha[v], "variant": mode, "options": san["modes"][mode],
+    opts = san["modes"][mode]
+    extra = exc.get(v, {}).get(mode)
+    if extra:
+        opts = opts + " " + extra["options"]
+    return {"version": v, "sha256": sha[v], "variant": mode, "options": opts,
             "build_cc": san["compiler"], "prefix": "nc-openssl/%s-%s" % (v, mode),
             "cache_prefix": "nc-openssl-%s-%s-%s-ubuntu-24.04" % (v, sha[v], mode)}
 
