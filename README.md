@@ -751,7 +751,7 @@ python -c "from newciphers import backend; backend.require_native(); print(backe
   select it by name (`NEWCIPHERS_BACKEND=pure` or `backend.select("pure")`).
 - **The binding is generated from the C headers** and checked by the C compiler and by a hash
   at load time, so a wrong prototype or buffer size stops the build or the import. It binds
-  all 757 functions of the C headers.
+  all 757 functions of the scheme headers and the four of `nc_common.h`, 761 in all.
 - **On Windows** use a build directory with a plain ASCII path outside OneDrive.
 - The tests read their vectors from `tests/kat/`, so they need the whole repository.
 
@@ -1347,8 +1347,8 @@ passed. The timing measurements themselves are in
 
 All 16 schemes and the eight libraries added around them are also available in Python and
 Rust, with every parameter set and function of the C library. Both reproduce the same test
-vectors as the C code, bit for bit. The Python native backend binds all 757 functions of the
-C headers.
+vectors as the C code, bit for bit. The Python native backend binds all 761 functions of the
+C headers (757 generated from the scheme headers, the four of `nc_common.h` by hand).
 
 | Port | Where | Notes |
 |---|---|---|

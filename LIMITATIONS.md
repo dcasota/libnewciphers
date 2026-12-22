@@ -1089,7 +1089,7 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
   results). What differs from the shipped files is the instrumentation and the debug
   information.
 - **dudect on the zig-built binaries.** All 62 targets of the harness of commit `cc7e61f`
-  (the harness has 78 now; the count per commit is in `docs/CT_EVIDENCE.md`, section 5) at
+  (the harness has 98 now; the count per commit is in `docs/CT_EVIDENCE.md`, section 5) at
   level `normal` on the Windows
   x86_64 binary (pinned to one performance core) and on the Linux x86_64 binary; the Windows
   machine had busy background services. No evidence for 54 targets on Windows and 55 on

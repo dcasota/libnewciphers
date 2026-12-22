@@ -125,8 +125,9 @@ default suite of `nc_keys` (MLKEM1024-P384) is. A later commit that only changes
 `tools/release/fetch-zig.sh` was not part of the local run. Where a number is older, the
 text says which tree it is from.
 
-**No release has been published yet; the workflow has run twice as a dry run** (see "The dry
-runs on GitHub" below). What follows first was done in the night of 2026-12-19 to 2026-12-20
+**When this section was written no release had been published and the workflow had run
+only as a dry run** (see "The dry runs on GitHub" below). v0.1.0 was published on 2026-12-20
+by run 50622813334 of the workflow, started by the tag. What follows first was done in the night of 2026-12-19 to 2026-12-20
 on one x86_64 machine (Windows 11 with WSL 2, Core i9-13905H), with the script the workflow
 calls and zig 0.17.1, on the source tree of commit `cc7e61f`: the sixteen original schemes
 and the eight libraries added since (`nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`, `nc_ecdh`,
@@ -207,12 +208,13 @@ published. In both runs:
 So every platform has been built and tested natively on its GitHub runner at least once;
 `windows-arm64` in the fifth run only.
 
-Still open after these runs:
+Open after these runs, and closed since:
 
 - the release job itself, which assembles notes and checksums from the six artifacts and
-  publishes: it is skipped in a dry run and has never run on GitHub. Its shell steps
+  publishes: it is skipped in a dry run and had not run on GitHub. Its shell steps
   (checksums, release notes) were run locally on 2026-12-20 with the six artifacts of the
-  fifth dry run; `gh release create` was not.
+  fifth dry run; `gh release create` was not. It ran for the first time for v0.1.0, in run
+  50622813334 (job "publish the release": passed).
 
 The complete dry run with six passing platforms that has to precede the first tag is the
 fifth one; for a tree that contains faest-ref 3.1.0 it is the seventh, on commit `d26bb0d`.
@@ -245,7 +247,7 @@ commands of `tools/release/README.md`. Valgrind on `linux-x86_64`, all 77 target
 residual), every target finished with exit code 0. Strict mode and the marking audit were not
 run with this compiler.
 
-dudect, level `normal`, all 62 targets of the harness of that commit (it has 78 now; the
+dudect, level `normal`, all 62 targets of the harness of that commit (it has 98 now; the
 count per commit is in `docs/CT_EVIDENCE.md`, section 5), on the `windows-x86_64` binary
 (pinned to one
 performance core; background services of the machine were busy) and on the `linux-x86_64`
