@@ -9,16 +9,47 @@
  *      keyGen (all 12 sets), sigGen (deterministic + hedged; pure, pre-hash and internal interface;
  *      all 12 sets; slhdsa_siggen_ext.txt adds all 12 pre-hash functions and every interface for
  *      the 192s / 256s sets), sigVer (valid and negative cases, all 12 sets).
+ *   3. The SHA-256 compression of slhdsa-c (upstream/sha2_256.c), which runs the hardware
+ *      compression of nc_hash (SHA-NI / ARMv8 SHA-256) where the processor has it: 1. and 2. run
+ *      on the compression the library selects; where that is the hardware one, a differential
+ *      test follows: the compression function itself on random states, slhdsa-c's SHA-224 /
+ *      SHA-256 against nc_hash's portable code (one-shot, incremental, with the compression
+ *      chosen at random for every call), and key generation, signing and verification of the
+ *      six SHA2 sets (and HashSLH-DSA with SHA2-224 / SHA2-256 on a SHAKE set) on both, which
+ *      must give the same bytes. The selection is printed, so that a CI log shows what ran.
  * Vector files are opened by fixed basename from the working directory that CTest sets to
- * tests/kat/slhdsa; no path is taken from the command line. */
+ * tests/kat/slhdsa; no path is taken from the command line.
+ *
+ *   test_slhdsa            all of the above
+ *   test_slhdsa cpu-env    puts NC_CPU_DISABLE=sha_ni,sha2 into its own environment before the
+ *                          first call into the library: the portable compression must be
+ *                          selected, and every test and vector of 1. and 2. must still pass
+ *   test_slhdsa bench      running times of keygen, sign and verify of the six SHA2 sets on both
+ *                          compressions (fails only on a wrong result, never because of a time) */
+#if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE 1 /* setenv(), clock_gettime() */
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#if defined(_WIN32)
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#endif
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+#include <cpuid.h>
+#endif
 #include "nc_slhdsa.h"
-
-/* Library-internal SHA-256 of slhdsa-c (namespaced; not part of the public API). Used only to
- * compare produced signatures with the SHA-256 digests stored in slhdsa_siggen.txt. */
-void nc_slhdsa_sha2_256(uint8_t *md, const void *m, size_t m_sz);
+#include "nc_hash.h"
+#include "nc_cpu.h"           /* private: the test mask (src/common) */
+#include "nc_hash_internal.h" /* private: which SHA-256 compression is selected (src/hash) */
+/* slhdsa-c's own SHA-256 (namespaced, nc_slhdsa_*; not part of the public API): used to compare
+ * produced signatures with the SHA-256 digests stored in slhdsa_siggen.txt, and in 3. */
+#include "nc_slhdsa_namespace.h"
+#include "sha2_api.h"
 
 typedef int (*kp_fn)(uint8_t *, uint8_t *);
 typedef int (*kpi_fn)(uint8_t *, uint8_t *, const uint8_t *, const uint8_t *, const uint8_t *);
@@ -483,9 +514,12 @@ static int run_file(const char *fname, const char *what, rec_fn fn, int need_all
     return fails;
 }
 
-int main(void) {
+/* 1. and 2. on the SHA-256 compression selected now */
+static int suite(const char *what) {
     int fails = 0;
-    hex_tab_init();
+    printf("---- round trips and ACVP vectors, SHA-256 compression: %s\n", what);
+    ph_seen = 0;
+    memset(mode_seen, 0, sizeof mode_seen);
     for (size_t i = 0; i < NSETS; i++) fails += roundtrip(&sets[i]);
     if (fields_alloc() != 0) { printf("out of memory\n"); fields_free(); return 1; }
     fails += run_file("slhdsa_keygen.txt", "keyGen", kat_keygen_rec, 1, 48);
@@ -507,6 +541,379 @@ int main(void) {
         }
     }
     fields_free();
+    return fails;
+}
+
+/* ---------------------------------------------------------------- 3. hardware and portable SHA-256 */
+static uint64_t prng_state = 0x9e3779b97f4a7c15ULL;
+static uint64_t prng_next(void) {
+    uint64_t x = prng_state; /* xorshift64*, test data only */
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    prng_state = x;
+    return x * 0x2545f4914f6cdd1dULL;
+}
+static void prng_fill(uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) p[i] = (uint8_t)(prng_next() >> 56);
+}
+
+/* path 0: the library's selection (the hardware compression), 1: portable (features masked) */
+static uint32_t hw_need;
+static void select_path(int path) { nc_cpu_internal_set_mask(path ? hw_need : 0); }
+
+/* The compression function itself, on random chaining values and blocks (upstream's state:
+ * eight big-endian words, then the block), and on all-zero / all-one states. */
+static int diff_compress(void) {
+    uint32_t a[8 + 24], b[8 + 24];
+    int bad = 0, k;
+    for (k = 0; k < 3000; k++) {
+        if (k == 0) memset(a, 0x00, sizeof a);
+        else if (k == 1) memset(a, 0xff, sizeof a);
+        else prng_fill((uint8_t *)a, sizeof a);
+        memcpy(b, a, sizeof b);
+        select_path(0);
+        sha2_256_compress(a);
+        select_path(1);
+        sha2_256_compress(b);
+        if (memcmp(a, b, sizeof a)) bad++;
+    }
+    select_path(0);
+    printf("  compression function       3000 states, hardware == portable: %s\n", bad ? "FAIL" : "ok");
+    return bad;
+}
+
+/* slhdsa-c's SHA-224 / SHA-256 against nc_hash's portable code: one-shot on both compressions,
+ * and incremental in random pieces with the compression chosen at random for every call (a
+ * context that changes implementation), with a copy of the context taken half-way. */
+static int diff_hash_one(int is224, const uint8_t *in, size_t len) {
+    uint8_t ref[32], out[32];
+    const size_t dl = is224 ? 28 : 32;
+    sha2_256_t c, d;
+    size_t off = 0, mid = 0;
+    int bad = 0, path;
+    select_path(1);
+    if (nc_hash_digest(is224 ? NC_HASH_SHA224 : NC_HASH_SHA256, ref, in, len) != 0) return 1;
+    for (path = 0; path < 2; path++) {
+        select_path(path);
+        if (is224) sha2_224(out, in, len); else sha2_256(out, in, len);
+        if (memcmp(ref, out, dl)) bad++;
+    }
+    if (is224) sha2_224_init(&c); else sha2_256_init(&c);
+    sha2_256_copy(&d, &c);
+    while (off < len) {
+        size_t n = (size_t)(prng_next() % 300);
+        if (n > len - off) n = len - off;
+        select_path((int)(prng_next() & 1));
+        sha2_256_update(&c, in + off, n);
+        off += n;
+        if (mid == 0 && off >= len / 2) { sha2_256_copy(&d, &c); mid = off; }
+    }
+    select_path((int)(prng_next() & 1));
+    sha2_256_final_len(&c, out, dl);
+    if (memcmp(ref, out, dl)) bad++;
+    /* the copy goes on from the middle in one piece, on a compression chosen at random */
+    select_path((int)(prng_next() & 1));
+    sha2_256_update(&d, in + mid, len - mid);
+    sha2_256_final_len(&d, out, dl);
+    if (memcmp(ref, out, dl)) bad++;
+    select_path(0);
+    return bad;
+}
+
+static int diff_hash(void) {
+    static const size_t EDGE[] = {0, 1, 31, 32, 33, 55, 56, 57, 63, 64, 65, 119, 120, 121, 127, 128,
+                                  129, 255, 256, 257, 1023, 1024, 1025, 4095, 4096, 4097, 16384, 16385};
+    static uint8_t buf[20001];
+    int bad = 0, cases = 0, a, k;
+    size_t len, e;
+    prng_fill(buf, sizeof buf);
+    for (a = 0; a < 2; a++) {
+        for (len = 0; len <= 300; len++, cases++) bad += diff_hash_one(a, buf, len);
+        for (e = 0; e < sizeof EDGE / sizeof EDGE[0]; e++, cases++) bad += diff_hash_one(a, buf + 1, EDGE[e]);
+        for (k = 0; k < 100; k++, cases++) {
+            len = (size_t)(prng_next() % 20000);
+            bad += diff_hash_one(a, buf, len);
+        }
+    }
+    printf("  SHA-224 / SHA-256          %d messages against nc_hash, one-shot on both compressions "
+           "and mixed incremental: %s\n", cases, bad ? "FAIL" : "ok");
+    return bad;
+}
+
+/* Key generation, deterministic and hedged signing (internal interface, so the randomness is
+ * explicit), verification across the two compressions and a rejected forgery, for one set. */
+static int diff_scheme_one(const ps_t *p, int nmsg) {
+    uint8_t seeds[3][32], pk[2][64], sk[2][128], rnd[32], msg[200];
+    uint8_t *sig[2];
+    size_t siglen[2] = {0, 0}, mlen;
+    int bad = 0, path, m, det;
+    sig[0] = malloc(p->siglen);
+    sig[1] = malloc(p->siglen);
+    if (!sig[0] || !sig[1]) { free(sig[0]); free(sig[1]); return 1; }
+    prng_fill(&seeds[0][0], sizeof seeds);
+    for (path = 0; path < 2; path++) {
+        select_path(path);
+        if (p->keypair_internal(pk[path], sk[path], seeds[0], seeds[1], seeds[2]) != 0) bad++;
+    }
+    if (memcmp(pk[0], pk[1], p->pklen) || memcmp(sk[0], sk[1], p->sklen)) bad++;
+    for (m = 0; m < nmsg; m++) {
+        mlen = (size_t)(prng_next() % sizeof msg);
+        prng_fill(msg, mlen);
+        prng_fill(rnd, sizeof rnd);
+        for (det = 0; det < 2; det++) {
+            for (path = 0; path < 2; path++) {
+                select_path(path);
+                if (p->sign_internal(sig[path], &siglen[path], msg, mlen, sk[0], det ? NULL : rnd) != 0) bad++;
+            }
+            if (siglen[0] != p->siglen || siglen[1] != p->siglen || memcmp(sig[0], sig[1], p->siglen)) bad++;
+            for (path = 0; path < 2; path++) {          /* each verifies the other's signature */
+                select_path(path);
+                if (p->verify_internal(sig[1 - path], p->siglen, msg, mlen, pk[0]) != 0) bad++;
+            }
+            for (path = 0; path < 2; path++) {          /* a byte of the top tree's auth path */
+                select_path(path);
+                sig[path][p->siglen - 1 - (size_t)(prng_next() % 64)] ^= 0x04;
+                if (p->verify_internal(sig[path], p->siglen, msg, mlen, pk[0]) == 0) bad++;
+            }
+        }
+    }
+    select_path(0);
+    free(sig[0]);
+    free(sig[1]);
+    printf("  %-20s keygen, %d x sign (deterministic + hedged), verify across: %s\n", p->name, nmsg,
+           bad ? "FAIL" : "ok");
+    return bad;
+}
+
+/* HashSLH-DSA with the pre-hash functions SHA2-224 / SHA2-256 (slhdsa-c's SHA-256), also on a
+ * SHAKE set. */
+static int diff_prehash(const ps_t *p) {
+    static const nc_slhdsa_prehash PH[2] = {NC_SLHDSA_PH_SHA2_224, NC_SLHDSA_PH_SHA2_256};
+    uint8_t pk[64], sk[128], msg[300], ctx[20];
+    uint8_t *sig[2];
+    size_t siglen = 0;
+    int bad = 0, path, h;
+    sig[0] = malloc(p->siglen);
+    sig[1] = malloc(p->siglen);
+    if (!sig[0] || !sig[1]) { free(sig[0]); free(sig[1]); return 1; }
+    prng_fill(msg, sizeof msg);
+    prng_fill(ctx, sizeof ctx);
+    prng_fill(sk, sizeof sk);
+    select_path(0);
+    if (p->keypair_internal(pk, sk, sk, sk + 32, sk + 64) != 0) bad++;
+    for (h = 0; h < 2; h++) {
+        for (path = 0; path < 2; path++) {
+            select_path(path);
+            if (p->hash_sign_det(sig[path], &siglen, msg, sizeof msg, ctx, sizeof ctx, PH[h], sk) != 0) bad++;
+        }
+        if (memcmp(sig[0], sig[1], p->siglen)) bad++;
+        for (path = 0; path < 2; path++) {
+            select_path(path);
+            if (p->hash_verify(sig[1 - path], p->siglen, msg, sizeof msg, ctx, sizeof ctx, PH[h], pk) != 0) bad++;
+        }
+    }
+    select_path(0);
+    free(sig[0]);
+    free(sig[1]);
+    printf("  %-20s HashSLH-DSA with SHA2-224 and SHA2-256, deterministic: %s\n", p->name, bad ? "FAIL" : "ok");
+    return bad;
+}
+
+static int differential(void) {
+    int bad = 0;
+    printf("---- differential test, hardware against portable SHA-256 compression\n");
+    bad += diff_compress();
+    bad += diff_hash();
+    for (size_t i = 0; i < NSETS; i++)
+        if (!strncmp(sets[i].name, "SLH-DSA-SHA2-", 13)) bad += diff_scheme_one(&sets[i], sets[i].small ? 1 : 3);
+    bad += diff_prehash(&sets[1]);   /* SLH-DSA-SHA2-128f */
+    bad += diff_prehash(&sets[7]);   /* SLH-DSA-SHAKE-128f */
+    return bad;
+}
+
+/* ---------------------------------------------------------------- running times */
+static double now_s(void) {
+#if defined(_WIN32)
+    LARGE_INTEGER f, c;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart / (double)f.QuadPart;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#endif
+}
+
+/* What the processor calls itself, for the record (best effort, test code only; the same as in
+ * tests/test_hash.c). */
+static void print_cpu_model(void) {
+    char name[256] = "";
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+    unsigned r[12], i;
+    if (__get_cpuid_max(0x80000000u, NULL) >= 0x80000004u) {
+        for (i = 0; i < 3; i++) __cpuid(0x80000002u + i, r[4 * i], r[4 * i + 1], r[4 * i + 2], r[4 * i + 3]);
+        memcpy(name, r, 48);
+        name[48] = '\0';
+    }
+#elif defined(__APPLE__)
+    size_t n = sizeof name - 1;
+    if (sysctlbyname("machdep.cpu.brand_string", name, &n, NULL, 0) != 0) name[0] = '\0';
+#elif defined(__linux__)
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    char ln[256];
+    size_t len = 0;
+    if (f != NULL) {
+        while (fgets(ln, sizeof ln, f) != NULL && len < sizeof name - 80) {
+            if (!strncmp(ln, "CPU implementer", 15) || !strncmp(ln, "CPU part", 8) ||
+                !strncmp(ln, "CPU variant", 11) || !strncmp(ln, "CPU revision", 12)) {
+                char *nl = strchr(ln, '\n');
+                int w;
+                if (nl != NULL) *nl = '\0';
+                w = snprintf(name + len, sizeof name - len, "%s%s", len ? "; " : "", ln);
+                if (w > 0) len += (size_t)w;
+            }
+            if (!strncmp(ln, "CPU revision", 12)) break;
+        }
+        fclose(f);
+    }
+#elif defined(_WIN32)
+    DWORD n = GetEnvironmentVariableA("PROCESSOR_IDENTIFIER", name, (DWORD)sizeof name);
+    if (n == 0 || n >= sizeof name) name[0] = '\0';
+#endif
+    printf("processor: %s\n", name[0] ? name : "(not known to this program)");
+}
+
+static int cmp_double(const void *x, const void *y) {
+    double a = *(const double *)x, b = *(const double *)y;
+    return (a > b) - (a < b);
+}
+
+#define BENCH_MAX 15
+/* Median wall-clock seconds of one call of op (0 keypair, 1 sign, 2 verify) over reps calls. */
+static double bench_op(const ps_t *p, int op, int reps, uint8_t *pk, uint8_t *sk, uint8_t *sig,
+                       const uint8_t *msg, size_t mlen, int *bad) {
+    double t[BENCH_MAX], t0;
+    size_t siglen;
+    int k;
+    for (k = 0; k < reps; k++) {
+        t0 = now_s();
+        if (op == 0) { if (p->keypair(pk, sk) != 0) (*bad)++; }
+        else if (op == 1) { if (p->sign(sig, &siglen, msg, mlen, sk) != 0 || siglen != p->siglen) (*bad)++; }
+        else { if (p->verify(sig, p->siglen, msg, mlen, pk) != 0) (*bad)++; }
+        t[k] = now_s() - t0;
+    }
+    qsort(t, (size_t)reps, sizeof t[0], cmp_double);
+    return t[reps / 2];
+}
+
+/* keygen, sign (pure, hedged, a 32-byte message) and verify of the six SHA2 sets, on both
+ * compressions in the same process; the portable one selected with the test mask. The signature
+ * of each compression is verified on the other one, and deterministic signatures of the two
+ * must be equal. */
+static int bench(int have_hw) {
+    static const char *OPS[3] = {"keygen", "sign", "verify"};
+    uint8_t pk[64], sk[128], msg[32];
+    uint8_t *sig[2] = {malloc(MAX_SIG), malloc(MAX_SIG)};
+    double ms[2][3];
+    int bad = 0;
+    size_t siglen = 0;
+    if (!sig[0] || !sig[1]) { free(sig[0]); free(sig[1]); return 1; }
+    memset(msg, 0x5a, sizeof msg);
+    print_cpu_model();
+    printf("method: wall-clock time per call, median of 15 calls (keygen of the s sets 7, sign of the "
+           "s sets 5); pure SLH-DSA, hedged, 32-byte message; both compressions in the same process, "
+           "the portable one selected with the test mask of nc_cpu\n");
+    printf("%-20s %-7s %13s %13s %9s\n", "set", "op", "hardware ms", "portable ms", "speed-up");
+    for (size_t i = 0; i < NSETS; i++) {
+        const ps_t *p = &sets[i];
+        int path, op;
+        if (strncmp(p->name, "SLH-DSA-SHA2-", 13) != 0) continue;
+        for (path = have_hw ? 0 : 1; path < 2; path++) {
+            select_path(path);
+            if (nc_hash_internal_sha256_hw_selected() != (path == 0)) bad++;
+            for (op = 0; op < 3; op++) {
+                int reps = !p->small ? 15 : op == 0 ? 7 : op == 1 ? 5 : 15;
+                ms[path][op] = 1e3 * bench_op(p, op, reps, pk, sk, sig[path], msg, sizeof msg, &bad);
+            }
+            /* the last key pair: a deterministic signature on this compression */
+            if (p->sign_internal(sig[path], &siglen, msg, sizeof msg, sk, NULL) != 0) bad++;
+            if (path == 0) {
+                select_path(1);
+                if (p->verify_internal(sig[0], p->siglen, msg, sizeof msg, pk) != 0) bad++;
+                if (p->sign_internal(sig[1], &siglen, msg, sizeof msg, sk, NULL) != 0 ||
+                    memcmp(sig[0], sig[1], p->siglen) != 0)
+                    bad++;
+            }
+        }
+        select_path(0);
+        for (op = 0; op < 3; op++) {
+            if (have_hw)
+                printf("%-20s %-7s %13.3f %13.3f %8.2fx\n", p->name, OPS[op], ms[0][op], ms[1][op],
+                       ms[1][op] / ms[0][op]);
+            else
+                printf("%-20s %-7s %13s %13.3f %9s\n", p->name, OPS[op], "-", ms[1][op], "-");
+        }
+    }
+    free(sig[0]);
+    free(sig[1]);
+    if (bad) printf("bench: %d WRONG RESULTS\n", bad);
+    return bad;
+}
+
+int main(int argc, char **argv) {
+    const char *mode = argc > 1 ? argv[1] : "";
+    int cpu_env = !strcmp(mode, "cpu-env"), selected, fails = 0;
+    char cpu[256];
+
+    if (cpu_env) { /* before the first call into the library: the variable is read once */
+#if defined(_WIN32)
+        if (SetEnvironmentVariableA("NC_CPU_DISABLE", "sha_ni,sha2") == 0) { printf("cannot set NC_CPU_DISABLE\n"); return 1; }
+#else
+        if (setenv("NC_CPU_DISABLE", "sha_ni,sha2", 1) != 0) { printf("cannot set NC_CPU_DISABLE\n"); return 1; }
+#endif
+    } else if (*mode != '\0' && strcmp(mode, "bench") != 0) {
+        fprintf(stderr, "usage: test_slhdsa [cpu-env | bench]\n");
+        return 2;
+    }
+    hex_tab_init();
+    hw_need = nc_hash_internal_sha256_hw_need();
+    selected = nc_hash_internal_sha256_hw_selected();
+    nc_cpu_features(cpu, sizeof cpu);
+    printf("cpu features in use: %s\n", cpu[0] ? cpu : "(none)");
+    printf("hardware SHA-256 compression (nc_hash, used by slhdsa-c's SHA-256): %s; %s\n",
+           nc_hash_internal_sha256_hw_name(),
+           hw_need == 0 ? "not part of this library"
+           : selected   ? "selected (the CPU has every feature it needs)"
+                        : "NOT selected (a feature it needs is missing or switched off)");
+
+    if (!strcmp(mode, "bench")) {
+        fails = bench(selected);
+        printf(fails ? "FAILED\n" : "ALL OK\n");
+        return fails ? 1 : 0;
+    }
+
+    /* the selection follows the test mask and NC_CPU_DISABLE */
+    if (hw_need == 0 && selected) { printf("FAIL: selected, but no hardware compression in this build\n"); fails++; }
+    if (hw_need != 0) {
+        uint32_t prev = nc_cpu_internal_set_mask(hw_need);
+        if (nc_hash_internal_sha256_hw_selected()) { printf("FAIL: the test mask did not select the portable compression\n"); fails++; }
+        nc_cpu_internal_set_mask(prev);
+        if (nc_hash_internal_sha256_hw_selected() != selected) { printf("FAIL: the selection did not come back\n"); fails++; }
+    }
+    if (cpu_env && nc_cpu_internal_env_mode() == 1 && selected) {
+        printf("FAIL: NC_CPU_DISABLE=sha_ni,sha2 did not select the portable compression\n");
+        fails++;
+    }
+
+    if (selected) {
+        fails += suite(nc_hash_internal_sha256_hw_name());
+        fails += differential();
+    } else {
+        fails += suite(cpu_env ? "portable (NC_CPU_DISABLE)" : "portable");
+        printf("hardware SHA-256 compression: NOT TESTED in this run\n");
+    }
     printf(fails ? "FAILED\n" : "ALL OK\n");
     return fails ? 1 : 0;
 }

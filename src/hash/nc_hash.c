@@ -289,6 +289,23 @@ const char *nc_hash_internal_sha256_hw_name(void)
 #endif
 }
 
+/* The hardware compression for the library's other SHA-256 code (the vendored SHA-256 of
+ * slhdsa-c, src/slhdsa/upstream/sha2_256.c): the same selection and the same machine code
+ * (sha256_hw_blocks, the function hash_hw_disasm audits) as nc_hash itself. */
+int nc_hash_internal_sha256_hw_compress(uint32_t h[8], const uint8_t *in, size_t nblocks)
+{
+#if defined(SHA256_HW)
+    if (!sha256_use_hw()) return 0;
+    sha256_hw_blocks(h, in, nblocks);
+    return 1;
+#else
+    (void)h;
+    (void)in;
+    (void)nblocks;
+    return 0;
+#endif
+}
+
 /* ---- Merkle-Damgaard buffering shared by both SHA-2 families ---- */
 static void sha2_blocks(const alg_info *a, int hw, uint64_t st[8], const uint8_t *in, size_t nblocks)
 {

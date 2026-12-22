@@ -66,6 +66,9 @@ if(NC_BUILD_TESTS)
       add_test(NAME hash_hw_disasm
                COMMAND ${Python3_EXECUTABLE} -I ${NC_ROOT_DIR}/tools/ct/disasm_audit.py
                        ${NC_HASH_OBJDUMP} $<TARGET_FILE:nc_hash>)
+      # for src/slhdsa (ctest slhdsa_hw_disasm): registered exactly where this test is
+      set_property(GLOBAL PROPERTY NC_HASH_DISASM_AUDIT_CMD
+                   ${Python3_EXECUTABLE} -I ${NC_ROOT_DIR}/tools/ct/disasm_audit.py)
       message(STATUS "nc_hash: test hash_hw_disasm uses ${NC_HASH_OBJDUMP}")
     elseif(NC_HASH_REQUIRE_DISASM_AUDIT)
       message(FATAL_ERROR "nc_hash: hash_hw_disasm needs Python 3 and objdump or llvm-objdump")

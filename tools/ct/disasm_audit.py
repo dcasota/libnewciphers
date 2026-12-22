@@ -26,11 +26,23 @@ stack-protector failure handler, or a missing function is an error. What the che
 the timing of the instructions themselves (it reads the code the processor runs, not how long
 each instruction takes; docs/CT_EVIDENCE.md, section 11).
 
+A second mode (ctest slhdsa_hw_disasm) checks that a library contains no SHA-256 instruction at
+all: the SHA-256 code of slhdsa-c (src/slhdsa/upstream/sha2_256.c) calls the hardware compression
+of nc_hash through nc_hash_internal_sha256_hw_compress(), so the only hardware compression it runs
+is the audited sha256_hw_blocks in libnc_hash.a. The check fails if any SHA256RNDS2 / SHA256MSG1 /
+SHA256MSG2 / SHA256H / SHA256H2 / SHA256SU0 / SHA256SU1 occurs anywhere in the file, if the
+disassembler fails or leaves an instruction undecoded, or if the named function (which proves
+that the right file was read and decoded) is missing or empty.
+
 Usage:
   disasm_audit.py <objdump> <library or object>   audit sha256_hw_blocks in the file
+  disasm_audit.py --absent <function> <objdump> <library or object>
+                                                   no SHA-256 instruction anywhere in the file;
+                                                   <function> must be found in it
   disasm_audit.py --self-test                      the analysis on built-in examples, including
                                                    negative controls that must be rejected
-Exit status 0 = the function was found on x86-64 or AArch64 and passed; 1 = otherwise.
+Exit status 0 = the function was found on x86-64 or AArch64 and passed (--absent: the function
+was found and no SHA-256 instruction exists in the file); 1 = otherwise.
 Runs the self-test before every audit. Python 3, no third-party modules; GNU objdump or
 llvm-objdump.
 """
@@ -528,8 +540,49 @@ A64_BAD = {
 }
 
 
+# Mnemonics of the SHA-256 instructions (x86-64 SHA-NI, also VEX-encoded; AArch64 FEAT_SHA256),
+# as GNU objdump and llvm-objdump print them (AArch64 objdump may add an arrangement suffix).
+SHA256_MNEMONIC = re.compile(r"^v?sha256(rnds2|msg1|msg2|h2?|su0|su1)(\.\w+)?$")
+
+
+def sha256_lines(text):
+    """(address, instruction) of every SHA-256 instruction in an objdump -d listing."""
+    out = []
+    for raw in text.splitlines():
+        m = re.match(r"^\s*([0-9a-f]+):\s+(.*)$", raw.rstrip())
+        if not m:
+            continue
+        body = re.sub(r"\s+#\s.*$|\s*//.*$|\s+;.*$", "", m.group(2)).strip()
+        toks = body.split()
+        if toks and SHA256_MNEMONIC.match(toks[0].lower()):
+            out.append((m.group(1), body))
+    return out
+
+
+def undecoded_lines(text):
+    """Lines where the disassembler could not decode an instruction."""
+    return [l.strip() for l in text.splitlines()
+            if re.match(r"^\s*[0-9a-f]+:\s", l) and ("(bad)" in l or "<unknown>" in l)]
+
+
+ABSENT_WITH = ["  10:\tsha256rnds2 xmm1,xmm0,xmm0", "  4c:\tsha256h\tq0, q1, v16.4s",
+               "  50:\tsha256su1 v4.4s, v6.4s, v7.4s", "  54:\tsha256h2.4s q1, q2, v3.4s",
+               "  58:\tvsha256rnds2 xmm1, xmm2", "  5c:\tsha256msg2 %xmm3,%xmm4"]
+ABSENT_WITHOUT = ["  10:\tmov eax,DWORD PTR [rsi]", "  14:\tcall 0 <nc_hash_internal_sha256_hw_compress>",
+                  "  18:\tbl 0 <nc_hash_internal_sha256_hw_compress>", "  1c:\trev w1, w1",
+                  "  20:\tadd w0, w0, w1  // sha256h"]
+
+
 def self_test():
     ok = True
+    for l in ABSENT_WITH:
+        if len(sha256_lines(l)) != 1:
+            print("self-test FAILED: SHA-256 instruction not recognised: %r" % l)
+            ok = False
+    for l in ABSENT_WITHOUT:
+        if sha256_lines(l):
+            print("self-test FAILED: taken for a SHA-256 instruction: %r" % l)
+            ok = False
     for arch, clean, bad in (("x86-64", X86_CLEAN, X86_BAD), ("AArch64", A64_CLEAN, A64_BAD)):
         a, errs = audit(_ins(clean))
         if errs:
@@ -545,28 +598,69 @@ def self_test():
     return ok
 
 
+def disassemble(objdump, path):
+    """objdump -d of the file (Intel syntax on x86-64), or None after printing why not."""
+    base = [objdump, "-d", "--no-show-raw-insn"]
+    out = subprocess.run(base + [path], capture_output=True, text=True, errors="replace")
+    text = out.stdout
+    if out.returncode == 0 and re.search(r"\b(sha256rnds2|sha256msg[12])\b", text):
+        out = subprocess.run(base + ["-M", "intel", path], capture_output=True, text=True, errors="replace")
+        text = out.stdout
+    if out.returncode != 0:
+        print("%s failed (exit %d): %s" % (objdump, out.returncode, out.stderr.strip()[:500]))
+        return None
+    return text
+
+
+def find_function(objdump, path, text, name):
+    funcs = parse_function(text, name)
+    if not funcs:
+        sym = subprocess.run([objdump, "-t", path], capture_output=True, text=True, errors="replace")
+        funcs = parse_function(text, name, symbol_addresses(sym.stdout, name))
+    return funcs
+
+
+def main_absent(name, objdump, path):
+    text = disassemble(objdump, path)
+    if text is None:
+        return 1
+    funcs = find_function(objdump, path, text, name)
+    if not funcs:
+        print("FAIL: function %s not found in %s (wrong file, or the disassembler did not decode it)" % (name, path))
+        return 1
+    bad = undecoded_lines(text)
+    found = sha256_lines(text)
+    print("%s: %d instructions in %d copies; %d instructions in the file" %
+          (name, sum(len(f) for f in funcs), len(funcs),
+           sum(1 for l in text.splitlines() if re.match(r"^\s*[0-9a-f]+:\s+\S", l))))
+    for addr, ins in found[:20]:
+        print("  FAIL: SHA-256 instruction at %s: %s" % (addr, ins))
+    for l in bad[:20]:
+        print("  FAIL: not decoded: %s" % l)
+    if found or bad:
+        print("disasm check: FAILED")
+        return 1
+    print("disasm check: passed (no SHA-256 instruction in the file: its SHA-256 compression is not done here)")
+    return 0
+
+
 def main(argv):
     if argv[1:] == ["--self-test"]:
         return 0 if self_test() else 1
+    if len(argv) == 5 and argv[1] == "--absent":
+        if not self_test():
+            return 1
+        return main_absent(argv[2], argv[3], argv[4])
     if len(argv) != 3:
         print(__doc__.split("Usage:")[1].split("Exit status")[0])
         return 1
     if not self_test():
         return 1
     objdump, path = argv[1], argv[2]
-    base = [objdump, "-d", "--no-show-raw-insn"]
-    out = subprocess.run(base + [path], capture_output=True, text=True, errors="replace")
-    text = out.stdout
-    if "sha256rnds2" in text:                         # x86-64: again in Intel syntax
-        out = subprocess.run(base + ["-M", "intel", path], capture_output=True, text=True, errors="replace")
-        text = out.stdout
-    if out.returncode != 0:
-        print("%s failed (exit %d): %s" % (objdump, out.returncode, out.stderr.strip()[:500]))
+    text = disassemble(objdump, path)                # x86-64: in Intel syntax
+    if text is None:
         return 1
-    funcs = parse_function(text, FUNCTION)
-    if not funcs:
-        sym = subprocess.run([objdump, "-t", path], capture_output=True, text=True, errors="replace")
-        funcs = parse_function(text, FUNCTION, symbol_addresses(sym.stdout, FUNCTION))
+    funcs = find_function(objdump, path, text, FUNCTION)
     if not funcs:
         print("FAIL: function %s not found in %s" % (FUNCTION, path))
         return 1
