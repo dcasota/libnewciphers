@@ -59,3 +59,6 @@ this crate owns them. The Rust port has NOT been checked with Valgrind or dudect
 TurboSHAKE vectors of RFC 9861), KEM `0x647a` against `nc_hybrid::xwing`, round trips of all 672
 valid suite/mode combinations, tampering, cross-suite confusion, PSK rules, limits, invalid
 keys, roles, failed open, sequence-number limit (unit test), RNG use and failure.
+`tests/wycheproof.rs`: all 367 tests of the twelve Project Wycheproof HPKE files
+(`wycheproof_hpke_*.txt`; X25519 and ML-KEM-512/768/1024; encap, decrypt and sequence tests),
+none not applicable (`../../tests/kat/hpke/README.md`).

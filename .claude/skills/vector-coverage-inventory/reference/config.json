@@ -42,6 +42,8 @@
   {"glob": "tests/kat/aead/rfc*.txt", "source": "RFC"},
   {"glob": "tests/kat/aead/wycheproof_*", "source": "Wycheproof"},
   {"glob": "tests/kat/ascon/LWC_*_KAT_*.txt", "source": "upstream KAT (ascon-c)"},
+  {"glob": "tests/kat/ascon/wycheproof_*", "source": "Wycheproof"},
+  {"glob": "tests/kat/ascon/acvp_*", "source": "NIST ACVP"},
   {"glob": "tests/kat/ecdh/KAS_ECC_CDH_PrimitiveTest.txt", "source": "NIST CAVP"},
   {"glob": "tests/kat/ecdh/*.rsp", "source": "NIST CAVP"},
   {"glob": "tests/kat/ecdh/rfc*.txt", "source": "RFC"},
@@ -53,9 +55,11 @@
   {"glob": "tests/kat/hpke/rfc9180_cfrg.txt", "source": "RFC"},
   {"glob": "tests/kat/hpke/rfc9861_turboshake.txt", "source": "RFC"},
   {"glob": "tests/kat/hpke/hpke_pq_05.txt", "source": "IETF draft"},
+  {"glob": "tests/kat/hpke/wycheproof_*", "source": "Wycheproof"},
   {"glob": "tests/kat/hqc/PQCkemKAT_*.rsp", "source": "upstream KAT"},
   {"glob": "tests/kat/hybrid/xwing_draft11.txt", "source": "IETF draft"},
   {"glob": "tests/kat/hybrid/openssl_interop.txt", "source": "interop sample (OpenSSL)"},
+  {"glob": "tests/kat/hybrid/acvp_*", "source": "NIST ACVP"},
   {"glob": "tests/kat/kdf/rfc*.rsp", "source": "RFC"},
   {"glob": "tests/kat/kdf/HMAC.rsp", "source": "NIST CAVP"},
   {"glob": "tests/kat/kdf/*_test.json", "source": "Wycheproof"},
@@ -230,7 +234,8 @@
   "acvp:HMAC-SHA-1-1.0": {"status": "not applicable", "reason": "SHA-1 is not implemented (include/nc_hash.h)"},
   "acvp:HMAC-SHA-1-2.0": {"status": "not applicable", "reason": "SHA-1 is not implemented (include/nc_hash.h)"},
   "acvp:HMAC-SHA2-512-224-1.0": {"status": "not applicable", "reason": "SHA-512/224 is not implemented (include/nc_hash.h)"},
-  "acvp:HMAC-SHA2-512-224-2.0": {"status": "not applicable", "reason": "SHA-512/224 is not implemented (include/nc_hash.h)"}
+  "acvp:HMAC-SHA2-512-224-2.0": {"status": "not applicable", "reason": "SHA-512/224 is not implemented (include/nc_hash.h)"},
+  "acvp:X-WING-encapDecap-1.0": {"status": "not imported (upstream data contradict the specifications)", "reason": "at ACVP-Server commit c719d09: eseed[0..31] is zero in all 25 encapsulation tests although the ML-KEM part of ct encrypts another m; the 5 'modified ctM' tests expect the key without the FIPS 203 implicit rejection; the 5 'modified ctX' tests match no draft-11 combiner of the given ct (tests/kat/hybrid/README.md)"}
  },
  "external_suites_none": {
   "accordion": "no Wycheproof file or ACVP directory of the catalogue concerns HCTR2 or its variants",

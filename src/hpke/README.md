@@ -300,6 +300,13 @@ README there):
 - the 12 vectors of draft-ietf-hpke-pq-05 that do not need X448: every KEM and every KDF of
   the provisional part at least once; 120 ciphertexts, 60 exported values;
 - the 19 TurboSHAKE vectors of RFC 9861 with D = 0x1F;
+- the twelve HPKE files of Project Wycheproof (commit `cb2308fa`, 367 tests, base mode with
+  DHKEM(X25519) and ML-KEM-512/768/1024): encapsulation-key validation (low-order and
+  non-canonical X25519 keys, ML-KEM keys failing the modulus check, wrong lengths), Open of
+  valid and modified ciphertexts (implicit rejection, `Strcmp`, wrong info / aad, trailing
+  zero bytes, a KEM KDF that differs from the HPKE KDF), and message sequences with replay,
+  reordering, retry after a failed Open and a 257-message run; all tests run in C, Rust and
+  Python, none is not applicable (`tests/kat/hpke/README.md`);
 - KEM 0x647a against `nc_hybrid_xwing_*`;
 - round trips of all 672 valid KEM x KDF x AEAD x mode combinations (single-shot, in place,
   context, export), refusal of the 336 Auth combinations of KEMs without Auth;

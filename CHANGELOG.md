@@ -9,6 +9,18 @@ The full list of commits is on the release page of each version.
 
 ### Added
 
+- Tests: further external conformance suites run in the C, Rust and Python test suites. Project
+  Wycheproof (commit `cb2308fa39a7451e03405ef4796d62dc9924d82d`, Apache-2.0): the twelve HPKE
+  files (367 tests: X25519 and ML-KEM-512/768/1024, base mode; encapsulation-key validation,
+  Open, message sequences) and the Ascon-AEAD128 file (252 tests), converted by
+  `tools/wycheproof/convert_hpke_ascon.py`. NIST ACVP (ACVP-Server commit
+  `c719d09ba78c58c8a2083f0967c23fafb2e088bc`, NIST software notice): the X-Wing keyGen set (25
+  tests) and the four Ascon SP 800-232 sample sets (420 tests, of which the 17 with whole-byte
+  lengths run and 403 with lengths in bits are counted as not applicable), converted by
+  `tools/acvp/convert_xwing_ascon.py`. Every test that runs passes; no library code changed.
+  The ACVP X-Wing encapDecap set is not used: its expected values contradict FIPS 203 and the
+  draft (`tests/kat/hybrid/README.md`). Upstream files and SHA-256 are in
+  `tests/kat/hpke/README.md`, `tests/kat/ascon/README.md` and `tests/kat/hybrid/README.md`.
 - Tests: the Project Wycheproof vectors for ML-KEM (12 files, 1725 tests) and ML-DSA (9 files,
   1138 tests) are run by the C, Rust and Python test suites, next to the NIST ACVP vectors.
   Source: <https://github.com/C2SP/wycheproof>, commit

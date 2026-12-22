@@ -79,6 +79,15 @@ failure) and with nonce masking (must equal plain Ascon-AEAD128 with the nonce N
 SP 800-232 and ascon-c publish no separate vectors for truncation or nonce masking; both options
 are defined in terms of plain Ascon-AEAD128, which is what these tests check.
 
+External conformance suites (`tests/kat/ascon/README.md`): the Project Wycheproof file
+`ascon_sp800_232_aead128_test.json` (commit `cb2308fa`), all 252 tests (128 valid, 124 with a
+modified tag, ciphertext, key, nonce or associated data that must be rejected); and the four
+NIST ACVP sample sets `Ascon-{AEAD128,Hash256,XOF128,CXOF128}-SP800-232` (ACVP-Server commit
+`c719d09b`), of whose 420 tests the 17 with whole-byte lengths run (one AEAD128 decryption with
+a 15-byte tag, 12 Hash256, 3 XOF128, 1 CXOF128) and 403 with lengths in bits that are not whole
+bytes are counted as not applicable (the interface takes byte strings). All pass in C, Rust and
+Python.
+
 ## Constant-time
 Checked with `tests/ct/ct_check` (Valgrind/ctgrind, key and plaintext poisoned): `ascon_aead128` and
 `ascon_hash256` are clean. The permutation is bitsliced 64-bit Boolean logic (no tables, no secret

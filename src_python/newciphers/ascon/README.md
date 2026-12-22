@@ -56,6 +56,12 @@ the customization string; argument checks.
 
 Run time of the whole test file: about one minute.
 
+`tests/test_ascon_external.py`, the external conformance suites
+(`../../../tests/kat/ascon/README.md`): all 252 tests of the Project Wycheproof AEAD128 file;
+of the 420 tests of the four NIST ACVP sample sets the 17 with whole-byte lengths (AEAD128 1,
+Hash256 12, XOF128 3, CXOF128 1), the other 403 counted as not applicable (lengths in bits that
+are not whole bytes; the interface takes byte strings).
+
 ## Speed (one core, CPython 3.14, a loaded machine)
 
 About 4 s per MiB for AEAD128 and about 12 s per MiB for Hash256.

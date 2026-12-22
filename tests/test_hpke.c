@@ -5,6 +5,8 @@
  *     between filled by real messages), every exported value, single-shot open
  *  2. hpke_pq_05.txt: the vectors of draft-ietf-hpke-pq-05 (ML-KEM, hybrid KEMs, one-stage KDFs)
  *  3. rfc9861_turboshake.txt: TurboSHAKE128/256 through nc_hpke_kdf_derive
+ *  3a. wycheproof_hpke_*.txt: the twelve HPKE files of Project Wycheproof (X25519, ML-KEM-512,
+ *     -768, -1024; encap, decrypt and sequence tests), every test
  *  4. round trips of every KEM x KDF x AEAD x mode, single-shot and context, in place
  *  5. negative tests: tampering, wrong suite / mode / key / info / PSK, PSK rules, lengths,
  *     NULL, invalid keys and enc, roles, sequence-number limit, failed open, RNG failure
@@ -14,6 +16,7 @@
 #include <string.h>
 #include "nc_hpke.h"
 #include "nc_hybrid.h"
+#include "nc_test_records.h"
 
 static int failures = 0;
 static long checks = 0;
@@ -1261,6 +1264,237 @@ static int small_stack(void)
 }
 #endif
 
+/* ------------------------------------------------------------------ Project Wycheproof */
+
+/* The twelve HPKE files of Wycheproof (tests/kat/hpke/README.md), converted by
+ * tools/wycheproof/convert_hpke_ascon.py. Every test of every file runs; there is no
+ * not-applicable case (the library has every KEM, KDF and AEAD these files use).
+ *   encap:    SetupBaseS with the given ikmE must reproduce enc and ct (valid) or fail
+ *             (invalid); skEm, where given, must be DeriveKeyPair(ikmE).
+ *   decrypt:  SetupBaseR + Open must return pt (valid) or fail (invalid); valid tests with
+ *             ikmE are also encapsulated again; acceptable: either, but an Open that
+ *             succeeds must return pt.
+ *   sequence: one SetupBaseR, then every listed Open in order with its own result; the
+ *             number of successful Opens must equal the listed sequence number. */
+typedef struct {
+    const char *name;
+    int kind; /* 0 encap, 1 decrypt, 2 sequence */
+    long tests;
+} wp_file;
+
+static const wp_file WP_HPKE[] = {
+    { "wycheproof_hpke_x25519_encap_test.txt", 0, 19 },
+    { "wycheproof_hpke_x25519_decrypt_test.txt", 1, 83 },
+    { "wycheproof_hpke_x25519_sequence_test.txt", 2, 14 },
+    { "wycheproof_hpke_mlkem512_encap_test.txt", 0, 14 },
+    { "wycheproof_hpke_mlkem512_decrypt_test.txt", 1, 43 },
+    { "wycheproof_hpke_mlkem512_sequence_test.txt", 2, 7 },
+    { "wycheproof_hpke_mlkem768_encap_test.txt", 0, 18 },
+    { "wycheproof_hpke_mlkem768_decrypt_test.txt", 1, 88 },
+    { "wycheproof_hpke_mlkem768_sequence_test.txt", 2, 7 },
+    { "wycheproof_hpke_mlkem1024_encap_test.txt", 0, 22 },
+    { "wycheproof_hpke_mlkem1024_decrypt_test.txt", 1, 45 },
+    { "wycheproof_hpke_mlkem1024_sequence_test.txt", 2, 7 },
+};
+
+typedef struct {
+    uint8_t *b;
+    size_t n;
+} wp_buf;
+
+static wp_buf wp_hex(nc_rec *r, const char *k)
+{
+    wp_buf x;
+    x.b = nc_rec_hex(nc_rec_get(&r->test, k), &x.n);
+    if (!x.b && nc_rec_get(&r->test, k)) nc_rec_fail(r, "bad hex value");
+    return x;
+}
+
+static int wp_eq(const uint8_t *a, size_t an, const uint8_t *b, size_t bn)
+{
+    return an == bn && (an == 0 || memcmp(a, b, an) == 0);
+}
+
+/* 0 valid, 1 invalid, 2 acceptable, -1 unknown */
+static int wp_result(const char *v)
+{
+    if (!v) return -1;
+    if (strcmp(v, "valid") == 0) return 0;
+    if (strcmp(v, "invalid") == 0) return 1;
+    if (strcmp(v, "acceptable") == 0) return 2;
+    return -1;
+}
+
+/* SetupBaseS with ikmE; then Seal(aad, pt). 0 if both succeeded, enc and ct written. */
+static int wp_encap(const nc_hpke_suite *su, const wp_buf *pkR, const wp_buf *info, const wp_buf *ikmE,
+                    const wp_buf *aad, const wp_buf *pt, uint8_t *enc, uint8_t *ct)
+{
+    nc_hpke_ctx c;
+    int r = nc_hpke_setup_sender_derand(&c, enc, su, NC_HPKE_MODE_BASE, pkR->b, pkR->n, info->b, info->n,
+                                        NULL, 0, NULL, 0, NULL, 0, ikmE->b, ikmE->n);
+    if (r == 0) r = nc_hpke_context_seal(&c, aad->b, aad->n, pt->b, pt->n, ct);
+    nc_hpke_context_clear(&c);
+    return r;
+}
+
+static void wp_hpke_test(nc_rec *rec, int kind, long *run)
+{
+    nc_hpke_suite su;
+    long tc = nc_rec_num(&rec->test, "tcId");
+    int res = wp_result(nc_rec_get(&rec->test, "result"));
+    wp_buf skR = wp_hex(rec, "skRm"), pkR = wp_hex(rec, "pkRm"), ikmE = wp_hex(rec, "ikmE"),
+           skE = wp_hex(rec, "skEm"), info = wp_hex(rec, "info"), aad = wp_hex(rec, "aad"),
+           enc = wp_hex(rec, "enc"), ct = wp_hex(rec, "ct"), pt = wp_hex(rec, "pt");
+    size_t nenc;
+    uint8_t *genc, *gct, *gpt;
+    su.kem = (uint16_t)nc_rec_num(&rec->group, "kemId");
+    su.kdf = (uint16_t)nc_rec_num(&rec->group, "kdfId");
+    su.aead = (uint16_t)nc_rec_num(&rec->group, "aeadId");
+    nenc = nc_hpke_kem_nenc(su.kem);
+    genc = (uint8_t *)malloc(NC_HPKE_MAX_NENC);
+    gct = (uint8_t *)malloc(pt.n + ct.n + NC_HPKE_NT + 1);
+    gpt = (uint8_t *)malloc(ct.n + 1);
+    CHECK(genc && gct && gpt, "out of memory");
+    CHECK(nc_hpke_suite_is_supported(&su), "%s tcId %ld: suite %#x/%#x/%#x not supported", rec->name, tc,
+          su.kem, su.kdf, su.aead);
+    CHECK(res >= 0, "%s tcId %ld: unknown result", rec->name, tc);
+    if (!genc || !gct || !gpt || res < 0 || rec->error) goto done;
+    (*run)++;
+
+    if (ikmE.b && skE.b) {
+        uint8_t dpk[NC_HPKE_MAX_NPK], dsk[NC_HPKE_MAX_NSK];
+        int r = nc_hpke_derive_key_pair(su.kem, dpk, dsk, ikmE.b, ikmE.n);
+        CHECK(r == 0 && wp_eq(dsk, nc_hpke_kem_nsk(su.kem), skE.b, skE.n),
+              "%s tcId %ld: skEm is not DeriveKeyPair(ikmE)", rec->name, tc);
+    }
+
+    if (kind == 0) {
+        int r;
+        CHECK(ikmE.b != NULL, "%s tcId %ld: encap test without ikmE", rec->name, tc);
+        if (!ikmE.b) goto done;
+        r = wp_encap(&su, &pkR, &info, &ikmE, &aad, &pt, genc, gct);
+        if (res == 0)
+            CHECK(r == 0 && wp_eq(genc, nenc, enc.b, enc.n) && wp_eq(gct, pt.n + NC_HPKE_NT, ct.b, ct.n),
+                  "%s tcId %ld: valid encapsulation: r=%d or enc/ct differ", rec->name, tc, r);
+        else if (res == 1)
+            CHECK(r != 0, "%s tcId %ld: invalid encapsulation key accepted", rec->name, tc);
+        else if (r == 0 && enc.n)
+            CHECK(wp_eq(genc, nenc, enc.b, enc.n) && wp_eq(gct, pt.n + NC_HPKE_NT, ct.b, ct.n),
+                  "%s tcId %ld: acceptable encapsulation: enc/ct differ", rec->name, tc);
+        if (res == 0 && skR.b) {
+            int r2 = nc_hpke_open(&su, gpt, enc.b, enc.n, skR.b, skR.n, info.b, info.n, aad.b, aad.n, ct.b, ct.n);
+            CHECK(r2 == 0 && wp_eq(gpt, ct.n - NC_HPKE_NT, pt.b, pt.n), "%s tcId %ld: open with skRm", rec->name, tc);
+        }
+    } else if (kind == 1) {
+        nc_hpke_ctx c;
+        int r = nc_hpke_setup_receiver(&c, &su, NC_HPKE_MODE_BASE, enc.b, enc.n, skR.b, skR.n, info.b, info.n,
+                                       NULL, 0, NULL, 0, NULL, 0);
+        int r2 = r == 0 ? nc_hpke_context_open(&c, aad.b, aad.n, ct.b, ct.n, gpt) : r;
+        int opened = r2 == 0;
+        nc_hpke_context_clear(&c);
+        if (res == 0)
+            CHECK(opened && ct.n >= NC_HPKE_NT && wp_eq(gpt, ct.n - NC_HPKE_NT, pt.b, pt.n),
+                  "%s tcId %ld: valid ciphertext: setup %d, open %d", rec->name, tc, r, r2);
+        else if (res == 1)
+            CHECK(!opened, "%s tcId %ld: invalid ciphertext opened", rec->name, tc);
+        else if (opened)
+            CHECK(ct.n >= NC_HPKE_NT && wp_eq(gpt, ct.n - NC_HPKE_NT, pt.b, pt.n),
+                  "%s tcId %ld: acceptable ciphertext opened to a different pt", rec->name, tc);
+        if (res == 0) {
+            uint8_t pk[NC_HPKE_MAX_NPK];
+            CHECK(nc_hpke_public_from_private(su.kem, pk, skR.b, skR.n) == 0 &&
+                  wp_eq(pk, nc_hpke_kem_npk(su.kem), pkR.b, pkR.n),
+                  "%s tcId %ld: pkRm is not the public key of skRm", rec->name, tc);
+            if (ikmE.b) {
+                int r3 = wp_encap(&su, &pkR, &info, &ikmE, &aad, &pt, genc, gct);
+                CHECK(r3 == 0 && wp_eq(genc, nenc, enc.b, enc.n) && wp_eq(gct, pt.n + NC_HPKE_NT, ct.b, ct.n),
+                      "%s tcId %ld: encapsulation with ikmE does not reproduce enc and ct", rec->name, tc);
+            }
+        }
+    } else {
+        nc_hpke_ctx c;
+        size_t i;
+        unsigned long opened = 0;
+        int r;
+        CHECK(res == 0, "%s tcId %ld: sequence case that is not valid", rec->name, tc);
+        r = nc_hpke_setup_receiver(&c, &su, NC_HPKE_MODE_BASE, enc.b, enc.n, skR.b, skR.n, info.b, info.n,
+                                   NULL, 0, NULL, 0, NULL, 0);
+        CHECK(r == 0, "%s tcId %ld: SetupBaseR failed (%d)", rec->name, tc, r);
+        if (r == 0 && ikmE.b) {
+            nc_hpke_ctx cs;
+            int r3 = nc_hpke_setup_sender_derand(&cs, genc, &su, NC_HPKE_MODE_BASE, pkR.b, pkR.n, info.b, info.n,
+                                                 NULL, 0, NULL, 0, NULL, 0, ikmE.b, ikmE.n);
+            CHECK(r3 == 0 && wp_eq(genc, nenc, enc.b, enc.n), "%s tcId %ld: ikmE does not give enc", rec->name, tc);
+            nc_hpke_context_clear(&cs);
+        }
+        for (i = 0; r == 0 && i < rec->test.n; i++) {
+            /* decryption = <seq>, dresult, daad, dct, dpt */
+            const nc_kv *kv = &rec->test.a[i];
+            size_t an, cn, pn;
+            uint8_t *da, *dc, *dp, *out;
+            int dres, r2;
+            if (strcmp(kv->k, "decryption") != 0) continue;
+            CHECK(i + 4 < rec->test.n && strcmp(kv[1].k, "dresult") == 0 && strcmp(kv[2].k, "daad") == 0 &&
+                  strcmp(kv[3].k, "dct") == 0 && strcmp(kv[4].k, "dpt") == 0,
+                  "%s tcId %ld: malformed decryption", rec->name, tc);
+            if (!(i + 4 < rec->test.n)) break;
+            CHECK(strtoul(kv->v, NULL, 10) == opened, "%s tcId %ld: decryption at sequence number %s after %lu opens",
+                  rec->name, tc, kv->v, opened);
+            dres = wp_result(kv[1].v);
+            da = nc_rec_hex(kv[2].v, &an);
+            dc = nc_rec_hex(kv[3].v, &cn);
+            dp = nc_rec_hex(kv[4].v, &pn);
+            out = (uint8_t *)malloc(cn + 1);
+            CHECK(da && dc && dp && out && dres >= 0, "%s tcId %ld: bad decryption fields", rec->name, tc);
+            if (da && dc && dp && out && dres >= 0) {
+                r2 = nc_hpke_context_open(&c, da, an, dc, cn, out);
+                if (r2 == 0) opened++;
+                if (dres == 0)
+                    CHECK(r2 == 0 && cn >= NC_HPKE_NT && wp_eq(out, cn - NC_HPKE_NT, dp, pn),
+                          "%s tcId %ld: valid message %s not opened (%d)", rec->name, tc, kv->v, r2);
+                else if (dres == 1)
+                    CHECK(r2 != 0, "%s tcId %ld: invalid message %s opened", rec->name, tc, kv->v);
+                else if (r2 == 0)
+                    CHECK(cn >= NC_HPKE_NT && wp_eq(out, cn - NC_HPKE_NT, dp, pn),
+                          "%s tcId %ld: acceptable message %s opened to a different pt", rec->name, tc, kv->v);
+            }
+            free(da);
+            free(dc);
+            free(dp);
+            free(out);
+            i += 4;
+        }
+        nc_hpke_context_clear(&c);
+    }
+done:
+    free(skR.b); free(pkR.b); free(ikmE.b); free(skE.b); free(info.b);
+    free(aad.b); free(enc.b); free(ct.b); free(pt.b);
+    free(genc); free(gct); free(gpt);
+}
+
+static void test_wycheproof(void)
+{
+    size_t i;
+    long total = 0;
+    for (i = 0; i < sizeof WP_HPKE / sizeof WP_HPKE[0]; i++) {
+        nc_rec rec;
+        long run = 0;
+        if (nc_rec_open(&rec, WP_HPKE[i].name) != 0) {
+            CHECK(0, "cannot open %s", WP_HPKE[i].name);
+            continue;
+        }
+        while (nc_rec_next(&rec) == 1) wp_hpke_test(&rec, WP_HPKE[i].kind, &run);
+        CHECK(!rec.error, "%s: malformed file", WP_HPKE[i].name);
+        CHECK(run == WP_HPKE[i].tests && rec.tests == WP_HPKE[i].tests &&
+              nc_rec_num(&rec.file, "numberOfTests") == WP_HPKE[i].tests,
+              "%s: %ld tests run, %ld read, %ld expected", WP_HPKE[i].name, run, rec.tests, WP_HPKE[i].tests);
+        printf("Wycheproof %s: %ld tests run, 0 not applicable\n", WP_HPKE[i].name, run);
+        total += run;
+        nc_rec_close(&rec);
+    }
+    printf("Wycheproof HPKE: %ld tests run in %u files\n", total, (unsigned)(sizeof WP_HPKE / sizeof WP_HPKE[0]));
+}
+
 int main(void)
 {
     int n, with_enc = 0, nenc = 0, nexp = 0;
@@ -1276,6 +1510,7 @@ int main(void)
     CHECK(n == 12 && nenc == 120 && nexp == 60, "hpke_pq_05.txt: %d vectors, %d encryptions, %d exports", n, nenc, nexp);
     printf("draft-ietf-hpke-pq-05 vectors: %d, %d ciphertexts, %d exports\n", n, nenc, nexp);
     test_turboshake();
+    test_wycheproof();
 
     make_keys();
     test_roundtrips(0);

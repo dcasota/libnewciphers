@@ -47,6 +47,9 @@ damaged private state, wrong types and lengths, RNG failure on every draw.
 
     NEWCIPHERS_BACKEND=pure python -m unittest tests.test_hybrid
 
+`tests/test_hybrid_acvp.py`: the 25 tests of the NIST ACVP set `X-WING-keyGen-1.0`, all run;
+the encapDecap set is not used (`../../../tests/kat/hybrid/README.md`).
+
 ## Backend
 
 Wired to the native backend (`__init__.py` ends with `_backend.wire(__name__)`): with the

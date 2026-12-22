@@ -28,6 +28,8 @@ Read / present vector files per source category. *Reduced default run*: a test s
 | aead | RFC | 2 | 2/2 | 2/2 | 2/2 |
 | aead | Wycheproof | 8 | 4/8 | 4/8 | 8/8 |
 | aead | specification (McGrew-Viega GCM) | 1 | 1/1 | 1/1 | 1/1 |
+| ascon | NIST ACVP | 4 | 4/4 | 4/4 | 4/4 |
+| ascon | Wycheproof | 1 | 1/1 | 1/1 | 1/1 |
 | ascon | upstream KAT (ascon-c) | 4 | 4/4 | 4/4 | 4/4 |
 | ecdh | NIST CAVP | 3 | 3/3 | 3/3 | 3/3 |
 | ecdh | RFC | 1 | 1/1 | 1/1 | 1/1 |
@@ -38,8 +40,10 @@ Read / present vector files per source category. *Reduced default run*: a test s
 | hash | published values (di-mgt.com.au table) | 1 | 1/1 | 1/1 | 1/1 |
 | hpke | IETF draft | 1 | 1/1 | 1/1 | 1/1 |
 | hpke | RFC | 2 | 2/2 | 2/2 | 2/2 |
+| hpke | Wycheproof | 12 | 12/12 | 12/12 | 12/12 |
 | hqc | upstream KAT | 3 | 3/3 | 3/3 | 3/3 |
 | hybrid | IETF draft | 1 | 1/1 | 1/1 | 1/1 |
+| hybrid | NIST ACVP | 1 | 1/1 | 1/1 | 1/1 |
 | hybrid | interop sample (OpenSSL) | 1 | 1/1 | 1/1 | 1/1 |
 | kdf | NIST CAVP | 1 | 1/1 | 1/1 | 1/1 |
 | kdf | RFC | 2 | 2/2 | 2/2 | 2/2 |
@@ -122,11 +126,11 @@ Per algorithm, the catalogue entries that `external_suites` in the configuration
 | ascon | Wycheproof | `ascon128_test.json` | not applicable | pre-standard Ascon-128 (v1.2); the library implements SP 800-232 only (src/ascon/README.md) |
 | ascon | Wycheproof | `ascon128a_test.json` | not applicable | pre-standard Ascon-128a (v1.2); the library implements SP 800-232 only (src/ascon/README.md) |
 | ascon | Wycheproof | `ascon80pq_test.json` | not applicable | pre-standard Ascon-80pq (v1.2); the library implements SP 800-232 only (src/ascon/README.md) |
-| ascon | Wycheproof | `ascon_sp800_232_aead128_test.json` | available, not in repository | not judged yet |
-| ascon | ACVP | `Ascon-AEAD128-SP800-232` | available, not in repository | not judged yet |
-| ascon | ACVP | `Ascon-CXOF128-SP800-232` | available, not in repository | not judged yet |
-| ascon | ACVP | `Ascon-Hash256-SP800-232` | available, not in repository | not judged yet |
-| ascon | ACVP | `Ascon-XOF128-SP800-232` | available, not in repository | not judged yet |
+| ascon | Wycheproof | `ascon_sp800_232_aead128_test.json` | in repository, read | tests/kat/ascon/wycheproof_ascon_sp800_232_aead128_test.txt |
+| ascon | ACVP | `Ascon-AEAD128-SP800-232` | in repository, read | tests/kat/ascon/acvp_ascon_aead128.txt |
+| ascon | ACVP | `Ascon-CXOF128-SP800-232` | in repository, read | tests/kat/ascon/acvp_ascon_cxof128.txt |
+| ascon | ACVP | `Ascon-Hash256-SP800-232` | in repository, read | tests/kat/ascon/acvp_ascon_hash256.txt |
+| ascon | ACVP | `Ascon-XOF128-SP800-232` | in repository, read | tests/kat/ascon/acvp_ascon_xof128.txt |
 | ecdh | Wycheproof | `ecdh_secp256r1_ecpoint_test.json` | in repository, read | tests/kat/ecdh/wycheproof_ecdh_ecpoint.txt |
 | ecdh | Wycheproof | `ecdh_secp256r1_pem_test.json` | available, not in repository | not judged yet |
 | ecdh | Wycheproof | `ecdh_secp256r1_test.json` | available, not in repository | not judged yet |
@@ -168,20 +172,20 @@ Per algorithm, the catalogue entries that `external_suites` in the configuration
 | hash | ACVP | `TupleHash-256-1.0` | not applicable | TupleHash is not implemented (include/nc_hash.h) |
 | hash | ACVP | `cSHAKE-128-1.0` | not applicable | cSHAKE is not implemented (include/nc_hash.h) |
 | hash | ACVP | `cSHAKE-256-1.0` | not applicable | cSHAKE is not implemented (include/nc_hash.h) |
-| hpke | Wycheproof | `hpke_mlkem1024_decrypt_test.json` | available, not in repository | not judged yet |
-| hpke | Wycheproof | `hpke_mlkem1024_encap_test.json` | available, not in repository | not judged yet |
-| hpke | Wycheproof | `hpke_mlkem1024_sequence_test.json` | available, not in repository | not judged yet |
-| hpke | Wycheproof | `hpke_mlkem512_decrypt_test.json` | available, not in repository | not judged yet |
-| hpke | Wycheproof | `hpke_mlkem512_encap_test.json` | available, not in repository | not judged yet |
-| hpke | Wycheproof | `hpke_mlkem512_sequence_test.json` | available, not in repository | not judged yet |
-| hpke | Wycheproof | `hpke_mlkem768_decrypt_test.json` | available, not in repository | not judged yet |
-| hpke | Wycheproof | `hpke_mlkem768_encap_test.json` | available, not in repository | not judged yet |
-| hpke | Wycheproof | `hpke_mlkem768_sequence_test.json` | available, not in repository | not judged yet |
-| hpke | Wycheproof | `hpke_x25519_decrypt_test.json` | available, not in repository | not judged yet |
-| hpke | Wycheproof | `hpke_x25519_encap_test.json` | available, not in repository | not judged yet |
-| hpke | Wycheproof | `hpke_x25519_sequence_test.json` | available, not in repository | not judged yet |
-| hybrid | ACVP | `X-WING-encapDecap-1.0` | available, not in repository | not judged yet |
-| hybrid | ACVP | `X-WING-keyGen-1.0` | available, not in repository | not judged yet |
+| hpke | Wycheproof | `hpke_mlkem1024_decrypt_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_mlkem1024_decrypt_test.txt |
+| hpke | Wycheproof | `hpke_mlkem1024_encap_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_mlkem1024_encap_test.txt |
+| hpke | Wycheproof | `hpke_mlkem1024_sequence_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_mlkem1024_sequence_test.txt |
+| hpke | Wycheproof | `hpke_mlkem512_decrypt_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_mlkem512_decrypt_test.txt |
+| hpke | Wycheproof | `hpke_mlkem512_encap_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_mlkem512_encap_test.txt |
+| hpke | Wycheproof | `hpke_mlkem512_sequence_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_mlkem512_sequence_test.txt |
+| hpke | Wycheproof | `hpke_mlkem768_decrypt_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_mlkem768_decrypt_test.txt |
+| hpke | Wycheproof | `hpke_mlkem768_encap_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_mlkem768_encap_test.txt |
+| hpke | Wycheproof | `hpke_mlkem768_sequence_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_mlkem768_sequence_test.txt |
+| hpke | Wycheproof | `hpke_x25519_decrypt_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_x25519_decrypt_test.txt |
+| hpke | Wycheproof | `hpke_x25519_encap_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_x25519_encap_test.txt |
+| hpke | Wycheproof | `hpke_x25519_sequence_test.json` | in repository, read | tests/kat/hpke/wycheproof_hpke_x25519_sequence_test.txt |
+| hybrid | ACVP | `X-WING-encapDecap-1.0` | not imported (upstream data contradict the specifications) | at ACVP-Server commit c719d09: eseed[0..31] is zero in all 25 encapsulation tests although the ML-KEM part of ct encrypts another m; the 5 'modified ctM' tests expect the key without the FIPS 203 implicit rejection; the 5 'modified ctX' tests match no draft-11 combiner of the given ct (tests/kat/hybrid/README.md) |
+| hybrid | ACVP | `X-WING-keyGen-1.0` | in repository, read | tests/kat/hybrid/acvp_xwing_keygen.txt |
 | kdf | Wycheproof | `hkdf_sha1_test.json` | not applicable | SHA-1 is not implemented (include/nc_hash.h) |
 | kdf | Wycheproof | `hkdf_sha256_test.json` | in repository, read | tests/kat/kdf/hkdf_sha256_test.json |
 | kdf | Wycheproof | `hkdf_sha384_test.json` | in repository, read | tests/kat/kdf/hkdf_sha384_test.json |
@@ -342,6 +346,11 @@ Per vector file: source category and the test sources that read it, per language
 | `tests/kat/ascon/LWC_CXOF_KAT_128_512.txt` | upstream KAT (ascon-c) | `test_ascon.c` | `nc_ascon/tests/kat.rs` | `test_ascon.py` |
 | `tests/kat/ascon/LWC_HASH_KAT_128_256.txt` | upstream KAT (ascon-c) | `test_ascon.c` | `nc_ascon/tests/kat.rs` | `test_ascon.py` |
 | `tests/kat/ascon/LWC_XOF_KAT_128_512.txt` | upstream KAT (ascon-c) | `test_ascon.c` | `nc_ascon/tests/kat.rs` | `test_ascon.py` |
+| `tests/kat/ascon/acvp_ascon_aead128.txt` | NIST ACVP | `test_ascon.c` | `nc_ascon/tests/external.rs` | `test_ascon_external.py` |
+| `tests/kat/ascon/acvp_ascon_cxof128.txt` | NIST ACVP | `test_ascon.c` | `nc_ascon/tests/external.rs` | `test_ascon_external.py` |
+| `tests/kat/ascon/acvp_ascon_hash256.txt` | NIST ACVP | `test_ascon.c` | `nc_ascon/tests/external.rs` | `test_ascon_external.py` |
+| `tests/kat/ascon/acvp_ascon_xof128.txt` | NIST ACVP | `test_ascon.c` | `nc_ascon/tests/external.rs` | `test_ascon_external.py` |
+| `tests/kat/ascon/wycheproof_ascon_sp800_232_aead128_test.txt` | Wycheproof | `test_ascon.c` | `nc_ascon/tests/external.rs` | `test_ascon_external.py` |
 
 ### ecdh
 
@@ -419,6 +428,18 @@ Per vector file: source category and the test sources that read it, per language
 | `tests/kat/hpke/hpke_pq_05.txt` | IETF draft | `test_hpke.c` | `nc_hpke/tests/kat.rs` | `test_hpke.py` |
 | `tests/kat/hpke/rfc9180_cfrg.txt` | RFC | `test_hpke.c` | `nc_hpke/tests/kat.rs` | `test_hpke.py` |
 | `tests/kat/hpke/rfc9861_turboshake.txt` | RFC | `test_hpke.c` | `nc_hpke/tests/kat.rs` | `test_hpke.py` |
+| `tests/kat/hpke/wycheproof_hpke_mlkem1024_decrypt_test.txt` | Wycheproof | `test_hpke.c` | `nc_hpke/tests/wycheproof.rs` | `test_hpke_wycheproof.py` |
+| `tests/kat/hpke/wycheproof_hpke_mlkem1024_encap_test.txt` | Wycheproof | `test_hpke.c` | `nc_hpke/tests/wycheproof.rs` | `test_hpke_wycheproof.py` |
+| `tests/kat/hpke/wycheproof_hpke_mlkem1024_sequence_test.txt` | Wycheproof | `test_hpke.c` | `nc_hpke/tests/wycheproof.rs` | `test_hpke_wycheproof.py` |
+| `tests/kat/hpke/wycheproof_hpke_mlkem512_decrypt_test.txt` | Wycheproof | `test_hpke.c` | `nc_hpke/tests/wycheproof.rs` | `test_hpke_wycheproof.py` |
+| `tests/kat/hpke/wycheproof_hpke_mlkem512_encap_test.txt` | Wycheproof | `test_hpke.c` | `nc_hpke/tests/wycheproof.rs` | `test_hpke_wycheproof.py` |
+| `tests/kat/hpke/wycheproof_hpke_mlkem512_sequence_test.txt` | Wycheproof | `test_hpke.c` | `nc_hpke/tests/wycheproof.rs` | `test_hpke_wycheproof.py` |
+| `tests/kat/hpke/wycheproof_hpke_mlkem768_decrypt_test.txt` | Wycheproof | `test_hpke.c` | `nc_hpke/tests/wycheproof.rs` | `test_hpke_wycheproof.py` |
+| `tests/kat/hpke/wycheproof_hpke_mlkem768_encap_test.txt` | Wycheproof | `test_hpke.c` | `nc_hpke/tests/wycheproof.rs` | `test_hpke_wycheproof.py` |
+| `tests/kat/hpke/wycheproof_hpke_mlkem768_sequence_test.txt` | Wycheproof | `test_hpke.c` | `nc_hpke/tests/wycheproof.rs` | `test_hpke_wycheproof.py` |
+| `tests/kat/hpke/wycheproof_hpke_x25519_decrypt_test.txt` | Wycheproof | `test_hpke.c` | `nc_hpke/tests/wycheproof.rs` | `test_hpke_wycheproof.py` |
+| `tests/kat/hpke/wycheproof_hpke_x25519_encap_test.txt` | Wycheproof | `test_hpke.c` | `nc_hpke/tests/wycheproof.rs` | `test_hpke_wycheproof.py` |
+| `tests/kat/hpke/wycheproof_hpke_x25519_sequence_test.txt` | Wycheproof | `test_hpke.c` | `nc_hpke/tests/wycheproof.rs` | `test_hpke_wycheproof.py` |
 
 ### hqc
 
@@ -432,6 +453,7 @@ Per vector file: source category and the test sources that read it, per language
 
 | File | Source | C | Rust | Python |
 |---|---|---|---|---|
+| `tests/kat/hybrid/acvp_xwing_keygen.txt` | NIST ACVP | `test_hybrid.c` | `nc_hybrid/tests/acvp.rs` | `test_hybrid_acvp.py` |
 | `tests/kat/hybrid/openssl_interop.txt` | interop sample (OpenSSL) | `test_hybrid.c` | `nc_hybrid/tests/kat.rs` | `test_hybrid.py` |
 | `tests/kat/hybrid/xwing_draft11.txt` | IETF draft | `test_hybrid.c` | `nc_hybrid/tests/kat.rs` | `test_hybrid.py` |
 
@@ -850,11 +872,16 @@ Per vector file: source category and the test sources that read it, per language
 | `src_rust/nc_sqisign/tests/data/qb_harness_c.txt` | C source of the harness that produced the transcripts next to it; documentation, not read by a test |
 | `src_rust/nc_sqisign/tests/data/qt_harness_c.txt` | C source of the harness that produced the transcripts next to it; documentation, not read by a test |
 | `tests/kat/aead/README.md` | documentation of the directory |
+| `tests/kat/ascon/LICENSE.acvp` | licence of the vector files next to it |
+| `tests/kat/ascon/LICENSE.wycheproof` | licence of the vector files next to it |
+| `tests/kat/ascon/README.md` | documentation of the directory |
 | `tests/kat/ecdh/README.md` | documentation of the directory |
 | `tests/kat/hash/README.md` | documentation of the directory |
+| `tests/kat/hpke/LICENSE.wycheproof` | licence of the vector files next to it |
 | `tests/kat/hpke/README.md` | documentation of the directory |
 | `tests/kat/hpke/tools/convert.py` | converter or generator of the vector files (tests/kat/<alg>/README.md) |
 | `tests/kat/hpke/tools/rfc9861.py` | converter or generator of the vector files (tests/kat/<alg>/README.md) |
+| `tests/kat/hybrid/LICENSE.acvp` | licence of the vector files next to it |
 | `tests/kat/hybrid/README.md` | documentation of the directory |
 | `tests/kat/hybrid/tools/gen_openssl_interop.py` | converter or generator of the vector files (tests/kat/<alg>/README.md) |
 | `tests/kat/kdf/README.md` | documentation of the directory |

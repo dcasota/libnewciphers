@@ -47,6 +47,19 @@ The upstream LWC known-answer files in `../../tests/kat/ascon/`, all vectors:
 Also: 200 random round trips with a modified ciphertext, every tag byte, AD, nonce and key;
 length checks; zero-length outputs.
 
+`tests/external.rs`, the external conformance suites (`../../tests/kat/ascon/README.md`):
+
+| File | Tests run / not applicable |
+|---|---|
+| `wycheproof_ascon_sp800_232_aead128_test.txt` (Project Wycheproof) | 252 / 0 |
+| `acvp_ascon_aead128.txt` (NIST ACVP) | 1 / 239 |
+| `acvp_ascon_hash256.txt` (NIST ACVP) | 12 / 48 |
+| `acvp_ascon_xof128.txt` (NIST ACVP) | 3 / 57 |
+| `acvp_ascon_cxof128.txt` (NIST ACVP) | 1 / 59 |
+
+Not applicable: ACVP tests whose lengths in bits are not whole bytes (the interface takes byte
+strings).
+
 ## Not ported
 
 Nothing is missing.
