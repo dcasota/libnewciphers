@@ -5,8 +5,9 @@
  * nc_randombytes_set_hook(), and compares keypair/signature outputs with the first 10 vectors of
  * the official round-3 PQCsignKAT_*.rsp files of all 18 parameter sets (trimmed copies in
  * tests/kat/mqom/). Negative tests: truncated, extended, all-zero and random signatures, single
- * bit flips in every signature field, wrong public key, NULL arguments, RNG failure. The test is run with
- * the KAT directory as its working directory. */
+ * bit flips in every signature field, wrong public key, NULL arguments, RNG failure, and (GNU ld
+ * only) the failure of every single heap allocation of keypair, sign and verify. The test is
+ * run with the KAT directory as its working directory. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -441,6 +442,157 @@ static int run_roundtrip(const ps_t *p)
 	return fails;
 }
 
+/* ------------------------------------------------------------------ */
+/* Allocation failure                                                  */
+/* ------------------------------------------------------------------ */
+/* With GNU ld the test executable wraps malloc()/calloc()/free() of everything linked into it
+ * (-Wl,--wrap=..., see src/mqom/CMakeLists.txt), so that the n-th allocation of a library call
+ * can be made to fail without any hook in the library. Upstream's ERR_NULL() jumped to the
+ * cleanup without setting an error code, so a failed allocation after an earlier success was
+ * reported as a success (mqom-v3 38213d974a). With the randomness fixed, every run of a call
+ * makes the same allocations: for every n the call must either fail (sign: error, *siglen == 0,
+ * and the signature buffer wiped) or, where upstream treats the buffer as optional (the
+ * SeedExpand cache), succeed with exactly the output of the run without a failure. */
+#if defined(NC_MQOM_TEST_WRAP_MALLOC)
+void *__real_malloc(size_t n);
+void *__real_calloc(size_t n, size_t m);
+void __real_free(void *p);
+void *__wrap_malloc(size_t n);
+void *__wrap_calloc(size_t n, size_t m);
+void __wrap_free(void *p);
+static long alloc_count, alloc_fail_at, alloc_live;
+void *__wrap_malloc(size_t n)
+{
+	void *p;
+	alloc_count++;
+	if (alloc_fail_at != 0 && alloc_count == alloc_fail_at) return NULL;
+	p = __real_malloc(n);
+	if (p) alloc_live++;
+	return p;
+}
+void *__wrap_calloc(size_t n, size_t m)
+{
+	void *p;
+	alloc_count++;
+	if (alloc_fail_at != 0 && alloc_count == alloc_fail_at) return NULL;
+	p = __real_calloc(n, m);
+	if (p) alloc_live++;
+	return p;
+}
+void __wrap_free(void *p)
+{
+	if (p) alloc_live--;
+	__real_free(p);
+}
+
+static int all_zero(const uint8_t *x, size_t n)
+{
+	uint8_t acc = 0;
+	size_t i;
+	for (i = 0; i < n; i++) acc |= x[i];
+	return acc == 0;
+}
+
+static const uint8_t alloc_seed_kp[48] = { 0x4D, 0x51, 0x4F, 0x4D, 1 };
+static const uint8_t alloc_seed_sig[48] = { 0x4D, 0x51, 0x4F, 0x4D, 2 };
+
+static int run_alloc_failure(const ps_t *p)
+{
+	uint8_t *pk = malloc(p->pklen), *sk = malloc(p->sklen), *pk1 = malloc(p->pklen), *sk1 = malloc(p->sklen);
+	uint8_t *good = malloc(p->siglen), *sig = malloc(p->siglen), *bad = malloc(p->siglen);
+	const uint8_t msg[3] = { 1, 2, 3 };
+	size_t goodlen = 0, siglen;
+	long n, n_kp, n_sign, n_verify, live, tolerated = 0;
+	int fails = 0, r;
+	if (!pk || !sk || !pk1 || !sk1 || !good || !sig || !bad) {
+		printf("  [%s] out of memory\n", p->name);
+		fails = 1;
+		goto out;
+	}
+	nc_randombytes_set_hook(drbg_randombytes);
+	/* reference run, and the number of allocations of each call */
+	drbg_init(alloc_seed_kp);
+	alloc_fail_at = 0; alloc_count = 0;
+	r = p->keypair(pk, sk);
+	n_kp = alloc_count;
+	drbg_init(alloc_seed_sig);
+	alloc_count = 0;
+	r |= p->sign(good, &goodlen, msg, sizeof(msg), sk);
+	n_sign = alloc_count;
+	alloc_count = 0;
+	r |= p->verify(good, goodlen, msg, sizeof(msg), pk);
+	n_verify = alloc_count;
+	if (r != 0 || goodlen != p->siglen) { printf("  [%s] reference run failed\n", p->name); fails++; goto out; }
+	if (n_sign < 3 || n_verify < 1) { printf("  [%s] malloc is not wrapped (%ld, %ld)\n", p->name, n_sign, n_verify); fails++; goto out; }
+
+	for (n = 1; n <= n_kp; n++) {
+		live = alloc_live;
+		memset(pk1, 0xEE, p->pklen); memset(sk1, 0xEE, p->sklen);
+		drbg_init(alloc_seed_kp);
+		alloc_count = 0; alloc_fail_at = n;
+		r = p->keypair(pk1, sk1);
+		alloc_fail_at = 0;
+		if (r == 0 && (memcmp(pk1, pk, p->pklen) != 0 || memcmp(sk1, sk, p->sklen) != 0)) {
+			printf("  [%s] keypair reported success with a wrong key pair (allocation %ld of %ld failed)\n", p->name, n, n_kp);
+			fails++;
+		}
+		if (r != 0 && (!all_zero(pk1, p->pklen) || !all_zero(sk1, p->sklen))) {
+			printf("  [%s] keypair left output behind (allocation %ld failed)\n", p->name, n);
+			fails++;
+		}
+		if (r == 0) tolerated++;
+		if (alloc_live != live) { printf("  [%s] keypair leaked %ld blocks (allocation %ld failed)\n", p->name, alloc_live - live, n); fails++; }
+	}
+	for (n = 1; n <= n_sign; n++) {
+		live = alloc_live;
+		memset(sig, 0xEE, p->siglen);
+		siglen = 12345;
+		drbg_init(alloc_seed_sig);
+		alloc_count = 0; alloc_fail_at = n;
+		r = p->sign(sig, &siglen, msg, sizeof(msg), sk);
+		alloc_fail_at = 0;
+		if (r == 0 && (siglen != goodlen || memcmp(sig, good, p->siglen) != 0)) {
+			printf("  [%s] sign reported success with a wrong signature (allocation %ld of %ld failed)\n", p->name, n, n_sign);
+			fails++;
+		}
+		if (r != 0 && (siglen != 0 || !all_zero(sig, p->siglen))) {
+			printf("  [%s] sign left output behind (allocation %ld failed)\n", p->name, n);
+			fails++;
+		}
+		if (r == 0) tolerated++;
+		if (alloc_live != live) { printf("  [%s] sign leaked %ld blocks (allocation %ld failed)\n", p->name, alloc_live - live, n); fails++; }
+	}
+	/* verify: a failed allocation must never make a forged signature pass */
+	memcpy(bad, good, p->siglen);
+	bad[p->siglen / 2] ^= 0x10;
+	for (n = 1; n <= n_verify; n++) {
+		live = alloc_live;
+		alloc_count = 0; alloc_fail_at = n;
+		r = p->verify(bad, p->siglen, msg, sizeof(msg), pk);
+		alloc_fail_at = 0;
+		if (r == 0) { printf("  [%s] verify accepted a forged signature (allocation %ld of %ld failed)\n", p->name, n, n_verify); fails++; }
+		alloc_count = 0; alloc_fail_at = n;
+		(void)p->verify(good, goodlen, msg, sizeof(msg), pk);
+		alloc_fail_at = 0;
+		if (alloc_live != live) { printf("  [%s] verify leaked %ld blocks (allocation %ld failed)\n", p->name, alloc_live - live, n); fails++; }
+	}
+	/* the library still works */
+	drbg_init(alloc_seed_sig);
+	if (p->sign(sig, &siglen, msg, sizeof(msg), sk) != 0 || memcmp(sig, good, p->siglen) != 0 ||
+	    p->verify(sig, siglen, msg, sizeof(msg), pk) != 0) {
+		printf("  [%s] sign/verify broken after the allocation tests\n", p->name);
+		fails++;
+	}
+	if (!fails)
+		printf("  [%s] allocation failure OK (%ld keypair, %ld sign, %ld verify allocations failed in turn; %ld calls succeeded unchanged)\n",
+		       p->name, n_kp, n_sign, n_verify, tolerated);
+out:
+	nc_randombytes_set_hook(NULL);
+	free(pk); free(sk); free(pk1); free(sk1); free(good); free(sig); free(bad);
+	return fails;
+}
+#endif
+
 int main(void)
 {
 	int fails = 0;
@@ -448,6 +600,9 @@ int main(void)
 	for (i = 0; i < sizeof(sets) / sizeof(sets[0]); i++) {
 		fails += run_roundtrip(&sets[i]);
 		fails += run_kat(&sets[i]);
+#if defined(NC_MQOM_TEST_WRAP_MALLOC)
+		fails += run_alloc_failure(&sets[i]);
+#endif
 	}
 	printf(fails ? "MQOM tests FAILED\n" : "MQOM tests passed\n");
 	return fails ? 1 : 0;

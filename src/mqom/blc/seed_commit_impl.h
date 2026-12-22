@@ -153,6 +153,11 @@ static inline int SeedCommit_x2_F(seedcommit_ctx_x2_F *ctx, const uint8_t seed1[
 
 	ret = 0;
 err:
+	/* libnewciphers: wipes ported from upstream https://github.com/mqom/mqom-v3/commit/951a72954e (after v3.0.0) */
+#ifndef SEED_COMMIT_PUBLIC
+	mqom_cleanse(linortho_seed1, sizeof(linortho_seed1));
+	mqom_cleanse(linortho_seed2, sizeof(linortho_seed2));
+#endif
 	return ret;
 }
 
@@ -231,6 +236,13 @@ static inline int SeedCommit_x4_x4_F(seedcommit_ctx_x4_F *ctx, const uint8_t see
 
 	ret = 0;
 err:
+	/* libnewciphers: wipes ported from upstream https://github.com/mqom/mqom-v3/commit/951a72954e (after v3.0.0) */
+#ifndef SEED_COMMIT_PUBLIC
+	mqom_cleanse(linortho_seed1, sizeof(linortho_seed1));
+	mqom_cleanse(linortho_seed2, sizeof(linortho_seed2));
+	mqom_cleanse(linortho_seed3, sizeof(linortho_seed3));
+	mqom_cleanse(linortho_seed4, sizeof(linortho_seed4));
+#endif
 	return ret;
 }
 
@@ -281,6 +293,18 @@ static inline int SeedCommit_x4_ecb_F(SC_CTX_ECB *ctx1, SC_CTX_ECB *ctx2,
 
 	ret = 0;
 err:
+	/* libnewciphers: wipes ported from upstream https://github.com/mqom/mqom-v3/commit/951a72954e (after v3.0.0) */
+#ifndef SEED_COMMIT_PUBLIC
+	/* Signer side only. ct1_out and ct2_out hold the seeds encrypted under
+	 * public keys (the tweaked salts): they are as secret as the seeds. */
+	mqom_cleanse(linortho_seed1, sizeof(linortho_seed1));
+	mqom_cleanse(linortho_seed2, sizeof(linortho_seed2));
+	mqom_cleanse(linortho_seed3, sizeof(linortho_seed3));
+	mqom_cleanse(linortho_seed4, sizeof(linortho_seed4));
+	mqom_cleanse(seeds_flat, sizeof(seeds_flat));
+	mqom_cleanse(ct1_out, sizeof(ct1_out));
+	mqom_cleanse(ct2_out, sizeof(ct2_out));
+#endif
 	return ret;
 }
 

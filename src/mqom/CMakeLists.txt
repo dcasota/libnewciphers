@@ -82,5 +82,11 @@ if(NC_BUILD_TESTS)
   enable_testing()
   add_executable(test_mqom ${NC_ROOT_DIR}/tests/test_mqom.c)
   target_link_libraries(test_mqom PRIVATE nc_mqom)
+  if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND NOT APPLE)
+    # Allocation-failure test: GNU ld redirects malloc/calloc/free of everything linked into
+    # the test to the counting wrappers in test_mqom.c. No hook exists in the library itself.
+    target_link_options(test_mqom PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=free)
+    target_compile_definitions(test_mqom PRIVATE NC_MQOM_TEST_WRAP_MALLOC)
+  endif()
   add_test(NAME mqom COMMAND test_mqom WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/mqom)
 endif()

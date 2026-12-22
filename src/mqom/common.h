@@ -262,7 +262,13 @@ static inline void mqom_cleanse(void *ptr, size_t len) {
 #define ERR(r, e) if(r) { goto e; }
 
 #undef ERR_NULL
-#define ERR_NULL(r, e) if(r == NULL) { goto e; }
+/* libnewciphers: fail closed, ported from upstream https://github.com/mqom/mqom-v3/commit/38213d974a (after v3.0.0).
+ * NOTE: unlike ERR(), whose argument is the error code itself, ERR_NULL() tests
+ * a pointer and says nothing about ret: it must hence set ret before jumping,
+ * or a NULL result (failed allocation, failed key schedule, ...) coming after
+ * an earlier successful call (ret == 0) is reported as a success (fail-open).
+ * Every caller must have an int ret in scope. */
+#define ERR_NULL(r, e) if((r) == NULL) { ret = -1; goto e; }
 
 /* Helpers to compute some sizes of serialized objects */
 #define MQOM3_PK_SIZE ((2 * MQOM3_PARAM_SEED_SIZE) + BYTE_SIZE_FIELD_EXT(MQOM3_PARAM_MQ_M/MQOM3_PARAM_MU))
