@@ -4,11 +4,9 @@
 
 //#define DISABLE_NAMESPACING
 
-#if defined(_WIN32)
-#define SQISIGN_API /* libnewciphers: static lib, no dllexport */
-#else
-#define SQISIGN_API __attribute__((visibility("default")))
-#endif
+/* libnewciphers: part of a static library whose API is nc_sqisign_api.c: neither dllexport nor
+ * default visibility (which would export the upstream API from a Mach-O shared library). */
+#define SQISIGN_API
 
 #define PARAM_JOIN3_(a, b, c) nc_sqisign_##a##_##b##_##c /* libnewciphers: nc_sqisign_ prefix */
 #define PARAM_JOIN3(a, b, c) PARAM_JOIN3_(a, b, c)
