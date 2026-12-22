@@ -223,9 +223,19 @@ paths the tests do not reach.
 Covers: `cargo test --workspace --release --locked` in `src_rust`, that is every crate of
 the workspace, with Rust 1.100.1 (the stable release when the workflow was written) and
 with Rust 1.83.0 (the minimum version three crates declare). `--locked` fails when
-`Cargo.lock` does not match the manifests.
+`Cargo.lock` does not match the manifests. The stable entry also runs `cargo fmt --all --
+--check` with the rustfmt of Rust 1.100.1 and `rustfmt --edition 2021 --check` on
+`nc_snova/src/snova_core.rs` (included with `include!`, which `cargo fmt` does not follow).
+There is no `rustfmt.toml`: the default style applies. Only one pinned rustfmt decides,
+because rustfmt releases differ in details (rustfmt of Rust 1.97.0 lays out macro calls with
+a doc comment differently from the one of 1.100.1); raising the stable version can therefore
+need a `cargo fmt` run in the same change. Excluded from formatting, with
+`#[rustfmt::skip]`: the fiat-crypto files of `nc_ecdh` and `nc_x25519` (byte-identical
+upstream copies whose SHA-256 is recorded next to them) and the constant tables of FAEST,
+SNOVA and MAYO (one row of the C source per line). `nc_keys/src/alg_table.rs` is generated
+by `src/keys/tools/gen_algs.py` in rustfmt's layout and is checked like any other file.
 
-Does not cover: `cargo fmt --check` and clippy (the tree passes neither, see
+Does not cover: clippy (the tree does not pass it, see
 [Known defects](#known-defects-found-by-this-workflow)); the ignored tests (the FAEST tests
 with all 100 records); `NC_FULL_KAT=1`; cargo features that are off by default; `cargo
 audit`; other targets than Linux x86_64; Rust versions between the two; timing.
@@ -233,10 +243,11 @@ audit`; other targets than Linux x86_64; Rust versions between the two; timing.
 ### rustls integration
 
 Covers: `cargo test --release --locked` in `integrations/rustls`, with Rust 1.100.1 and
-with Rust 1.85.0 (the minimum version its manifest declares).
+with Rust 1.85.0 (the minimum version its manifest declares); `cargo fmt -- --check` with
+the rustfmt of Rust 1.100.1 (stable entry only, as for the Rust port).
 
 Does not cover: the six tests against an installed OpenSSL, which are opt-in and ignored by
-default; the documentation example that is not compiled; `cargo fmt --check`, clippy.
+default; the documentation example that is not compiled; clippy.
 
 ### Python port
 
@@ -394,8 +405,6 @@ OpenSSL 3.0.13, 3.5.10 and 3.6.5 it has none.
 
 | Check | State of `main` | Measured with |
 |---|---|---|
-| `cargo fmt --all -- --check` in `src_rust` | 1137 places would be reformatted | rustfmt of Rust 1.97.0, 2026-12-20 |
-| `cargo fmt -- --check` in `integrations/rustls` | 257 places would be reformatted | the same |
 | clippy | not clean according to `LIMITATIONS.md`, "Rust port"; not counted again | |
 | `shellcheck` on `integrations/rustls/tests/data/gen.sh` | 12 notes (SC2086, unquoted variables) | shellcheck 0.11.0 |
 | `shellcheck` on `integrations/openssl-provider/tests/test_cli.sh` | 1 finding | shellcheck 0.11.0 |
