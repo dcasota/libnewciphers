@@ -25,7 +25,7 @@ match must lie in a pin's `local_paths`) and `upstreams` (a list).
 | `pins` | required for `vendored`, `dependency`, `vectors` | list; see below |
 | `watch_paths`, `ignore_paths` | not `draft` | path filters of `collect`: a prefix ending in `/`, an exact path, or an fnmatch glob (`*` also matches `/`). Empty `watch_paths`: every path |
 | `message_regex` | not `draft` | Python regular expression, case-insensitive, over the subject; a match makes a commit a candidate whatever its paths |
-| `tested_source`, `tested_versions` | `reference` | the file that records the versions an integration was tested with, and those versions; `check` requires each in the file |
+| `tested_sources`, `tested_versions` | `reference` | the files that record the versions an integration was tested with, and those versions; `check` requires each version in one of the files |
 | `crate` | `dependency` | crates.io name, for `verify` |
 | `draft`, `rev`, `sources` | `draft` | draft name without revision, the two-digit revision the code follows, the files that name `<draft>-<rev>` |
 | `notes` | all | free text |

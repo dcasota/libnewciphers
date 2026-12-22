@@ -56,7 +56,7 @@ KINDS = ("vendored", "reference", "dependency", "vectors", "draft")
 VERDICTS = ("applies", "applies to an integration only", "already handled",
             "not applicable", "cannot tell without running", "tests only", "open")
 UPSTREAM_KEYS = {"name", "kind", "repo", "default_branch", "pins", "watch_paths", "ignore_paths",
-                 "message_regex", "notes", "tested_source", "tested_versions", "crate", "draft",
+                 "message_regex", "notes", "tested_sources", "tested_versions", "crate", "draft",
                  "rev", "sources"}
 PIN_KEYS = {"commit", "tag", "version", "date", "source", "cited_as", "local_paths", "verified"}
 CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
@@ -240,7 +240,7 @@ def load_upstreams():
                 raise ValueError("%s: repo must be https://github.com/o/r or https://gitlab.com/o/r" % where)
             if not REF.match(u.get("default_branch", "")):
                 raise ValueError("%s: default_branch missing" % where)
-        for key in ("watch_paths", "ignore_paths", "tested_versions"):
+        for key in ("watch_paths", "ignore_paths", "tested_versions", "tested_sources"):
             u[key] = as_list(u.get(key), "%s.%s" % (where, key))
         rx = u.get("message_regex", "")
         try:
@@ -392,14 +392,14 @@ def cmd_check(_args):
                     problems.append("pin       %s: %s does not name %s" % (u["name"], s, ident))
             continue
         if u["kind"] == "reference" and u["tested_versions"]:
-            src = u.get("tested_source", "")
-            t = text(src) if src else None
-            if t is None:
-                problems.append("missing   %s: tested_source %r is not readable" % (u["name"], src))
+            srcs = u["tested_sources"]
+            texts = [text(x) if x in fileset else None for x in srcs]
+            if not srcs or None in texts:
+                problems.append("missing   %s: tested_sources %r are not all tracked files" % (u["name"], srcs))
             else:
                 for v in u["tested_versions"]:
-                    if not re.search(r"\b%s\b" % re.escape(v), t):
-                        problems.append("pin       %s: %s does not name version %s" % (u["name"], src, v))
+                    if not any(re.search(r"\b%s\b" % re.escape(v), t) for t in texts):
+                        problems.append("pin       %s: no tested_sources file names version %s" % (u["name"], v))
         for p in u["pins"]:
             npins += 1
             t = text(p["source"])

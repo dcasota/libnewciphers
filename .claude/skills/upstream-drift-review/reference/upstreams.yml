@@ -360,12 +360,17 @@ upstreams:
     default_branch: master
     # Not vendored. Its fixes are read for analogues in own code (nc_aead, nc_kdf, nc_hpke,
     # nc_keys, the X25519 / P-256 / P-384 code) and its interface changes for the OpenSSL provider.
-    tested_source: integrations/openssl-provider/README.md
+    # Versions the provider was tested with: locally (provider README, "Results") and in CI
+    # (docs/CI.md, OpenSSL provider jobs).
+    tested_sources:
+      - integrations/openssl-provider/README.md
+      - docs/CI.md
     tested_versions:
       - 3.0.22
       - 3.2.6
       - 3.4.8
       - 3.5.9
+      - 3.5.10
       - 3.6.5
       - 4.0.4
       - 4.1.1
