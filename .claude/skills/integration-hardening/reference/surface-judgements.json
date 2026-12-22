@@ -26,7 +26,7 @@
       "item": "test-entropy",
       "class": "only-default",
       "status": "not offered on purpose (security)",
-      "reason": "OpenSSL's parameter to supply the signing randomness from the caller, meant for known-answer tests. Offering it would let any caller fix the randomness of hedged signatures. ncprovider offers the 'deterministic' variant instead (ncprov_ops.c:236), which is the FIPS 204 / FIPS 205 deterministic signing and never takes caller randomness."
+      "reason": "OpenSSL's parameter to supply the signing randomness from the caller, meant for known-answer tests. Offering it would let any caller fix the randomness of hedged signatures. ncprovider offers the 'deterministic' variant instead (ncprov_ops.c:253), which is the FIPS 204 / FIPS 205 deterministic signing and never takes caller randomness."
     },
     {
       "kind": "signature",
@@ -35,34 +35,7 @@
       "item": "message-encoding",
       "class": "only-default",
       "status": "documented behaviour",
-      "reason": "OpenSSL's switch between the pure encoding of the message (with context string) and none (the caller passes the already encoded M'). ncprovider signs with the pure variants over the whole message only (integrations/openssl-provider/README.md:376, 'Signatures are the pure variants over the whole message'); a raw M' interface is not offered."
-    },
-    {
-      "kind": "signature",
-      "names": "ML-DSA-(44|65|87)",
-      "list": "settable_ctx",
-      "item": "mu",
-      "class": "only-default",
-      "status": "known gap (owner decision)",
-      "reason": "OpenSSL 3.5+ lets an application sign and verify with an external mu (FIPS 204 Section 6.2, 'mu' context parameter). libnewciphers has that interface (include/nc_mldsa.h:37-41, NC_MLDSA_MUBYTES), the provider does not expose it. Whether it should is an owner decision; nothing in the provider README mentions it."
-    },
-    {
-      "kind": "keymgmt",
-      "names": "ML-KEM-(512|768|1024)",
-      "list": "gettable",
-      "item": "kemri-kdf-alg",
-      "class": "only-default",
-      "status": "known gap (owner decision)",
-      "reason": "Added in OpenSSL 3.6 (core_names.h: OSSL_PKEY_PARAM_CMS_KEMRI_KDF_ALGORITHM): the KDF that CMS KEMRecipientInfo uses with an ML-KEM key. The provider README lists 'openssl cms' as not tested; with an ncprovider ML-KEM key CMS KEM recipients are not supported (inferred from the missing parameter; not run)."
-    },
-    {
-      "kind": "keymgmt",
-      "names": "ML-KEM-(512|768|1024)",
-      "list": "gettable",
-      "item": "ri-type",
-      "class": "only-default",
-      "status": "known gap (owner decision)",
-      "reason": "Added in OpenSSL 3.6 together with kemri-kdf-alg (OSSL_PKEY_PARAM_CMS_RI_TYPE): the CMS RecipientInfo type of the key. Same gap as kemri-kdf-alg."
+      "reason": "OpenSSL's switch between the pure encoding of the message (with context string) and none (the caller passes the already encoded M'). ncprovider signs with the pure variants over the whole message only (integrations/openssl-provider/README.md:379, 'Signatures are the pure variants over the whole message'); a raw M' interface is not offered."
     },
     {
       "kind": "tls-sigalg",
