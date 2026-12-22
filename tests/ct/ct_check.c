@@ -70,6 +70,11 @@
  *                         the same on the hardware SHA-224 / SHA-256 compression of nc_hash
  *                         (SHA-NI / ARMv8 SHA-256 instructions); exit code 2 if this machine
  *                         cannot run it
+ *   slhdsa_sha2_128f      SLH-DSA-SHA2-128f keygen + sign + verify on the portable SHA-256
+ *                         compression of slhdsa-c (the hardware features are masked)
+ *   slhdsa_sha2_128f_hw   the same on the hardware compression of nc_hash, which slhdsa-c's
+ *                         SHA-256 calls where the processor has it; exit code 2 if this machine
+ *                         cannot run it
  *   hpke_x25519, hpke_p256, hpke_mlkem_768, hpke_xwing, hpke_mlkem1024_p384
  *                         nc_hpke with DHKEM(X25519), DHKEM(P-256), ML-KEM-768, MLKEM768-X25519
  *                         (X-Wing) and MLKEM1024-P384 (the KEM of the default suite of nc_keys):
@@ -1415,6 +1420,34 @@ static const char *mldsa_select(const char *t, char *buf, size_t buflen) {
     return t;
 }
 
+/* SLH-DSA SHA2 sets: slhdsa-c's SHA-256 (src/slhdsa/upstream/sha2_256.c) runs the hardware
+ * compression of nc_hash where nc_hash selects it, and its own portable code otherwise. A
+ * slhdsa_sha2_* target without a suffix removes the hardware features with the test mask (the
+ * portable code, the code of the earlier evidence); "_hw" keeps them and ends with exit code 2 if
+ * the hardware compression is not selected here (under memcheck on x86-64: Valgrind does not
+ * report SHA-NI). Writes the name of the SIGS entry to buf; returns nonzero for exit code 2. */
+static int slhdsa_select(const char *t, char *buf, size_t buflen) {
+    size_t n = strlen(t);
+    if (n >= buflen) return 1;
+    memcpy(buf, t, n + 1);
+    if (n > 3 && !strcmp(t + n - 3, "_hw")) {
+        buf[n - 3] = '\0';
+        if (!nc_hash_internal_sha256_hw_selected()) {
+            fprintf(stderr, "no nc_hash hardware SHA-256 compression on this machine (or it is switched off)\n");
+            return 1;
+        }
+        fprintf(stderr, "[ct] nc_hash SHA-256 compression: hardware (slhdsa-c's SHA-256)\n");
+    } else {
+        nc_cpu_internal_set_mask(nc_hash_internal_sha256_hw_need());
+        if (nc_hash_internal_sha256_hw_selected()) {
+            fprintf(stderr, "the test mask did not select the portable SHA-256 compression\n");
+            return 1;
+        }
+        fprintf(stderr, "[ct] nc_hash SHA-256 compression: portable (slhdsa-c's own)\n");
+    }
+    return 0;
+}
+
 /* The targets built on ML-KEM or ML-DSA (hybrid_*, hpke_mlkem_768, hpke_xwing,
  * hpke_mlkem1024_p384, keys, keys_env) run whatever build the library selects. They print it, in
  * the lines of the mlkem / mldsa targets (and the SHA-256 compression of nc_hash, which they all
@@ -1452,6 +1485,7 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < sizeof ECDHS / sizeof *ECDHS; i++) printf("%s\n", ECDHS[i].name);
         for (size_t i = 0; i < sizeof HYBRIDS / sizeof *HYBRIDS; i++) printf("%s\n", HYBRIDS[i].name);
         printf("hash\nkdf_hmac\nkdf_hkdf\nhash_hw\nkdf_hmac_hw\nkdf_hkdf_hw\n");
+        printf("slhdsa_sha2_128f_hw\n");
         for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++) printf("%s\n", HQCS[i].name);
         for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++) printf("%s\n", MLKEMS[i].name);
         for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++) printf("%s_native\n", MLKEMS[i].name);
@@ -1459,7 +1493,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     int phase = argc > 2 ? atoi(argv[2]) : 0;   /* 0 = keygen+sign, 1 = keygen only, 2 = sign only */
-    char mldsa_name[32];
+    char mldsa_name[32], slhdsa_name[32];
     argv[1] = (char *)mldsa_select(argv[1], mldsa_name, sizeof mldsa_name);
     if (argv[1] == NULL) return 2;
     nc_randombytes_set_hook(poisoned_rng);
@@ -1494,6 +1528,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], MLKEMS[i].name)) return run_mlkem(&MLKEMS[i], 0);
         if (!strncmp(argv[1], MLKEMS[i].name, n) && !strcmp(argv[1] + n, "_native")) return run_mlkem(&MLKEMS[i], 1);
     }
+    if (!strncmp(argv[1], "slhdsa_sha2_", 12) && slhdsa_select(argv[1], slhdsa_name, sizeof slhdsa_name)) return 2;
+    if (!strncmp(argv[1], "slhdsa_sha2_", 12)) argv[1] = slhdsa_name;
     for (size_t i = 0; i < sizeof SIGS / sizeof *SIGS; i++)
         if (!strcmp(argv[1], SIGS[i].name))
             return run_sig(SIGS[i].kp, SIGS[i].sg, SIGS[i].vf, SIGS[i].pk, SIGS[i].sk, SIGS[i].sig, phase);
