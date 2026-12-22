@@ -7,6 +7,10 @@ The full list of commits is on the release page of each version.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-22
+
+The pull request each entry comes from is named at its end.
+
 ### Added
 
 - **SLH-DSA's SHA2 sets use the processor's SHA-256 instructions where it has them.** The
@@ -28,7 +32,7 @@ The full list of commits is on the release page of each version.
   runners on both compressions; new null and two-fixed-keys controls show that the time depends
   on the key, and a count of compressions shows a key-dependent number of WOTS+ chain steps,
   set by values that verification recomputes from the signature (section 13 there;
-  `LIMITATIONS.md`).
+  `LIMITATIONS.md`). (PR #26)
 - **SHA-224 and SHA-256 use the processor's SHA instructions where it has them.** `nc_hash`
   (and with it HMAC and HKDF with these hashes in `nc_kdf`, and `nc_hpke`, `nc_keys`, the
   hybrids and the Python native backend wherever they hash with SHA-256) now has a second
@@ -47,7 +51,7 @@ The full list of commits is on the release page of each version.
   not run under Valgrind), and for both a new machine-code audit, ctest `hash_hw_disasm`
   (`tools/ct/disasm_audit.py`), in every C CI job and release build: it fails if a branch or a
   memory address of the compiled compression depends on loaded data
-  (`docs/CT_EVIDENCE.md`, section 11).
+  (`docs/CT_EVIDENCE.md`, section 11). (PR #16)
 - Tests: further external conformance suites run in the C, Rust and Python test suites. Project
   Wycheproof (commit `cb2308fa39a7451e03405ef4796d62dc9924d82d`, Apache-2.0): the twelve HPKE
   files (367 tests: X25519 and ML-KEM-512/768/1024, base mode; encapsulation-key validation,
@@ -61,6 +65,7 @@ The full list of commits is on the release page of each version.
   draft because of a defect in the ACVP test generator, not in the library
   (`tests/kat/hybrid/README.md`). Upstream files and SHA-256 are in
   `tests/kat/hpke/README.md`, `tests/kat/ascon/README.md` and `tests/kat/hybrid/README.md`.
+  (PR #24)
 - **Arm DIT (data-independent timing) around the public API on AArch64.** Every public
   function of a scheme header sets PSTATE.DIT for its duration where the system reports
   FEAT_DIT (Linux with `HWCAP_DIT`, macOS; not Windows) and restores the caller's value on
@@ -68,14 +73,15 @@ The full list of commits is on the release page of each version.
   `-DNC_ARM_DIT=OFF` leaves them out. About 40 ns per call on an Apple M1 when the caller
   has the bit clear. No effect on other architectures. Static libraries for AArch64 also
   define the functions behind the wrappers under the suffix `_nodit`; these are not API.
-- `ct_dudect`: five two-fixed-values controls (`*_fix2`) for the symmetric targets.
+  (PR #18)
+- `ct_dudect`: five two-fixed-values controls (`*_fix2`) for the symmetric targets. (PR #18)
 - Tests: the Project Wycheproof vectors for ML-KEM (12 files, 1725 tests) and ML-DSA (9 files,
   1138 tests) are run by the C, Rust and Python test suites, next to the NIST ACVP vectors.
   Source: <https://github.com/C2SP/wycheproof>, commit
   `cb2308fa39a7451e03405ef4796d62dc9924d82d`; licence Apache-2.0. The files are in
   `tests/kat/mlkem` and `tests/kat/mldsa` in a line format, converted and checked by
   `tools/wycheproof/convert_mlkem_mldsa.py`; upstream files and SHA-256 are in the `README.md`
-  of the two directories. No library function is added.
+  of the two directories. No library function is added. (PR #6)
 - **ML-KEM runs mlkem-native's assembly where the processor has it.** `nc_mlkem` (and with it
   `nc_hybrid`, `nc_hpke`, `nc_keys` and the Python native backend) now contains a second build
   of mlkem-native v2.1.0 with upstream's x86_64 AVX2 and AArch64 Neon assembly backends, which
@@ -87,10 +93,21 @@ The full list of commits is on the release page of each version.
   "Performance"). Off at run time with `NC_CPU_DISABLE=avx2,asimd`, off at build time with
   `-DNC_MLKEM_NATIVE=OFF`. On windows-x86_64 the kernels are called with the System V
   convention that upstream declares for them; a test checks that the Microsoft x64 callee-saved
-  registers are preserved. Timing evidence exists for x86_64 only; see `LIMITATIONS.md`. The
-  Rust port and the pure-Python port are unchanged.
-- `nc_cpu_features()` reports the new feature name `popcnt` (x86-64), which
-  `NC_CPU_DISABLE` accepts as well.
+  registers are preserved. Timing evidence: Valgrind and dudect on x86_64, and since
+  ct-evidence run 50981586864 also for the Neon build on arm64 (`docs/CT_EVIDENCE.md`,
+  sections 1a, 5e and 9; `LIMITATIONS.md`). The Rust port and the pure-Python port are
+  unchanged. (PR #9)
+- **One module detects the CPU features for every accelerated code path, and they can be
+  switched off.** New public function `size_t nc_cpu_features(char *buf, size_t buflen)` in
+  `nc_common.h`: the feature names the library uses in this process (Python:
+  `backend.info()["cpu_features"]`). The environment variable `NC_CPU_DISABLE=<name>[,<name>...]`
+  or `all`, read once per process, removes features (it can only switch accelerated code off;
+  a value that is not understood removes everything; ignored in set-user-ID processes); the
+  CMake option `NC_CPU_ENV=OFF` compiles the lookup out. `nc_aead` selects its hardware backend
+  through it, with the same selection as before. The binding generator version goes from 2 to
+  3 (native API hash `9f434633ba05603a`). New tests `cpu`, `cpu_env_list`, `cpu_env_invalid`,
+  `aead_cpu_env`. (PR #3) With the ML-KEM backends `nc_cpu_features()` also reports `popcnt`
+  (x86-64), which `NC_CPU_DISABLE` accepts as well. (PR #9)
 - **ML-DSA uses the x86-64 AVX2 and AArch64 Neon assembly of mldsa-native**, chosen at run
   time for each operation: on x86-64 when the processor reports AVX2 (with the YMM state saved
   by the operating system) and POPCNT, on AArch64 always (Advanced SIMD is part of every
@@ -101,17 +118,25 @@ The full list of commits is on the release page of each version.
   its HOL Light proofs and their limits are summarised in `src/mldsa/README.md`. CMake option
   `NC_MLDSA_NATIVE` (on); `-DNC_MLDSA_NATIVE=OFF` builds the portable code only. The Rust port
   and the pure-Python backend are unchanged; the Python `native` backend gets the assembly
-  through the C library.
+  through the C library. (PR #8)
 - The top-level `CMakeLists.txt` enables the assembly language (`.S` files, assembled by the C
-  compiler) with GCC and clang (added with the ML-KEM backends, used by both). A project that includes the library with `add_subdirectory()`
-  needs nothing else; with another compiler the assembly is left out.
+  compiler) with GCC and clang (added with the ML-KEM backends, used by both). A project that
+  includes the library with `add_subdirectory()` needs nothing else; with another compiler the
+  assembly is left out. (PR #9)
 - Tests: `mldsa_cpu_env` (the ML-DSA test with `NC_CPU_DISABLE=avx2,asimd`), `mldsa_bench`
   (running times of both code paths, never fails on a time), on Linux `mldsa_asm_proved`
   (the assembled routines are the machine code of upstream's proofs), and on Windows x86-64
   `mldsa_win64_abi` (every callee-saved register of the Microsoft x64 convention survives the
   calls into the SysV assembly). `ct_check` and
   `ct_dudect` have `_native` ML-DSA targets; their existing ML-DSA targets now always run the
-  portable code.
+  portable code. (PR #8)
+- CMake option `NC_WERROR` (default `OFF`), in the library and in
+  `integrations/openssl-provider`: with GCC or clang it adds `-Werror` for C and preprocessed
+  assembly of this project (not for a project that includes it with `add_subdirectory()`, not
+  for CMake's feature checks); with another compiler the configuration stops with an error. The
+  CI jobs build with it. The clang warnings it would have turned into errors are gone: the
+  GCC-only `-Wno-stringop-*` options of MQOM are passed to GCC only, and two comments in test
+  programs were reworded. No generated code changes. (PR #20)
 
 ### Changed
 
@@ -128,7 +153,7 @@ The full list of commits is on the release page of each version.
   code, AES key wrap and the Rust and Python ports are unchanged. Tests: `aead_speed` (a
   measurement that always passes); `ct_check` target `aead_aes_gcm_hw` also runs a 300-byte
   message, and `ct_dudect` has the targets `aead_aes_gcm_encrypt_long_hw` and
-  `aead_aes_gcm_decrypt_long_hw`.
+  `aead_aes_gcm_decrypt_long_hw`. (PR #15)
 - **The shared library exports only the public API.** `libnewciphers.dll`, `libnewciphers.so`
   and `libnewciphers.dylib` (`-DNC_BUILD_SHARED=ON`, the release archives) export exactly the 761
   functions declared in `include/nc_*.h`. Before, they exported every external symbol of the
@@ -143,10 +168,10 @@ The full list of commits is on the release page of each version.
   symbols private external, which changes nothing for a program that links them. Elsewhere the
   static libraries are unchanged. The upstream API functions of SQIsign inside `nc_sqisign` no
   longer carry default visibility. The unexported version string `nc_common_shared_version` is
-  no longer in the export table.
+  no longer in the export table. (PR #12 for Windows and Linux, PR #14 for macOS)
 - `ct_dudect` primes the key pool by default (`prime=0` selects the earlier measurement
   loop); `ct_check` prints the ML-KEM / ML-DSA build that its hybrid, HPKE and `keys`
-  targets run.
+  targets run. (PR #13)
 - **`NC_CPU_DISABLE` now applies to FAEST.** FAEST's accelerated code (AES-NI, AVX2 and
   PCLMULQDQ on x86-64, ARMv8 AES and NEON on AArch64) is selected through the shared CPU
   feature module like every other accelerated path; before, FAEST had a detection of its own
@@ -156,7 +181,7 @@ The full list of commits is on the release page of each version.
   0.7 s to 80 s instead of milliseconds; on Windows the AES of the operating system is used
   and the difference is small). Keys, signatures and known answers do not depend on the
   selection. A process that already set `NC_CPU_DISABLE` for AES-GCM gets the slower FAEST
-  with this version.
+  with this version. (PR #11)
 - **ML-DSA: every signing function refuses a secret key in which a coefficient of s1 or s2 is
   outside [-eta, eta].** Affected: `sign`, `sign_ctx`, `sign_ctx_deterministic`,
   `sign_internal`, `hash_sign_digest`, `hash_sign_digest_deterministic`, `sign_extmu` and
@@ -168,14 +193,14 @@ The full list of commits is on the release page of each version.
   signature made with it can leak secret information, because the rejection sampling of
   ML-DSA relies on that range. Keys made by key generation, and keys that `pk_from_sk`
   accepts, are not affected, and no prototype changed. The check is the range of s1 and s2
-  only: `pk_from_sk` remains the complete check of an imported key (t0, tr).
+  only: `pk_from_sk` remains the complete check of an imported key (t0, tr). (PR #6)
 - **FAEST signing refuses a secret key that breaks the key-generation rule.**
   `nc_faest_<ps>_sign` and `nc_faest_<ps>_sign_with_randomness` return `NC_ERR` and wipe the
   output (Rust `sign` / `sign_with_randomness`: `NcError::InvalidInput`; Python: `NcError`)
   for a secret key whose OWF key has its two lowest bits both set. Key generation never
   produces such a key. Before, signing returned success and a signature that does not verify.
   The check comes with upstream faest-ref 3.1.0; `validate_keypair` is unchanged and is still
-  what checks that a public key belongs to a secret key.
+  what checks that a public key belongs to a secret key. (PR #10)
 - **FAEST is upstream's faest-ref 3.1.0 instead of 3.0.0** (same FAEST specification v3.0;
   keys, signatures and known answers are unchanged). The library now selects ARMv8 AES and
   NEON code on AArch64 and AES-NI with AVX2 and AVX2 field arithmetic on x86-64 at run time:
@@ -183,7 +208,7 @@ The full list of commits is on the release page of each version.
   47 s, the complete FAEST test now takes 66 s and 93 s on the GitHub runners instead of 73
   and 100 minutes. New CMake options: `NC_FAEST_HWACCEL` (default `ON`; `OFF` builds
   the portable code only) and `NC_FAEST_VAES` (default `OFF`). Peak heap use per signature
-  is at most 13 MB (FAEST-256s), before 14 MB. See `src/faest/README.md`.
+  is at most 13 MB (FAEST-256s), before 14 MB. See `src/faest/README.md`. (PR #10)
 - **HPKE `DeriveKeyPair` refuses input keying material shorter than Nsk, for every KEM.**
   `nc_hpke_derive_key_pair` (Rust `derive_key_pair`, Python `hpke_derive_key_pair`) returns
   `NC_HPKE_ERR_FAIL` (`HpkeError::Fail`, `ERR_FAIL`) when `ikm` is shorter than the private
@@ -193,19 +218,35 @@ The full list of commits is on the release page of each version.
   anyone can compute. RFC 9180 section 7.1.3 recommends the length ("SHOULD have length at
   least Nsk"), draft-ietf-hpke-pq-05 section 4 recommends 32 bytes for the hybrid KEMs and
   states nothing for ML-KEM; the library enforces it as a hardening. Keys derived from Nsk
-  bytes or more are unchanged.
+  bytes or more are unchanged. (PR #7)
 - **The deterministic HPKE encapsulation of the DHKEMs refuses `ikmE` shorter than Nsk.**
   `nc_hpke_setup_sender_derand` and `nc_hpke_kem_encap_derand` (and their Rust and Python
   counterparts) return the same error for DHKEM(P-256), DHKEM(P-384) and DHKEM(X25519),
   because `ikmE` is the `ikm` of the ephemeral key pair. For the other KEMs `ikmE` already
-  had to have exactly `nc_hpke_kem_nrandom(kem)` bytes.
+  had to have exactly `nc_hpke_kem_nrandom(kem)` bytes. (PR #7)
 - **X-Wing `DeriveKeyPair` refuses input keying material shorter than 32 bytes.**
   `nc_hybrid_xwing_derive_keypair` returns `NC_HYBRID_ERR_FAIL` (Rust `xwing::derive_keypair`:
   `NcError::InvalidLength`; Python `xwing.derive_keypair`: `NcError`). Before, every length
   was accepted, also zero. draft-connolly-cfrg-xwing-kem-11 states no length; the minimum is
-  a hardening of this library. Keys derived from 32 bytes or more are unchanged.
+  a hardening of this library. Keys derived from 32 bytes or more are unchanged. (PR #7)
 - The pure-Python port refuses an `ikm` above the input limit of SHA-256 (2^61 - 84 bytes) for
-  DHKEM(P-256) and DHKEM(X25519), as the C library and the Rust port already did.
+  DHKEM(P-256) and DHKEM(X25519), as the C library and the Rust port already did. (PR #7)
+- **OpenSSL provider: the three hybrid TLS groups and ML-DSA are offered for DTLS 1.3.** They
+  declare minimum DTLS version `DTLS1_3_VERSION` instead of "not for DTLS", in a module built
+  against OpenSSL headers that define it (4.1); a module built for OpenSSL 3.0 to 4.0 is
+  unchanged. (PR #5)
+- **OpenSSL provider: SLH-DSA is a TLS 1.3 signature algorithm.** The twelve SLH-DSA
+  parameter sets are registered as TLS-SIGALG capabilities (OpenSSL 3.2 and later; DTLS 1.3
+  with 4.1 and later), code points 0x0911 (`slhdsa_sha2_128s`) to 0x091C (`slhdsa_shake_256f`).
+  The code points are **provisional**: they are those of the expired individual draft
+  draft-reddy-tls-slhdsa-02 and of the IANA registry entries that name it. A client context
+  that uses the provider now sends these twelve SignatureScheme values (24 bytes) in its
+  ClientHello. (PR #5)
+- **OpenSSL provider: key parameter `security-category`** (OpenSSL 3.6 and later,
+  `EVP_PKEY_get_security_category()`): every key reports its NIST security category; before,
+  -1. ML-KEM 1 / 3 / 5, ML-DSA 2 / 3 / 5, SLH-DSA 1 / 3 / 5, HQC 1 / 3 / 5, X-Wing 1,
+  X25519MLKEM768 and SecP256r1MLKEM768 3, SecP384r1MLKEM1024 5; the sources are in
+  `integrations/openssl-provider/README.md`. (PR #5)
 
 ### Fixed
 
@@ -217,22 +258,62 @@ The full list of commits is on the release page of each version.
   upstream fixes are ported with it: `bb0646cc1e` (one GF(16) to GF(256) lift kept
   constant-time against compiler optimisation) and `a698752c44` / `951a72954e` (secret seeds
   wiped from the stack after the bitsliced Rijndael and SeedCommit). Known answers unchanged.
-  Not affected: the Rust and Python ports (`nc_mqom`, `newciphers.mqom`).
+  Not affected: the Rust and Python ports (`nc_mqom`, `newciphers.mqom`). (PR #35)
+- **OpenSSL provider: a key that holds key material can no longer be changed (use after
+  free).** A second "set public key" (`EVP_PKEY_set1_encoded_public_key`, `km_set_params`,
+  import, the decoders) freed the public key in place while operation contexts and other
+  threads that share the key read it without a lock: AddressSanitizer showed a
+  heap-use-after-free in an encapsulation, ThreadSanitizer 18 data races. Now another value is
+  refused, the identical value is accepted without writing anything, and nothing is added to a
+  filled key, as in OpenSSL (error `PROV_R_KEY_IMMUTABLE_ONCE_SET` where the headers have it,
+  otherwise `PROV_R_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE`). All 25 algorithms of the
+  provider. (PR #5)
+- **SDitH, UOV, SNOVA: the four findings of UndefinedBehaviorSanitizer are fixed;** the list
+  of known findings is empty, and any report fails the CI job. SDitH: the vendored XKCP Keccak
+  accessed byte buffers through `uint64_t *` (misaligned access; now `memcpy` lane access as in
+  XKCP commit 78477d2), and `verif_delta0` in `sdith_verify` was mapped without alignment (now
+  32-byte aligned, as upstream's open pull request 10 does). UOV: `hash_final_digest(NULL, 0,
+  ...)` added 0 to a null pointer (the addition is skipped for zero blocks). SNOVA: the
+  library's wrapper passed an empty message as `(NULL, 0)` to a `memcpy` (now a pointer to an
+  empty array). No wrong output was seen; a misaligned access can crash on strict-alignment
+  processors. Outputs and known answers are unchanged. (PR #22)
 - **AES-GCM, HQC, SDitH: no loop control derived from secret data with GCC 13 on AArch64.**
   GCC 13.3 at `-O2` for AArch64 ran three small loops (`aead_gcm_ctr32`, HQC's
   `gf_carryless_mul`, the counter loop of SDitH's AES-CTR) on a secret-derived value and
   ended them by comparing two such values. Iteration counts and addresses did not depend on
   the secret, but Valgrind reported the jumps (`docs/CT_EVIDENCE.md`, section 1a). The
   secret operand now passes an optimisation barrier. Outputs are unchanged. Not affected:
-  the release binaries (built with zig) and GCC 13.3 on x86-64.
+  the release binaries (built with zig) and GCC 13.3 on x86-64. (PR #13)
 - SDitH signing no longer calls `memcpy` with identical source and destination
-  (`prover_midsize_to_fullsize_std_vole_ct_ref`).
-
+  (`prover_midsize_to_fullsize_std_vole_ct_ref`). (PR #13)
 - Rust port: the `nc_sqisign` crate did not compile on Linux and macOS (module paths through a
   non-existent directory); fixed, and the whole Rust workspace is now tested on Linux in CI
   (PR #4).
+- Rust port: one item of the `nc_common` crate documentation was parsed as a link definition
+  and rendered wrongly. (PR #25)
+
+### Development (no change to the library's behaviour)
+
+- Pull-request CI (`.github/workflows/ci.yml`, described in `docs/CI.md`): C with GCC, clang
+  and MinGW GCC, sanitizers, the Rust workspace, the rustls integration, the OpenSSL provider
+  against several OpenSSL releases, the Python suites, static hygiene. (PR #1) Since then:
+  `shellcheck` on every tracked shell script (PR #17), `cargo fmt --check` after a `cargo fmt`
+  over the tree (PR #21), `cargo clippy -D warnings` on every pinned Rust toolchain, with
+  `src_rust/clippy.toml` (`msrv = "1.83"`) (PR #25), and compiler warnings as errors (PR #20).
+- Timing evidence on arm64 and on all six platforms: time sources of `ct_dudect` for arm64,
+  null and other control targets, Valgrind 3.28.1 built from a pinned source tarball, and the
+  workflow `.github/workflows/ct-evidence.yml` (`ct_check` under Valgrind on linux-arm64 and
+  linux-x86_64, `ct_dudect` on all six platforms; not a required check). (PR #2) A pull
+  request that changes only `*.md` files does not start it. (PR #17)
+- Documentation of the applied repository settings and current CI run times (PR #19); the
+  skill `vector-coverage-inventory`, which lists the test vectors each language reads
+  (PR #23).
 
 ## [0.1.0] - 2026-12-20
 
 The first pre-release. What it contains, what is verified and what is not is described in
 `README.md` and `LIMITATIONS.md` of the tag `v0.1.0`.
+
+[Unreleased]: https://github.com/dcasota/libnewciphers/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/dcasota/libnewciphers/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/dcasota/libnewciphers/releases/tag/v0.1.0

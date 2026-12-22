@@ -277,8 +277,8 @@ Used by the library (`cargo tree -e normal`):
 | libc | 0.2.191 | MIT OR Apache-2.0 | getrandom, Unix targets only |
 | r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | getrandom, UEFI targets only |
 | wasip2, wit-bindgen | 1.0.4+wasi-0.2.12, 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | getrandom, WASI targets only |
-| nc_common, nc_hash, nc_kdf, nc_aead, nc_x25519, nc_ecdh, nc_hybrid, nc_keys | 0.1.0 | MIT | path (`../../src_rust`) |
-| nc_mlkem, nc_mldsa, nc_slhdsa | 0.1.0 | Apache-2.0 OR ISC OR MIT | path (nc_mlkem through nc_hybrid) |
+| nc_common, nc_hash, nc_kdf, nc_aead, nc_x25519, nc_ecdh, nc_hybrid, nc_keys | 0.1.1 | MIT | path (`../../src_rust`) |
+| nc_mlkem, nc_mldsa, nc_slhdsa | 0.1.1 | Apache-2.0 OR ISC OR MIT | path (nc_mlkem through nc_hybrid) |
 
 On Windows the library build contains no platform crate at all (getrandom calls the system
 directly). No cryptography of rustls, ring or aws-lc-rs is compiled into the library build.

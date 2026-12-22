@@ -55,35 +55,35 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "nc_aead"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nc_common",
 ]
 
 [[package]]
 name = "nc_common"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.3.4",
 ]
 
 [[package]]
 name = "nc_ecdh"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nc_common",
 ]
 
 [[package]]
 name = "nc_hash"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nc_common",
 ]
 
 [[package]]
 name = "nc_hybrid"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nc_common",
  "nc_ecdh",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "nc_kdf"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nc_common",
  "nc_hash",
@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "nc_keys"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nc_common",
  "nc_mldsa",
@@ -110,21 +110,21 @@ dependencies = [
 
 [[package]]
 name = "nc_mldsa"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nc_common",
 ]
 
 [[package]]
 name = "nc_mlkem"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nc_common",
 ]
 
 [[package]]
 name = "nc_rustls"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nc_aead",
  "nc_common",
@@ -141,14 +141,14 @@ dependencies = [
 
 [[package]]
 name = "nc_slhdsa"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nc_common",
 ]
 
 [[package]]
 name = "nc_x25519"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nc_common",
 ]

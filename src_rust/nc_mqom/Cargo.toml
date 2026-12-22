@@ -1,6 +1,6 @@
 [package]
 name = "nc_mqom"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Native Rust port of the MQOM (round-3, v3.0.0) signature scheme of libnewciphers."
 license = "MIT"

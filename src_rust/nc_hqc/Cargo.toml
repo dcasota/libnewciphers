@@ -1,6 +1,6 @@
 [package]
 name = "nc_hqc"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Native Rust port of libnewciphers HQC (HQC-1, HQC-3, HQC-5; HQC reference implementation v5.1.1)."
 license = "MIT"

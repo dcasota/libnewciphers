@@ -1,6 +1,6 @@
 [package]
 name = "nc_wgcm"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Native Rust port of libnewciphers wGCM (provisional wide GCM over Rijndael-256; profiles WGHASH, DGGP, AVANZI)."
 license = "MIT"

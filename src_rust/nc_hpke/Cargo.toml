@@ -1,6 +1,6 @@
 [package]
 name = "nc_hpke"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "libnewciphers HPKE: RFC 9180 (Base, PSK, Auth, AuthPSK) and, PROVISIONAL, the post-quantum KEMs and one-stage KDFs of draft-ietf-hpke-pq-05."
 license = "MIT"

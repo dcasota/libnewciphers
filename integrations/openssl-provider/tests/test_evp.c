@@ -181,7 +181,7 @@ static void test_provider(void)
     params[4] = OSSL_PARAM_construct_end();
     CHECK(OSSL_PROVIDER_get_params(ncprov, params));
     CHECK(name != NULL && strcmp(name, "libnewciphers provider") == 0);
-    CHECK(version != NULL && strcmp(version, "0.1.0") == 0);
+    CHECK(version != NULL && strcmp(version, "0.1.1") == 0);
     CHECK(buildinfo != NULL && strstr(buildinfo, "OpenSSL") != NULL);
     CHECK(status == 1);
     CHECK(OSSL_PROVIDER_available(libctx, "ncprovider"));

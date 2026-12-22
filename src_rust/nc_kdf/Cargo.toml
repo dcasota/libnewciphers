@@ -1,6 +1,6 @@
 [package]
 name = "nc_kdf"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "libnewciphers HMAC (FIPS 198-1 / RFC 2104) and HKDF (RFC 5869) over the hash functions of nc_hash."
 license = "MIT"

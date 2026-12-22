@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(libnewciphers VERSION 0.1.0 LANGUAGES C)
+project(libnewciphers VERSION 0.1.1 LANGUAGES C)
 
 # Is this the top-level project, or was it pulled in with add_subdirectory() / FetchContent?
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)

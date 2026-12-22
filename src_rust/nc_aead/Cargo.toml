@@ -1,6 +1,6 @@
 [package]
 name = "nc_aead"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Native Rust port of libnewciphers nc_aead: AES-GCM (SP 800-38D), ChaCha20-Poly1305 (RFC 8439), AES Key Wrap KW/KWP (SP 800-38F, RFC 3394, RFC 5649), nonce helper."
 license = "MIT"
