@@ -2993,7 +2993,9 @@ memory operand is the input pointer, the state pointer, the address of `K256` or
 pointer plus a constant or a counter. Checked locally (MinGW GCC 13.2, clang 16; `-O0`, `-O1`,
 `-O2`, `-O3`, `-Os`): x86-64 COFF and Mach-O, AArch64 ELF, Mach-O and COFF. The ctest is
 registered wherever the hardware compression is compiled (GCC or clang, x86-64 or AArch64) and
-Python 3 and a disassembler are found; `NC_HASH_REQUIRE_DISASM_AUDIT=ON` makes their absence a
+Python 3 and a disassembler are found, except in sanitizer builds (`-fsanitize=` in `CMAKE_C_FLAGS`:
+AddressSanitizer adds a shadow-memory load and a branch to every access, so the code would not
+be that of a normal build; the first CI run of the audit flagged exactly these in the ASan job); `NC_HASH_REQUIRE_DISASM_AUDIT=ON` makes their absence a
 configuration error. The C jobs of `ci` (GCC and clang on linux-x86_64, GCC on linux-arm64,
 MinGW GCC on windows-x86_64) and the six zig builds of the release workflow
 (`tools/release/build.sh`, `NC_REQUIRE_DISASM_AUDIT`, default `ON`) set it, so there the

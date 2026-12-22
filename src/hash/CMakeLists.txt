@@ -54,7 +54,15 @@ if(NC_BUILD_TESTS)
       list(APPEND _nc_objdump_names llvm-objdump-${_v})
     endforeach()
     find_program(NC_HASH_OBJDUMP NAMES ${_nc_objdump_names} objdump)
-    if(Python3_Interpreter_FOUND AND NC_HASH_OBJDUMP)
+    # A sanitizer adds its own checks to the function (AddressSanitizer: a shadow-memory load
+    # and a branch for every access, both depending on the pointer), so the audited code would
+    # not be the code of a normal build. Such builds leave the test out.
+    if(CMAKE_C_FLAGS MATCHES "-fsanitize=")
+      if(NC_HASH_REQUIRE_DISASM_AUDIT)
+        message(FATAL_ERROR "nc_hash: NC_HASH_REQUIRE_DISASM_AUDIT=ON cannot be met with -fsanitize= in CMAKE_C_FLAGS")
+      endif()
+      message(STATUS "nc_hash: test hash_hw_disasm not registered (sanitizer instrumentation in CMAKE_C_FLAGS)")
+    elseif(Python3_Interpreter_FOUND AND NC_HASH_OBJDUMP)
       add_test(NAME hash_hw_disasm
                COMMAND ${Python3_EXECUTABLE} -I ${NC_ROOT_DIR}/tools/ct/disasm_audit.py
                        ${NC_HASH_OBJDUMP} $<TARGET_FILE:nc_hash>)
