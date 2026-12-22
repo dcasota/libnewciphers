@@ -1,6 +1,34 @@
 /* ncprovider - key management (OSSL_OP_KEYMGMT) for every algorithm. */
 #include "ncprov.h"
 
+/* CMS KEMRecipientInfo (RFC 9629) for ML-KEM keys: OpenSSL 3.6 and later ask the key which
+ * RecipientInfo type it supports and for the default key-derivation function. Offered, like
+ * OpenSSL's own ML-KEM key management, only when the headers have the two parameter names and
+ * CMS is not disabled. */
+#if defined(OSSL_PKEY_PARAM_CMS_RI_TYPE) && defined(OSSL_PKEY_PARAM_CMS_KEMRI_KDF_ALGORITHM)
+# include <openssl/opensslconf.h>
+# ifndef OPENSSL_NO_CMS
+#  include <openssl/cms.h>
+#  define NCPROV_HAVE_KEMRI 1
+# endif
+#endif
+
+#ifdef NCPROV_HAVE_KEMRI
+/* DER AlgorithmIdentifier of id-alg-hkdf-with-sha256 (1.2.840.113549.1.9.16.3.28, RFC 8619),
+ * parameters absent: SEQUENCE { OID }. The same bytes as OpenSSL's ML-KEM
+ * (providers/implementations/keymgmt/ml_kem_kmgmt.c, ossl_der_oid_id_alg_hkdf_with_sha256);
+ * the evp test compares them. */
+static const unsigned char kemri_kdf_hkdf_sha256[] = {
+    0x30, 0x0d, 0x06, 0x0b, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x03, 0x1c
+};
+
+static int km_is_mlkem(const NCPROV_ALG *alg)
+{
+    return alg->keys_alg == NC_KEYS_ALG_MLKEM_512 || alg->keys_alg == NC_KEYS_ALG_MLKEM_768
+           || alg->keys_alg == NC_KEYS_ALG_MLKEM_1024;
+}
+#endif
+
 typedef struct {
     NCPROV_CTX *provctx;
     const NCPROV_ALG *alg;
@@ -56,24 +84,44 @@ static int km_validate(const void *keydata, int selection, int checktype)
 
 /* ---- parameters ---- */
 
-static const OSSL_PARAM km_gettable[] = {
-    OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL),
-    OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
 #ifdef OSSL_PKEY_PARAM_SECURITY_CATEGORY /* OpenSSL >= 3.6 */
-    OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_CATEGORY, NULL),
+# define NCPROV_KM_GETTABLE_CATEGORY OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_CATEGORY, NULL),
+#else
+# define NCPROV_KM_GETTABLE_CATEGORY
 #endif
-    OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL),
-    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0),
-    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, NULL, 0),
-    OSSL_PARAM_octet_string(NCPROV_PKEY_PARAM_SEED, NULL, 0),
-    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0),
+#define NCPROV_KM_GETTABLE_COMMON                                                            \
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL),                                              \
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),                                     \
+    NCPROV_KM_GETTABLE_CATEGORY                                                              \
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL),                                          \
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0),                               \
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, NULL, 0),                              \
+    OSSL_PARAM_octet_string(NCPROV_PKEY_PARAM_SEED, NULL, 0),                                \
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0),                    \
     OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_MANDATORY_DIGEST, NULL, 0),
+
+static const OSSL_PARAM km_gettable[] = {
+    NCPROV_KM_GETTABLE_COMMON
     OSSL_PARAM_END
 };
 
-static const OSSL_PARAM *km_gettable_params(void *provctx)
+#ifdef NCPROV_HAVE_KEMRI
+static const OSSL_PARAM km_gettable_mlkem[] = {
+    NCPROV_KM_GETTABLE_COMMON
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_CMS_RI_TYPE, NULL),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_CMS_KEMRI_KDF_ALGORITHM, NULL, 0),
+    OSSL_PARAM_END
+};
+#endif
+
+static const OSSL_PARAM *km_gettable_params(size_t idx)
 {
-    (void)provctx;
+#ifdef NCPROV_HAVE_KEMRI
+    if (km_is_mlkem(&ncprov_algs[idx]))
+        return km_gettable_mlkem;
+#else
+    (void)idx;
+#endif
     return km_gettable;
 }
 
@@ -121,6 +169,19 @@ static int km_get_params(void *keydata, OSSL_PARAM params[])
         && (p = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_MANDATORY_DIGEST)) != NULL
         && !OSSL_PARAM_set_utf8_string(p, ""))
         return 0;
+#ifdef NCPROV_HAVE_KEMRI
+    /* CMS: an ML-KEM key is used through KEMRecipientInfo, by default with HKDF-SHA256 (the
+     * values of OpenSSL's own ML-KEM). Not offered for the other KEMs: no CMS specification. */
+    if (km_is_mlkem(alg)) {
+        if ((p = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_CMS_RI_TYPE)) != NULL
+            && !OSSL_PARAM_set_int(p, CMS_RECIPINFO_KEM))
+            return 0;
+        if ((p = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_CMS_KEMRI_KDF_ALGORITHM)) != NULL
+            && !OSSL_PARAM_set_octet_string(p, kemri_kdf_hkdf_sha256,
+                                            sizeof(kemri_kdf_hkdf_sha256)))
+            return 0;
+    }
+#endif
     return 1;
 }
 
@@ -370,7 +431,7 @@ static void *km_dup(const void *keydata, int selection)
     return NULL;
 }
 
-/* ---- one dispatch table per algorithm (only new and gen_init differ) ---- */
+/* ---- one dispatch table per algorithm (only new, gen_init and gettable_params differ) ---- */
 
 #define NCPROV_KEYMGMT(idx, id, names)                                                       \
     static void *km_new_##id(void *provctx)                                                  \
@@ -381,6 +442,11 @@ static void *km_dup(const void *keydata, int selection)
     {                                                                                        \
         return km_gen_init(provctx, idx, selection, params);                                 \
     }                                                                                        \
+    static const OSSL_PARAM *km_gettable_params_##id(void *provctx)                          \
+    {                                                                                        \
+        (void)provctx;                                                                       \
+        return km_gettable_params(idx);                                                      \
+    }                                                                                        \
     static const OSSL_DISPATCH km_functions_##id[] = {                                       \
         { OSSL_FUNC_KEYMGMT_NEW, (void (*)(void))km_new_##id },                              \
         { OSSL_FUNC_KEYMGMT_FREE, (void (*)(void))km_free },                                 \
@@ -388,7 +454,7 @@ static void *km_dup(const void *keydata, int selection)
         { OSSL_FUNC_KEYMGMT_MATCH, (void (*)(void))km_match },                               \
         { OSSL_FUNC_KEYMGMT_VALIDATE, (void (*)(void))km_validate },                         \
         { OSSL_FUNC_KEYMGMT_GET_PARAMS, (void (*)(void))km_get_params },                     \
-        { OSSL_FUNC_KEYMGMT_GETTABLE_PARAMS, (void (*)(void))km_gettable_params },           \
+        { OSSL_FUNC_KEYMGMT_GETTABLE_PARAMS, (void (*)(void))km_gettable_params_##id },      \
         { OSSL_FUNC_KEYMGMT_SET_PARAMS, (void (*)(void))km_set_params },                     \
         { OSSL_FUNC_KEYMGMT_SETTABLE_PARAMS, (void (*)(void))km_settable_params },           \
         { OSSL_FUNC_KEYMGMT_GEN_INIT, (void (*)(void))km_gen_init_##id },                    \
