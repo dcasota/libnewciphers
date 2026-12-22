@@ -232,8 +232,8 @@ verdict.
   reduction by a masked select with a barrier on the mask.
 - **Comparisons**: tags and KW initial values are compared by accumulating XOR differences over
   the whole value; the result is reduced to one bit without a branch. That bit is the only thing
-  marked public (`NC_CT_DECLASSIFY`): `nc_aead.c` lines 482 (GCM), 833 (ChaCha20-Poly1305), 946
-  (KW), 1034 (KWP verdict) and 1042 (KWP plaintext length, after acceptance: it is an output).
+  marked public (`NC_CT_DECLASSIFY`): `nc_aead.c` lines 489 (GCM), 840 (ChaCha20-Poly1305), 953
+  (KW), 1041 (KWP verdict) and 1049 (KWP plaintext length, after acceptance: it is an output).
 - **KWP padding check**: the length field is secret until the verdict is known, so the padding is
   tested over the last eight bytes with a mask `index >= length` instead of a loop bounded by the
   length.
