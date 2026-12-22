@@ -8,6 +8,10 @@
 #include <string.h>
 #include "plat_local.h"
 #include "sha2_api.h"
+/* libnewciphers: the hardware SHA-256 compression of nc_hash (SHA-NI on x86-64, the ARMv8
+ * SHA-256 instructions on AArch64), chosen at run time; see sha2_256_compress() below and
+ * src/slhdsa/README.md, "What was vendored / changed". */
+#include "nc_hash_internal.h"
 
 #ifdef SLH_EXPERIMENTAL
 uint64_t sha2_256_compress_count = 0; /* instrumentation */
@@ -31,7 +35,9 @@ uint64_t sha2_256_compress_count = 0; /* instrumentation */
           (ror32(xe, 17) ^ ror32(xe, 19) ^ (xe >> 10));     \
   }
 
-void sha2_256_compress(void *v)
+/* libnewciphers: upstream's portable compression, renamed from sha2_256_compress() and made
+ * static; its body is unchanged. sha2_256_compress() is now the selector after it. */
+static void sha2_256_compress_portable(void *v)
 {
   /* 4.2.2 SHA-224 and SHA-256 Constants */
 
@@ -138,6 +144,39 @@ void sha2_256_compress(void *v)
   sp[5] = rev8_be32(sp[5] + f);
   sp[6] = rev8_be32(sp[6] + g);
   sp[7] = rev8_be32(sp[7] + h);
+}
+
+/* libnewciphers: the compression function of every SHA-256 computation of slhdsa-c (the
+ * incremental functions below and the WOTS+ chains, PRF and F of slh_sha2.c call it directly).
+ * The state v is upstream's: the chaining value as eight big-endian words, followed by the
+ * 64-byte block. Where nc_hash selects its hardware compression (the same test as for nc_hash
+ * itself, nc_cpu_has() at every call; NC_CPU_DISABLE=sha_ni,sha2 or -DNC_HASH_HWACCEL=OFF give
+ * the portable code), the chaining value is turned into native words in place, compressed by
+ * nc_hash's sha256_hw_blocks() and turned back; otherwise it is restored and upstream's
+ * portable code runs. Both give the same result for every state, so the choice may differ from
+ * one call to the next. No copy of the state is made; the only branch is on the CPU feature set. */
+void sha2_256_compress(void *v)
+{
+  uint32_t *sp = (uint32_t *)v;
+  int i;
+
+  for (i = 0; i < 8; i++)
+  {
+    sp[i] = rev8_be32(sp[i]);
+  }
+  if (nc_hash_internal_sha256_hw_compress(sp, (const uint8_t *)(sp + 8), 1))
+  {
+    for (i = 0; i < 8; i++)
+    {
+      sp[i] = rev8_be32(sp[i]);
+    }
+    return;
+  }
+  for (i = 0; i < 8; i++)
+  {
+    sp[i] = rev8_be32(sp[i]);
+  }
+  sha2_256_compress_portable(v);
 }
 
 /* initialize */
