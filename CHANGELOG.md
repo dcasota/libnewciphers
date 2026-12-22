@@ -60,8 +60,15 @@ The full list of commits is on the release page of each version.
   the review of OpenSSL's commits of 2024-12-20 to 2026-12-18. `tools/ci/check-tree.sh` (check
   7) now fails when a pin in `upstreams.yml` and the README it cites disagree, or a vendored
   directory has no pin. First runs (`docs/reviews/upstream-drift/2026-12-22.md`): OpenSSL
-  `master` up to 2026-12-22 and mlkem-native since v2.1.0 contain no fix that libnewciphers
-  lacks. (PR #29)
+  `master` up to 2026-12-22, mlkem-native and mldsa-native since v2.1.0, faest-ref since
+  v3.1.0 and the-sqisign since the pin contain no fix that applies to the code built here;
+  mqom-v3 since v3.0.0 has three (a fail-open error macro reachable on an allocation failure,
+  a constant-time expression, stack wipes of secret seeds), proposed as local patches and since
+  ported (the MQOM entry of 0.1.1). `src/qruov/README.md` now names the pqov commit of
+  `portable/aes128_4r_ffs.*` (established by content) and the upstream UTC date of the QR-UOV
+  commit. (PR #29)
+- Tests: the Python Wycheproof test of ML-KEM checks the reason of each rejection (C error
+  code with the native backend, else the message), as the C and Rust tests do. (PR #29)
 
 ### Changed
 

@@ -301,9 +301,14 @@ def _cells(line):
     return [c.strip() for c in line.strip()[1:-1].split("|")]
 
 
+WATCH_KINDS = ("standing condition", "tracking")
+
+
 def load_ledger(root):
+    """Return (state, verdicts, watch) of the ledger; watch are the rows of "Watch items"."""
     path = os.path.join(root, LEDGER_REL)
-    state, verdicts, section = {}, [], None
+    state, verdicts, watch, section = {}, [], [], None
+    hdr_watch = ["ID", "Upstream", "Kind", "Trigger", "Condition or action", "Source", "State"]
     hdr_state = ["Upstream", "Last reviewed commit", "Reviewed on", "Range", "Findings"]
     hdr_verd = ["ID", "Upstream", "Commits", "Area", "Category", "Verdict", "Local evidence",
                 "Action", "State"]
@@ -342,11 +347,22 @@ def load_ledger(root):
                     raise ValueError("%s: local evidence is empty" % where)
                 verdicts.append({"id": cells[0], "upstream": cells[1], "commits": commits,
                                  "verdict": cells[5].strip("*"), "line": n})
-    ids = [v["id"] for v in verdicts]
+            elif section == "Watch items":
+                if cells == hdr_watch:
+                    continue
+                if len(cells) != len(hdr_watch):
+                    raise ValueError("%s: expected %d cells" % (where, len(hdr_watch)))
+                if cells[2] not in WATCH_KINDS:
+                    raise ValueError("%s: kind %r is not one of: %s" % (where, cells[2], "; ".join(WATCH_KINDS)))
+                if not (cells[0] and cells[3] and cells[4] and cells[6]):
+                    raise ValueError("%s: ID, trigger, condition and state are needed" % where)
+                watch.append({"id": cells[0], "upstream": cells[1], "kind": cells[2],
+                              "trigger": cells[3], "state": cells[6], "line": n})
+    ids = [v["id"] for v in verdicts] + [w["id"] for w in watch]
     dup = sorted(set(i for i in ids if ids.count(i) > 1))
     if dup:
         raise ValueError("%s: duplicate IDs %s" % (LEDGER_REL, ", ".join(dup)))
-    return state, verdicts
+    return state, verdicts, watch
 
 
 # ---------------------------------------------------------------------------------------------
@@ -425,35 +441,38 @@ def cmd_check(_args):
             if not any(d == c or d.startswith(c + "/") for c in covered):
                 problems.append("uncovered %s: vendored directory is in no pin's local_paths" % d)
     try:
-        state, verdicts = load_ledger(root)
+        state, verdicts, watch = load_ledger(root)
     except (ValueError, OSError) as e:
         problems.append("ledger    %s" % e)
-        state, verdicts = {}, []
+        state, verdicts, watch = {}, [], []
     names = set(u["name"] for u in ups)
     for k, v in state.items():
         if k not in names:
             problems.append("ledger    %s:%d: unknown upstream %s" % (LEDGER_REL, v["line"], k))
-    for v in verdicts:
+    for v in verdicts + watch:
         if v["upstream"] not in names:
             problems.append("ledger    %s:%d: unknown upstream %s" % (LEDGER_REL, v["line"], v["upstream"]))
     if problems:
         print("\n".join(problems))
         return 1
     print("upstream pins: %d upstreams, %d pins recorded where they cite, %d vendored directories "
-          "covered, ledger %d state rows and %d verdicts"
+          "covered, ledger %d state rows, %d verdicts and %d watch items"
           % (len(ups), npins, sum(1 for pt in roots for d in dirs if fnmatch.fnmatchcase(d, pt)),
-             len(state), len(verdicts)))
+             len(state), len(verdicts), len(watch)))
     return 0
 
 
 def cmd_list(_args):
     root = repo_root()
     ups, _ = load_upstreams()
-    state, verdicts = load_ledger(root)
+    state, verdicts, watch = load_ledger(root)
     for u in ups:
         st = state.get(u["name"])
         last = "last reviewed %s (%s)" % (st["commit"][:12], st["date"]) if st else "never reviewed"
         nv = sum(1 for v in verdicts if v["upstream"] == u["name"])
+        nw = sum(1 for w in watch if w["upstream"] == u["name"])
+        if nw:
+            last += "; %d watch item%s" % (nw, "" if nw == 1 else "s")
         if u["kind"] == "draft":
             print("%-22s draft      %s-%s; %s; %d verdicts" % (u["name"], u["draft"], u["rev"], last, nv))
             continue
@@ -650,7 +669,7 @@ def cmd_collect(args):
     else:
         git(None, "clone", "--quiet", "--bare", "--filter=blob:none", "--no-recurse-submodules",
             url, gitdir)
-    state, verdicts = load_ledger(root)
+    state, verdicts, watch_items = load_ledger(root)
     pin = next((p["commit"] for p in u["pins"] if "commit" in p), None)
     start = args.start or (state[u["name"]]["commit"] if u["name"] in state else pin)
     origin = "--from" if args.start else ("ledger" if u["name"] in state else "pin")
@@ -723,8 +742,14 @@ def cmd_collect(args):
                  "start is an ancestor of the head" if is_anc else
                  "START IS NOT AN ANCESTOR OF THE HEAD: the range lists the head's commits that the start lacks"),
              "", "Counts: " + ", ".join("%s %d" % kv for kv in counts.items()), "",
-             "Tags in the range: " + (", ".join(tags) if tags else "none"), "",
-             "| # | Commit | Date | Subject | Matched | Files | Ledger |", "|---|---|---|---|---|---|---|"]
+             "Tags in the range: " + (", ".join(tags) if tags else "none"), ""]
+    mine = [w for w in watch_items if w["upstream"] == u["name"]]
+    if mine:
+        lines += ["Watch items of the ledger for this upstream (check each against this range):", ""]
+        lines += ["- %s (%s): trigger %s; state %s" % (w["id"], w["kind"], w["trigger"], w["state"])
+                  for w in mine]
+        lines.append("")
+    lines += ["| # | Commit | Date | Subject | Matched | Files | Ledger |", "|---|---|---|---|---|---|---|"]
     k = 0
     for row in rows:
         if row["status"] != "candidate":
@@ -741,6 +766,8 @@ def cmd_collect(args):
         u["name"], start[:12], head[:12], origin, "" if is_anc else ", NOT AN ANCESTOR",
         ", ".join("%s %d" % kv for kv in counts.items())))
     print("tags in range: %s" % (", ".join(tags) if tags else "none"))
+    for w in mine:
+        print("watch item %s (%s): %s" % (w["id"], w["kind"], w["trigger"]))
     print("clone: %s" % gitdir)
     print("candidates: %s" % out)
     return 0
