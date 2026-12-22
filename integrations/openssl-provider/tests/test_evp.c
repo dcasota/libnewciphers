@@ -1,6 +1,7 @@
 /* ncprovider tests - provider loading, key management, KEM and signatures through EVP,
  * key encodings, and interoperability with OpenSSL's own ML-KEM / ML-DSA / SLH-DSA / hybrid
- * implementations (OpenSSL >= 3.5; skipped with a message on older versions); keys are
+ * implementations (OpenSSL >= 3.5; skipped with a message on older versions); ML-DSA external
+ * mu; CMS KEMRecipientInfo with ML-KEM keys (OpenSSL >= 3.6); keys are
  * immutable once they hold key material (EVP level, the key management functions called
  * directly, and under concurrency).
  *
@@ -13,6 +14,10 @@
 #include <openssl/encoder.h>
 #include <openssl/pem.h>
 #include <openssl/proverr.h>
+#include <openssl/x509.h>
+#ifndef OPENSSL_NO_CMS
+# include <openssl/cms.h>
+#endif
 
 #ifdef _WIN32
 # include <windows.h>
@@ -632,6 +637,223 @@ static void test_hybrid_interop(void)
     }
 }
 
+/* ---- 2a. CMS KEMRecipientInfo with ML-KEM keys (OpenSSL >= 3.6) ---- */
+
+#if defined(OSSL_PKEY_PARAM_CMS_RI_TYPE) && !defined(OPENSSL_NO_CMS)
+# define HAVE_KEMRI 1
+#else
+# define HAVE_KEMRI 0
+#endif
+
+static int gettable_has(const char *alg, const char *propq, const char *param)
+{
+    EVP_KEYMGMT *km = EVP_KEYMGMT_fetch(libctx, alg, propq);
+    const OSSL_PARAM *list = km != NULL ? EVP_KEYMGMT_gettable_params(km) : NULL;
+    int r = list != NULL && OSSL_PARAM_locate_const(list, param) != NULL;
+
+    EVP_KEYMGMT_free(km);
+    ERR_clear_error();
+    return r;
+}
+
+#if HAVE_KEMRI
+/* A certificate for the ML-KEM public key, signed by an EC P-256 key of the default provider.
+ * X509_set_pubkey() keeps the EVP_PKEY itself, so the encapsulation of CMS runs in the
+ * provider of pub. */
+static X509 *kem_cert(EVP_PKEY *pub, EVP_PKEY *ca, long serial)
+{
+    X509 *x = X509_new_ex(libctx, NULL);
+    X509_NAME *name = X509_NAME_new();
+    int ok = x != NULL && name != NULL
+             && X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
+                                           (const unsigned char *)"ncprovider KEM test", -1, -1, 0)
+             && X509_set_version(x, X509_VERSION_3)
+             && ASN1_INTEGER_set(X509_get_serialNumber(x), serial)
+             && X509_set_issuer_name(x, name) && X509_set_subject_name(x, name)
+             && X509_gmtime_adj(X509_getm_notBefore(x), 0)
+             && X509_gmtime_adj(X509_getm_notAfter(x), 3600L)
+             && X509_set_pubkey(x, pub) && X509_sign(x, ca, EVP_sha256()) > 0;
+
+    X509_NAME_free(name);
+    if (!ok) {
+        X509_free(x);
+        x = NULL;
+    }
+    return x;
+}
+
+/* EnvelopedData (AES-256-CBC) for the certificate, serialized to DER. propq: the property
+ * query of the CMS operation (which provider encapsulates, see kem_cert). The recipient info
+ * must be a KEMRecipientInfo with HKDF-SHA256 (the KDF the key reports). */
+static unsigned char *cms_encrypt_der(X509 *cert, const char *propq, const unsigned char *data,
+                                      size_t datalen, int *len)
+{
+    STACK_OF(X509) *certs = sk_X509_new_null();
+    EVP_CIPHER *cipher = EVP_CIPHER_fetch(libctx, "AES-256-CBC", DEF_PROP);
+    BIO *in = BIO_new_mem_buf(data, (int)datalen);
+    CMS_ContentInfo *cms = NULL;
+    STACK_OF(CMS_RecipientInfo) *ris;
+    CMS_RecipientInfo *ri;
+    X509_ALGOR *kdf;
+    const ASN1_OBJECT *kdf_obj = NULL;
+    unsigned char *der = NULL;
+    int ok = 0;
+
+    *len = 0;
+    if (certs != NULL && cipher != NULL && in != NULL && sk_X509_push(certs, cert) > 0)
+        cms = CMS_encrypt_ex(certs, in, cipher, CMS_BINARY, libctx, propq);
+    ris = cms != NULL ? CMS_get0_RecipientInfos(cms) : NULL;
+    ri = ris != NULL && sk_CMS_RecipientInfo_num(ris) == 1 ? sk_CMS_RecipientInfo_value(ris, 0)
+                                                           : NULL;
+    if (ri != NULL && CMS_RecipientInfo_type(ri) == CMS_RECIPINFO_KEM
+        && (kdf = CMS_RecipientInfo_kemri_get0_kdf_alg(ri)) != NULL) {
+        X509_ALGOR_get0(&kdf_obj, NULL, NULL, kdf);
+        ok = kdf_obj != NULL && OBJ_obj2nid(kdf_obj) == NID_HKDF_SHA256;
+    }
+    if (ok && (*len = i2d_CMS_ContentInfo(cms, &der)) <= 0) {
+        der = NULL;
+        *len = 0;
+    }
+    CMS_ContentInfo_free(cms);
+    BIO_free(in);
+    EVP_CIPHER_free(cipher);
+    sk_X509_free(certs);
+    return der;
+}
+
+/* Parse the DER in a CMS object of libctx / propq and decrypt with priv. */
+static int cms_decrypt_der(const unsigned char *der, int len, EVP_PKEY *priv, X509 *cert,
+                           const char *propq, const unsigned char *data, size_t datalen)
+{
+    CMS_ContentInfo *cms = CMS_ContentInfo_new_ex(libctx, propq);
+    const unsigned char *p = der;
+    BIO *out = BIO_new(BIO_s_mem());
+    char *got = NULL;
+    long gotlen;
+    int ok = 0;
+
+    if (cms != NULL && out != NULL && d2i_CMS_ContentInfo(&cms, &p, len) != NULL
+        && CMS_decrypt(cms, priv, cert, NULL, out, CMS_BINARY) == 1) {
+        gotlen = BIO_get_mem_data(out, &got);
+        ok = gotlen == (long)datalen && memcmp(got, data, datalen) == 0;
+    }
+    BIO_free(out);
+    CMS_ContentInfo_free(cms);
+    ERR_clear_error();
+    return ok;
+}
+#endif
+
+static void test_cms_kemri(void)
+{
+    static const char *const names[] = { "ML-KEM-512", "ML-KEM-768", "ML-KEM-1024" };
+    size_t i;
+
+    if (!HAVE_KEMRI) {
+        /* headers without the parameters (OpenSSL < 3.6, or no CMS): not offered */
+        for (i = 0; i < 3; i++) {
+            CHECK(!gettable_has(names[i], NC_PROP, "ri-type"));
+            CHECK(!gettable_has(names[i], NC_PROP, "kemri-kdf-alg"));
+        }
+        SKIP("CMS KEMRecipientInfo with ML-KEM needs OpenSSL >= 3.6 with CMS");
+        return;
+    }
+    if (OpenSSL_version_num() < 0x30600000L) {
+        SKIP("CMS KEMRecipientInfo: the module was built for OpenSSL >= 3.6, this is older");
+        return;
+    }
+#if HAVE_KEMRI
+    {
+        static const unsigned char data[] = "CMS KEMRecipientInfo through ncprovider's ML-KEM";
+        const size_t datalen = sizeof(data) - 1;
+        EVP_PKEY *ca = EVP_PKEY_Q_keygen(libctx, DEF_PROP, "EC", "P-256");
+        EVP_PKEY *hqc = t_keygen(libctx, "HQC-1", NC_PROP);
+        int ri = -1;
+
+        CHECK(ca != NULL);
+        /* other KEMs of this provider: no CMS specification, parameters not offered */
+        CHECK(!gettable_has("HQC-1", NC_PROP, OSSL_PKEY_PARAM_CMS_RI_TYPE));
+        CHECK(!gettable_has("X25519MLKEM768", NC_PROP, OSSL_PKEY_PARAM_CMS_RI_TYPE));
+        CHECK(hqc != NULL && !EVP_PKEY_get_int_param(hqc, OSSL_PKEY_PARAM_CMS_RI_TYPE, &ri));
+        EVP_PKEY_free(hqc);
+        for (i = 0; ca != NULL && i < 3; i++) {
+            EVP_PKEY *ours = t_keygen(libctx, names[i], NC_PROP), *native = NULL, *other;
+            X509 *cert_ours = NULL, *cert_native = NULL;
+            unsigned char kdf_o[64], kdf_n[64], *seed = NULL, *der = NULL;
+            size_t kdf_olen = 0, kdf_nlen = 0, seedlen = 0;
+            int derlen = 0, enc, dec;
+
+            CHECK(gettable_has(names[i], NC_PROP, OSSL_PKEY_PARAM_CMS_RI_TYPE));
+            CHECK(gettable_has(names[i], NC_PROP, OSSL_PKEY_PARAM_CMS_KEMRI_KDF_ALGORITHM));
+            CHECK(ours != NULL);
+            if (ours == NULL)
+                continue;
+            seed = get_raw(ours, "seed", &seedlen);
+            native = from_raw(names[i], DEF_PROP, NULL, 0, NULL, 0, seed, seedlen);
+            CHECK(native != NULL && t_is_from(native, "default"));
+            if (native == NULL)
+                goto next;
+
+            /* the same values as OpenSSL's own ML-KEM */
+            ri = -1;
+            CHECK(EVP_PKEY_get_int_param(ours, OSSL_PKEY_PARAM_CMS_RI_TYPE, &ri)
+                  && ri == CMS_RECIPINFO_KEM);
+            CHECK(EVP_PKEY_get_octet_string_param(ours, OSSL_PKEY_PARAM_CMS_KEMRI_KDF_ALGORITHM,
+                                                  kdf_o, sizeof(kdf_o), &kdf_olen)
+                  && EVP_PKEY_get_octet_string_param(native,
+                                                     OSSL_PKEY_PARAM_CMS_KEMRI_KDF_ALGORITHM,
+                                                     kdf_n, sizeof(kdf_n), &kdf_nlen)
+                  && kdf_olen == kdf_nlen && memcmp(kdf_o, kdf_n, kdf_olen) == 0);
+
+            /* one certificate (same issuer and serial) per implementation of the public key */
+            cert_ours = kem_cert(ours, ca, (long)(10 + i));
+            cert_native = kem_cert(native, ca, (long)(10 + i));
+            CHECK(cert_ours != NULL && cert_native != NULL);
+            if (cert_ours == NULL || cert_native == NULL)
+                goto next;
+
+            /* encapsulation here, decapsulation by OpenSSL */
+            enc = t_stat(ncprov, "nc-encaps-count");
+            der = cms_encrypt_der(cert_ours, NC_PREF, data, datalen, &derlen);
+            CHECK(der != NULL && t_stat(ncprov, "nc-encaps-count") == enc + 1);
+            dec = t_stat(ncprov, "nc-decaps-count");
+            CHECK(der != NULL
+                  && cms_decrypt_der(der, derlen, native, cert_native, DEF_PROP, data, datalen));
+            CHECK(t_stat(ncprov, "nc-decaps-count") == dec);
+            /* ... and by this provider */
+            CHECK(der != NULL
+                  && cms_decrypt_der(der, derlen, ours, cert_ours, NC_PREF, data, datalen));
+            CHECK(t_stat(ncprov, "nc-decaps-count") == dec + 1);
+            OPENSSL_free(der);
+
+            /* encapsulation by OpenSSL, decapsulation here */
+            enc = t_stat(ncprov, "nc-encaps-count");
+            der = cms_encrypt_der(cert_native, DEF_PROP, data, datalen, &derlen);
+            CHECK(der != NULL && t_stat(ncprov, "nc-encaps-count") == enc);
+            dec = t_stat(ncprov, "nc-decaps-count");
+            CHECK(der != NULL
+                  && cms_decrypt_der(der, derlen, ours, cert_ours, NC_PREF, data, datalen));
+            CHECK(t_stat(ncprov, "nc-decaps-count") == dec + 1);
+
+            /* another private key does not decrypt (ML-KEM's implicit rejection gives another
+             * secret, the key unwrap fails) */
+            other = t_keygen(libctx, names[i], NC_PROP);
+            CHECK(other != NULL && der != NULL
+                  && !cms_decrypt_der(der, derlen, other, cert_ours, NC_PREF, data, datalen));
+            EVP_PKEY_free(other);
+            OPENSSL_free(der);
+ next:
+            OPENSSL_clear_free(seed, seedlen);
+            X509_free(cert_ours);
+            X509_free(cert_native);
+            EVP_PKEY_free(native);
+            EVP_PKEY_free(ours);
+        }
+        EVP_PKEY_free(ca);
+    }
+#endif
+}
+
 /* ---- 3. signatures ---- */
 
 struct sig_info {
@@ -848,6 +1070,285 @@ static void test_sig_one(const struct sig_info *s)
     OPENSSL_clear_free(priv, privlen);
     EVP_PKEY_free(k);
     EVP_PKEY_free(pkey);
+}
+
+/* ---- 3a. ML-DSA external mu (FIPS 204 Algorithm 7 line 6; OpenSSL's "mu" parameter) ---- */
+
+#define MU_BYTES 64
+
+/* mu = SHAKE256(SHAKE256(pk, 64) || 0x00 || ctxlen || ctx || M, 64), computed here with
+ * OpenSSL's SHAKE256 and nothing of the provider or the library */
+static int mu_compute(EVP_PKEY *pkey, const unsigned char *ctxstr, size_t ctxlen,
+                      const unsigned char *m, size_t mlen, unsigned char mu[MU_BYTES])
+{
+    EVP_MD *shake = EVP_MD_fetch(libctx, "SHAKE256", DEF_PROP);
+    EVP_MD_CTX *md = EVP_MD_CTX_new();
+    unsigned char tr[64], hdr[2];
+    unsigned char *pub = NULL;
+    size_t publen = 0;
+    int ok = 0;
+
+    hdr[0] = 0;
+    hdr[1] = (unsigned char)ctxlen;
+    pub = get_raw(pkey, OSSL_PKEY_PARAM_PUB_KEY, &publen);
+    if (shake != NULL && md != NULL && pub != NULL && ctxlen <= 255
+        && EVP_DigestInit_ex2(md, shake, NULL) && EVP_DigestUpdate(md, pub, publen)
+        && EVP_DigestFinalXOF(md, tr, sizeof(tr))
+        && EVP_DigestInit_ex2(md, shake, NULL) && EVP_DigestUpdate(md, tr, sizeof(tr))
+        && EVP_DigestUpdate(md, hdr, 2) && (ctxlen == 0 || EVP_DigestUpdate(md, ctxstr, ctxlen))
+        && EVP_DigestUpdate(md, m, mlen) && EVP_DigestFinalXOF(md, mu, MU_BYTES))
+        ok = 1;
+    OPENSSL_free(pub);
+    EVP_MD_CTX_free(md);
+    EVP_MD_free(shake);
+    return ok;
+}
+
+/* EVP_PKEY_sign / EVP_PKEY_verify on tbs. msg_init: start with EVP_PKEY_sign_message_init /
+ * EVP_PKEY_verify_message_init (OpenSSL >= 3.4; the way OpenSSL documents external mu),
+ * otherwise with EVP_PKEY_sign_init_ex / EVP_PKEY_verify_init_ex. */
+#ifdef OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_INIT
+# define HAVE_MSG_INIT 1
+#else
+# define HAVE_MSG_INIT 0
+#endif
+static int pkey_signverify(EVP_PKEY *pkey, const char *propq, int msg_init, int verify,
+                           const OSSL_PARAM *params, const unsigned char *tbs, size_t tbslen,
+                           unsigned char **sig, size_t *siglen)
+{
+    EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_pkey(libctx, pkey, propq);
+    int ok = 0, rc = 0;
+
+    if (pctx == NULL)
+        return 0;
+    if (msg_init) {
+#if HAVE_MSG_INIT
+        EVP_SIGNATURE *alg = EVP_SIGNATURE_fetch(libctx, EVP_PKEY_get0_type_name(pkey), propq);
+
+        if (alg != NULL)
+            rc = verify ? EVP_PKEY_verify_message_init(pctx, alg, params)
+                        : EVP_PKEY_sign_message_init(pctx, alg, params);
+        EVP_SIGNATURE_free(alg);
+#endif
+    } else {
+        rc = verify ? EVP_PKEY_verify_init_ex(pctx, params) : EVP_PKEY_sign_init_ex(pctx, params);
+    }
+    if (rc > 0) {
+        if (verify) {
+            ok = EVP_PKEY_verify(pctx, *sig, *siglen, tbs, tbslen) == 1;
+        } else {
+            *sig = NULL;
+            if (EVP_PKEY_sign(pctx, NULL, siglen, tbs, tbslen) > 0
+                && (*sig = OPENSSL_malloc(*siglen)) != NULL
+                && EVP_PKEY_sign(pctx, *sig, siglen, tbs, tbslen) > 0) {
+                ok = 1;
+            } else {
+                OPENSSL_free(*sig);
+                *sig = NULL;
+            }
+        }
+    }
+    EVP_PKEY_CTX_free(pctx);
+    ERR_clear_error();
+    return ok;
+}
+
+static int sign_with(EVP_PKEY *pkey, const char *propq, int msg_init, const OSSL_PARAM *params,
+                     const unsigned char *tbs, size_t tbslen, unsigned char **sig,
+                     size_t *siglen)
+{
+    return pkey_signverify(pkey, propq, msg_init, 0, params, tbs, tbslen, sig, siglen);
+}
+
+static int verify_with(EVP_PKEY *pkey, const char *propq, int msg_init,
+                       const OSSL_PARAM *params, const unsigned char *tbs, size_t tbslen,
+                       unsigned char *sig, size_t siglen)
+{
+    return pkey_signverify(pkey, propq, msg_init, 1, params, tbs, tbslen, &sig, &siglen);
+}
+
+static int settable_has(const char *alg, const char *propq, const char *param)
+{
+    EVP_SIGNATURE *s = EVP_SIGNATURE_fetch(libctx, alg, propq);
+    const OSSL_PARAM *list = s != NULL ? EVP_SIGNATURE_settable_ctx_params(s) : NULL;
+    int r = list != NULL && OSSL_PARAM_locate_const(list, param) != NULL;
+
+    EVP_SIGNATURE_free(s);
+    ERR_clear_error();
+    return r;
+}
+
+static void test_mldsa_mu_one(const char *name)
+{
+    EVP_PKEY *pkey = t_keygen(libctx, name, NC_PROP), *native = NULL;
+    unsigned char mu[MU_BYTES], mu_ctx[MU_BYTES], big[MU_BYTES + 1];
+    unsigned char *sig = NULL, *sig2 = NULL, *seed = NULL;
+    size_t siglen = 0, sig2len = 0, seedlen = 0;
+    unsigned char ctxstr[] = "mu context";
+    int one = 1, zero = 0;
+    OSSL_PARAM p_mu[2], p_mu_det[3], p_det[2], p_ctx[2], p_mu_ctx[3];
+    EVP_MD_CTX *mctx;
+    EVP_PKEY_CTX *pctx;
+
+    p_mu[0] = OSSL_PARAM_construct_int("mu", &one);
+    p_mu[1] = OSSL_PARAM_construct_end();
+    p_mu_det[0] = OSSL_PARAM_construct_int("mu", &one);
+    p_mu_det[1] = OSSL_PARAM_construct_int("deterministic", &one);
+    p_mu_det[2] = OSSL_PARAM_construct_end();
+    p_det[0] = OSSL_PARAM_construct_int("deterministic", &one);
+    p_det[1] = OSSL_PARAM_construct_end();
+    p_ctx[0] = OSSL_PARAM_construct_octet_string("context-string", ctxstr,
+                                                 sizeof(ctxstr) - 1);
+    p_ctx[1] = OSSL_PARAM_construct_end();
+    /* the context string is ignored when mu is set (OpenSSL's documentation) */
+    p_mu_ctx[0] = p_ctx[0];
+    p_mu_ctx[1] = OSSL_PARAM_construct_int("mu", &one);
+    p_mu_ctx[2] = OSSL_PARAM_construct_end();
+
+    CHECK(settable_has(name, NC_PROP, "mu"));
+    CHECK(pkey != NULL);
+    if (pkey == NULL)
+        return;
+    CHECK(mu_compute(pkey, NULL, 0, msg, MSGLEN, mu));
+    CHECK(mu_compute(pkey, ctxstr, sizeof(ctxstr) - 1, msg, MSGLEN, mu_ctx));
+
+    /* a signature over an external mu is an ordinary signature of the message */
+    CHECK(sign_with(pkey, NC_PROP, 0, p_mu, mu, MU_BYTES, &sig, &siglen));
+    CHECK(sig != NULL && do_verify(pkey, NC_PROP, NULL, msg, MSGLEN, sig, siglen));
+    CHECK(sig != NULL && verify_with(pkey, NC_PROP, 0, p_mu, mu, MU_BYTES, sig, siglen));
+    CHECK(sig != NULL && !verify_with(pkey, NC_PROP, 0, NULL, mu, MU_BYTES, sig, siglen));
+    mu[5] ^= 0x01;
+    CHECK(sig != NULL && !verify_with(pkey, NC_PROP, 0, p_mu, mu, MU_BYTES, sig, siglen));
+    mu[5] ^= 0x01;
+    OPENSSL_free(sig);
+    sig = NULL;
+
+    /* with a context string: mu carries it; the parameter itself is ignored */
+    CHECK(sign_with(pkey, NC_PROP, 0, p_mu_ctx, mu_ctx, MU_BYTES, &sig, &siglen));
+    CHECK(sig != NULL && do_verify(pkey, NC_PROP, p_ctx, msg, MSGLEN, sig, siglen));
+    CHECK(sig != NULL && !do_verify(pkey, NC_PROP, NULL, msg, MSGLEN, sig, siglen));
+    OPENSSL_free(sig);
+    sig = NULL;
+
+    /* deterministic: the signature over mu is the signature over the message */
+    CHECK(sign_with(pkey, NC_PROP, 0, p_mu_det, mu, MU_BYTES, &sig, &siglen));
+    CHECK(do_sign(pkey, NC_PROP, p_det, msg, MSGLEN, &sig2, &sig2len));
+    CHECK(sig != NULL && sig2 != NULL && siglen == sig2len && memcmp(sig, sig2, siglen) == 0);
+    OPENSSL_free(sig2);
+    sig2 = NULL;
+
+    /* mu must be exactly 64 bytes */
+    memcpy(big, mu, MU_BYTES);
+    big[MU_BYTES] = 0;
+    CHECK(!sign_with(pkey, NC_PROP, 0, p_mu, mu, MU_BYTES - 1, &sig2, &sig2len));
+    CHECK(!sign_with(pkey, NC_PROP, 0, p_mu, big, MU_BYTES + 1, &sig2, &sig2len));
+    CHECK(!sign_with(pkey, NC_PROP, 0, p_mu, mu, 0, &sig2, &sig2len));
+    CHECK(sig != NULL && !verify_with(pkey, NC_PROP, 0, p_mu, mu, MU_BYTES - 1, sig, siglen));
+    CHECK(sig != NULL && !verify_with(pkey, NC_PROP, 0, p_mu, big, MU_BYTES + 1, sig, siglen));
+
+    /* a new init without the parameter signs the message again */
+    pctx = EVP_PKEY_CTX_new_from_pkey(libctx, pkey, NC_PROP);
+    CHECK(pctx != NULL && EVP_PKEY_sign_init_ex(pctx, p_mu) > 0
+          && EVP_PKEY_sign_init_ex(pctx, NULL) > 0
+          && EVP_PKEY_sign(pctx, NULL, &sig2len, mu, MU_BYTES) > 0
+          && (sig2 = OPENSSL_malloc(sig2len)) != NULL
+          && EVP_PKEY_sign(pctx, sig2, &sig2len, mu, MU_BYTES) > 0
+          && do_verify(pkey, NC_PROP, NULL, mu, MU_BYTES, sig2, sig2len));
+    EVP_PKEY_CTX_free(pctx);
+    OPENSSL_free(sig2);
+    sig2 = NULL;
+    /* mu = 0 given explicitly is the message again */
+    p_mu[0] = OSSL_PARAM_construct_int("mu", &zero);
+    CHECK(sign_with(pkey, NC_PROP, 0, p_mu, mu, MU_BYTES, &sig2, &sig2len)
+          && do_verify(pkey, NC_PROP, NULL, mu, MU_BYTES, sig2, sig2len));
+    OPENSSL_free(sig2);
+    sig2 = NULL;
+    p_mu[0] = OSSL_PARAM_construct_int("mu", &one);
+
+    /* one-shot EVP_DigestSign with mu; update/final with mu is refused (mu is not streamed) */
+    CHECK(do_sign(pkey, NC_PROP, p_mu, mu, MU_BYTES, &sig2, &sig2len)
+          && do_verify(pkey, NC_PROP, NULL, msg, MSGLEN, sig2, sig2len));
+    OPENSSL_free(sig2);
+    sig2 = NULL;
+    mctx = EVP_MD_CTX_new();
+    CHECK(mctx != NULL
+          && EVP_DigestSignInit_ex(mctx, NULL, NULL, libctx, NC_PROP, pkey, p_mu) > 0
+          && EVP_DigestSignUpdate(mctx, mu, MU_BYTES) <= 0);
+    EVP_MD_CTX_free(mctx);
+    ERR_clear_error();
+
+#if HAVE_MSG_INIT
+    /* the documented way: EVP_PKEY_sign_message_init with "mu" */
+    CHECK(sign_with(pkey, NC_PROP, 1, p_mu, mu, MU_BYTES, &sig2, &sig2len)
+          && do_verify(pkey, NC_PROP, NULL, msg, MSGLEN, sig2, sig2len)
+          && verify_with(pkey, NC_PROP, 1, p_mu, mu, MU_BYTES, sig2, sig2len)
+          && verify_with(pkey, NC_PROP, 1, NULL, msg, MSGLEN, sig2, sig2len));
+    OPENSSL_free(sig2);
+    sig2 = NULL;
+#endif
+
+    /* against OpenSSL's own ML-DSA, the same key pair (from the seed) */
+    if (t_native_has(libctx, name)) {
+        CHECK(settable_has(name, DEF_PROP, "mu"));
+        seed = get_raw(pkey, "seed", &seedlen);
+        native = seed != NULL ? from_raw(name, DEF_PROP, NULL, 0, NULL, 0, seed, seedlen) : NULL;
+        CHECK(native != NULL && t_is_from(native, "default"));
+        if (native != NULL) {
+            /* deterministic over mu: OpenSSL's signature is byte for byte this provider's */
+            CHECK(sign_with(native, DEF_PROP, 1, p_mu_det, mu, MU_BYTES, &sig2, &sig2len));
+            CHECK(sig != NULL && sig2 != NULL && siglen == sig2len
+                  && memcmp(sig, sig2, siglen) == 0);
+            OPENSSL_free(sig2);
+            sig2 = NULL;
+            /* hedged, both directions */
+            CHECK(sign_with(native, DEF_PROP, 1, p_mu, mu, MU_BYTES, &sig2, &sig2len)
+                  && do_verify(pkey, NC_PROP, NULL, msg, MSGLEN, sig2, sig2len)
+                  && verify_with(pkey, NC_PROP, 0, p_mu, mu, MU_BYTES, sig2, sig2len));
+            OPENSSL_free(sig2);
+            sig2 = NULL;
+            CHECK(sign_with(pkey, NC_PROP, 0, p_mu, mu, MU_BYTES, &sig2, &sig2len)
+                  && do_verify(native, DEF_PROP, NULL, msg, MSGLEN, sig2, sig2len)
+                  && verify_with(native, DEF_PROP, 1, p_mu, mu, MU_BYTES, sig2, sig2len));
+            OPENSSL_free(sig2);
+            sig2 = NULL;
+            /* OpenSSL refuses the wrong length too */
+            CHECK(!sign_with(native, DEF_PROP, 1, p_mu, mu, MU_BYTES - 1, &sig2, &sig2len));
+        }
+    }
+    OPENSSL_free(sig);
+    OPENSSL_free(sig2);
+    OPENSSL_clear_free(seed, seedlen);
+    EVP_PKEY_free(native);
+    EVP_PKEY_free(pkey);
+}
+
+static void test_mldsa_mu(void)
+{
+    static const char *const names[] = { "ML-DSA-44", "ML-DSA-65", "ML-DSA-87" };
+    EVP_PKEY *slh;
+    unsigned char *sig = NULL, tbs[MU_BYTES];
+    size_t siglen = 0, i;
+    int one = 1;
+    OSSL_PARAM p_mu[2];
+
+    for (i = 0; i < 3; i++)
+        test_mldsa_mu_one(names[i]);
+    if (!t_native_has(libctx, "ML-DSA-65"))
+        SKIP("external mu against OpenSSL's own ML-DSA needs OpenSSL >= 3.5");
+    if (!HAVE_MSG_INIT)
+        SKIP("EVP_PKEY_sign_message_init needs OpenSSL >= 3.4");
+
+    /* SLH-DSA has no mu: not offered, and set anyway it changes nothing (as OpenSSL's) */
+    CHECK(!settable_has("SLH-DSA-SHA2-128f", NC_PROP, "mu"));
+    slh = t_keygen(libctx, "SLH-DSA-SHA2-128f", NC_PROP);
+    for (i = 0; i < sizeof(tbs); i++)
+        tbs[i] = (unsigned char)i;
+    p_mu[0] = OSSL_PARAM_construct_int("mu", &one);
+    p_mu[1] = OSSL_PARAM_construct_end();
+    CHECK(slh != NULL && sign_with(slh, NC_PROP, 0, p_mu, tbs, sizeof(tbs), &sig, &siglen)
+          && do_verify(slh, NC_PROP, NULL, tbs, sizeof(tbs), sig, siglen));
+    OPENSSL_free(sig);
+    EVP_PKEY_free(slh);
 }
 
 /* ---- 4. threads: shared keys, many contexts ---- */
@@ -1540,8 +2041,10 @@ int main(int argc, char **argv)
     test_kem_shares();
     test_mlkem_interop();
     test_hybrid_interop();
+    test_cms_kemri();
     for (i = 0; i < N_SIGS; i++)
         test_sig_one(&sigs[i]);
+    test_mldsa_mu();
     test_threads();
     test_security_category();
     test_immutable_shares();

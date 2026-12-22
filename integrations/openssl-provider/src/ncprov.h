@@ -36,7 +36,12 @@
 #ifndef OSSL_SIGNATURE_PARAM_DETERMINISTIC
 # define OSSL_SIGNATURE_PARAM_DETERMINISTIC "deterministic"
 #endif
+#ifndef OSSL_SIGNATURE_PARAM_MU /* OpenSSL >= 3.5 */
+# define OSSL_SIGNATURE_PARAM_MU "mu"
+#endif
 #define NCPROV_PKEY_PARAM_SEED "seed" /* OSSL_PKEY_PARAM_ML_KEM_SEED / OSSL_PKEY_PARAM_ML_DSA_SEED */
+/* ML-DSA external mu (FIPS 204 Algorithm 7 line 6): 64 bytes */
+#define NCPROV_MU_BYTES 64
 
 /* Reason code for an attempt to change a key that already holds key material. OpenSSL has a
  * code of its own for this since the release that made its post-quantum keys immutable;
@@ -112,6 +117,10 @@ typedef struct ncprov_alg {
                     const uint8_t *ctx, size_t ctxlen, const uint8_t *sk);
     int (*verify)(const uint8_t *sig, size_t siglen, const uint8_t *m, size_t mlen,
                   const uint8_t *ctx, size_t ctxlen, const uint8_t *pk);
+    /* signature from an external mu (NCPROV_MU_BYTES); NULL: the scheme has no mu (SLH-DSA) */
+    int (*sign_mu)(uint8_t *sig, size_t *siglen, const uint8_t *mu, const uint8_t *sk);
+    int (*sign_mu_det)(uint8_t *sig, size_t *siglen, const uint8_t *mu, const uint8_t *sk);
+    int (*verify_mu)(const uint8_t *sig, size_t siglen, const uint8_t *mu, const uint8_t *pk);
 } NCPROV_ALG;
 
 extern const NCPROV_ALG ncprov_algs[];
@@ -178,10 +187,11 @@ extern const OSSL_ALGORITHM ncprov_decoder_algs[];
     X(7, x25519mlkem768, "X25519MLKEM768") \
     X(8, secp256r1mlkem768, "SecP256r1MLKEM768") \
     X(9, secp384r1mlkem1024, "SecP384r1MLKEM1024")
-#define NCPROV_SIG_LIST(X) \
+#define NCPROV_MLDSA_LIST(X) \
     X(10, mldsa44, "ML-DSA-44:MLDSA44:2.16.840.1.101.3.4.3.17:id-ml-dsa-44") \
     X(11, mldsa65, "ML-DSA-65:MLDSA65:2.16.840.1.101.3.4.3.18:id-ml-dsa-65") \
-    X(12, mldsa87, "ML-DSA-87:MLDSA87:2.16.840.1.101.3.4.3.19:id-ml-dsa-87") \
+    X(12, mldsa87, "ML-DSA-87:MLDSA87:2.16.840.1.101.3.4.3.19:id-ml-dsa-87")
+#define NCPROV_SLHDSA_LIST(X) \
     X(13, slh_sha2_128s, "SLH-DSA-SHA2-128s:id-slh-dsa-sha2-128s:2.16.840.1.101.3.4.3.20") \
     X(14, slh_sha2_128f, "SLH-DSA-SHA2-128f:id-slh-dsa-sha2-128f:2.16.840.1.101.3.4.3.21") \
     X(15, slh_sha2_192s, "SLH-DSA-SHA2-192s:id-slh-dsa-sha2-192s:2.16.840.1.101.3.4.3.22") \
@@ -194,6 +204,7 @@ extern const OSSL_ALGORITHM ncprov_decoder_algs[];
     X(22, slh_shake_192f, "SLH-DSA-SHAKE-192f:id-slh-dsa-shake-192f:2.16.840.1.101.3.4.3.29") \
     X(23, slh_shake_256s, "SLH-DSA-SHAKE-256s:id-slh-dsa-shake-256s:2.16.840.1.101.3.4.3.30") \
     X(24, slh_shake_256f, "SLH-DSA-SHAKE-256f:id-slh-dsa-shake-256f:2.16.840.1.101.3.4.3.31")
+#define NCPROV_SIG_LIST(X) NCPROV_MLDSA_LIST(X) NCPROV_SLHDSA_LIST(X)
 #define NCPROV_ALG_COUNT 25
 #define NCPROV_KEM_LIST(X) NCPROV_MLKEM_LIST(X) NCPROV_EXTRA_LIST(X) NCPROV_TLSGROUP_LIST(X)
 #define NCPROV_ALL_LIST(X) NCPROV_KEM_LIST(X) NCPROV_SIG_LIST(X)
@@ -201,7 +212,8 @@ extern const OSSL_ALGORITHM ncprov_decoder_algs[];
 #define NCPROV_ENCODABLE_LIST(X) NCPROV_MLKEM_LIST(X) NCPROV_SIG_LIST(X)
 
 extern const OSSL_DISPATCH ncprov_kem_functions[];
-extern const OSSL_DISPATCH ncprov_signature_functions[];
+extern const OSSL_DISPATCH ncprov_mldsa_signature_functions[];
+extern const OSSL_DISPATCH ncprov_slhdsa_signature_functions[];
 
 /* capabilities (TLS-GROUP, TLS-SIGALG) */
 int ncprov_get_capabilities(void *provctx, const char *capability, OSSL_CALLBACK *cb, void *arg);

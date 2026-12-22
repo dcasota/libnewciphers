@@ -44,7 +44,8 @@ Not exposed:
 - The round-3 signature candidates (MAYO, UOV, QR-UOV, SNOVA, FAEST, MQOM, SDitH, SQIsign): they
   have no object identifiers and no TLS code points, and their parameter sets are still moving.
   They stay available through the C API of the library only.
-- HashML-DSA / HashSLH-DSA (pre-hash variants), external-mu signing.
+- HashML-DSA / HashSLH-DSA (pre-hash variants). (External mu for ML-DSA is exposed: the
+  signature parameter `mu`, see "Use".)
 - X-Wing and HQC as TLS groups (no final code points).
 - Symmetric algorithms, hashes, X25519 and ECDH on their own: OpenSSL's are used.
 
@@ -370,13 +371,46 @@ Parameters:
 | key (get, set) | `encoded-pub-key` | KEMs: the public key / TLS key share; setting it validates the peer's share. It can be set on an empty key only (see "Keys are immutable") |
 | key (get) | `bits`, `security-bits`, `max-size`, `mandatory-digest` (`""` for signature keys) | |
 | key (get) | `security-category` (int) | the NIST post-quantum security category, 1 to 5; only in a module built for OpenSSL >= 3.6 (see "Security category") |
+| key (get), ML-KEM only | `ri-type` (int), `kemri-kdf-alg` (DER) | CMS: the key is used through a KEMRecipientInfo (`CMS_RECIPINFO_KEM`, RFC 9629), by default with HKDF-SHA256; the values of OpenSSL's own ML-KEM. Only in a module built for OpenSSL >= 3.6 with CMS (see "CMS") |
 | signature context | `context-string` (0..255 bytes), `deterministic` (int) | FIPS 204 / FIPS 205 context string; deterministic variant instead of the hedged default |
+| signature context, ML-DSA only | `mu` (int) | external mu, with OpenSSL's semantics (OpenSSL >= 3.5, `EVP_SIGNATURE-ML-DSA(7)`): nonzero makes sign and verify take the 64-byte mu of FIPS 204 Algorithm 7 line 6 instead of the message; any other length is refused, the context string is ignored, update/final is refused. Every init starts with 0 |
 | signature context (get) | `algorithm-id` | DER AlgorithmIdentifier for X.509 |
 
 Signatures are the pure variants over the whole message: `EVP_DigestSignInit_ex(ctx, NULL, NULL,
 ...)` with **no digest name** (a digest name is refused), then `EVP_DigestSign` (one shot) or
 update/final. Update/final buffers the message in memory (limit 1 GiB), because these schemes
-cannot be driven by a running digest through this interface.
+cannot be driven by a running digest through this interface. `EVP_PKEY_sign_message_init()` /
+`EVP_PKEY_verify_message_init()` followed by `EVP_PKEY_sign()` / `EVP_PKEY_verify()` (OpenSSL
+>= 3.4; the only way OpenSSL's own ML-DSA and SLH-DSA offer) work as well, and so do
+`EVP_PKEY_sign_init()` / `EVP_PKEY_verify_init()` (they take the message, not a digest).
+
+External mu (ML-DSA): the signer computes mu = SHAKE256(SHAKE256(pk, 64) || 0x00 || len(ctx) ||
+ctx || M, 64) elsewhere (for example in an HSM front end) and signs it with `mu` = 1, exactly as
+OpenSSL documents it:
+
+```c
+int one = 1;
+OSSL_PARAM p[] = { OSSL_PARAM_int("mu", &one), OSSL_PARAM_END };
+EVP_PKEY_CTX *s = EVP_PKEY_CTX_new_from_pkey(libctx, key, "?provider=ncprovider");
+EVP_SIGNATURE *alg = EVP_SIGNATURE_fetch(libctx, "ML-DSA-65", "?provider=ncprovider");
+EVP_PKEY_sign_message_init(s, alg, p);
+EVP_PKEY_sign(s, sig, &siglen, mu, 64);          /* an ordinary ML-DSA signature of M */
+```
+
+The result verifies as a signature of M with the context string, by this provider and by
+OpenSSL's own ML-DSA; with `deterministic` = 1 it is byte for byte the signature of M. SLH-DSA
+has no mu: the parameter is not offered and, set anyway, ignored (as by OpenSSL's SLH-DSA).
+
+### CMS
+
+With OpenSSL 3.6 and later, CMS encrypts for a certificate with an ML-KEM public key through a
+KEMRecipientInfo (RFC 9629), `CMS_encrypt_ex()` and `CMS_decrypt()`. With an ML-KEM key of
+this provider the encapsulation or decapsulation runs here; the key reports the RecipientInfo type and the default KDF
+(HKDF-SHA256) through `ri-type` and `kemri-kdf-alg`, as OpenSSL's own ML-KEM does. The `evp`
+test encrypts and decrypts all three parameter sets in both directions against OpenSSL's ML-KEM
+(same key pair from the seed) with OpenSSL 3.6.5, 4.0.4 and 4.1.1. HQC, X-Wing and the TLS
+groups have no CMS specification and do not report the parameters. The `openssl cms` command
+itself was not run.
 
 Key files: private keys are written as unencrypted PKCS#8 in the **seed form** when the seed is
 known (the form RFC 9935 / RFC 9881 recommend), otherwise as the expanded key; all three forms

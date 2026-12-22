@@ -1016,6 +1016,15 @@ and the certificate validation. Details and the exact versions tested:
   convention for its own and not a statement of RFC 10024. X-Wing therefore reports 1 and
   X25519MLKEM768 reports 3 although both combine X25519 with ML-KEM-768. HQC and X-Wing are not final standards, and OpenSSL has no
   value to compare theirs with.
+- **ML-DSA external mu and CMS KEMRecipientInfo follow OpenSSL's own implementation**
+  (unreleased). The signature parameter `mu` (ML-DSA only) and the ML-KEM key parameters
+  `ri-type` and `kemri-kdf-alg` have OpenSSL's names, values and semantics as of OpenSSL 3.5
+  (mu) and 3.6 (CMS), read from OpenSSL's source and manual pages at the release tags; the
+  `evp` test compares them with OpenSSL's ML-DSA and ML-KEM (OpenSSL 3.5.10 and later for mu,
+  3.6.5 and later for CMS). The CMS parameters exist only in a module built for OpenSSL 3.6
+  or later with CMS. Not tested: `openssl cms` itself, CMS with other implementations than
+  OpenSSL, AuthEnvelopedData, a KDF other than the default HKDF-SHA256. Streaming a message
+  for an external mu (update/final with `mu` set) is refused, as by OpenSSL 3.6 and later.
 - **OpenSSL 3.0 and 3.1 have no provider signature algorithms in TLS.** ML-DSA and SLH-DSA
   certificates work there for X.509 and EVP, not in a handshake. The hybrid groups work
   from 3.0 on.

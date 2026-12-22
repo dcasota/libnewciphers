@@ -80,7 +80,7 @@ static int secp384r1mlkem1024_check_pk(const uint8_t *pk)
       1, 384 * (k),                                                                          \
       nc_mlkem_##ps##_keypair, nc_mlkem_##ps##_keypair_derand, NULL,                         \
       nc_mlkem_##ps##_check_pk, nc_mlkem_##ps##_check_sk,                                    \
-      nc_mlkem_##ps##_encaps, nc_mlkem_##ps##_decaps, NULL, NULL, NULL }
+      nc_mlkem_##ps##_encaps, nc_mlkem_##ps##_decaps, NULL, NULL, NULL, NULL, NULL, NULL }
 
 #define HQC(ps, sec)                                                                         \
     { "HQC-" #ps, "HQC-" #ps, "libnewciphers HQC-" #ps " (round-4 submission, draft FIPS 207)", \
@@ -88,7 +88,7 @@ static int secp384r1mlkem1024_check_pk(const uint8_t *pk)
       NC_HQC_##ps##_PUBLICKEYBYTES, NC_HQC_##ps##_SECRETKEYBYTES, 0,                         \
       NC_HQC_##ps##_CIPHERTEXTBYTES, NC_HQC_##ps##_BYTES, 0, 0,                              \
       nc_hqc_##ps##_keypair, NULL, NULL, NULL, NULL,                                         \
-      nc_hqc_##ps##_encaps, nc_hqc_##ps##_decaps, NULL, NULL, NULL }
+      nc_hqc_##ps##_encaps, nc_hqc_##ps##_decaps, NULL, NULL, NULL, NULL, NULL, NULL }
 
 #define TLSGROUP(NAME, lname, text, sec, cat)                                                \
     { text, text, "libnewciphers " text " (RFC 10024 TLS 1.3 hybrid group)",                 \
@@ -96,7 +96,8 @@ static int secp384r1mlkem1024_check_pk(const uint8_t *pk)
       NC_HYBRID_##NAME##_PUBLICKEYBYTES, NC_HYBRID_##NAME##_SECRETKEYBYTES, 0,               \
       NC_HYBRID_##NAME##_CIPHERTEXTBYTES, NC_HYBRID_##NAME##_BYTES, 0, 0,                    \
       nc_hybrid_##lname##_keypair, NULL, NULL, lname##_check_pk, NULL,                       \
-      nc_hybrid_##lname##_encaps, nc_hybrid_##lname##_decaps, NULL, NULL, NULL }
+      nc_hybrid_##lname##_encaps, nc_hybrid_##lname##_decaps, NULL, NULL, NULL, NULL, NULL,   \
+      NULL }
 
 #define MLDSA(ps, names, sec, cat)                                                           \
     { names, "ML-DSA-" #ps, "libnewciphers ML-DSA-" #ps " (FIPS 204)", NCPROV_KIND_SIG,      \
@@ -106,7 +107,9 @@ static int secp384r1mlkem1024_check_pk(const uint8_t *pk)
       nc_mldsa_##ps##_keypair, nc_mldsa_##ps##_keypair_internal, nc_mldsa_##ps##_pk_from_sk, \
       NULL, NULL, NULL, NULL,                                                                \
       nc_mldsa_##ps##_sign_ctx, nc_mldsa_##ps##_sign_ctx_deterministic,                      \
-      nc_mldsa_##ps##_verify_ctx }
+      nc_mldsa_##ps##_verify_ctx,                                                            \
+      nc_mldsa_##ps##_sign_extmu, nc_mldsa_##ps##_sign_extmu_deterministic,                  \
+      nc_mldsa_##ps##_verify_extmu }
 
 /* SLH-DSA: security bits 128 / 192 / 256 <-> category 1 / 3 / 5 */
 #define SLHDSA(PS, ps, text, names, sec)                                                     \
@@ -116,7 +119,7 @@ static int secp384r1mlkem1024_check_pk(const uint8_t *pk)
       NC_SLHDSA_##PS##_BYTES, 0, 1, 2 * NC_SLHDSA_##PS##_N,                                  \
       nc_slhdsa_##ps##_keypair, NULL, NULL, NULL, NULL, NULL, NULL,                          \
       nc_slhdsa_##ps##_sign_ctx, nc_slhdsa_##ps##_sign_ctx_deterministic,                    \
-      nc_slhdsa_##ps##_verify_ctx }
+      nc_slhdsa_##ps##_verify_ctx, NULL, NULL, NULL }
 
 const NCPROV_ALG ncprov_algs[NCPROV_ALG_COUNT] = {
     /* 0 */ MLKEM(512, "ML-KEM-512:MLKEM512:id-alg-ml-kem-512:2.16.840.1.101.3.4.4.1", 128, 1, 2),
@@ -131,7 +134,7 @@ const NCPROV_ALG ncprov_algs[NCPROV_ALG_COUNT] = {
               NC_HYBRID_XWING_PUBLICKEYBYTES, NC_HYBRID_XWING_SECRETKEYBYTES, 0,
               NC_HYBRID_XWING_CIPHERTEXTBYTES, NC_HYBRID_XWING_BYTES, 0, 0,
               nc_hybrid_xwing_keypair, NULL, xwing_pk_from_sk, xwing_check_pk, NULL,
-              nc_hybrid_xwing_encaps, nc_hybrid_xwing_decaps, NULL, NULL, NULL },
+              nc_hybrid_xwing_encaps, nc_hybrid_xwing_decaps, NULL, NULL, NULL, NULL, NULL, NULL },
     /* 7 */ TLSGROUP(X25519MLKEM768, x25519mlkem768, "X25519MLKEM768", 192, 3),
     /* 8 */ TLSGROUP(SECP256R1MLKEM768, secp256r1mlkem768, "SecP256r1MLKEM768", 192, 3),
     /* 9 */ TLSGROUP(SECP384R1MLKEM1024, secp384r1mlkem1024, "SecP384r1MLKEM1024", 256, 5),
@@ -165,12 +168,26 @@ const NCPROV_ALG ncprov_algs[NCPROV_ALG_COUNT] = {
 };
 const size_t ncprov_alg_count = NCPROV_ALG_COUNT;
 
-/* The X-macro lists in ncprov.h and the table above must agree: compare index and names. */
+/* The external-mu functions take NCPROV_MU_BYTES bytes. */
+typedef char ncprov_mu_bytes_check[(NCPROV_MU_BYTES == NC_MLDSA_MUBYTES) ? 1 : -1];
+
+/* The X-macro lists in ncprov.h and the table above must agree: compare index and names. The
+ * ML-DSA entries, and only they, have the external-mu functions (the signature dispatch
+ * table of ML-DSA offers the parameter "mu", ncprov_ops.c). */
 #define NCPROV_CHECK_ENTRY(i, id, names_) \
     if (strcmp(ncprov_algs[i].names, names_) != 0) return 0;
+#define NCPROV_CHECK_MU(i, id, names_)                                                        \
+    if (ncprov_algs[i].sign_mu == NULL || ncprov_algs[i].sign_mu_det == NULL                 \
+        || ncprov_algs[i].verify_mu == NULL) return 0;
+#define NCPROV_CHECK_NO_MU(i, id, names_)                                                     \
+    if (ncprov_algs[i].sign_mu != NULL || ncprov_algs[i].sign_mu_det != NULL                 \
+        || ncprov_algs[i].verify_mu != NULL) return 0;
 int ncprov_selfcheck(void)
 {
     NCPROV_ALL_LIST(NCPROV_CHECK_ENTRY)
+    NCPROV_MLDSA_LIST(NCPROV_CHECK_MU)
+    NCPROV_KEM_LIST(NCPROV_CHECK_NO_MU)
+    NCPROV_SLHDSA_LIST(NCPROV_CHECK_NO_MU)
     return 1;
 }
 
