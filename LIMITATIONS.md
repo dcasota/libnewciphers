@@ -172,7 +172,7 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   audit, any compiler other than zig 0.17.1 and GCC 13.3, and any run on a quiet, dedicated
   machine. A runner is a virtual machine on a shared host, and the processor it gets
   changes from job to job (Neoverse-N2 and Neoverse-V3 for the same label in these runs).
-- **Valgrind on arm64: clean with the release compiler, six findings with GCC.** With zig
+- **Valgrind on arm64: clean with the release compiler, and since 2026-12-22 with GCC 13.3.** With zig
   0.17.1 the result is the x86_64 result: 0 contexts on every target but SQIsign, the
   known exception (8,289 contexts): 76 of 77 targets before the FAEST update and 87 of 96
   after it, where the other eight are x86 implementations of FAEST that an arm64 processor
@@ -183,11 +183,14 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   from the hash key, two bits of a field element, a counter of a pseudo-random generator)
   and ends it by comparing two such values; in one function it also addresses three small
   arrays through that variable. The number of iterations and the addresses do not depend on
-  the secret, but Valgrind cannot see that, so a GCC build for arm64 cannot be shown clean
-  by this check. **Not fixed:** the fix belongs in `src/aead/nc_aead.c`,
-  `src/hqc/upstream/ref/gf.c` and `src/sdith/ct/ct_rijndael.c`. The first of them is a
-  finding this library had before with GCC 12 on x86_64 and restructured a loop for; GCC
-  13.3 on arm64 brings it back in the restructured loop.
+  the secret, but Valgrind cannot see that. **Fixed on 2026-12-22**: the secret operand of
+  each loop passes an optimisation barrier, and GCC 13.3 on arm64 now reports 0 contexts on
+  all six targets, with no other count changed (`docs/CT_EVIDENCE.md`, section 1a, run
+  50995693591). One of the five contexts of the two SDitH targets was something else, a
+  `memcpy` whose source and destination were the same pointer; it is fixed too. What
+  remains true: the property rested on what one compiler version did with a loop, the
+  barrier is an `asm` statement that only GCC and clang honour, and a build with another
+  compiler or another GCC version for arm64 has no memcheck run.
 - **Valgrind cannot check everything an arm64 backend might use.** Measured on the runner:
   Valgrind 3.28.1 executes the AES, PMULL, SHA-256, SHA-512 and EOR3 instructions, and
   raises SIGILL on RAX1, XAR and BCAX (the rest of the SHA-3 extension) and on reads and
@@ -201,8 +204,8 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   measured).
 - **Compilers:** after the audit, only GCC 12.5 and clang 22 were measured in all modes. GCC
   13 and GCC 15 were measured before the audit and not again, except that GCC 13.3 was run in
-  normal mode on 2026-12-20 on both Linux architectures (section 1a: clean on x86_64 apart
-  from SQIsign, the six findings above on arm64).
+  normal mode on 2026-12-20 and 2026-12-22 on both Linux architectures (section 1a: clean
+  apart from SQIsign on both since the fix of 2026-12-22).
 - **Parameter sets:** Valgrind covers one or two parameter sets per scheme, not all of them.
   Not covered: the FAEST "s" sets of levels 3 and 5, SDitH categories 3 and 5, SQIsign levels 3
   and 5, SLH-DSA beyond the 128f sets, and most of the multivariate variants.
@@ -1065,9 +1068,12 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
   the other, and on these machines that alone changes the time of the call that follows.
   `prime=1` makes both classes read the same two pool entries and removes the effect for the
   ML-KEM targets on every machine measured. It does not remove it for UOV signing (278,087
-  byte keys) on the Neoverse-N2 runners. The option is not the default, and **no dudect
-  number measured before 2026-12-20 had a null control next to it**; on the machine those
-  numbers come from, the secret-only targets were not flagged.
+  byte keys) on the Neoverse-N2 runners. Priming is the default of the harness since 2026-12-22 (`prime=0` is the
+  earlier loop). It is not a cure everywhere: on one processor of the runners (EPYC 9V74)
+  null controls and ML-KEM targets were flagged with priming as well. **No dudect number
+  measured before 2026-12-20 had a null control next to it**; on the machine those numbers
+  come from, both loops and the null controls were measured side by side on 2026-12-22 and
+  show nothing (`docs/CT_EVIDENCE.md`, section 5f).
 - **Three dudect observations from the runners are not resolved** (`docs/CT_EVIDENCE.md`,
   section 5e, "What is not resolved"):
   - `uov_ip_sign` is flagged on the two Neoverse-N2 runners with and without priming; its
@@ -1093,9 +1099,13 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
     functions have a running time that depends on key or plaintext on that processor, or
     the measurement has a second defect there, is not known; it needs a dedicated machine
     with that processor and a control whose two classes hold two different fixed values.
-    On a third processor (EPYC 9V74, under Linux and Windows) targets of this family and
-    a null control were flagged in run 50965550252, some of them with `prime=1`: there
-    the option reduces the defect of the harness and does not always remove it.
+    A second run on that processor (50990465621, priming the default) showed the same:
+    key wrap, ChaCha20-Poly1305 encryption and AES-GCM decryption flagged in the primed
+    passes (|t| 5.8 to 11.1), no null control above 2.9. On a third processor (EPYC 9V74,
+    under Linux and Windows) targets of this family, ML-KEM targets and null controls are
+    flagged with priming as well (runs 50965550252, 50977289728, 50990465621,
+    50995693591): there priming reduces the defect of the harness and does not remove it,
+    and **the secret-only ML-KEM targets are not cleared on that processor**.
 - **What was executed where.** linux-x86_64: complete C suite and Python native suites on the
   development machine and on a GitHub runner. windows-x86_64: complete C suite and Python
   native suites on the development machine, with binaries cross-built on Linux. linux-arm64:

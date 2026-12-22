@@ -1234,8 +1234,9 @@ after the FAEST update, the other eight being x86 code that cannot run there). W
 GCC 13.3 on arm64 six targets (`aead_aes_gcm`, `hqc_1`, `hqc_3`, `hqc_5`,
 `sdith_cat1_fast`, `sdith_cat1_short`) have reports that GCC 13.3 on x86-64 does not have:
 loops that this compiler ends by comparing two values derived from the same secret. The
-number of iterations does not depend on the secret, but the check cannot see that, and
-these places are **not fixed**. The timing measurement ran on linux-arm64, macos-arm64 and
+number of iterations does not depend on the secret, but the check cannot see that. These
+places were changed on 2026-12-22, and GCC 13.3 on arm64 now reports nothing but SQIsign,
+like the other builds. The timing measurement ran on linux-arm64, macos-arm64 and
 windows-arm64. The targets that vary public key data are flagged there as on x86-64. The
 first runs also flagged targets that vary only a secret, on one kind of processor; control
 targets whose two classes get identical input were flagged just as strongly on the same

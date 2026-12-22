@@ -96,8 +96,8 @@ jobs:
         # optimisation level of the release archives. O3 is kept for a compiler that honours
         # the level: add an entry with "compiler: gcc, opt: O3" to try one.
         #
-        # The entry (linux-arm64, gcc) fails as long as the six findings of
-        # docs/CT_EVIDENCE.md, section 1a, are in the library: it is meant to.
+        # The entry (linux-arm64, gcc) failed until 2026-12-22, when the six findings of
+        # docs/CT_EVIDENCE.md, section 1a, were fixed in the library.
         include:
           - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: zig, opt: O2 }
           - { platform: linux-arm64,  os: ubuntu-24.04-arm, compiler: gcc, opt: O2 }
