@@ -60,10 +60,8 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   one AVX2 path that Valgrind 3.20 cannot execute (`src/faest/README.md`, `LIMITATIONS.md`,
   `docs/CT_EVIDENCE.md` section 8). `NC_FAEST_VAES` is OFF by default because of condition 4:
   no `ct_check` target can execute the VAES code under Valgrind 3.20. Upstream's AVX-512 and
-  GFNI code is not compiled at all, for the same reason. FAEST is the one place that does
-  not ask `nc_cpu.h` for the features of the processor (see the last rule of the next section):
-  it keeps upstream's own detection, with marked local changes. Moving it to the shared
-  module is open.
+  GFNI code is not compiled at all, for the same reason. FAEST asks `nc_cpu.h` like every
+  other accelerated path (`src/faest/nc_faest_cpu.c`; see the last rule of the next section).
 - Build & test in your own dir: `cmake -S . -B build-<scheme> -G Ninja -DNC_ONLY=<scheme> && cmake --build build-<scheme> && ctest --test-dir build-<scheme> --output-on-failure`
   - `NC_ONLY` takes one scheme or a semicolon list (`-DNC_ONLY="mlkem;mldsa"`); an unknown name is a
     configuration error. `NC_EXCLUDE` (semicolon list) skips schemes. A scheme that another one needs
@@ -118,16 +116,16 @@ thread-safely, with GCC and clang. The primary documentation for each is cited a
    REMOVE features, so they can only select the portable code. The environment variable cannot
    remove `NC_CPU_ARM_DIT`: DIT is a protection, not an acceleration. Syntax and rules for users:
    `README.md`, "CPU features".
-7. **Upstream code with its own dispatch.** FAEST's upstream code (`src/faest/upstream/cpu.c`,
-   faest-ref 3.1.0) still asks the processor by itself and is not affected by either mask
-   (`LIMITATIONS.md`). **This is an open item, not the intended state:** the update to
-   faest-ref 3.1.0 was made in parallel with this module and kept upstream's mechanism (which
-   by now has the XGETBV check, and got local changes for macOS and Windows on arm64 and
-   against `__builtin_cpu_supports`). What the update prepared: every run-time check of the
-   FAEST code goes through the one function `cpu_supports()` in that file, so routing it to
-   `nc_cpu_has()` is a change of that function and of the FAEST test selector
-   (`src/faest/nc_faest_internal.h`), not of the vendored dispatch. Upstream code that is
-   imported or updated from now on is routed to `nc_cpu_has()` when it comes in.
+7. **Upstream code with its own dispatch** is routed to `nc_cpu_has()` when it comes in; its
+   own detection code is not compiled. The model is FAEST: upstream's `cpu.c` (CPUID,
+   `getauxval`, ...) is in the tree unmodified and is not built; `src/faest/nc_faest_cpu.c`
+   answers upstream's one question, `cpu_supports()`, from `nc_cpu.h`, with the mapping of
+   upstream's capability bits written down in that file; and where upstream caches a
+   selection (FAEST's field backend, chosen once in a constructor), the cache is removed, so
+   that both masks take effect at once. `tests/test_faest.c` masks features in `nc_cpu` and
+   checks that FAEST follows and still reproduces its known answers, and `faest_cpu_env` does
+   the same with `NC_CPU_DISABLE=all`. No upstream code in the library asks the processor by
+   itself any more.
 
 ## Symbol hygiene (critical — all 24 scheme directories are linked into one binary)
 - Every upstream ships its own Keccak/SHAKE, AES, randombytes, etc. These WILL clash.

@@ -262,7 +262,8 @@ A library that passes all of this can still crash on its first call. Only a run 
 - **`__builtin_cpu_supports()`:** with zig 0.17.1 this builtin always answers 0 on x86_64
   Linux. No code that is compiled into the library uses it. FAEST's upstream code does, where
   it expects the builtin to work; `src/faest/upstream/cpu.h` (a marked local change) routes
-  every check to the detection in `cpu.c` instead (CPUID, `getauxval`,
+  every check to the shared CPU feature module of the library instead
+  (`src/faest/nc_faest_cpu.c`, `src/common/nc_cpu.c`: CPUID, `getauxval`, `sysctl`,
   `IsProcessorFeaturePresent`), with every compiler and on every platform, so the toolchain
   file gives no platform a compiler definition. (With faest-ref 3.0.0 it set upstream's switch
   `WITHOUT_BUILTIN_CPU_SUPPORTS` for `linux-x86_64`; faest-ref 3.1.0 no longer has that

@@ -300,16 +300,17 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   back to a C AES that is slower by two orders of magnitude (Windows: to the AES of the
   operating system). Signing now refuses a secret key that breaks the key-generation rule;
   before the update it returned success and a signature that does not verify.
-- **FAEST does not use the shared CPU detection.** Its upstream code
-  (`src/faest/upstream/cpu.c`, faest-ref 3.1.0 with marked local changes) reads CPUID itself,
-  with the XGETBV check that the operating system saves the YMM registers, and asks
-  `getauxval` or `IsProcessorFeaturePresent` on AArch64 (on macOS it takes NEON and AES as
-  present). It caches the answer in an atomic word (`InitOnceExecuteOnce` on Windows). It
-  never calls `__builtin_cpu_supports`. It ignores `NC_CPU_DISABLE` and the test mask of
-  `nc_cpu`; it has a test selector of its own (`src/faest/nc_faest_internal.h`), which is not
-  reachable from the environment. `nc_cpu_features()` says nothing about what FAEST uses.
-  Moving FAEST to the shared module is open: the update to faest-ref 3.1.0 was made while
-  the module was being written, and kept upstream's mechanism.
+- **FAEST and the shared CPU detection.** FAEST asks `nc_cpu` (`src/faest/nc_faest_cpu.c`);
+  upstream's own detection code is not compiled, and `NC_CPU_DISABLE` and the test mask apply
+  to it. Two things differ from the other accelerated code. FAEST asks more than once per
+  operation (the upstream code asks at every use of AES, of a helper or of the field
+  arithmetic), so a mask that is changed while a FAEST call is running, which only a test
+  program can do, takes effect in the middle of that call; the result is still correct,
+  because the implementations exchange bytes only. And `NC_CPU_DISABLE=aes` makes FAEST slower
+  by two orders of magnitude outside Windows, not by a small factor as for AES-GCM: its
+  fallback is upstream's C AES (on Windows the AES of the operating system).
+  `nc_cpu_features()` lists what FAEST may use, not what it selected; the FAEST test prints
+  the selection.
 - **CPU feature detection (`src/common/nc_cpu.c`), what it does not do.**
   - It is implemented for GCC and clang on x86-64 and on AArch64 Linux, macOS and Windows.
     With another compiler, on 32-bit x86, on any other architecture and on any other AArch64

@@ -559,10 +559,11 @@ NC_CPU_DISABLE=all ./app            # portable code only
   can cost is speed, and, on a processor whose multiply instruction is not constant-time, the
   protection that hardware AES gives against that (the portable GHASH multiplies, see
   [Security notes](#security-notes)).
-- Not covered: FAEST. Its upstream code detects the processor by itself (AES-NI, AVX2 and
-  PCLMULQDQ on x86-64, ARMv8 AES and NEON on AArch64) and ignores the variable, and
-  `nc_cpu_features()` says nothing about what FAEST uses; `-DNC_FAEST_HWACCEL=OFF` is the
-  way to build FAEST without accelerated code. The Rust port and
+- FAEST is covered: its accelerated code (AES-NI, AVX2 and PCLMULQDQ on x86-64, ARMv8 AES
+  and NEON on AArch64) is selected through the same module. Without AES instructions FAEST
+  falls back to a C AES that is slower by two orders of magnitude (on Windows to the AES of
+  the operating system), so `NC_CPU_DISABLE=aes` or `all` costs FAEST far more than it costs
+  AES-GCM. The Rust port and
   the pure-Python code have no accelerated code and do not read the variable.
 
 #### Tests
@@ -1245,8 +1246,8 @@ code into a secret-dependent jump, which was found this way and fixed.
   x86-64 and ARMv8 AES and NEON code for AArch64 (`-DNC_FAEST_HWACCEL=OFF` builds without it),
   and `nc_aead`, which uses AES-NI with PCLMULQDQ or the ARMv8 Cryptography Extensions for
   AES-GCM and AES key wrap unless built with `-DNC_AEAD_HWACCEL=OFF` or run with
-  `NC_CPU_DISABLE=aes` (see [CPU features](#cpu-features); FAEST's own detection does not
-  read that variable). On the
+  `NC_CPU_DISABLE=aes` (see [CPU features](#cpu-features); the variable switches FAEST's
+  accelerated code off as well). On the
   development machine the ARM backend was tested only under emulation; on real ARM hardware
   its test ran only on GitHub's arm64 runners, see `LIMITATIONS.md`.
 - **Why hardware AES is on by default.** The rule of the library (`docs/CONVENTIONS.md`) is
