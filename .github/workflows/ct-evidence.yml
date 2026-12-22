@@ -289,7 +289,10 @@ jobs:
       # for ML-KEM decapsulation the null controls and the mixed, secret-only, public-only,
       # both-reject and both-accept targets; uov_ip_sign with its null control; and the
       # symmetric targets of nc_aead and nc_kdf that were flagged on one kind of runner, with
-      # their null controls. Their sample divisors are small, so a high level costs seconds
+      # their null controls; the SHA-256 targets of the hardware compression and their portable
+      # counterparts (hash_sha256 and kdf_hmac_sha256_hw were flagged in the unprimed pass on
+      # windows-x86_64 in run 51061544721; kdf_hkdf_sha256_null is the null control of the
+      # nc_kdf ones). Their sample divisors are small, so a high level costs seconds
       # to a few minutes each.
       FOCUS: >-
         mlkem_768_decaps_null mlkem_1024_decaps_null uov_ip_sign_null
@@ -309,6 +312,7 @@ jobs:
         aead_aes_kw_wrap_null kdf_hkdf_sha256_null
         aead_aes_gcm_encrypt aead_aes_gcm_decrypt aead_aes_gcm_reject
         aead_chacha20_poly1305_encrypt aead_aes_kw_wrap kdf_hkdf_sha256
+        hash_sha256 hash_sha256_hw kdf_hmac_sha256 kdf_hmac_sha256_hw kdf_hkdf_sha256_hw
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
