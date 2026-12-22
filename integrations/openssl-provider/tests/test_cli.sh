@@ -139,10 +139,14 @@ port=$((20000 + RANDOM % 20000))
 # tls <description> <server cmd> <client cmd> <cert> <key> <group> [protocol option] [more options for both sides]
 # protocol option: -tls1_3 (default) or -dtls1_3
 tls() {
-  local desc=$1 scmd=$2 ccmd=$3 cert=$4 key=$5 group=$6 proto=${7:--tls1_3} more=${8:-} i out spid data=0 try want
+  local desc=$1 scmd=$2 ccmd=$3 cert=$4 key=$5 group=$6 proto=${7:--tls1_3} more=${8:-} out spid data=0 want
+  # The further options for both sides, one word per blank-separated part of $more. The
+  # ${extra[@]+...} form expands an empty array also under "set -u" in bash before 4.4.
+  local -a extra=()
+  read -r -a extra <<< "$more"
   # The port is a guess. If another process holds it, s_server cannot bind: take another one
   # (three attempts).
-  for try in 1 2 3; do
+  for _ in 1 2 3; do
     port=$((port+1))
     if [ "$proto" = -dtls1_3 ]; then
       # s_server refuses -rev (and -www) with DTLS. Plain mode: it prints what the client sends
@@ -151,18 +155,18 @@ tls() {
       rm -f server.in; mkfifo server.in
       exec 9<>server.in
       echo "pong" >&9
-      $scmd s_server -accept $port -naccept 1 $proto -groups "$group" -cert "$cert" -key "$key" $more <&9 > server.out 2>&1 &
+      $scmd s_server -accept "$port" -naccept 1 "$proto" -groups "$group" -cert "$cert" -key "$key" ${extra[@]+"${extra[@]}"} <&9 > server.out 2>&1 &
       spid=$!
       # UDP has no connection that could be refused: give the server time to open its socket
       sleep 1
     else
-      $scmd s_server -accept $port -naccept 1 $proto -groups "$group" -cert "$cert" -key "$key" $more -rev > server.out 2>&1 &
+      $scmd s_server -accept "$port" -naccept 1 "$proto" -groups "$group" -cert "$cert" -key "$key" ${extra[@]+"${extra[@]}"} -rev > server.out 2>&1 &
       spid=$!
     fi
     out=""
-    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
       grep -q "unable to bind" server.out && break
-      out=$( (echo "ping"; sleep 1) | $ccmd s_client -connect 127.0.0.1:$port $proto -groups "$group" -CAfile "$cert" $more 2>&1)
+      out=$( (echo "ping"; sleep 1) | $ccmd s_client -connect "127.0.0.1:$port" "$proto" -groups "$group" -CAfile "$cert" ${extra[@]+"${extra[@]}"} 2>&1)
       echo "$out" | grep -q "CONNECTED" && break
       sleep 0.3
     done

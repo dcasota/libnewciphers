@@ -300,7 +300,8 @@ matrix of the job (version and SHA-256).
 Covers:
 
 - `actionlint` 1.7.12 on all workflows, with `shellcheck` 0.11.0 on their shell steps;
-- `shellcheck` on the scripts in `tools/ci/`, `tools/release/` and `tools/ct/`;
+- `shellcheck` 0.11.0 on every shell script of the repository (every tracked `*.sh` file:
+  `tools/ci/`, `tools/release/`, `tools/ct/` and the test scripts under `integrations/`);
 - `tools/ci/check-tree.sh`: no template placeholder (a name between two pairs of at-signs)
   in a tracked text file; the same version in `CMakeLists.txt`,
   `src_python/newciphers/__init__.py` and every `src_rust/nc_*/Cargo.toml`; every action in
@@ -310,8 +311,9 @@ Covers:
   the shared library (`src/common/nc_exports.txt`) are what the generator derives from the C
   headers (same API hash).
 
-Does not cover: the two shell scripts that do not pass `shellcheck` today (see below);
-formatting of C, Python or Rust code; spelling; links in the documentation.
+Does not cover: shell code that is neither in a `*.sh` file nor in a workflow step (the step
+finds scripts by that name only); formatting of C, Python or Rust code; spelling; links in
+the documentation.
 
 ## What no job covers
 
@@ -406,10 +408,24 @@ OpenSSL 3.0.13, 3.5.10 and 3.6.5 it has none.
 | Check | State of `main` | Measured with |
 |---|---|---|
 | clippy | not clean according to `LIMITATIONS.md`, "Rust port"; not counted again | |
-| `shellcheck` on `integrations/rustls/tests/data/gen.sh` | 12 notes (SC2086, unquoted variables) | shellcheck 0.11.0 |
-| `shellcheck` on `integrations/openssl-provider/tests/test_cli.sh` | 1 finding | shellcheck 0.11.0 |
 
 Each of them can become a step of the workflow once the tree passes it.
+
+### Two shell scripts did not pass `shellcheck` (fixed)
+
+shellcheck 0.11.0 reported 12 notes SC2086 (a variable without quotes is split into words
+and expanded as a file pattern) in `integrations/rustls/tests/data/gen.sh`, and in
+`integrations/openssl-provider/tests/test_cli.sh` six notes SC2086 and two warnings SC2034
+(the loop variables `try` and `i` of the function `tls` are not read). The variables in
+question are file names made of fixed names, the port number, the protocol option and
+the list of further `openssl` options of `tls`.
+
+The fix does not change what the scripts run: the single values are quoted; the further
+options (`-sigalgs <name>`, `-mtu 576`, or none) are split at blanks into an array once,
+which gives the same words as the unquoted expansion did, without the file-pattern
+expansion; the two loops count with `_`. Since then the step "Every tracked shell script"
+of the job `hygiene` runs `shellcheck` on every `*.sh` file of the repository
+(`git ls-files`), so a new script is checked without a change of the workflow.
 
 ## Measured run
 

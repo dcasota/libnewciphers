@@ -36,19 +36,19 @@ CNF
 # ca <name> <genpkey args...>: self-signed CA certificate ca-<name>.pem with key ca-<name>.key
 ca() {
     name=$1; shift
-    $O genpkey "$@" -out ca-$name.key
-    $O req -new -x509 -key ca-$name.key -days $DAYS -subj "/O=libnewciphers TEST ONLY/CN=nc_rustls test CA $name" \
-        -config ext.cnf -extensions ca -out ca-$name.pem
+    $O genpkey "$@" -out "ca-$name.key"
+    $O req -new -x509 -key "ca-$name.key" -days "$DAYS" -subj "/O=libnewciphers TEST ONLY/CN=nc_rustls test CA $name" \
+        -config ext.cnf -extensions ca -out "ca-$name.pem"
 }
 
 # leaf <kind> <name> <ca> <genpkey args...>: <name>.pem signed by ca-<ca>, key <name>.key (PKCS#8)
 leaf() {
     kind=$1; name=$2; ca=$3; shift 3
-    $O genpkey "$@" -out $name.key
-    $O req -new -key $name.key -subj "/O=libnewciphers TEST ONLY/CN=nc_rustls test $kind $name" -out $name.csr
-    $O x509 -req -in $name.csr -CA ca-$ca.pem -CAkey ca-$ca.key -CAcreateserial -days $DAYS \
-        -extfile ext.cnf -extensions $kind -out $name.pem
-    rm -f $name.csr
+    $O genpkey "$@" -out "$name.key"
+    $O req -new -key "$name.key" -subj "/O=libnewciphers TEST ONLY/CN=nc_rustls test $kind $name" -out "$name.csr"
+    $O x509 -req -in "$name.csr" -CA "ca-$ca.pem" -CAkey "ca-$ca.key" -CAcreateserial -days "$DAYS" \
+        -extfile ext.cnf -extensions "$kind" -out "$name.pem"
+    rm -f "$name.csr"
 }
 
 for n in 44 65 87; do
