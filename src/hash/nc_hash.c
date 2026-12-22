@@ -4,9 +4,18 @@
  * code is independent of the endianness of the machine. There is no table lookup with a
  * data-dependent index and no data-dependent branch: all branches depend only on lengths,
  * positions and the algorithm identifier, which are public.
+ *
+ * Optional hardware SHA-224 / SHA-256 compression (nc_hash_sha256_hw.h, -DNC_HASH_HWACCEL):
+ * SHA-NI on x86-64, the ARMv8 SHA-256 instructions on AArch64. Each public function asks the
+ * shared detection module of nc_common (src/common/nc_cpu.h) once and uses the implementation it
+ * selects for all its blocks; the portable sha256_blocks() below is the fallback and the
+ * reference. Both keep the chaining value in the same format, so a context may be continued by
+ * either. SHA-384 / SHA-512, SHA-3 and SHAKE have the portable code only.
  */
 #include <string.h>
 #include "nc_hash.h"
+#include "nc_hash_internal.h"
+#include "nc_cpu.h"
 
 #define PHASE_ABSORB  1
 #define PHASE_SQUEEZE 2
@@ -112,6 +121,8 @@ static const uint32_t IV224[8] = {
 static const uint32_t IV256[8] = {
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 };
+
+#include "nc_hash_sha256_hw.h" /* after K256: the hardware code reads the round constants */
 
 #define ROR32(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
 
@@ -233,18 +244,73 @@ static void sha512_blocks(uint64_t h[8], const uint8_t *in, size_t nblocks)
     nc_memzero(v, sizeof v);
 }
 
-/* ---- Merkle-Damgaard buffering shared by both SHA-2 families ---- */
-static void sha2_blocks(const alg_info *a, uint64_t st[8], const uint8_t *in, size_t nblocks)
+/* ---- Selection of the SHA-256 compression ----
+ * Asked once per public function (update, final) and kept for all blocks of that call; never
+ * cached across calls, so the test mask of nc_cpu takes effect at the next call. */
+#if defined(SHA256_HW)
+static int sha256_use_hw(void)
 {
-    if (a->family == FAM_SHA256)
-        sha256_blocks(st, in, nblocks);
-    else
+    return nc_cpu_has(SHA256_HW_NEED);
+}
+
+static void sha256_blocks_hw(uint64_t st[8], const uint8_t *in, size_t nblocks)
+{
+    uint32_t h[8];
+    int i;
+    for (i = 0; i < 8; i++) h[i] = (uint32_t)st[i];
+    sha256_hw_blocks(h, in, nblocks);
+    for (i = 0; i < 8; i++) st[i] = h[i];
+    nc_memzero(h, sizeof h);
+}
+#else
+static int sha256_use_hw(void) { return 0; }
+#endif
+
+uint32_t nc_hash_internal_sha256_hw_need(void)
+{
+#if defined(SHA256_HW)
+    return SHA256_HW_NEED;
+#else
+    return 0;
+#endif
+}
+
+int nc_hash_internal_sha256_hw_selected(void)
+{
+    return sha256_use_hw();
+}
+
+const char *nc_hash_internal_sha256_hw_name(void)
+{
+#if defined(SHA256_HW)
+    return SHA256_HW_NAME;
+#else
+    return "none";
+#endif
+}
+
+/* ---- Merkle-Damgaard buffering shared by both SHA-2 families ---- */
+static void sha2_blocks(const alg_info *a, int hw, uint64_t st[8], const uint8_t *in, size_t nblocks)
+{
+    if (a->family != FAM_SHA256) {
         sha512_blocks(st, in, nblocks);
+        return;
+    }
+#if defined(SHA256_HW)
+    if (hw) {
+        sha256_blocks_hw(st, in, nblocks);
+        return;
+    }
+#else
+    (void)hw;
+#endif
+    sha256_blocks(st, in, nblocks);
 }
 
 static void sha2_update(const alg_info *a, nc_hash_ctx *ctx, const uint8_t *in, size_t inlen)
 {
     const size_t block = a->block;
+    const int hw = a->family == FAM_SHA256 && sha256_use_hw();
     uint64_t lo = ctx->nlo + (uint64_t)inlen;
 
     ctx->nhi += (lo < ctx->nlo); /* carry of the public length counter */
@@ -257,12 +323,12 @@ static void sha2_update(const alg_info *a, nc_hash_ctx *ctx, const uint8_t *in, 
         in += n;
         inlen -= n;
         if (ctx->pos < block) return;
-        sha2_blocks(a, ctx->st, ctx->buf, 1);
+        sha2_blocks(a, hw, ctx->st, ctx->buf, 1);
         ctx->pos = 0;
     }
     if (inlen >= block) {
         size_t nb = inlen / block;
-        sha2_blocks(a, ctx->st, in, nb);
+        sha2_blocks(a, hw, ctx->st, in, nb);
         in += nb * block;
         inlen -= nb * block;
     }
@@ -276,6 +342,7 @@ static void sha2_final(const alg_info *a, nc_hash_ctx *ctx, uint8_t *out)
 {
     const size_t block = a->block;
     const size_t lenbytes = block / 8; /* 8 or 16 bytes of bit length */
+    const int hw = a->family == FAM_SHA256 && sha256_use_hw();
     uint8_t full[64];
     uint64_t bits_hi = (ctx->nhi << 3) | (ctx->nlo >> 61);
     uint64_t bits_lo = ctx->nlo << 3;
@@ -285,13 +352,13 @@ static void sha2_final(const alg_info *a, nc_hash_ctx *ctx, uint8_t *out)
     ctx->buf[pos++] = 0x80;
     if (pos + lenbytes > block) {
         memset(ctx->buf + pos, 0, block - pos);
-        sha2_blocks(a, ctx->st, ctx->buf, 1);
+        sha2_blocks(a, hw, ctx->st, ctx->buf, 1);
         pos = 0;
     }
     memset(ctx->buf + pos, 0, block - pos);
     if (lenbytes == 16) store64_be(ctx->buf + block - 16, bits_hi);
     store64_be(ctx->buf + block - 8, bits_lo);
-    sha2_blocks(a, ctx->st, ctx->buf, 1);
+    sha2_blocks(a, hw, ctx->st, ctx->buf, 1);
 
     if (a->family == FAM_SHA256) {
         for (i = 0; i < 8; i++) store32_be(full + 4 * i, (uint32_t)ctx->st[i]);

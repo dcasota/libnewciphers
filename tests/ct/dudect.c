@@ -1136,6 +1136,25 @@ static void op_kdf_hmac_sha256(void) { nc_kdf_hmac(NC_HASH_SHA256, sout, wkey, 3
 static void op_kdf_hmac_sha3_256(void) { nc_kdf_hmac(NC_HASH_SHA3_256, sout, wkey, 32, wpt, 100); }
 static void op_kdf_hmac_verify(void) { (void)nc_kdf_hmac_verify(NC_HASH_SHA512, MSG, 32, wkey, 32, wpt, 100); }
 static void op_kdf_hkdf_sha256(void) { nc_kdf_hkdf(NC_HASH_SHA256, sout, 80, MSG, 16, wkey, 32, MSG + 16, 16); }
+/* nc_hash SHA-256 on its own: secret = the 128-byte message wpt (two blocks with the padding). */
+static void op_hash_sha256(void) { nc_hash_sha256(sout, wpt, sizeof wpt); }
+
+/* Which SHA-224 / SHA-256 compression nc_hash runs (src/hash/nc_hash_internal.h; declared here
+ * because the private headers are not on this program's include path). The targets without a
+ * suffix remove the hardware features with the test mask (the portable code); the "_hw" targets
+ * keep them. Where this machine has no hardware compression, the "_hw" targets say so and
+ * measure the portable code again, like the "_hw" targets of nc_aead. run_target() clears the
+ * mask before every target. */
+uint32_t nc_hash_internal_sha256_hw_need(void);
+int nc_hash_internal_sha256_hw_selected(void);
+static int sha256_compression(int hw) {
+    nc_cpu_internal_set_mask(hw ? 0 : nc_hash_internal_sha256_hw_need());
+    if (hw && !nc_hash_internal_sha256_hw_selected())
+        puts("(no nc_hash hardware SHA-256 compression on this CPU / in this build: measuring the portable code)");
+    return !hw && nc_hash_internal_sha256_hw_selected() ? -1 : 0;
+}
+static int sha256_sym_setup(void) { return sha256_compression(0) ? -1 : sym_setup(); }
+static int sha256_sym_setup_hw(void) { return sha256_compression(1) ? -1 : sym_setup(); }
 
 /* ---- nc_aead: AES-256-GCM, ChaCha20-Poly1305, AES-256 key wrap.
  * encrypt / wrap: secret = key and plaintext (sym_setup / prep_sym).
@@ -1241,6 +1260,7 @@ static int sym_setup_null(void) {
     return 0;
 }
 static int aead_sym_setup_null(void) { return aead_backend(0) ? -1 : sym_setup_null(); }
+static int sha256_sym_setup_null(void) { return sha256_compression(0) ? -1 : sym_setup_null(); }
 static int dec_setup_aead_gcm_null(void) {
     if (aead_backend(0) || dec_setup_aead(0)) return -1;
     for (int i = 1; i <= POOL; i++) {
@@ -1268,10 +1288,10 @@ static const target_t TARGETS[] = {
     {"hctr2_aes256", sym_setup, prep_sym, op_hctr2, 1},
     {"wgcm", sym_setup, prep_sym, op_wgcm, 1},
     {"ascon_aead128", sym_setup, prep_sym, op_ascon, 1},
-    {"kdf_hmac_sha256", sym_setup, prep_sym, op_kdf_hmac_sha256, 1},
+    {"kdf_hmac_sha256", sha256_sym_setup, prep_sym, op_kdf_hmac_sha256, 1},
     {"kdf_hmac_sha3_256", sym_setup, prep_sym, op_kdf_hmac_sha3_256, 1},
     {"kdf_hmac_verify", sym_setup, prep_sym, op_kdf_hmac_verify, 1},
-    {"kdf_hkdf_sha256", sym_setup, prep_sym, op_kdf_hkdf_sha256, 1},
+    {"kdf_hkdf_sha256", sha256_sym_setup, prep_sym, op_kdf_hkdf_sha256, 1},
     {"mlkem_768_decaps", setup_mlkem, prep_mlkem, op_mlkem, 2},
     {"mlkem_768_decaps_valid", setup_mlkem_valid, prep_mlkem_valid, op_mlkem_valid, 2},
     {"mlkem_768_decaps_reject", setup_mlkem_reject, prep_mlkem_reject, op_mlkem_valid, 2},
@@ -1343,7 +1363,13 @@ static const target_t TARGETS[] = {
     {"aead_aes_gcm_decrypt_null", dec_setup_aead_gcm_null, prep_dec, op_aead_gcm_dec, 1},
     {"aead_chacha20_poly1305_encrypt_null", sym_setup_null, prep_sym, op_aead_chapoly, 1},
     {"aead_aes_kw_wrap_null", aead_sym_setup_null, prep_sym, op_aead_kw_wrap, 1},
-    {"kdf_hkdf_sha256_null", sym_setup_null, prep_sym, op_kdf_hkdf_sha256, 1},
+    {"kdf_hkdf_sha256_null", sha256_sym_setup_null, prep_sym, op_kdf_hkdf_sha256, 1},
+    /* nc_hash SHA-256 and the HMAC / HKDF of nc_kdf on the portable and on the hardware
+     * SHA-256 compression; see the comment above sha256_compression */
+    {"hash_sha256", sha256_sym_setup, prep_sym, op_hash_sha256, 1},
+    {"hash_sha256_hw", sha256_sym_setup_hw, prep_sym, op_hash_sha256, 1},
+    {"kdf_hmac_sha256_hw", sha256_sym_setup_hw, prep_sym, op_kdf_hmac_sha256, 1},
+    {"kdf_hkdf_sha256_hw", sha256_sym_setup_hw, prep_sym, op_kdf_hkdf_sha256, 1},
 };
 
 /* Sample-count presets: the command line only selects one of these compile-time constants, so
