@@ -49,7 +49,10 @@ fails or an internal allocation fails. No global mutable state (see "Thread safe
   except below; the level III/V tables were taken from the same upstream commit).
 - `nc_snova_api.c`: replaces upstream `sign.c`; detached sign/verify, same algorithm
   (48-byte seed and 16-byte salt from `nc_randombytes()`, message digest = SHAKE256(m, 64 bytes)).
-  `sig` is the first `CRYPTO_BYTES` of upstream's `sm`.
+  `sig` is the first `CRYPTO_BYTES` of upstream's `sm`. An empty message given as `(NULL, 0)`
+  reaches upstream's `shake256()` as a valid pointer with length 0: that function copies the
+  last partial block with `memcpy(block, in, inlen)`, undefined behaviour for a null `in` even
+  with length 0 (UndefinedBehaviorSanitizer reported it, `docs/CI.md`). Same digest.
 - `nc_snova_namespace.h`: force-included; renames all non-static symbols to `nc_snova_<ps>_*`.
   Each parameter set is compiled as its own object library.
 

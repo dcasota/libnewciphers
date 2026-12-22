@@ -363,7 +363,7 @@ the crate out (`--exclude nc_sqisign`) and a third entry, which did not block, t
 crate alone and failed. Since the fix the two entries test the whole workspace, and the
 third entry is gone.
 
-### Undefined behaviour in third-party scheme code
+### Undefined behaviour in third-party scheme code (fixed)
 
 All 35 tests pass under AddressSanitizer without an error or a leak, and under
 UndefinedBehaviorSanitizer. UndefinedBehaviorSanitizer (clang 18.1.3) reports four findings,
@@ -386,9 +386,18 @@ standard. On the processors the library is built for, the compilers in use turn 
 working code, and the tests pass; that is an observation, not a guarantee for other
 compilers or options.
 
-Consequence in the workflow: the four findings are listed in `tools/ci/ubsan-known.txt`
-(file and kind of report). They are shown on the page of every run and do not fail the
-job; any other finding does. Delete a line of that file when its defect is fixed.
+Until they were fixed, the four findings were listed in `tools/ci/ubsan-known.txt` (file and
+kind of report): shown on the page of every run, without failing the job. Since then the
+file has no entry, and any report of UndefinedBehaviorSanitizer fails the job. The analysis
+and the fixes, each a local change recorded in the README of the scheme; no change of an
+algorithm, all known-answer tests unchanged:
+
+| Finding | What it was | Effect | Upstream | Fix |
+|---|---|---|---|---|
+| SDitH, XKCP Keccak `KeccakP-1600-opt64.c` | `KeccakP1600_AddLanes` and the two `FastLoop_Absorb` functions (through `addInput` of `KeccakP-1600-64.macros`) read the caller's bytes as `uint64_t` through a pointer cast; `ExtractAndAddLanes` reads and writes the same way. A message or a buffer of the scheme need not be 8-aligned. | No wrong result was seen. A compiler may assume the alignment (for example in vector or paired loads), and on processors that fault on misaligned access (32-bit Arm with `ldm`/`ldrd`, SPARC, MIPS) it is a crash: availability, not confidentiality. | Fixed in XKCP by commit 78477d2 (2026-06-12, `load-store.h`); SDitH v3.0.0 vendors an older XKCP and is unchanged at its latest commit. FAEST's copy is the fixed one. | Lane access through `memcpy` (`nc_xkcp_load64`/`nc_xkcp_store64`, as XKCP's `XKCP_load64`/`XKCP_store64`); `addInput` takes a byte pointer (`loadInputLane`), as in XKCP. Same values, one load or store each. |
+| SDitH, GGM tree `ggm.c` | `extract_kappabit_uint` reads `verif_delta0` as `uint64_t` words. In `sdith_verify` that buffer followed the `tau * 4` bytes of `verif_hidden_leaves_idx` without alignment: 4 bytes off for odd `tau` (8 of the 12 sets). Reached from `hidden_leaves_indexes2` and `delta1_from_delta0_ref`. | As above: no wrong result, a possible fault on strict-alignment processors. Verification only; the data is public. | Reported upstream (issue 9 of `sdith/sdith`); open pull request 10 there makes the same change. | `verif_delta0` mapped with alignment 32 in `sdith_verify` and `sdith_verify_tmp_bytes`, like the buffers around it (the scratch area grows by at most 31 bytes). |
+| UOV `utils_hash.c` | `src/ov.c` calls `hash_final_digest(NULL, 0, ctx)` to release a hash context; the portable branch then computes `out += 0` on the null pointer. | None in practice (adding 0); it is undefined in C, and a compiler may infer from it that `out` is not null. | Unchanged at the vendored commit, which is upstream's latest. | The addition is skipped when no full block was squeezed. |
+| SNOVA `symmetric.c` | `shake256()` copies the last partial input block with `memcpy(block, in, inlen)`; the library's wrapper `nc_snova_api.c` passed an empty message as `(NULL, 0)`. `memcpy` with a null pointer is undefined also for length 0. | None in practice; the same kind of inference as above. | Upstream's own API is not reached with a null message by its harness; upstream code unchanged at its latest commit. | In the library's wrapper (no change of upstream code): a null message of length 0 is passed to `shake256()` as a valid pointer to an empty array. |
 
 ### Compiler warnings on Linux
 

@@ -14,6 +14,15 @@
 #include "snova.h"
 #include "symmetric.h"
 
+/* The message digest. An empty message may be passed as (NULL, 0); upstream's shake256() copies
+ * the last partial block with memcpy(block, in, inlen), and memcpy with a null pointer is
+ * undefined behaviour also for a length of 0. So a null m (only allowed with mlen == 0) is
+ * replaced by a valid pointer; nothing is read from it. */
+static void nc_snova_digest(uint8_t digest[BYTES_DIGEST], const uint8_t *m, size_t mlen) {
+	static const uint8_t empty[1] = {0};
+	shake256(digest, BYTES_DIGEST, m != NULL ? m : empty, mlen);
+}
+
 int NC_SNOVA_NS(keypair)(uint8_t *pk, uint8_t *sk) {
 	uint8_t seed[SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE];
 	if (pk == NULL || sk == NULL) {
@@ -62,7 +71,7 @@ int NC_SNOVA_NS(sign)(uint8_t *sig, size_t *siglen, const uint8_t *m, size_t mle
 	if (res == 0) {
 		/* Public by design: the salt is appended verbatim to the signature. */
 		NC_CT_DECLASSIFY(salt, sizeof(salt));
-		shake256(digest, BYTES_DIGEST, m, mlen);
+		nc_snova_digest(digest, m, mlen);
 		res = SNOVA_NAMESPACE(sign)(skx, sig, digest, BYTES_DIGEST, salt);
 	}
 	snova_secure_clear(skx, sizeof(expanded_SK));
@@ -92,7 +101,7 @@ int NC_SNOVA_NS(verify)(const uint8_t *sig, size_t siglen, const uint8_t *m, siz
 	}
 	res = SNOVA_NAMESPACE(pk_expand)(pkx, pk);
 	if (res == 0) {
-		shake256(digest, BYTES_DIGEST, m, mlen);
+		nc_snova_digest(digest, m, mlen);
 		res = SNOVA_NAMESPACE(verify)(pkx, sig, digest, BYTES_DIGEST);
 	}
 	free(pkx); /* public data */

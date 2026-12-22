@@ -30,8 +30,11 @@ Signatures are fixed-length and detached; secret key = pk || secret part (upstre
 - `upstream/src/`: all of upstream `src/` except the `*_avx2.c` files. Unmodified except for the
   constant-time changes listed below (`ct_utils.c`, `rsd.c`, `sdith_signature.c`) and the
   robustness fixes listed under "Robustness fixes" (`sdith_signature.c/.h`, `rsd.c`,
-  `sdith_prng.c`).
-- `upstream/lib/sha3/`: XKCP Keccak with the portable `opt64` backend (no AVX2/NEON/asm). Unmodified.
+  `sdith_prng.c`), and the alignment of one verification buffer (`sdith_signature.c`, see
+  "Undefined behaviour fixed").
+- `upstream/lib/sha3/`: XKCP Keccak with the portable `opt64` backend (no AVX2/NEON/asm).
+  Unmodified except for the lane access of `opt64/KeccakP-1600-opt64.c` and
+  `opt64/KeccakP-1600-64.macros` (see "Undefined behaviour fixed" below).
 - `upstream/lib/aes/`: portable AES-128 / Rijndael-256 sources (no AES-NI). Kept for reference and
   headers only; the four `.c` files are **no longer compiled** (replaced by `ct/ct_rijndael.c`).
 - Built with `-DONLY_REF_IMPLEMENTATION` (upstream's portable reference path, like the NIST
@@ -41,6 +44,26 @@ Signatures are fixed-length and detached; secret key = pk || secret part (upstre
 - `nc_sdith.c` replaces upstream's `kat/sdith_cat1_short/sign.c`: same entropy draw order (so the
   NIST KATs are reproduced), randomness from `nc_randombytes()`, detached signature API,
   scratch buffers zeroized, NULL / length argument checks.
+
+## Undefined behaviour fixed (results unchanged; all KATs still match)
+UndefinedBehaviorSanitizer (clang 18.1.3, the CI workflow, `docs/CI.md`) reported misaligned
+`uint64_t` loads in two places; both are fixed locally and marked `libnewciphers` in the source.
+On x86-64 and AArch64 the compilers produced working code; on processors that fault on a
+misaligned access (32-bit Arm, SPARC, MIPS) they can crash.
+- **XKCP Keccak** (`KeccakP-1600-opt64.c`, `KeccakP-1600-64.macros`): `AddLanes`,
+  `ExtractAndAddLanes` and the two `FastLoop_Absorb` functions read (and wrote) the caller's
+  byte buffers through `uint64_t` pointers; messages and scheme buffers need not be 8-aligned.
+  They now use `memcpy` (`nc_xkcp_load64` / `nc_xkcp_store64`, `addInput` takes a byte pointer
+  through `loadInputLane`), the same change as XKCP commit 78477d2 (2026-06-12, "Fix unaligned
+  and aliasing-violating lane accesses in portable code"), which SDitH's copy predates. The
+  compilers emit one load or store for each, as before.
+- **GGM tree, verification** (`sdith_signature.c`): `verif_delta0` in `sdith_verify` was mapped
+  without alignment directly after the `tau * 4` bytes of `verif_hidden_leaves_idx`, so for an
+  odd `tau` (8 of the 12 sets) `extract_kappabit_uint` (`ggm.c`, from `hidden_leaves_indexes2`
+  and `delta1_from_delta0_ref`) read it as misaligned `uint64_t` words. It is now mapped with
+  alignment 32, like the buffers around it, in `sdith_verify` and `sdith_verify_tmp_bytes` (the
+  scratch area grows by at most 31 bytes). Upstream issue 9 of `sdith/sdith` reports it, and
+  the open pull request 10 there makes the same change.
 
 ## Robustness fixes (behaviour of valid inputs unchanged; all KATs still match)
 - **No process abort when signing fails.** `sdith_sign()` called `abort()` when the 32-bit
