@@ -50,7 +50,8 @@
  *                         ChaCha20 and Poly1305
  *   aead_aes_kw           nc_aead AES key wrap KW and KWP: wrap, unwrap (accept and reject)
  *                         (the nc_aead AES targets force the portable backend; aead_aes_gcm_hw and
- *                         aead_aes_kw_hw run the hardware backend where there is one)
+ *                         aead_aes_kw_hw run the hardware backend where there is one;
+ *                         aead_aes_gcm_hw also on a 300-byte message with 200 bytes of AAD)
  *   x25519                X25519 keypair, public_from_private, shared_secret (accept and reject),
  *                         shared_secret_raw, scalarmult, check_nonzero; private keys secret
  *   ecdh_p256, ecdh_p384  nc_ecdh keypair (with a rejected candidate),
