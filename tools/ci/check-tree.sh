@@ -20,6 +20,11 @@
 # 6. The public API of C, Rust and Python is aligned: every exported C function has a Rust and
 #    a Python counterpart, every public Rust and Python function a C one, or an entry with its
 #    reason in the name map (skill api-misuse-and-parity). Same interpreter as check 4.
+# 7. The upstream pins are consistent: every pin of
+#    .claude/skills/upstream-drift-review/reference/upstreams.yml is written in the file of the
+#    tree it cites, every vendored directory is covered by a pin, and the review ledger
+#    docs/reviews/upstream-drift/ledger.md is well-formed (skill upstream-drift-review). Offline;
+#    same interpreter as check 4.
 #
 # Every check runs; the exit status is 1 if one of them failed.
 set -uo pipefail
@@ -115,6 +120,15 @@ if out="$("$py" -I "$surf" --check 2>&1)"; then
 else
   echo "$out"
   fail "API surface of C, Rust and Python (see the lines above; procedure in .claude/skills/api-misuse-and-parity/SKILL.md)"
+fi
+
+# ---- 7. upstream pins and review ledger -------------------------------------------------------
+drift=.claude/skills/upstream-drift-review/scripts/collect.py
+if out="$("$py" -I "$drift" check 2>&1)"; then
+  echo "ok   ${out##*$'\n'}"
+else
+  echo "$out"
+  fail "upstream pins or review ledger (see the lines above; procedure in .claude/skills/upstream-drift-review/SKILL.md)"
 fi
 
 exit "$bad"
