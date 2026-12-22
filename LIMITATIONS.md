@@ -246,7 +246,7 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   X-Wing, ML-KEM-1024, P-384 and X25519. The import checks of `nc_keys` have no target of
   their own. The hardware backend was measured on x86-64 only; there is no timing
   measurement on any ARM processor. The same holds for the native backends of ML-DSA: their
-  x86-64 AVX2 code was run under Valgrind and dudect (`docs/CT_EVIDENCE.md` section 9), their
+  x86-64 AVX2 code was run under Valgrind and dudect (`docs/CT_EVIDENCE.md` section 10), their
   AArch64 Neon code has no timing measurement of its own.
 - **MLKEM1024-P384 inside HPKE (KEM 0x0051) got a Valgrind target of its own only now.** It
   is the KEM of the default wrapping suite of `nc_keys`; until it became the default, no
@@ -334,6 +334,16 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
     from a caller that passes pointers to buffers smaller than the API demands, which the C
     portable build would turn into a crash as well; the difference is only how the crash dump
     looks. Results are not affected.
+    The same applies to the 19 assembly routines of the ML-DSA native build
+    (`nc_mldsa_nup_*_asm`, `src/mldsa`), which have no unwind entries either. On x86_64, 18 of
+    them never change rsp (no push, pop or rsp arithmetic) and are leaf-like for their whole
+    length; `keccak_f1600_x4_avx2_asm` is not: as in ML-KEM, it keeps rsp in r11, aligns rsp to
+    32 bytes and lowers it by 0x300. On AArch64, 4 of the 19 routines of a build lower sp: `ntt`
+    and `intt` by 0x40, and both Keccak routines of the target (`keccak_f1600_x1_scalar` by
+    0x80 and `x4_v8a_scalar_hybrid` by 0xe0 on linux-arm64 and windows-arm64; `x1_v84a` and
+    `x2_v84a` by 0x40 each on macos-arm64). The reasoning about exceptions is the same: none of the
+    ML-DSA routines contains a call, a division, a system call or trap instruction (searched in
+    the `.S` files), and they access only the fixed-size buffers the library passes.
   - AArch64: the assembly has no BTI landing pads and no GNU property note. A program built
     with `-mbranch-protection=standard` that links `nc_mlkem` statically loses BTI enforcement,
     because the linker marks the program BTI-compatible only if every object is. The release
@@ -407,14 +417,15 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
     covers it (it needs a set-user-ID binary), and the macOS and BSD branch (`issetugid()`)
     and the file-capability case were not executed.
 - **ML-DSA native backends (mldsa-native's x86-64 AVX2 and AArch64 Neon assembly), what is
-  not verified** (details: `src/mldsa/README.md`, `docs/CT_EVIDENCE.md` section 9):
+  not verified** (details: `src/mldsa/README.md`, `docs/CT_EVIDENCE.md` section 10):
   - The HOL Light proofs are upstream's; they were not re-run here. What this library checked
     is that the assembled routines are byte for byte the proved code: for the objects of
     zig 0.17.1 for all six release targets, GCC 12.5, clang 22.1 and MinGW GCC 13.2 by hand,
-    and in every Linux CI job by the test `mldsa_asm_proved` (table in `src/mldsa/README.md`).
-    The objects the release workflow builds on its own runners were not compared; for Mach-O
-    and COFF the comparison uses this library's own reader of those formats, not upstream's
-    tool.
+    and by the test `mldsa_asm_proved` in every Linux CI job and in the Linux jobs of the
+    release workflow (table in `src/mldsa/README.md`). The Mach-O and COFF objects the release
+    workflow builds on its own runners were not compared (those of the same zig version were,
+    built in WSL); for Mach-O and COFF the comparison uses this library's own reader of those
+    formats, not upstream's tool.
   - The C around the assembly (both builds as compiled here, the selection, the CPU detection,
     the Windows calling-convention glue) is not covered by the proofs; it is covered by the
     tests (every vector on both builds, a differential test) and, on x86-64, by Valgrind and
@@ -435,6 +446,14 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
     in vector registers until other code overwrites them, as with compiled C. The AArch64
     routines carry no BTI landing pads, so a program built with BTI enforcement loses it if it
     links them (the release builds use neither CET nor BTI).
+  - Windows x86-64: the System V routines are called through upstream's
+    `__attribute__((sysv_abi))` declarations (21 of 21 x86-64 declarations carry it), so the
+    calling C saves xmm6-xmm15, rsi and rdi; `mldsa_win64_abi` checks on windows-x86_64 that
+    every public operation preserves all registers the Microsoft convention makes callee-saved.
+    No unwind information for the routines: see the ML-KEM entry above ("Windows unwind
+    information"), which covers the ML-DSA routines. The 53 private symbols of the native build
+    are hidden on ELF and Mach-O; a Windows DLL built with MinGW's export-all default exports
+    them.
   - The library is larger: the native build adds about 160 KB of code (MinGW GCC 13.2).
 - **SDitH:** two `abort()` calls remain in branches that no key, message or signature can
   reach. Little-endian targets only (a big-endian build is refused at compile time).
