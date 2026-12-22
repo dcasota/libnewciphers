@@ -86,7 +86,11 @@ Not exposed: upstream's `signature_pre_hash_shake256` convenience (covered by `h
   assembly, `nc_mldsa_nup_*_asm` (19 on x86-64; 19 on AArch64: 17 arithmetic routines and two
   Keccak routines, which two depends on the target, see below). All start with `nc_mldsa_` (`nm -g --defined-only build-mldsa/src/mldsa/libnc_mldsa.a |
   grep -v ' nc_mldsa_'` prints only member headers and, with MinGW, the `.refptr.nc_mldsa_nat*`
-  indirection cells of the compiler). Custom hooks: `mld_zeroize` → `nc_memzero()`, `mld_randombytes` → `nc_randombytes()`
+  indirection cells of the compiler). The private ones (`nc_mldsa_internal_*`, `nc_mldsa_nat*`,
+  `nc_mldsa_nup_*_asm`) have hidden visibility on ELF and Mach-O, so a shared library built from
+  the archive (`NC_BUILD_SHARED`, the Python native library) exports only the 51 public
+  functions of ML-DSA; `mldsa_asm_proved` checks the attribute on Linux. COFF (Windows) has no
+  such attribute: there the shared library's export table also lists the private ones. Custom hooks: `mld_zeroize` → `nc_memzero()`, `mld_randombytes` → `nc_randombytes()`
   (failure → `MLD_ERR_RNG_FAIL` → `NC_ERR`). `MLD_CONFIG_CT_TESTING_ENABLED` iff `NC_CT_TESTING`.
 - **Upstream edits** (only these):
   1. `upstream/src/common.h`: `MLD_CT_TESTING_SECRET/DECLASSIFY` map to `NC_CT_SECRET/NC_CT_DECLASSIFY`
@@ -408,7 +412,9 @@ These targets force the portable build since the native backends exist.
 | `native/x86_64/meta.h` (x86-64), `native/aarch64/meta.h` (AArch64): `rej_uniform_eta2_native`, `rej_uniform_eta4_native` | the SHAKE256 output block from which s1 / s2 are sampled (secret), for the duration of the assembly call; the accepted coefficients are marked secret again afterwards | upstream's HOL Light proof that the routine's event trace depends only on the public pointers and the accept/reject pattern (upstream `SOUNDNESS.md`, "Rejection sampling"); memcheck cannot check that, so these two routines are not covered by Valgrind |
 
 Results on x86-64 (Valgrind 3.20, `-O2 -g`): **normal mode 0 contexts** for the six native targets
-with GCC 12.5 and with clang 22.1. **Strict mode** (GCC 12.5): 123 / 128 / 131 contexts (`_ext`:
-138 / 143 / 146), all at the sites of the portable list above or in the three assembly rejection
-samplers; none in the other assembly routines. AArch64: not measured (no Valgrind or dudect run
+with GCC 12.5 and with clang 22.1, and again with GCC 12.5 on the tree with the range check.
+**Strict mode** (GCC 12.5, tree with the range check): 124 / 129 / 132 contexts (`_ext`: 159 /
+164 / 167), all at the sites of the portable list above (including the one branch on the
+range-check verdict per signing call) or in the three assembly rejection samplers; none in the
+other assembly routines. AArch64: not measured (no Valgrind or dudect run
 on ARM).

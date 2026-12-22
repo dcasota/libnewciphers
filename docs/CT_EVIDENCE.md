@@ -957,6 +957,26 @@ whole library built by `tools/ct/ct_build.sh` (`-O2 -g`, `NC_CT_TESTING`) from t
 commit `9783de1` with the comment lines that commit `f7cbae9` added to the two `meta.h` files.
 `f7cbae9` also replaced the text of the shared CPU-detection and CMake changes by that of the
 ML-KEM branch (same bit, same detection, same CMake switch); the ML-DSA code is the same.
+That tree did not yet contain the range check of section 7; the normal-mode, strict-mode,
+instruction and dudect results below are from it unless marked otherwise.
+
+**Re-run after the rebase onto the range check** (2026-12-22; same machine, GCC 12.5.0,
+Valgrind 3.20.0, `ct_build.sh` / `ct_run.sh`; tree of commit `1dccdfc`: the native backends on
+top of the range check and of the `_ext` targets extended by `sign_ctx` and `sign_internal`,
+symbols of the native build hidden). The twelve ML-DSA targets:
+
+| Mode | `mldsa44` / `65` / `87` | `_ext` | `mldsa44_native` / `65` / `87` | `_ext_native` |
+|---|---|---|---|---|
+| normal | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| strict, contexts | 48 / 56 / 72 | 107 / 116 / 118 | 124 / 129 / 132 | 159 / 164 / 167 |
+
+Normal mode: `ERROR SUMMARY: 0 errors from 0 contexts` and exit code 0 for each. The portable
+strict counts are exactly those of section 7. In the native targets the reports in the wrapper
+`nc_mldsa.c` are the same as in the portable ones: the branch on the verdict of the range
+check, once per signing call (1 in each `mldsa<nn>_native`, 7 in each `_ext_native`); all
+other reports lie in the files listed below for the first run. Not re-run on that tree: clang,
+`keys` / `keys_env`, callgrind and dudect (the range check is C code of the wrapper that runs
+before either build is chosen; the assembly and the upstream C are unchanged).
 
 **Normal mode.** All twelve ML-DSA targets, with two compilers:
 
@@ -972,8 +992,8 @@ exit code 0 in all four runs.
 
 **Strict mode** (every marking ignored; GCC 12.5): the portable targets give the counts of
 section 2 exactly (47 / 55 / 71 contexts; `_ext` 82 / 92 / 101). The native targets give 123 /
-128 / 131 and `_ext` 138 / 143 / 146 contexts. Classified by the file of the first frame, they lie
-only in:
+128 / 131 and `_ext` 138 / 143 / 146 contexts (first run; the re-run above: 124 / 129 / 132 and
+159 / 164 / 167). Classified by the file of the first frame, they lie only in:
 
 - `mldsa_rej_uniform_eta2_avx2_asm.S` (ML-DSA-44, -87) and `mldsa_rej_uniform_eta4_avx2_asm.S`
   (ML-DSA-65): the secret rejection samplers. In normal mode upstream marks their SHAKE256 input
