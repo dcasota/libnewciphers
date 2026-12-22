@@ -51,7 +51,7 @@ everything".
 | `Static hygiene` | The repository itself: workflows, scripts, generated binding, versions | `ubuntu-24.04` | yes |
 | `C library / gcc, linux-x86_64` | C library | `ubuntu-24.04` | yes |
 | `C library / clang, linux-x86_64` | C library | `ubuntu-24.04` | yes |
-| `C library / gcc, linux-arm64` | C library (without the test `faest`) | `ubuntu-24.04-arm` | yes |
+| `C library / gcc, linux-arm64` | C library | `ubuntu-24.04-arm` | yes |
 | `C library / MinGW gcc, windows-x86_64` | C library | `windows-2022` | yes |
 | `C library / AddressSanitizer, clang, linux-x86_64` | C library, memory errors and leaks | `ubuntu-24.04` | yes |
 | `C library / UndefinedBehaviorSanitizer (uov, qruov_spec_kat), ...` | C library, undefined behaviour, the two slowest tests | `ubuntu-24.04` | yes |
@@ -166,9 +166,10 @@ runner images; the job writes their versions on the page of the run.
 
 Does not cover:
 
-- **The test `faest` on arm64.** FAEST has no hardware AES there and its test takes more
-  than an hour ([`RELEASING.md`](RELEASING.md)). It runs on arm64 only in the separate job
-  of the release workflow.
+- **FAEST code that the runners do not select.** The library chooses its FAEST
+  implementation by the processor of the runner; the test forces the others that the runner
+  can execute and prints what it ran (`src/faest/README.md`). The opt-in VAES code
+  (`NC_FAEST_VAES`) is not built here.
 - **macOS, Windows on arm64, and the release compiler (zig).** They are built and tested by
   the dry run of the release workflow only. Start it before merging a change of
   platform-specific code (random numbers, hardware AES, build files).
@@ -328,37 +329,39 @@ third entry is gone.
 ### Undefined behaviour in third-party scheme code
 
 All 35 tests pass under AddressSanitizer without an error or a leak, and under
-UndefinedBehaviorSanitizer. UndefinedBehaviorSanitizer (clang 18.1.3) reports five findings,
-all in code taken from the submissions:
+UndefinedBehaviorSanitizer. UndefinedBehaviorSanitizer (clang 18.1.3) reports four findings,
+all in code taken from the submissions (five in the first run: the fifth, the Keccak finding
+in FAEST's copy of the same file, went away with the update of FAEST to faest-ref 3.1.0, and
+run 50652600171 reports nothing in `src/faest`):
 
 | File | Lines | Report |
 |---|---|---|
 | `src/sdith/upstream/lib/sha3/opt64/KeccakP-1600-opt64.c` | 140 to 160, 535 | load of misaligned address for type `uint64_t` |
-| `src/faest/upstream/sha3/KeccakP-1600-opt64.c` | 140 to 160, 535 | load of misaligned address for type `uint64_t` |
 | `src/sdith/upstream/src/ggm.c` | 124, 126 | load of misaligned address for type `const uint64_t` |
 | `src/uov/pqov/utils/utils_hash.c` | 185 | applying zero offset to null pointer |
 | `src/snova/upstream/symmetric.c` | 81 | null pointer passed as argument 2, which is declared to never be null |
 
-The first three read bytes as 64-bit words through a pointer cast (the XKCP Keccak code in
+The first two read bytes as 64-bit words through a pointer cast (the XKCP Keccak code in
 its 64-bit form, and the GGM tree of SDitH) at addresses that are not multiples of 8. The
-fourth is `out += 0` on a null output pointer of a squeeze of length 0, the fifth
-`memcpy(block, in, 0)` with a null input. All five are undefined behaviour by the C
+third is `out += 0` on a null output pointer of a squeeze of length 0, the fourth
+`memcpy(block, in, 0)` with a null input. All four are undefined behaviour by the C
 standard. On the processors the library is built for, the compilers in use turn them into
 working code, and the tests pass; that is an observation, not a guarantee for other
 compilers or options.
 
-Consequence in the workflow: the five findings are listed in `tools/ci/ubsan-known.txt`
+Consequence in the workflow: the four findings are listed in `tools/ci/ubsan-known.txt`
 (file and kind of report). They are shown on the page of every run and do not fail the
 job; any other finding does. Delete a line of that file when its defect is fixed.
 
 ### Compiler warnings on Linux
 
 `LIMITATIONS.md` reports 0 warnings for MinGW-w64 GCC 13.2, and the Windows entry of the
-workflow (MinGW-w64 GCC 14.2.0) has 0 as well. On Linux the build log has 25 warnings with
-GCC 13.3.0, all `"faest_explicit_bzero" redefined` at `src/faest/upstream/compat.h:108`,
-and 1323 with clang 18.1.3: 1296 of them `-Wunknown-warning-option` (a warning option of
-GCC that clang does not know), the same 25, and 2 `-Wcomment`. The jobs count the warnings
-and do not fail on them.
+workflow (MinGW-w64 GCC 14.2.0) has 0 as well. On Linux the build log of run 50652600171
+has 0 warnings with GCC 13.3.0 (x86_64 and arm64) and 1298 with clang 18.1.3: 1296 of them
+`-Wunknown-warning-option` (a warning option of GCC that clang does not know) and 2
+`-Wcomment`. (Before the update of FAEST to faest-ref 3.1.0 both compilers had 25 more, all
+`"faest_explicit_bzero" redefined` in FAEST's `compat.h`.) The jobs count the warnings and do
+not fail on them.
 
 With OpenSSL 4.0.4 and 4.1.1 the provider's test program has one warning,
 `tests/test_tls.c:62: assignment discards 'const' qualifier from pointer target type`; with
@@ -536,9 +539,11 @@ to the owner) keeps a collaborator from starting one.
   Windows CNG). macOS and Windows on arm64 stay in the release dry run: they would add
   runners to every pull request for platforms whose own code is small, and the release
   workflow tests them with the compiler the binaries are really built with.
-- **Linux arm64 is in, without `faest`.** It is the only job that builds and runs the
-  library on an arm64 processor on a pull request, and it takes no longer than the x86_64
-  entries.
+- **Linux arm64 is in.** It is the only job that builds and runs the library on an arm64
+  processor on a pull request, and it takes no longer than the x86_64 entries. Until FAEST
+  was updated to faest-ref 3.1.0 (2026-12-20) it left out the test `faest`, which took more
+  than an hour there without hardware AES; the results recorded in this document are from
+  that time.
 - **Sanitizers in separate builds, and the suite under UndefinedBehaviorSanitizer on two
   runners.** One build with both sanitizers ran the suite in 19 minutes (job 23.5 minutes,
   run 50625174266), UndefinedBehaviorSanitizer alone on one runner as well (job 24 minutes,

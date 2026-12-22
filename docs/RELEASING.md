@@ -35,12 +35,13 @@ Rules the workflow enforces:
   platform before its files are kept. The workflow sets `NC_TESTS=run`: a job fails if the
   tests cannot be executed on its runner. The build record of each platform says what ran, and
   the release notes repeat it per platform.
-- **One exception, FAEST on `linux-arm64` and `macos-arm64`:** the test `faest` is excluded
-  from this blocking test run on the two platforms and runs in a separate job that does not
-  block the release. FAEST has no hardware AES there and its test takes hours (see "Status
-  of this procedure"). All other tests must pass on these platforms as on the others. The
-  build record and the release notes of the two platforms say that the blocking run was not
-  the complete suite; whether FAEST passed is in the result of the separate job.
+- **No exception for FAEST any more.** Until 2026-12-20 the test `faest` ran outside this
+  blocking test run on `linux-arm64` and `macos-arm64`, in a separate job that did not block
+  the release, because it took more than an hour without hardware AES. Since the update to
+  faest-ref 3.1.0 it takes one to two minutes there and is part of the complete suite on all
+  six platforms; the separate job is gone (see "Status of this procedure"). The workflow sets
+  `NC_FAEST_REQUIRE_HW=1`: the test fails if the library did not select hardware AES and a
+  SIMD field backend on the runner.
 - **Static checks:** `tools/release/check_dist.py` must pass on every archive (layout,
   licences, relocatable CMake package, file format and architecture of every object).
 - **Compiler:** zig 0.17.1, downloaded by `tools/release/fetch-zig.sh` with a pinned SHA-256.
@@ -73,8 +74,7 @@ Rules the workflow enforces:
    This builds, tests and packages on all six platforms and publishes nothing. The archives
    and the per-test logs are attached to the run as artifacts for inspection. Read the six
    `*.buildinfo.txt` files: each must say that the complete C suite and the Python suites
-   passed natively; for `linux-arm64` and `macos-arm64` it is the suite without `faest`, and
-   the result of the separate FAEST job has to be read as well.
+   passed natively.
 6. **Tag and push.**
 
    ```sh
@@ -141,8 +141,8 @@ and the eight libraries added since (`nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`
 | `macos-x86_64` | yes (on Linux) | Not executed there. Static checks only |
 | `macos-arm64` | yes (on Linux) | Not executed there. Static checks only |
 
-`build.sh build-test linux-x86_64` with `NC_TEST_FILTER=faest`, the form the workflow uses
-for the separate FAEST job, was run once on that machine: it built the tree, ran the one test
+`build.sh build-test linux-x86_64` with `NC_TEST_FILTER=faest`, the form the workflow used
+for the separate FAEST job until 2026-12-20, was run once on that machine: it built the tree, ran the one test
 and wrote no archive and no build record.
 
 "Static checks" is `tools/release/check_dist.py`: archive layout, licences, relocatable CMake
@@ -192,6 +192,17 @@ published. In both runs:
   times 864 s) and the Python native suites (34 and 33 tests) natively on `windows-11-arm`,
   archives checked.
 - In the second run the actions were the pinned Node.js 24 releases.
+- A sixth and a seventh dry run on the branch `faest-update` (2026-12-20), after FAEST was
+  updated to faest-ref 3.1.0. (The commit ids named for these runs are those of the branch
+  before it was rebased onto `main` for the merge; they are not in the history of `main`. The
+  runs and their logs are found by their run numbers.) Sixth, run 50636475083, commit `12af39f`: workflow unchanged
+  (FAEST still in the separate job on the two arm64 platforms); all six `build` jobs and both
+  `faest` jobs passed; the test `faest` took 65.6 s on `linux-arm64` and 92.5 s on
+  `macos-arm64` and selected `fields=neon aes=armv8-aes simd=neon` on both. Seventh, run
+  50639132881, commit `d26bb0d`: the separate job removed, FAEST in the blocking suite everywhere (and
+  upstream's VAES code no longer compiled by default): **all six `build` jobs passed with the
+  complete C suite of 37 tests**, `linux-x86_64` 56.6 s, `linux-arm64` 65.8 s, `windows-x86_64` 40.4 s, `windows-arm64` 69.8 s, `macos-x86_64` 92.5 s, `macos-arm64` 93.2 s for the test `faest`. Its jobs took 28 minutes from the
+  start of the first to the end of the last (the earlier runs: 89 to 107 minutes).
 
 So every platform has been built and tested natively on its GitHub runner at least once;
 `windows-arm64` in the fifth run only.
@@ -204,21 +215,27 @@ Still open after these runs:
   fifth dry run; `gh release create` was not.
 
 The complete dry run with six passing platforms that has to precede the first tag is the
-fifth one.
+fifth one; for a tree that contains faest-ref 3.1.0 it is the seventh, on commit `d26bb0d`.
+The commits that followed it on the branch `faest-update` change documentation, the test
+program `tests/test_faest.c` (a reduced run for builds whose own AES is the C AES, which no
+release platform is), `tests/ct`, `tools/ct` and a comment in `include/nc_faest.h`; they do
+not change the library sources. The dry run that was made on the last commit of the branch
+before the merge is named in the pull request, not here.
 
-FAEST on `linux-arm64` and `macos-arm64`: FAEST has no hardware AES on these two platforms.
-The upstream code has AES-NI code for x86 and nothing for ARM, and runs a bit-level generic
-AES. With AES-NI the whole test takes half a minute. Measured on the tree of 2026-12-19,
-15:38 CET (the FAEST sources have not changed since): on the generic code one signature
-takes from 0.75 s (128f) to 47 s (256s) on an x86_64 core instead of 0.04 s to 0.27 s, and
-under qemu four of the twelve parameter sets passed in 50 minutes before the test was
-stopped. On the native runners the test took the 76 to 93 minutes given above. This is why
-the workflow keeps `faest` out of the blocking test run of these two platforms and runs it
-in a separate job that does not block the release, see "Rules the workflow enforces".
-(`NC_TEST_FILTER` and `run_tests.py --filter` take shell-style patterns for test names,
-separated by commas, with a leading `!` to exclude; it is not a regular expression.) The
-slowness is not only a test problem: a user of FAEST on these platforms waits that long for
-every signature.
+FAEST on `linux-arm64` and `macos-arm64`, history: with faest-ref 3.0.0 (the first five dry
+runs) FAEST had no hardware AES on these two platforms. The upstream code had AES-NI code
+for x86 and nothing for ARM, and ran a bit-level generic AES: one signature took from 0.75 s
+(128f) to 47 s (256s) on an x86_64 core instead of 0.04 s to 0.27 s, and on the native
+runners the separate job took 73 to 107 minutes (the test itself 4396.9 s and 5994.4 s in
+the fifth run). The workflow therefore kept `faest` out of the blocking test run of these two platforms and ran
+it in a separate job that did not block the release. faest-ref 3.1.0 has ARMv8 AES and NEON
+code; with it the test takes 65.8 s and 93.2 s there (seventh run), the exception and the
+separate job were removed, and a user of FAEST on these platforms no longer waits seconds
+to a minute for a signature. What the six runners selected is in
+`tools/release/README.md`, "FAEST backends on the six platforms". (`NC_TEST_FILTER` and
+`run_tests.py --filter` still exist: shell-style patterns for test names, separated by
+commas, with a leading `!` to exclude; it is not a regular expression. A run with a filter
+is recorded as incomplete.)
 
 ### Constant-time checks on the release compiler
 
@@ -266,8 +283,9 @@ the release (`-O3` from CMake) with clang's `-O2` as well, but the instrumented 
 the shipped object code.
 
 The repository is public since 2026-12-20, so a release and its files are visible to
-everyone. One run of the workflow builds the library twice per platform on six runners and
-runs FAEST for more than an hour on two of them. If the repository is made private again, a
+everyone. One run of the workflow builds the library twice per platform on six runners (the
+jobs of the seventh dry run took 28 minutes; until the FAEST update a run also ran FAEST
+for more than an hour on two runners). If the repository is made private again, a
 release is visible only to people with access, and the run counts against a limited number
 of Actions minutes, with macOS and Windows minutes charged at a higher rate than Linux
 minutes (see GitHub's billing documentation for the current multipliers).

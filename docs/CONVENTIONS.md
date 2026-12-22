@@ -49,9 +49,21 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   same vectors on both, and the constant-time targets `aead_aes_gcm_hw` and `aead_aes_kw_hw` run
   the hardware backend. What is still missing for the AArch64 half of it (tested only under
   emulation, no timing measurement on ARM) is stated in `src/aead/README.md` and `LIMITATIONS.md`.
-  The AES-NI / AVX2 code of FAEST is not such an option: it is upstream code that upstream's
-  `compat.h` enables and selects at run time by itself (`src/faest/README.md`). It is the one
-  place that does not ask `nc_cpu.h` (see the last rule of the next section).
+  `NC_FAEST_HWACCEL` (`src/faest`, upstream's code from faest-ref 3.1.0: AES-NI and AVX2 on
+  x86-64, ARMv8 AES and NEON on AArch64) is ON by default under this rule too. Its selection is
+  at run time and never uses `__builtin_cpu_supports()`; the portable code stays in the library
+  and `test_faest` forces every implementation of the build through the same known-answer
+  records; `ct_check` has targets for the library's own selection and for forced ones. One
+  backend is compiled with `-mavx2 -mpclmul`: the objects of the AVX2 field arithmetic, which
+  contain nothing else and are only entered after the CPUID check; no other file gets such a
+  flag. What is missing: no timing evidence of any kind on ARM, and with the release compiler
+  one AVX2 path that Valgrind 3.20 cannot execute (`src/faest/README.md`, `LIMITATIONS.md`,
+  `docs/CT_EVIDENCE.md` section 8). `NC_FAEST_VAES` is OFF by default because of condition 4:
+  no `ct_check` target can execute the VAES code under Valgrind 3.20. Upstream's AVX-512 and
+  GFNI code is not compiled at all, for the same reason. FAEST is the one place that does
+  not ask `nc_cpu.h` for the features of the processor (see the last rule of the next section):
+  it keeps upstream's own detection, with marked local changes. Moving it to the shared
+  module is open.
 - Build & test in your own dir: `cmake -S . -B build-<scheme> -G Ninja -DNC_ONLY=<scheme> && cmake --build build-<scheme> && ctest --test-dir build-<scheme> --output-on-failure`
   - `NC_ONLY` takes one scheme or a semicolon list (`-DNC_ONLY="mlkem;mldsa"`); an unknown name is a
     configuration error. `NC_EXCLUDE` (semicolon list) skips schemes. A scheme that another one needs
@@ -106,11 +118,16 @@ thread-safely, with GCC and clang. The primary documentation for each is cited a
    REMOVE features, so they can only select the portable code. The environment variable cannot
    remove `NC_CPU_ARM_DIT`: DIT is a protection, not an acceleration. Syntax and rules for users:
    `README.md`, "CPU features".
-7. **Upstream code with its own dispatch.** FAEST's upstream code (`src/faest/upstream/cpu.c`)
-   still asks CPUID by itself, without the XGETBV check, and is not affected by either mask
-   (`LIMITATIONS.md`). Routing it changes the dispatch of vendored code and belongs to the next
-   update of that code; upstream code that is imported or updated from now on is routed to
-   `nc_cpu_has()` when it comes in.
+7. **Upstream code with its own dispatch.** FAEST's upstream code (`src/faest/upstream/cpu.c`,
+   faest-ref 3.1.0) still asks the processor by itself and is not affected by either mask
+   (`LIMITATIONS.md`). **This is an open item, not the intended state:** the update to
+   faest-ref 3.1.0 was made in parallel with this module and kept upstream's mechanism (which
+   by now has the XGETBV check, and got local changes for macOS and Windows on arm64 and
+   against `__builtin_cpu_supports`). What the update prepared: every run-time check of the
+   FAEST code goes through the one function `cpu_supports()` in that file, so routing it to
+   `nc_cpu_has()` is a change of that function and of the FAEST test selector
+   (`src/faest/nc_faest_internal.h`), not of the vendored dispatch. Upstream code that is
+   imported or updated from now on is routed to `nc_cpu_has()` when it comes in.
 
 ## Symbol hygiene (critical — all 24 scheme directories are linked into one binary)
 - Every upstream ships its own Keccak/SHAKE, AES, randombytes, etc. These WILL clash.

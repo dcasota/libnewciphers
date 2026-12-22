@@ -168,3 +168,14 @@ Not changed: return values (0 / 1 / 2 / -1) and behaviour of the function; in a 
 `faest_128f_ext` 0 contexts (valid pair and wrong public key), `ct_audit
 faest_128f_validate_keypair` (each bit a single value per case in both key classes), and the FAEST
 functional test including the known-answer vectors (Linux, GCC 12.5).
+
+## Addendum 3: FAEST sources replaced (faest-ref 3.1.0, 2026-12-20)
+
+Everything above about FAEST refers to the faest-ref 3.0.0 sources: the file and line
+references (`faest_<ps>.c:42 / :46 / :51 / :65 / :84 / :98`, `faest_impl.c:469`,
+`macros.h:262-265`, `compat.c:120-124`, `CMakeLists.txt:46`) no longer point at these lines.
+The values are the same; `docs/CT_DECLASSIFICATIONS.md`, "FAEST after the update to faest-ref
+3.1.0", maps every old site to the new one. One value is new (the key-rule verdict in signing,
+`faest_<ps>.c:64`, marked by upstream) and one marking changed its author (the restart flag of
+key generation, now a libnewciphers marking at `:99`). Neither has been reviewed by a second
+reader; the group now has 105 active sites.

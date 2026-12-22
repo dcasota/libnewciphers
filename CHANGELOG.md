@@ -31,6 +31,21 @@ The full list of commits is on the release page of each version.
   ML-DSA relies on that range. Keys made by key generation, and keys that `pk_from_sk`
   accepts, are not affected, and no prototype changed. The check is the range of s1 and s2
   only: `pk_from_sk` remains the complete check of an imported key (t0, tr).
+- **FAEST signing refuses a secret key that breaks the key-generation rule.**
+  `nc_faest_<ps>_sign` and `nc_faest_<ps>_sign_with_randomness` return `NC_ERR` and wipe the
+  output (Rust `sign` / `sign_with_randomness`: `NcError::InvalidInput`; Python: `NcError`)
+  for a secret key whose OWF key has its two lowest bits both set. Key generation never
+  produces such a key. Before, signing returned success and a signature that does not verify.
+  The check comes with upstream faest-ref 3.1.0; `validate_keypair` is unchanged and is still
+  what checks that a public key belongs to a secret key.
+- **FAEST is upstream's faest-ref 3.1.0 instead of 3.0.0** (same FAEST specification v3.0;
+  keys, signatures and known answers are unchanged). The library now selects ARMv8 AES and
+  NEON code on AArch64 and AES-NI with AVX2 and AVX2 field arithmetic on x86-64 at run time:
+  on arm64 Linux and macOS, where FAEST had no hardware AES and one signature took 0.75 s to
+  47 s, the complete FAEST test now takes 66 s and 93 s on the GitHub runners instead of 73
+  and 100 minutes. New CMake options: `NC_FAEST_HWACCEL` (default `ON`; `OFF` builds
+  the portable code only) and `NC_FAEST_VAES` (default `OFF`). Peak heap use per signature
+  is at most 13 MB (FAEST-256s), before 14 MB. See `src/faest/README.md`.
 - **HPKE `DeriveKeyPair` refuses input keying material shorter than Nsk, for every KEM.**
   `nc_hpke_derive_key_pair` (Rust `derive_key_pair`, Python `hpke_derive_key_pair`) returns
   `NC_HPKE_ERR_FAIL` (`HpkeError::Fail`, `ERR_FAIL`) when `ikm` is shorter than the private

@@ -95,32 +95,29 @@ test suite passed": a filtered run is never recorded as a complete one.
 It packages nothing and writes no build record and no checksums: what such a run finds is not
 part of what a release states.
 
-## The release workflow and FAEST on arm64
+## The release workflow and FAEST
 
 `.github/workflows/release.yml` runs `build.sh <platform>` on a runner of each of the six
-platforms; that job (`build`) gates publishing. For four platforms it runs the complete C suite.
-For `linux-arm64` and `macos-arm64` it runs the suite **without the test `faest`**
-(`NC_TEST_FILTER: '!faest'`, from the `filter` field of the job matrix; the quotes are needed,
-a bare `!` starts a YAML tag):
+platforms; that job (`build`) gates publishing, and on every platform it runs the complete C
+suite, FAEST included.
 
-- Why: FAEST has no hardware AES on these two platforms (see "FAEST without hardware AES" under
-  "Toolchain notes"); one signature takes 0.75 s to 47 s, and the test is estimated at 1 to 2.5
-  hours there. That is an estimate from x86_64 with AES-NI switched off; nobody has measured it
-  on an arm64 runner yet.
-- What the release says: the build records of these two platforms, and therefore the table in
-  the release notes, read "only the tests matching '!faest' passed, NOT the complete suite of N
-  tests; natively on ...". The archives of these platforms do contain FAEST.
-- Where FAEST is tested: the job `faest-arm64` runs `build.sh build-test <platform>` with
-  `NC_TEST_FILTER: 'faest'` on the same two runners, with the same factor on the time limit
-  (`NC_TEST_TIMEOUT_SCALE: 10`: 1800 s times 10, five hours, inside the 350 minutes of the job).
-  It has `continue-on-error: true` and the job `release` does not depend on it: a failure or a
-  timeout there neither fails the run nor holds up a release, and its result appears in **no**
-  build record and not in the release notes. Read it on the page of the workflow run (job
-  `faest only, does not block (...)`, artifact `test-logs-faest-<platform>`) before stating
-  that FAEST passed on arm64.
+Until 2026-12-20 it did not: with faest-ref 3.0.0 FAEST had no hardware AES on `linux-arm64`
+and `macos-arm64`, its test took 73 and 100 minutes there, and the workflow ran it in a
+separate job (`faest-arm64`) that did not block a release, while the gating job ran the suite
+with `NC_TEST_FILTER: '!faest'`. With faest-ref 3.1.0 the library selects ARMv8 AES and NEON
+code there, the test takes one to one and a half minutes, and the exception and the separate
+job were removed (see "FAEST backends on the six platforms" under "Toolchain notes").
 
-The workflow has not been run yet with these two jobs; `docs/RELEASING.md` has the state of the
-procedure.
+Two things in the workflow concern FAEST now:
+
+- `NC_FAEST_REQUIRE_HW: 1` in the environment of the test step: `test_faest` fails unless the
+  library selected hardware AES and a SIMD field backend on the runner. Without it a broken
+  detection would pass on the portable code, only slower.
+- The line the test prints first, "implementation selected by the library on this machine:
+  ...", is in the artifact `test-logs-<platform>` (`faest.log`). That, not the build
+  configuration, is the evidence of what ran on a platform.
+
+`docs/RELEASING.md` has the state of the procedure and the runs.
 
 ## Which platform can be executed where
 
@@ -145,17 +142,18 @@ NC_TESTS_LATER=1 bash tools/release/build.sh linux-arm64       # build and packa
 NC_TEST_RESUME=1 NC_TEST_JOBS=6 nohup bash tools/release/build.sh test linux-arm64 > arm64-tests.log 2>&1 &
 ```
 
-The emulated suite takes half an hour to an hour, depending on `NC_TEST_JOBS`, and one test
-takes far longer than the others: FAEST has no hardware AES on arm64 (see "Toolchain notes"),
-and its test, half a minute on x86_64 with AES-NI, needs more than an hour on the generic AES
-code natively and longer under emulation (one FAEST-128f signature: 0.04 s with AES-NI, 0.75 s
-with the generic code on x86_64, 1.2 s for the arm64 library under qemu; the 256s set is sixty
-times slower than 128f). Run the rest first with `NC_TEST_FILTER='!faest'` (shell-style
-patterns for test names, separated by commas, a leading `!` excludes — not a regular
-expression; the build record then says that the suite was not complete), then FAEST alone with
-`NC_TEST_RESUME=1`, no filter and a time limit that fits (the limit of the test is 1800 s times
-`NC_TEST_TIMEOUT_SCALE`), or stop the run when only `faest` is left; its log shows which
-parameter sets passed. `build.sh test` can be interrupted and started again with
+The emulated suite took half an hour to an hour, depending on `NC_TEST_JOBS`, when it was run
+on the tree with faest-ref 3.0.0, and one test took far longer than the others: FAEST had no
+hardware AES on arm64 then. **The emulated run has not been repeated since the update to
+faest-ref 3.1.0**: whether qemu-user reports the AES instructions to the library (through
+`getauxval(AT_HWCAP)`), and how long the FAEST test takes under emulation, is not known; if
+it does not report them, the test announces a reduced run with the C AES (`tests/test_faest.c`).
+To keep one slow test from holding up the others, a part of the suite can be run with
+`NC_TEST_FILTER` (shell-style patterns for test names, separated by commas, a leading `!`
+excludes, for example `'!faest'` — not a regular expression; the build record then says that
+the suite was not complete), and the rest afterwards with `NC_TEST_RESUME=1` and no filter (the
+limit of a test is its own limit times `NC_TEST_TIMEOUT_SCALE`; 1800 s for `faest`).
+`build.sh test` can be interrupted and started again with
 `NC_TEST_RESUME=1`: tests that passed are not repeated. Each test has its own log in
 `$NC_WORK/linux-arm64/c/release-tests/`, and `results.json` there has status and run time of
 each. The build record is rewritten when the run ends. Emulation says nothing about timing.
@@ -261,24 +259,43 @@ A library that passes all of this can still crash on its first call. Only a run 
   compiles with DWARF debug information unless told otherwise; the toolchain file adds `-g0`
   and strips the shared libraries, otherwise the archives are four times as large and contain
   the source paths of the build machine.
-- **Linux x86_64, `__builtin_cpu_supports()`:** with zig 0.17.1 this builtin always answers 0.
-  FAEST's upstream code chooses its AES-NI / AVX2 code with it at run time on Linux. The
-  toolchain file therefore defines `WITHOUT_BUILTIN_CPU_SUPPORTS` for this platform, upstream's
-  switch to its own CPUID detection (what the Windows and macOS builds always use). Without it
-  the library is correct but FAEST is more than 50 times slower, and its test does not finish
-  within its time limit. Code that is added to the library must not rely on this builtin.
-- **FAEST without hardware AES:** on `linux-arm64` and `macos-arm64` FAEST has no accelerated
-  AES at all (x86 has AES-NI, Windows uses CNG) and runs upstream's bit-level portable AES.
-  Upstream (faest-ref v3.0.0) has no ARMv8 Cryptography Extensions code that could be switched
-  on: its only ARM code is a NEON capability flag that nothing reads. This is a property of the
-  code, not of zig. Measured on 2026-12-19 on one core of a Core i9-13905H with the same generic
-  code (a zig x86_64 build without `WITHOUT_BUILTIN_CPU_SUPPORTS`), one signature / one
-  verification: 128f 0.75 s / 0.71 s, 128s 7.7 s / 7.8 s, 192f 3.0 s / 3.1 s, 192s 26 s / 26 s,
-  256f 4.5 s / 4.2 s, 256s 47 s / 46 s (EM sets about a third less); with AES-NI the same
-  operations take 0.02 s to 0.27 s. The `linux-arm64` library under qemu: 128f 1.2 s / 1.0 s.
-  The FAEST test makes about fourteen such pairs per parameter set (the generic build needed
-  3 min 32 s for 128s and 22 s for 128f; the whole test takes 27 s with AES-NI), so on this
-  path it needs more than an hour instead of half a minute (see `docs/RELEASING.md`).
+- **`__builtin_cpu_supports()`:** with zig 0.17.1 this builtin always answers 0 on x86_64
+  Linux. No code that is compiled into the library uses it. FAEST's upstream code does, where
+  it expects the builtin to work; `src/faest/upstream/cpu.h` (a marked local change) routes
+  every check to the detection in `cpu.c` instead (CPUID, `getauxval`,
+  `IsProcessorFeaturePresent`), with every compiler and on every platform, so the toolchain
+  file gives no platform a compiler definition. (With faest-ref 3.0.0 it set upstream's switch
+  `WITHOUT_BUILTIN_CPU_SUPPORTS` for `linux-x86_64`; faest-ref 3.1.0 no longer has that
+  switch.) A silent fall-back to portable code cannot pass a release: the workflow sets
+  `NC_FAEST_REQUIRE_HW=1`, and `test_faest` then fails unless the library selected hardware
+  AES and a SIMD field backend. Code that is added to the library must not rely on this
+  builtin.
+- **FAEST backends on the six platforms** (faest-ref 3.1.0, `src/faest/README.md`). The
+  second column is what upstream's unmodified sources would do when built the way this
+  library builds them (no meson `config.h`, zig); the third is the line `test_faest` printed
+  on the GitHub runner in dry run 50639132881 (commit `d26bb0d`, 2026-12-20), read from the test-log
+  artifacts; "before" is run 50612059382 (commit `5069204`, faest-ref 3.0.0).
+
+  | Platform | Upstream's selection alone | Selected by the library on the runner | Test `faest` before | after |
+  |---|---|---|---|---|
+  | `linux-x86_64` | `__builtin_cpu_supports()`, always 0 with zig: C AES, SSE2 fields, no AVX2 | `fields=avx2 aes=aesni+avx2 simd=avx2` | 30.7 s | 56.6 s |
+  | `linux-arm64` | ARMv8 AES code not compiled (no `config.h`, the compiler does not define `__ARM_FEATURE_AES`): C AES | `fields=neon aes=armv8-aes simd=neon` | 4396.9 s | 65.8 s |
+  | `windows-x86_64` | CPUID: works | `fields=avx2 aes=aesni+avx2 simd=avx2` | 34.8 s | 40.4 s |
+  | `windows-arm64` | ARMv8 AES code not compiled, and no detection for MinGW compilers (upstream tests `_M_ARM64`): Windows CNG | `fields=neon aes=armv8-aes simd=neon` | 106.4 s | 69.8 s |
+  | `macos-x86_64` | CPUID: works | `fields=avx2 aes=aesni+avx2 simd=avx2` | 47.6 s | 92.5 s |
+  | `macos-arm64` | decided at compile time (`__ARM_FEATURE_AES` is defined for this target): works | `fields=neon aes=armv8-aes simd=neon` | 5994.4 s | 93.2 s |
+
+  The two times are not the same test: since the update the test repeats the known answers
+  with every other implementation of the build, and on the non-Windows platforms two of
+  these passes use upstream's C AES (linux-x86_64 19.0 s and 19.4 s; linux-arm64 20.0 s and 19.9 s; macos-x86_64 33.9 s and 29.7 s; macos-arm64 32.4 s and 31.9 s). The
+  jobs of this run took 28 minutes, from the start of the first to the end of the last; the
+  five runs before it took 89 to 107 minutes.
+- **FAEST without AES instructions.** The C AES that remains as the fallback is as slow as
+  it was: on the development machine (Core i9-13905H, one run on 2026-12-20 while other jobs
+  were running, GCC 12.5, AES-NI masked through the test selector) one signature took 0.66 s
+  (FAEST-EM-128f) to 80 s (FAEST-256s), against 3 ms to 85 ms with AES-NI. No release
+  platform runs this path unless its processor lacks the AES instructions; on Windows the
+  fallback is the AES of the operating system (CNG) instead.
 - **Windows:** zig's MinGW target links the Universal C run time (`api-ms-win-crt-*.dll`),
   `KERNEL32.dll` and `bcrypt.dll`; the MinGW GCC build of the developers links `msvcrt.dll`.
   `-Wl,--strip-debug` also keeps zig from writing a `.pdb` and its path into the DLLs. lld exports

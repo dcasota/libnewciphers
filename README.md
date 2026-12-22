@@ -128,7 +128,7 @@ upstream code.
 | SLH-DSA | slhdsa-c @4d41884 | Apache-2.0 / ISC / MIT |
 | Ascon | ascon-c @446347f | CC0 |
 | HQC | pqc-hqc v5.1.1 | Public domain |
-| FAEST | faest-ref v3.0.0 (round-3 package) | MIT |
+| FAEST | faest-ref v3.1.0 (release package of 2026-12-19; FAEST specification v3.0, the round-3 version) | MIT |
 | MAYO | MAYO-C @eb67d6a (round-3 parameters) | Apache-2.0 |
 | UOV | pqov `round3` @7409e03 | CC0 / Apache-2.0 |
 | QR-UOV | qruov `round3` @bd284d2 (OpenSSL replaced) | 0BSD |
@@ -314,9 +314,11 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The build is large (1,681 steps for the whole tree with `-DNC_BUILD_SHARED=ON`), because
+The build is large (1,713 steps for the whole tree with `-DNC_BUILD_SHARED=ON`), because
 every parameter set is compiled separately.
-The full test run takes about 15 minutes; UOV, QR-UOV and FAEST take most of it.
+The full test run takes 8 to 13 minutes with two tests at a time (`ctest -j 2`; two runs on
+the development machine on 2026-12-20, the slower one while other jobs were running); UOV
+and QR-UOV take most of it.
 
 Tested with:
 
@@ -479,7 +481,7 @@ Link it with `newciphers::nc_mlkem`, `newciphers::nc_aead` and `newciphers::nc_m
   If the tag does not match, they return non-zero and zero the plaintext buffer.
 - Input and output buffers must not overlap unless the header of the scheme says so.
 - Some schemes need a large stack or heap: MAYO-5 needs a thread stack of at least 512 KB,
-  HQC-5 about 210 KB, and SDitH and FAEST allocate up to 4 MB and 14 MB per signature. The
+  HQC-5 about 210 KB, and SDitH and FAEST allocate up to 4 MB and 13 MB per signature. The
   page of each scheme gives the numbers.
 
 #### Randomness
@@ -557,8 +559,10 @@ NC_CPU_DISABLE=all ./app            # portable code only
   can cost is speed, and, on a processor whose multiply instruction is not constant-time, the
   protection that hardware AES gives against that (the portable GHASH multiplies, see
   [Security notes](#security-notes)).
-- Not covered: FAEST. Its upstream code detects AES-NI and AVX2 by itself and ignores the
-  variable, and `nc_cpu_features()` says nothing about what FAEST uses. The Rust port and
+- Not covered: FAEST. Its upstream code detects the processor by itself (AES-NI, AVX2 and
+  PCLMULQDQ on x86-64, ARMv8 AES and NEON on AArch64) and ignores the variable, and
+  `nc_cpu_features()` says nothing about what FAEST uses; `-DNC_FAEST_HWACCEL=OFF` is the
+  way to build FAEST without accelerated code. The Rust port and
   the pure-Python code have no accelerated code and do not read the variable.
 
 #### Tests
@@ -1010,13 +1014,14 @@ naming it.
 | rustls provider (`nc_rustls::provider()`) | Hybrid groups only, strongest first (SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768); TLS_AES_256_GCM_SHA384 and TLS_CHACHA20_POLY1305_SHA256; TLS 1.3 only | The classical groups and TLS_AES_128_GCM_SHA256 are opt-in. A rustls server follows the client's order among the hybrids, see [TLS integrations](#tls-integrations) |
 | OpenSSL provider | The provider sets no group list; that is OpenSSL's and the application's | The examples of its page use `SecP384r1MLKEM1024:X25519MLKEM768` and ML-DSA-87 |
 
-Three defaults are deliberately not the most defensive setting. Each has a reason:
+Four defaults are deliberately not the most defensive setting. Each has a reason:
 
 | Option | Default | Why |
 |---|---|---|
 | `NC_MLKEM_KEYGEN_PCT`, `NC_MLDSA_KEYGEN_PCT` (pairwise consistency test after key generation) | off | The test draws extra random bytes, and the Rust and Python ports have no such test. With it on, "the same random bytes give the same keys in three languages" would no longer hold for the C library. **Recommended on** for deployments that are exposed to faults |
 | `NC_AEAD_GHASH_BITWISE` (GHASH without a multiplication instruction) | off | It helps only on a processor whose multiplier takes a time that depends on its operands. Poly1305, X25519 and ECDH make the same assumption and have no such switch, so the option alone does not make the library safe there. It is also much slower: GHASH alone ran at 8 to 38 MB/s instead of 143 to 158 MB/s in the measurement of `src/aead/README.md` |
 | `NC_AEAD_HWACCEL` (hardware AES, chosen at run time) | on | It meets the four conditions of `docs/CONVENTIONS.md` for an accelerated path, see [Security notes](#security-notes). The portable code stays the fallback |
+| `NC_FAEST_HWACCEL` (FAEST: hardware AES and SIMD field arithmetic, chosen at run time) | on | The same four conditions, with two stated gaps: no timing evidence on ARM, and one AVX2 path that Valgrind 3.20 cannot execute when the library is built with the release compiler (`docs/CONVENTIONS.md`, `src/faest/README.md`). Without it FAEST is slower by two orders of magnitude on every processor |
 
 What the defaults do not do for you:
 
@@ -1045,6 +1050,8 @@ What the defaults do not do for you:
 | `-DNC_QRUOV_SPEC_COMPAT=ON` | `OFF` | QR-UOV signing exactly as specified, with its timing leak (see [Security notes](#security-notes)) |
 | `-DNC_AEAD_HWACCEL=OFF` | `ON` | `nc_aead`: leave out the hardware backends for AES-GCM and AES key wrap (AES-NI with PCLMULQDQ on x86-64, ARMv8 Cryptography Extensions on AArch64; GCC and clang only). With the option on, the backend is chosen at run time, only on a processor that reports the instructions, and the binary still runs on processors without them. `OFF` gives portable code only. Why it is on by default: [Security notes](#security-notes) |
 | `-DNC_AEAD_GHASH_BITWISE=ON` | `OFF` | `nc_aead`: portable GHASH bit by bit, without any multiplication instruction, for processors whose multiplier is not constant-time. Slower. Does not affect a hardware backend that is enabled and present. Why it is off by default: [Defaults](#defaults) |
+| `-DNC_FAEST_HWACCEL=OFF` | `ON` | `nc_faest`: leave out upstream's accelerated code (AES-NI and AVX2 on x86-64, ARMv8 AES and NEON on AArch64; GCC and clang only). With the option on, the code is chosen at run time and the binary still runs on processors without the instructions. `OFF` gives the portable code only, which is slower by two orders of magnitude where it has to use the C AES. See `src/faest/README.md`, "Backends" |
+| `-DNC_FAEST_VAES=ON` | `OFF` | `nc_faest`: also build upstream's 256-bit VAES code for x86-64. Off because it has no constant-time evidence: Valgrind 3.20 cannot execute it (`src/faest/README.md`) |
 | `-DNC_CPU_ENV=OFF` | `ON` | Do not read the environment variable `NC_CPU_DISABLE`, with which a user switches CPU features, and with them accelerated code paths, off at run time (see [CPU features](#cpu-features)). With `OFF` the library never reads its environment |
 | `-DNC_PACKAGE_SUFFIX=<name>` | describes the build machine | Suffix of the archive names that `cpack` writes (`libnewciphers-<version>-<suffix>`) |
 | `-DNC_CT_TESTING=ON` | `OFF` | Build the timing-check tools (Linux with Valgrind) |
@@ -1234,7 +1241,8 @@ code into a secret-dependent jump, which was found this way and fixed.
 - **Rijndael-256 has no official test vectors yet.**
 - **Portable code.** No assembly and no mandatory CPU extensions, so the library is slower
   than the optimised upstream versions. Two exceptions use CPU extensions when the processor
-  has them, chosen at run time: FAEST, whose upstream code uses AES-NI and AVX2 by itself,
+  has them, chosen at run time: FAEST, whose upstream code has AES-NI and AVX2 code for
+  x86-64 and ARMv8 AES and NEON code for AArch64 (`-DNC_FAEST_HWACCEL=OFF` builds without it),
   and `nc_aead`, which uses AES-NI with PCLMULQDQ or the ARMv8 Cryptography Extensions for
   AES-GCM and AES key wrap unless built with `-DNC_AEAD_HWACCEL=OFF` or run with
   `NC_CPU_DISABLE=aes` (see [CPU features](#cpu-features); FAEST's own detection does not
