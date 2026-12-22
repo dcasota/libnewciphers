@@ -552,7 +552,8 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   the two-level namespace of macOS they cannot interpose symbols of the application, but a
   program can link against them, and they are not part of the API. The release check
   (`nm -gU`) requires every public function and nothing outside `nc_*`. The symbols that the
-  sources mark hidden (ML-KEM and ML-DSA native code) are not exported.
+  sources mark hidden (ML-KEM and ML-DSA native code) are not exported. Release dry run
+  50984289019: 7164 other `nc_*` symbols on macos-x86_64 and 7095 on macos-arm64.
 
 ## Classical primitives, hybrids, HPKE and key management
 
