@@ -50,8 +50,13 @@ def cell_text(res, test):
             txt = t["status"]
             if m:
                 txt += ", %s checks" % m.group(1)
+                if m.group(2) != "0":
+                    txt += ", %s failed" % m.group(2)
                 if m.group(3) != "0":
                     txt += ", %s skipped parts" % m.group(3)
+            r = re.search(r"(\d+) sanitizer reports", s)
+            if r:
+                txt += ", %s sanitizer reports" % r.group(1)
             if t["status"] != "pass" and t["first_failure"]:
                 txt += "; first: `%s`" % t["first_failure"][:160].replace("|", "/")
             return txt
