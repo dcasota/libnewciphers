@@ -208,7 +208,7 @@ Findings outside the table: F5
   `nc_hpke_derive_key_pair` (`src/hpke/nc_hpke.c:844`) and `nc_hpke_setup_sender_derand`
   (`:1085`), not in `dhkem_derive`, so the building block `nc_hpke_kem_encap_derand`
   (`src/hpke/nc_hpke.c:882-896`) accepts a longer `ikmE`; `nc_hash` does not refuse it either
-  (`src/hash/nc_hash.c:314-317` only counts the length). Rust has the same shape
+  (`src/hash/nc_hash.c:331-334` only counts the length). Rust has the same shape
   (`src_rust/nc_hpke/src/lib.rs:1245`, `:1713`, `kem_encap_derand` at `:1283-1305`). Python
   checks the limit in `_dhkem_derive` (`src_python/newciphers/hpke/core.py:405`), so
   `hpke_kem_encap_derand` refuses. A caller would need an `ikmE` of more than 2 EiB, so the
@@ -279,7 +279,7 @@ src/ecdh/ecdh_curve.inc:340 1a6c2b2f5123f4c0 c173f569d6757e34
 src/ecdh/ecdh_curve.inc:413 314dcd7c6ce8bcb8 4f0eabfb48db8fe1
 src/ecdh/ecdh_curve.inc:430-433 50f34ed8ed54814b 4ddc9c9f33a2d2f4
 src/ecdh/ecdh_curve.inc:437-440 919cdc943bb9b48f 29c2e8691b14907f
-src/hash/nc_hash.c:314-317 d3a377ed4f1c7b77 8511aac2a807d77f
+src/hash/nc_hash.c:331-334 d3a377ed4f1c7b77 8511aac2a807d77f
 src/hpke/README.md:126-140 00e20580ce88a816 178cbe7076a160d0
 src/hpke/README.md:166-170 d571e4493cbedb4c 77974adfbbc34037
 src/hpke/README.md:177-178 7a1bb5e7053dd5ae a530c0157d1cb3a7
