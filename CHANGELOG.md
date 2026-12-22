@@ -209,6 +209,15 @@ The full list of commits is on the release page of each version.
 
 ### Fixed
 
+- **MQOM: signing reported success after a failed memory allocation** (One-Tree sets, `_ot`).
+  Upstream's `ERR_NULL()` macro jumped to the cleanup without setting an error, so a failed
+  allocation in the BLC commitment after an earlier successful step made `sign` return 0 with
+  a signature that does not verify. Fixed by porting upstream mqom-v3 `38213d974a`; a new test
+  makes every allocation of keypair, sign and verify fail in turn for all 18 sets. Two more
+  upstream fixes are ported with it: `bb0646cc1e` (one GF(16) to GF(256) lift kept
+  constant-time against compiler optimisation) and `a698752c44` / `951a72954e` (secret seeds
+  wiped from the stack after the bitsliced Rijndael and SeedCommit). Known answers unchanged.
+  Not affected: the Rust and Python ports (`nc_mqom`, `newciphers.mqom`).
 - **AES-GCM, HQC, SDitH: no loop control derived from secret data with GCC 13 on AArch64.**
   GCC 13.3 at `-O2` for AArch64 ran three small loops (`aead_gcm_ctr32`, HQC's
   `gf_carryless_mul`, the counter loop of SDitH's AES-CTR) on a secret-derived value and

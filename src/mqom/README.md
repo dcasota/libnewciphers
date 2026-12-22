@@ -76,6 +76,28 @@ No AVX2/AVX-512/AES-NI/NEON code is compiled.
   "every heap buffer is wiped before it is released" independent of the call sites (the size
   passed to `mqom_free` is the allocation size at every call site; cross-checked).
 - `NC_CT_DECLASSIFY` annotations for public-by-design values (see "Constant-time").
+- Fixes ported from upstream commits after v3.0.0 (found by the upstream drift review of
+  2026-12-22, `docs/reviews/upstream-drift/`, rows MQOM-1 to MQOM-3; each hunk is marked
+  `libnewciphers:` with the commit link). Known answers are unchanged for all 18 sets.
+  - [`38213d974a`](https://github.com/mqom/mqom-v3/commit/38213d974a) (`common.h`):
+    `ERR_NULL()` sets `ret = -1` before it jumps to the cleanup. Before, a NULL result after an
+    earlier success left `ret == 0`: in the One-Tree (`_ot`) sets, a failed allocation of
+    `lseed_e` in `blc/blc_ot_default.c` (BLC commit) made `sign` return success with a
+    signature that does not verify. All 18 `ERR_NULL` sites were checked; the other ones
+    already had `ret = -1`, or test a key schedule that fails only for a NULL context. No
+    direct `goto` to a cleanup is reached with `ret == 0` other than the deliberate early
+    successes (nothing to encrypt, no challenge index requested).
+  - [`bb0646cc1e`](https://github.com/mqom/mqom-v3/commit/bb0646cc1e)
+    (`fields/fields_ref.h`, `gf16_lift_ref`): the last bit of the GF(16) value is passed
+    through the `volatile` mask like the other three, so that a compiler cannot see it as a
+    0/1 value and branch on it. The value can be secret (the witness of the GF(16) sets).
+  - [`a698752c44`](https://github.com/mqom/mqom-v3/commit/a698752c44)
+    (`rijndael/rijndael_ct64_enc.h`) and
+    [`951a72954e`](https://github.com/mqom/mqom-v3/commit/951a72954e)
+    (`blc/seed_commit_impl.h`, `blc/seed_commit_memopt_impl.h`): the bitsliced Rijndael
+    states and words, and the LinOrtho seeds, flat seed copies and ciphertexts of the
+    SeedCommit x2/x4 variants, are wiped after use; they held secret seeds (as plaintexts) and
+    their encryptions. The `keygen.c` part of `951a72954e` was already done here.
 
 ## Constant-time
 
@@ -152,7 +174,11 @@ Checked on the built objects (`nm` on the archive members), not only from the bu
   `abort()` calls in the library are in XKCP's `ODDuplexingFast*` functions (never called by
   SHAKE) and the only `printf` calls in the `*_BLC_PrintConfig_*` diagnostics (never called).
   RNG failure, allocation failure and NULL arguments are returned as errors; on a signing error the signature buffer is wiped
-  and `*siglen` is 0. A message length whose bit count does not fit in a `size_t` is rejected
+  and `*siglen` is 0. `tests/test_mqom.c` checks this for allocations: with GNU ld it wraps
+  `malloc`/`calloc`/`free` and makes every single allocation of keypair, sign and verify fail
+  in turn, for all 18 sets; each call must then fail with wiped output, or (for the optional
+  SeedExpand cache) succeed with exactly the output of an undisturbed run, verify must never
+  accept a forged signature, and nothing may leak. A message length whose bit count does not fit in a `size_t` is rejected
   before the message is read.
 - **Malformed signatures.** The signature has a fixed length and fixed field offsets; `verify`
   rejects any other length before touching the buffer. For One-Tree sets the set of revealed

@@ -771,7 +771,9 @@ static inline uint8_t gf16_lift_ref(uint8_t a_gf16) {
 	 * See https://blog.cr.yp.to/20240803-clang.html for more details on this */
 	volatile uint8_t mask = 1;
 
-	uint16_t a_gf256 = (a_gf16 & mask) ^ (-((a_gf16 >> 1) & mask) & 0xE0) ^ (-((a_gf16 >> 2) & mask) & 0x5D) ^ (-(a_gf16 >> 3) & 0xB0);
+	/* libnewciphers: the last bit goes through the volatile mask as well, ported from upstream
+	 * https://github.com/mqom/mqom-v3/commit/bb0646cc1e (after v3.0.0). */
+	uint16_t a_gf256 = (a_gf16 & mask) ^ (-((a_gf16 >> 1) & mask) & 0xE0) ^ (-((a_gf16 >> 2) & mask) & 0x5D) ^ (-((a_gf16 >> 3) & mask) & 0xB0);
 	return (uint8_t)a_gf256;
 }
 

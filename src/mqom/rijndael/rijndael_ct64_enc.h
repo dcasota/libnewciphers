@@ -108,6 +108,19 @@ br_range_dec32le(uint32_t *v, size_t num, const void *src) {
 
 static inline void
 br_range_enc32le(void *dst, const uint32_t *v, size_t num) {
+	/* libnewciphers: this block and the erasure of the ct64 states below are ported from
+	 * upstream https://github.com/mqom/mqom-v3/commit/a698752c44 (after v3.0.0).
+	 * On the little-endian targets without BR_LE_UNALIGNED (ARM, ...), the
+	 * words are already in their little-endian encoding in memory: copy them
+	 * at once. The byte-wise encoding below lets gcc -O3 on arm32 NEON
+	 * assemble the output block in an anonymous stack temporary before a
+	 * vector store, a copy of the ciphertexts that the erasure of the ct64
+	 * states cannot reach. memcpy() is correct whatever the alignment. The
+	 * BR_LE_UNALIGNED targets (x86) keep the per-word memcpy() of br_enc32le(),
+	 * which leaves no such copy. */
+#if !BR_LE_UNALIGNED && defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+	memcpy(dst, v, num * sizeof(uint32_t));
+#else
 	unsigned char *buf;
 
 	buf = dst;
@@ -115,6 +128,7 @@ br_range_enc32le(void *dst, const uint32_t *v, size_t num) {
 		br_enc32le(buf, *v ++);
 		buf += 4;
 	}
+#endif
 }
 
 static inline void
@@ -917,6 +931,7 @@ br_ct64_bitslice_encrypt(const uint64_t *skey, rijndael_type rtype, unsigned int
             br_aes_ct64_interleave_in(q1, q5, w2);\
             br_aes_ct64_interleave_in(q3, q7, w3);\
         }\
+        rijndael_cleanse(w_tmp, sizeof(w_tmp));\
     }\
     else{\
         if(plainText1 != NULL){\
@@ -959,6 +974,7 @@ br_ct64_bitslice_encrypt(const uint64_t *skey, rijndael_type rtype, unsigned int
             br_rijndael_ct64_interleave_out(w_tmp, w2);\
             br_range_enc32le(cipherText2, w_tmp, 8);\
         }\
+        rijndael_cleanse(w_tmp, sizeof(w_tmp));\
     }\
     else{\
         if(cipherText1 != NULL){\
@@ -978,6 +994,14 @@ br_ct64_bitslice_encrypt(const uint64_t *skey, rijndael_type rtype, unsigned int
             br_range_enc32le(cipherText4, w3, 4);\
         }\
     }\
+    /* libnewciphers (upstream a698752c44): \
+     * The states and words held the plaintexts, then the ciphertexts: the\
+     * seeds and their encryption under a public key (as secret as the seeds)\
+     * on the secret path. Erase them so that they do not stay in the dead\
+     * stack frame (the round keys are public, there is no need to erase\
+     * them). */\
+    rijndael_cleanse(q, sizeof(q));\
+    rijndael_cleanse(w, sizeof(w));\
 } while(0);
 
 #define CORE_CT64_BITSLICE_ENCRYPT_ALREADY_BITSLICED(ctx, plainText1, plainText2, plainText3, plainText4, cipherText1, cipherText2, cipherText3, cipherText4) do { \
@@ -1021,6 +1045,7 @@ br_ct64_bitslice_encrypt(const uint64_t *skey, rijndael_type rtype, unsigned int
             br_aes_ct64_interleave_in(q1, q5, w2);\
             br_aes_ct64_interleave_in(q3, q7, w3);\
         }\
+        rijndael_cleanse(w_tmp, sizeof(w_tmp));\
     }\
     else{\
         if(plainText1 != NULL){\
@@ -1063,6 +1088,7 @@ br_ct64_bitslice_encrypt(const uint64_t *skey, rijndael_type rtype, unsigned int
             br_rijndael_ct64_interleave_out(w_tmp, w2);\
             br_range_enc32le(cipherText2, w_tmp, 8);\
         }\
+        rijndael_cleanse(w_tmp, sizeof(w_tmp));\
     }\
     else{\
         if(cipherText1 != NULL){\
@@ -1082,6 +1108,14 @@ br_ct64_bitslice_encrypt(const uint64_t *skey, rijndael_type rtype, unsigned int
             br_range_enc32le(cipherText4, w3, 4);\
         }\
     }\
+    /* libnewciphers (upstream a698752c44): \
+     * The states and words held the plaintexts, then the ciphertexts: the\
+     * seeds and their encryption under a public key (as secret as the seeds)\
+     * on the secret path. Erase them so that they do not stay in the dead\
+     * stack frame (the round keys are public, there is no need to erase\
+     * them). */\
+    rijndael_cleanse(q, sizeof(q));\
+    rijndael_cleanse(w, sizeof(w));\
 } while(0);
 
 #endif /* __RIJNDAEL_CT64_ENC_H__ */
