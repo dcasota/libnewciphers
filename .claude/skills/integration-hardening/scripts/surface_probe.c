@@ -18,10 +18,12 @@
  * <provider> is "ncprovider" or "default". The algorithms are those ncprovider registers
  * (with the overlap switch on, so that the algorithms OpenSSL >= 3.5 has itself are offered
  * too); for each, the same name is fetched from the default provider. The lists are those of
- * the EVP fetch objects (gettable, settable, gen_settable, import and export types for key
- * management; gettable / settable context parameters for KEM and signature), i.e. what an
+ * the EVP fetch objects (gettable, settable and gen_settable for key
+ * management, which the EVP API offers on every OpenSSL 3; gettable / settable context
+ * parameters for KEM and signature), i.e. what an
  * application can query without a key. Capabilities are read with
  * OSSL_PROVIDER_get_capabilities for "TLS-GROUP" and "TLS-SIGALG". */
+#define _POSIX_C_SOURCE 200809L /* setenv */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,8 +86,6 @@ static void probe_keymgmt(OSSL_LIB_CTX *ctx, const char *alg)
         print_list("keymgmt", provs[i], alg, "gettable", EVP_KEYMGMT_gettable_params(km));
         print_list("keymgmt", provs[i], alg, "settable", EVP_KEYMGMT_settable_params(km));
         print_list("keymgmt", provs[i], alg, "gen_settable", EVP_KEYMGMT_gen_settable_params(km));
-        print_list("keymgmt", provs[i], alg, "import", EVP_KEYMGMT_import_types(km, OSSL_KEYMGMT_SELECT_ALL));
-        print_list("keymgmt", provs[i], alg, "export", EVP_KEYMGMT_export_types(km, OSSL_KEYMGMT_SELECT_ALL));
         EVP_KEYMGMT_free(km);
     }
 }

@@ -79,7 +79,7 @@ only passes because of a fix is proposed together with that fix, never alone.
 
 The probe (`scripts/surface_probe.c`) loads OpenSSL's default provider and ncprovider into
 one library context and prints, for every algorithm name both offer, the parameter lists of
-key management, KEM and signature (gettable, settable, gen_settable, import, export,
+key management, KEM and signature (gettable, settable, gen_settable,
 context), and every `TLS-GROUP` and `TLS-SIGALG` capability field. It runs in every gcc cell of
 the matrix; the report job of the workflow compares all versions:
 

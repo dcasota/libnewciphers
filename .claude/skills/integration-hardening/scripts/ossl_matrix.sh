@@ -74,7 +74,23 @@ args=(-S "$root/integrations/openssl-provider" -B "$build" -G Ninja -DCMAKE_C_CO
 if [ -x /usr/bin/python3 ]; then args+=(-DPython3_EXECUTABLE=/usr/bin/python3); fi
 if [ "$prefix" != system ]; then args+=("-DOPENSSL_ROOT_DIR=$prefix"); fi
 if [ -n "$flags" ]; then
-  args+=(-DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_MODULE_LINKER_FLAGS=$flags" "-DCMAKE_EXE_LINKER_FLAGS=$flags")
+  # The module is linked with --no-undefined (its CMakeLists.txt). With the static sanitizer
+  # runtime of clang the runtime symbols stay undefined in a shared object, so the module, the
+  # tests and the instrumented libcrypto all use the shared runtime, found through an rpath.
+  ldflags="$flags"
+  if "$cc" --version | grep -q clang; then
+    rt="${mode%san}"          # tsan -> t, asan -> a
+    rtlib=""
+    for name in "libclang_rt.${rt}san-x86_64.so" "libclang_rt.${rt}san.so"; do
+      f="$("$cc" -print-file-name="$name")"
+      if [ -f "$f" ]; then rtlib="$(dirname "$f")"; break; fi
+    done
+    if [ -z "$rtlib" ]; then put build "no shared ${mode} runtime of $cc"; exit 1; fi
+    # link-only options: in CMAKE_C_FLAGS they would be an unused-argument warning (-Werror)
+    ldflags="$flags -shared-libsan -Wl,-rpath,$rtlib"
+    put sanitizer_runtime "$rtlib"
+  fi
+  args+=(-DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_MODULE_LINKER_FLAGS=$ldflags" "-DCMAKE_EXE_LINKER_FLAGS=$ldflags")
 fi
 if ! cmake "${args[@]}" > "$log/configure.log" 2>&1; then
   tail -n 40 "$log/configure.log"; put build "configure failed"; exit 1
