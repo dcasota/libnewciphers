@@ -741,7 +741,10 @@ EXPORT void prover_midsize_to_fullsize_std_vole_ct_ref(const vole_parameters* vo
   (*vole_params->matrix_lambda_transpose)(out_v, in_v, L, Lslice);
 
   // out_u = first L bits of in_u
-  memcpy(out_u, in_u, Lbytesx);
+  // libnewciphers: sdith_sign calls this function with out_u == in_u, and memcpy must not be given
+  // overlapping objects (C11 7.24.2.1; reported by memcheck as "Source and destination overlap" where
+  // the call is not inlined: GCC 13 for AArch64). Both pointers are public.
+  if ((const bitvec_t*)out_u != in_u) memcpy(out_u, in_u, Lbytesx);
 
   // out_corr = in_u[i+1] ^ in_u[0]
   // attention: out_corr has an LByte slice, whereas in_u has a Lslice slice
