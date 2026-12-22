@@ -1,0 +1,310 @@
+# The OpenSSL provider (integrations/openssl-provider/) against every OpenSSL series of the
+# matrix with two compilers, under ThreadSanitizer and AddressSanitizer +
+# UndefinedBehaviorSanitizer, its offered surface against OpenSSL's own implementation, and
+# the shared-state audit of its sources. The run parts of the skill
+# .claude/skills/integration-hardening (procedure, interpretation of a failure, how to change
+# the matrix: SKILL.md there).
+#
+# Not a required check, and it must not become one: it reports on OpenSSL releases that the
+# provider does not promise to support (a new release can turn it red without a change here),
+# and the required verdict of a pull request is "PR CI result" of ci.yml alone (docs/CI.md).
+# Nothing in ci.yml depends on it.
+#
+# Triggers:
+# - schedule, weekly: a new OpenSSL release or a changed runner image shows up without a
+#   change in this repository;
+# - workflow_dispatch: by hand (GitHub offers the button only once this file is on the
+#   default branch);
+# - pull_request, restricted to the provider, this skill, this file and the two scripts the
+#   OpenSSL builds use. No other pull request and no push starts it.
+#
+# Hardening rules of this file (the same as in ci.yml, checked by tools/ci/check-tree.sh):
+# read-only token, no secret, every action pinned to a full commit id, checkout without
+# persisted credentials, every download pinned by SHA-256 (the OpenSSL archives through
+# tools/ci/fetch.sh with the digests of reference/matrix.json), no workflow expression
+# expanded inside a shell command (values go through env).
+name: integration-hardening
+
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "integrations/openssl-provider/**"
+      - ".claude/skills/integration-hardening/**"
+      - ".github/workflows/integration-hardening.yml"
+      - "tools/ci/build-openssl.sh"
+      - "tools/ci/fetch.sh"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-hardening-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  NC_SKILL: .claude/skills/integration-hardening
+
+jobs:
+  # The matrix comes from one file, reference/matrix.json of the skill; this job turns it
+  # into the three job matrices and checks it (versions, digests, modes).
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      builds: ${{ steps.plan.outputs.builds }}
+      tests: ${{ steps.plan.outputs.tests }}
+      sanitize: ${{ steps.plan.outputs.sanitize }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the matrix
+        id: plan
+        run: |
+          python3 -I "$NC_SKILL/scripts/plan_matrix.py" "$NC_SKILL/reference/matrix.json" >> "$GITHUB_OUTPUT"
+
+  # The shared-state audit by reading (no build). Fails on a row that is not judged.
+  audit:
+    name: shared-state audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Audit
+        run: |
+          python3 -I "$NC_SKILL/scripts/shared_state.py" --check --output "$RUNNER_TEMP/audit.md"
+          cat "$RUNNER_TEMP/audit.md" >> "$GITHUB_STEP_SUMMARY"
+
+  # One OpenSSL build per entry, cached. The plain builds use exactly the cache key of the
+  # job openssl-provider in ci.yml, so that both workflows share them. The instrumented builds
+  # are built with clang and the sanitizer, so that ThreadSanitizer sees the atomics and
+  # locks inside libcrypto.
+  openssl:
+    name: OpenSSL ${{ matrix.version }} (${{ matrix.variant }})
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
+    env:
+      NC_VER: ${{ matrix.version }}
+      NC_SHA256: ${{ matrix.sha256 }}
+      NC_PREFIX: ${{ matrix.prefix }}
+      NC_OPTIONS: ${{ matrix.options }}
+      NC_BUILD_CC: ${{ matrix.build_cc }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compiler tag of the cache key
+        id: cc
+        run: |
+          bash "$NC_SKILL/scripts/cc_tag.sh" "$NC_BUILD_CC" >> "$GITHUB_OUTPUT"
+
+      - name: Cache of the OpenSSL build
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/${{ matrix.prefix }}
+          key: ${{ matrix.cache_prefix }}${{ steps.cc.outputs.tag }}-${{ runner.arch }}-${{ hashFiles('tools/ci/build-openssl.sh', 'tools/ci/fetch.sh') }}
+
+      - name: Build OpenSSL from the release archive
+        env:
+          NC_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: |
+          start=$(date +%s)
+          if [ -n "$NC_BUILD_CC" ]; then export CC="$NC_BUILD_CC"; fi
+          bash tools/ci/build-openssl.sh "$NC_VER" "$NC_SHA256" "$HOME/$NC_PREFIX" "$NC_OPTIONS"
+          echo "OpenSSL $NC_VER ($NC_OPTIONS): $(( $(date +%s) - start )) s, cache hit: ${NC_CACHE_HIT:-false}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The provider and its four tests against each OpenSSL, with GCC and clang, warnings as
+  # errors; then the offered-surface probe.
+  test:
+    name: provider / OpenSSL ${{ matrix.version }} / ${{ matrix.cc }}
+    needs: [plan, openssl]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.tests) }}
+    env:
+      NC_VER: ${{ matrix.version }}
+      NC_PREFIX: ${{ matrix.prefix }}
+      NC_CC: ${{ matrix.cc }}
+      NC_BUILD_CC: ${{ matrix.build_cc }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Ninja
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tools/ci/requirements-ninja.txt
+
+      - name: Compiler tag of the cache key
+        id: cc
+        run: |
+          bash "$NC_SKILL/scripts/cc_tag.sh" "$NC_BUILD_CC" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the OpenSSL build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/${{ matrix.prefix }}
+          key: ${{ matrix.cache_prefix }}${{ steps.cc.outputs.tag }}-${{ runner.arch }}-${{ hashFiles('tools/ci/build-openssl.sh', 'tools/ci/fetch.sh') }}
+          fail-on-cache-miss: true
+
+      - name: Build and test
+        run: |
+          bash "$NC_SKILL/scripts/ossl_matrix.sh" test "$HOME/$NC_PREFIX" "$NC_CC" "$RUNNER_TEMP/cell" "$NC_VER"
+
+      - name: Keep the result
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          cp "$RUNNER_TEMP/cell/result.json" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/cell/surface.tsv" "$out/" 2>/dev/null || true
+          cp -r "$RUNNER_TEMP/cell/log" "$out/" 2>/dev/null || true
+          mkdir -p "$out/include/openssl"
+          cp "$HOME/$NC_PREFIX/include/openssl/core_dispatch.h" "$HOME/$NC_PREFIX/include/openssl/core_names.h" "$out/include/openssl/" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-${{ matrix.version }}-${{ matrix.cc }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
+          retention-days: 30
+
+  # ThreadSanitizer and AddressSanitizer + UndefinedBehaviorSanitizer: provider, library and
+  # tests built with clang and the sanitizer, against the OpenSSL built the same way.
+  sanitize:
+    name: provider / OpenSSL ${{ matrix.version }} / ${{ matrix.mode }}
+    needs: [plan, openssl]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.sanitize) }}
+    env:
+      NC_VER: ${{ matrix.version }}
+      NC_PREFIX: ${{ matrix.prefix }}
+      NC_MODE: ${{ matrix.mode }}
+      NC_BUILD_CC: ${{ matrix.build_cc }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Ninja
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tools/ci/requirements-ninja.txt
+
+      - name: Compiler tag of the cache key
+        id: cc
+        run: |
+          bash "$NC_SKILL/scripts/cc_tag.sh" "$NC_BUILD_CC" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the OpenSSL build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/${{ matrix.prefix }}
+          key: ${{ matrix.cache_prefix }}${{ steps.cc.outputs.tag }}-${{ runner.arch }}-${{ hashFiles('tools/ci/build-openssl.sh', 'tools/ci/fetch.sh') }}
+          fail-on-cache-miss: true
+
+      # ThreadSanitizer of clang 18 cannot map its shadow memory with 32 bits of mmap
+      # randomisation; 28 is the value it supports. Only on this throw-away runner.
+      - name: Address-space randomisation for ThreadSanitizer
+        if: matrix.mode == 'tsan'
+        run: |
+          bits="$(sysctl -n vm.mmap_rnd_bits)"
+          echo "vm.mmap_rnd_bits: $bits"
+          if [ "$bits" -gt 28 ]; then sudo sysctl -w vm.mmap_rnd_bits=28; fi
+
+      - name: Build and run under the sanitizer
+        run: |
+          bash "$NC_SKILL/scripts/ossl_matrix.sh" "$NC_MODE" "$HOME/$NC_PREFIX" clang "$RUNNER_TEMP/cell" "$NC_VER"
+
+      - name: Keep the result
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          cp "$RUNNER_TEMP/cell/result.json" "$out/" 2>/dev/null || true
+          cp -r "$RUNNER_TEMP/cell/log" "$out/" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: sanitize-${{ matrix.version }}-${{ matrix.mode }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
+          retention-days: 30
+
+  # The table of all cells, the offered-surface comparison and the interface diff between
+  # the versions. Fails if a difference of the surface is not judged.
+  report:
+    name: report
+    if: always() && needs.plan.result == 'success'
+    needs: [plan, test, sanitize]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/results
+
+      - name: Matrix table
+        run: |
+          python3 -I "$NC_SKILL/scripts/report.py" "$RUNNER_TEMP/results" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Interface between the versions
+        run: |
+          python3 -I "$NC_SKILL/scripts/report.py" --headers "$RUNNER_TEMP/results" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Offered surface against OpenSSL's own implementation
+        run: |
+          mapfile -t probes < <(python3 -I "$NC_SKILL/scripts/report.py" --surface-files "$RUNNER_TEMP/results")
+          if [ "${#probes[@]}" -eq 0 ]; then echo "::error::no surface probe output"; exit 1; fi
+          rc=0
+          python3 -I "$NC_SKILL/scripts/surface_diff.py" --check --output "$RUNNER_TEMP/surface.md" "${probes[@]}" || rc=$?
+          cat "$RUNNER_TEMP/surface.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: Every cell passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 -I -c 'import json, os, sys
+          n = json.loads(os.environ["NEEDS"])
+          bad = [k for k, v in n.items() if v["result"] != "success"]
+          print("jobs:", ", ".join("%s=%s" % (k, v["result"]) for k, v in n.items()))
+          sys.exit(1 if bad else 0)'
