@@ -38,33 +38,6 @@
       "reason": "OpenSSL's switch between the pure encoding of the message (with context string) and none (the caller passes the already encoded M'). ncprovider signs with the pure variants over the whole message only (integrations/openssl-provider/README.md:376, 'Signatures are the pure variants over the whole message'); a raw M' interface is not offered."
     },
     {
-      "kind": "signature",
-      "names": "ML-DSA-(44|65|87)",
-      "list": "settable_ctx",
-      "item": "mu",
-      "class": "only-default",
-      "status": "known gap (owner decision)",
-      "reason": "OpenSSL 3.5+ lets an application sign and verify with an external mu (FIPS 204 Section 6.2, 'mu' context parameter). libnewciphers has that interface (include/nc_mldsa.h:37-41, NC_MLDSA_MUBYTES), the provider does not expose it. Whether it should is an owner decision; nothing in the provider README mentions it."
-    },
-    {
-      "kind": "keymgmt",
-      "names": "ML-KEM-(512|768|1024)",
-      "list": "gettable",
-      "item": "kemri-kdf-alg",
-      "class": "only-default",
-      "status": "known gap (owner decision)",
-      "reason": "Added in OpenSSL 3.6 (core_names.h: OSSL_PKEY_PARAM_CMS_KEMRI_KDF_ALGORITHM): the KDF that CMS KEMRecipientInfo uses with an ML-KEM key. The provider README lists 'openssl cms' as not tested; with an ncprovider ML-KEM key CMS KEM recipients are not supported (inferred from the missing parameter; not run)."
-    },
-    {
-      "kind": "keymgmt",
-      "names": "ML-KEM-(512|768|1024)",
-      "list": "gettable",
-      "item": "ri-type",
-      "class": "only-default",
-      "status": "known gap (owner decision)",
-      "reason": "Added in OpenSSL 3.6 together with kemri-kdf-alg (OSSL_PKEY_PARAM_CMS_RI_TYPE): the CMS RecipientInfo type of the key. Same gap as kemri-kdf-alg."
-    },
-    {
       "kind": "tls-sigalg",
       "names": "ML-DSA-(44|65|87)",
       "list": "*",
