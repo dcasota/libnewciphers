@@ -127,7 +127,8 @@ Why the dependencies are what they are:
 `tools/release/check_exports.py` runs in the jobs of the C library, so a change of it runs
 them. When a pull request changes them, the page of the run says so; start the workflow
 `release` by hand on the branch (a dry run, [`RELEASING.md`](RELEASING.md)). A pull request
-that changes `src/`, `tests/ct/`, `tools/ct/` or `.github/workflows/ct-evidence.yml` also
+that changes `src/`, `tests/ct/`, `tools/ct/` or `.github/workflows/ct-evidence.yml` (other than
+`*.md` files, which alone do not count) also
 starts the separate workflow `ct-evidence`, which runs the constant-time checks on runners of
 the release platforms; what it does and what its results mean is in
 [`CT_EVIDENCE.md`](CT_EVIDENCE.md), sections 1a and 5e. It is not part of **PR CI result**
@@ -575,7 +576,8 @@ Branch protection of `main`:
 | Require review from Code Owners | off | The repository has no `CODEOWNERS` file |
 
 Not required checks: the workflows `ct-evidence` and `release`. `ct-evidence` runs on a pull
-request that changes `src/`, `tests/ct/`, `tools/ct/` or its own file, and when started by
+request that changes `src/`, `tests/ct/`, `tools/ct/` or its own file (a change of `*.md` files
+only does not count), and when started by
 hand; it does **not** run on a push to `main`. After a merge that changes code which depends on
 the processor (hardware AES, assembly, CPU dispatch, random numbers), start it by hand on
 `main`. `release` runs on a pushed tag `v*` and when started by hand (a dry run, see

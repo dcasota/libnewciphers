@@ -60,6 +60,9 @@ on:
       - "tests/ct/**"
       - "tools/ct/**"
       - ".github/workflows/ct-evidence.yml"
+      # Documentation changes no measured code: a README or other .md file under src/ alone
+      # does not start the workflow. A negation must come after the patterns it refines.
+      - "!**/*.md"
 
 # Hardening rules, the same as in release.yml:
 # - every action is pinned to a full commit id (the comment after it names the release);
