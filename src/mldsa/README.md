@@ -168,16 +168,34 @@ gets the portable build.
 `-DNC_MLDSA_NATIVE=OFF` leaves the native build out (portable C only). The native files are also
 left out with a compiler that is not GCC or clang (`NC_ASM_ENABLED` of the top-level
 `CMakeLists.txt`), and they compile to empty objects on other architectures and for the x32
-ABI. On Windows x86-64 the SysV assembly is called through `__attribute__((sysv_abi))`
-(upstream `sys.h`); all 19 prototypes of the used routines carry it (`MLD_SYSV_ABI`), so the
-compiler saves the registers that are callee-saved for Microsoft x64 but not for System V
-(rdi, rsi, xmm6 to xmm15) around each call. CTest `mldsa_win64_abi`
-(`tests/test_mldsa_win64_abi.c` with the harness `tests/regcheck_win64.S`, Windows x86-64 only)
-checks the result: it fills all 18 callee-saved registers of the Microsoft convention with a
-pattern, calls key generation, signing, verification, HashML-DSA, external mu and `pk_from_sk`
-of each parameter set, on the native and on the portable build, and requires every register
-back; a negative control that clobbers xmm9 and xmm15 must be detected. Passed with MinGW-w64
-GCC 13.2 locally; the CI and release runs are listed in the pull request. Windows on AArch64
+ABI.
+
+**Windows x64: calling convention of the x86-64 routines.** The routines are written for the
+System V convention (arguments in rdi, rsi, rdx, rcx; xmm6 to xmm15, rsi and rdi are scratch
+registers they may change). Under the Microsoft x64 convention of windows-x86_64 those registers
+belong to the caller. How the two meet, at the tag: upstream declares every x86-64 routine with
+`MLD_SYSV_ABI` (`src/native/x86_64/src/arith_native_x86_64.h`: 18 of 18 declarations;
+`src/fips202/native/x86_64/src/fips202_native_x86_64.h`: 3 of 3, of which the two AVX-512 ones
+are not compiled here), and `src/sys.h` defines it as `__attribute__((sysv_abi))` when
+`MLD_SYS_WINDOWS` is set and the compiler is GCC or clang. The C compiler then calls each routine
+with the System V convention and treats xmm6 to xmm15, rsi and rdi as clobbered by the call: the
+calling C function saves and restores them itself. This library declares no routine of its own
+that is ever called (`tests/mldsa_asm_check.py` names them only to read their bytes), and
+nothing was changed. Seen in the object code (MinGW-w64 GCC 13.2, `nc_mldsa_native.c`, read
+with `objdump -d -r`): 157 call sites of the 19 routines in 22 functions; every one of the 22
+pushes rsi and rdi and stores xmm6 to xmm15 before its first such call (for example
+`nc_mldsa_nup44_keypair_internal`), and rdi is loaded before every call. The same check as for
+ML-KEM (`src/mlkem/README.md`, "Windows x64").
+
+Checked at run time by CTest `mldsa_win64_abi` (`tests/test_mldsa_win64_abi.c`, Windows x86-64
+only), with the register helper of the ML-KEM test, `tests/test_mlkem_winabi.S`: known values in
+all 18 callee-saved registers of the Microsoft convention (rbx, rbp, rsi, rdi, r12 to r15, xmm6
+to xmm15), then key generation, signing, verification, HashML-DSA, external mu and `pk_from_sk`
+of each parameter set, on the native and on the portable build; every register must come back.
+The helper's deliberately non-conforming function must be reported with exactly the mask of
+rsi, rdi, r12, xmm6 and xmm15. Windows has no unwind information for the routines; which of them
+are not leaf-like and what that means is in `LIMITATIONS.md` (ML-KEM entry, "Windows unwind
+information"). Windows on AArch64
 needs no such glue: the routines follow AAPCS64, whose callee-saved set (x19 to x28, d8 to d15)
 the Windows ARM64 convention shares, and none of them uses x18, which Windows reserves (checked
 with a search of the `.S` files); there is no register test for it.
@@ -243,37 +261,40 @@ it when it contains them (the release builds enable neither CET nor BTI).
 
 ## Running times
 
-CTest `mldsa_bench` (`tests/bench_mldsa.c`), in the dry run 50651001732 of the release workflow
-(2026-12-20, commit `f7cbae9`, release compiler zig 0.17.1, `Release`, one job per platform on
-GitHub-hosted runners). Median microseconds per operation over 200 operations: key generation
-from a seed, `sign_ctx_deterministic` of a 32-byte message (200 different messages, so the
-median is over the rejection-round distribution), verification. Native = the automatic
-selection, portable = the native build's features masked, in the same process, right after.
-The processor is what the program read on the runner (CPUID brand string; on Linux arm64 the
-Arm part number, 0xd49 = Neoverse N2). These are shared virtual machines: a run on another day
-can differ, and some rows show disturbance (on `windows-x86_64`, ML-DSA-65 key generation takes
-longer than ML-DSA-87). The ratio is the column to read, not the absolute time.
+CTest `mldsa_bench` (`tests/bench_mldsa.c`), in the dry run 50954257825 of the release workflow
+(2026-12-22, commit `1dccdfc` of this branch, release compiler zig 0.17.1, `Release`, one job per
+platform on GitHub-hosted runners; the library code of ML-DSA is the same in the merged branch,
+whose later commits changed tests and documentation only). Median microseconds per operation
+over 200 operations: key generation from a seed, `sign_ctx_deterministic` of a 32-byte message
+(200 different messages, so the median is over the rejection-round distribution),
+verification. Native = the automatic selection, portable = the native build's features
+masked, in the same process, right after. The processor is what the program read on the
+runner (CPUID brand string; on Linux arm64 the Arm part number, 0xd49 = Neoverse N2; on
+Windows arm64 the registry name). These are shared virtual machines: a run on another day can
+differ, and runners of one label do not always have the same processor (an earlier dry run,
+50651001732, got an AMD EPYC 7763 on `windows-2022` and a "Cobalt 200" on `windows-11-arm`).
+The ratio is the column to read, not the absolute time.
 
 | Platform (runner) | Processor | Set | keygen native / portable (µs) | sign native / portable | verify native / portable | ratio keygen / sign / verify |
 |---|---|---|---|---|---|---|
-| linux-x86_64 (`ubuntu-24.04`) | Intel Xeon 6975P-C | 44 | 19.7 / 51.6 | 46.2 / 188.1 | 19.6 / 59.0 | 2.62 / 4.07 / 3.01 |
-| | | 65 | 34.3 / 98.4 | 73.7 / 291.7 | 32.9 / 92.1 | 2.87 / 3.96 / 2.80 |
-| | | 87 | 54.2 / 139.8 | 98.2 / 371.7 | 52.4 / 148.7 | 2.58 / 3.78 / 2.84 |
-| windows-x86_64 (`windows-2022`) | AMD EPYC 7763 | 44 | 24.0 / 73.2 | 56.8 / 248.0 | 24.7 / 81.2 | 3.05 / 4.37 / 3.29 |
-| | | 65 | 68.2 / 136.3 | 160.9 / 518.2 | 41.1 / 241.0 | 2.00 / 3.22 / 5.86 |
-| | | 87 | 64.4 / 377.4 | 113.9 / 589.6 | 62.8 / 206.9 | 5.86 / 5.18 / 3.29 |
-| linux-arm64 (`ubuntu-24.04-arm`) | Arm Neoverse N2 (part 0xd49) | 44 | 26.4 / 49.5 | 63.8 / 162.8 | 26.8 / 52.8 | 1.87 / 2.55 / 1.97 |
-| | | 65 | 45.3 / 89.9 | 101.3 / 255.1 | 44.5 / 85.1 | 1.98 / 2.52 / 1.91 |
-| | | 87 | 75.2 / 134.8 | 138.2 / 328.4 | 73.8 / 138.0 | 1.79 / 2.38 / 1.87 |
-| windows-arm64 (`windows-11-arm`) | "Cobalt 200" (Windows registry name) | 44 | 38.8 / 50.6 | 95.1 / 165.1 | 38.8 / 53.1 | 1.30 / 1.74 / 1.37 |
-| | | 65 | 66.9 / 93.9 | 151.9 / 259.2 | 67.7 / 86.1 | 1.40 / 1.71 / 1.27 |
-| | | 87 | 118.8 / 139.9 | 217.6 / 338.4 | 118.0 / 141.5 | 1.18 / 1.55 / 1.20 |
-| macos-x86_64 (`macos-15-intel`) | Intel Core i7-8700B | 44 | 23.0 / 75.0 | 55.0 / 242.0 | 24.0 / 82.0 | 3.26 / 4.40 / 3.42 |
-| | | 65 | 40.0 / 139.0 | 91.0 / 376.5 | 40.0 / 130.0 | 3.48 / 4.14 / 3.25 |
-| | | 87 | 62.0 / 204.0 | 110.5 / 499.0 | 60.0 / 211.0 | 3.29 / 4.52 / 3.52 |
-| macos-arm64 (`macos-15`; Neon + SHA3 Keccak) | Apple M1 (Virtual) | 44 | 15.0 / 43.0 | 38.0 / 131.5 | 15.0 / 42.0 | 2.87 / 3.46 / 2.80 |
-| | | 65 | 26.0 / 82.5 | 60.5 / 215.0 | 26.0 / 72.0 | 3.17 / 3.55 / 2.77 |
-| | | 87 | 43.0 / 115.0 | 143.5 / 339.5 | 42.0 / 118.0 | 2.67 / 2.37 / 2.81 |
+| linux-x86_64 (`ubuntu-24.04`; x86-64 AVX2) | Intel(R) Xeon(R) 6975P-C | 44 | 19.5 / 51.7 | 46.8 / 188.6 | 19.5 / 58.2 | 2.65 / 4.03 / 2.98 |
+| | | 65 | 34.0 / 98.2 | 76.2 / 286.1 | 32.8 / 92.3 | 2.89 / 3.75 / 2.81 |
+| | | 87 | 54.1 / 138.1 | 96.7 / 375.2 | 52.5 / 147.4 | 2.55 / 3.88 / 2.81 |
+| windows-x86_64 (`windows-2022`; x86-64 AVX2) | AMD EPYC 9V74 80-Core Processor | 44 | 19.9 / 115.7 | 46.7 / 210.4 | 20.5 / 68.5 | 5.81 / 4.51 / 3.34 |
+| | | 65 | 34.6 / 114.5 | 74.3 / 326.6 | 34.3 / 108.5 | 3.31 / 4.40 / 3.16 |
+| | | 87 | 53.6 / 166.4 | 94.3 / 515.3 | 53.6 / 174.1 | 3.10 / 5.46 / 3.25 |
+| linux-arm64 (`ubuntu-24.04-arm`; AArch64 Neon) | Arm Neoverse N2 (implementer 0x41, part 0xd49) | 44 | 26.4 / 49.6 | 63.6 / 162.5 | 26.9 / 52.9 | 1.88 / 2.56 / 1.97 |
+| | | 65 | 45.3 / 89.5 | 101.2 / 255.6 | 44.6 / 85.1 | 1.98 / 2.53 / 1.91 |
+| | | 87 | 75.1 / 134.5 | 139.0 / 328.9 | 73.8 / 137.7 | 1.79 / 2.37 / 1.87 |
+| windows-arm64 (`windows-11-arm`; AArch64 Neon) | "Cobalt 100" (Windows registry name) | 44 | 39.3 / 62.5 | 95.4 / 195.2 | 39.6 / 65.8 | 1.59 / 2.05 / 1.66 |
+| | | 65 | 68.1 / 112.7 | 145.9 / 305.4 | 66.1 / 106.7 | 1.65 / 2.09 / 1.61 |
+| | | 87 | 114.4 / 174.6 | 211.7 / 400.6 | 112.0 / 176.3 | 1.53 / 1.89 / 1.57 |
+| macos-x86_64 (`macos-15-intel`; x86-64 AVX2) | Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz | 44 | 22.0 / 75.0 | 53.5 / 243.0 | 24.0 / 82.0 | 3.41 / 4.54 / 3.42 |
+| | | 65 | 39.0 / 137.0 | 96.0 / 385.5 | 40.0 / 128.0 | 3.51 / 4.02 / 3.20 |
+| | | 87 | 61.0 / 201.0 | 112.0 / 507.5 | 62.0 / 203.0 | 3.30 / 4.53 / 3.27 |
+| macos-arm64 (`macos-15`; AArch64 Neon + SHA3) | Apple M1 (Virtual) | 44 | 15.0 / 41.0 | 45.5 / 130.5 | 15.0 / 44.0 | 2.73 / 2.87 / 2.93 |
+| | | 65 | 26.0 / 82.0 | 81.5 / 206.0 | 26.0 / 72.0 | 3.15 / 2.53 / 2.77 |
+| | | 87 | 42.0 / 113.5 | 77.5 / 338.0 | 41.0 / 120.0 | 2.70 / 4.36 / 2.93 |
 
 On the two macOS runners every median is a whole or half microsecond, which indicates a clock
 resolution of 1 µs there; the short operations are therefore resolved more coarsely.
@@ -405,7 +426,7 @@ plus the return value derived from them — no finding outside the declassified 
 These targets force the portable build since the native backends exist.
 
 **Native build** (`ct_check mldsa<nn>_native`, `mldsa<nn>_ext_native`; full record in
-`docs/CT_EVIDENCE.md` section 9). Two more upstream markings are active there:
+`docs/CT_EVIDENCE.md` section 10). Two more upstream markings are active there:
 
 | Site | Value | Justification |
 |------|-------|---------------|

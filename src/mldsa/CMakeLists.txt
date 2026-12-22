@@ -59,10 +59,11 @@ if(NC_BUILD_TESTS)
   # Windows x86-64: the SysV assembly is called from Microsoft-x64 code through sysv_abi
   # prototypes; the test checks that every callee-saved register of the Microsoft convention
   # (rbx, rbp, rdi, rsi, r12-r15, xmm6-xmm15) survives each public function, on both builds,
-  # with a negative control (tests/test_mldsa_win64_abi.c, harness tests/regcheck_win64.S).
+  # with a negative control (tests/test_mldsa_win64_abi.c; the register helper and the negative
+  # control are those of the ML-KEM test, tests/test_mlkem_winabi.S).
   if(WIN32 AND NC_MLDSA_NATIVE AND NC_ASM_ENABLED AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
     add_executable(test_mldsa_win64_abi ${NC_ROOT_DIR}/tests/test_mldsa_win64_abi.c
-                                        ${NC_ROOT_DIR}/tests/regcheck_win64.S)
+                                        ${NC_ROOT_DIR}/tests/test_mlkem_winabi.S)
     target_link_libraries(test_mldsa_win64_abi PRIVATE nc_mldsa)
     target_include_directories(test_mldsa_win64_abi PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NC_ROOT_DIR}/src/common)
     add_test(NAME mldsa_win64_abi COMMAND test_mldsa_win64_abi)
