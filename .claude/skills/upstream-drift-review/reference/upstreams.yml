@@ -1,7 +1,7 @@
 # Upstreams of libnewciphers: every vendored code base, every upstream an integration is built
 # against, every external vector source with a pinned commit, and the Internet-Drafts the code
 # follows. Format and field meanings: reference/README.md. Checked offline by
-# `scripts/collect.py check` (tools/ci/check-tree.sh, check 5): each pin must be written in its
+# `scripts/collect.py check` (tools/ci/check-tree.sh, check 7): each pin must be written in its
 # `source` file, every directory matched by `vendored_roots` must be in a pin's `local_paths`.
 #
 # `verified` records the last `scripts/collect.py verify` result for the pin (on the upstream

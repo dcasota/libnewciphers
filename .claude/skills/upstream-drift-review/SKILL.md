@@ -46,7 +46,7 @@ python -I "${CLAUDE_SKILL_DIR}/scripts/collect.py" check
 python -I "${CLAUDE_SKILL_DIR}/scripts/collect.py" list
 ```
 
-`check` is check 5 of `tools/ci/check-tree.sh`. It fails when a pin of `upstreams.yml` is not
+`check` is check 7 of `tools/ci/check-tree.sh`. It fails when a pin of `upstreams.yml` is not
 written in the file it cites (`source`), a local path does not exist, a directory matched by
 `vendored_roots` is covered by no pin, `upstreams.yml` has a field it does not know, or the
 ledger is malformed. Fix the cause, not the check: after an import, update `source` (the part
