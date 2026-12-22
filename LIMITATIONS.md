@@ -1023,7 +1023,7 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
   - The machines are virtual machines on shared hosts. A result from them can show a gross
     timing difference and whether a flag repeats; it cannot show that a small difference is
     absent, and a flag from them is not by itself a finding.
-  - On arm64 the harness reads a counter with steps of 8 ns (Linux), 41.67 ns (macOS) and
+  - On arm64 the harness reads a counter with steps of 8 or 4 ns (Linux, by processor), 41.67 ns (macOS) and
     100 ns (Windows), against a fraction of a nanosecond on x86. Short operations are
     measured in batches there, which keeps a difference in the amount of work visible and
     dilutes one that exists only on the first call after the secret changed.
@@ -1054,8 +1054,12 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
   - `uov_ip_sign` is flagged on the two Neoverse-N2 runners with and without priming; its
     null control is flagged there as well, and the target varies a whole key pair. Whether
     UOV signing has a key-dependent running time on that processor is not known.
-  - `qruov_q7_sign` and `qruov_sign` were each flagged in 2 of 10 runs on the Linux arm64
-    runner at 400 measurements (|t| 4.56 to 5.98), and on no other platform.
+  - `qruov_q7_sign` and `qruov_sign` are flagged in a minority of the runs at 400
+    measurements on all four arm64 server processors the runners have used (Neoverse-N2,
+    Cobalt 100, Neoverse-V3, Cobalt 200; |t| 4.56 to 8.99, with and without `prime=1`) and
+    on no other machine. No variant of these targets separates a key-dependent running
+    time from the public-data effect expected for the scheme, so what the flags mean is
+    not known.
   - On the Windows x86_64 runner a family of symmetric targets of `nc_aead` and `nc_kdf`
     (AES-GCM, ChaCha20-Poly1305, key wrap, HMAC, HKDF) was flagged in some runs and not in
     others, with values such as 33.3 and 1.86 for the same target in two runs on identical
