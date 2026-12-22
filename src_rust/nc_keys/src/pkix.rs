@@ -232,9 +232,9 @@ fn private_shape(k: &PrivateKey<'_>) -> Result<(&'static AlgInfo, &'static [u8],
     if k.seed.is_some() != need_seed || k.key.is_some() != need_key || k.has_attributes {
         return Err(NcError::InvalidInput);
     }
-    if k.seed.map_or(false, |s| s.len() != a.seed_len)
-        || k.key.map_or(false, |s| s.len() != a.sk_len)
-        || k.public.map_or(false, |s| s.len() != a.pk_len)
+    if k.seed.is_some_and(|s| s.len() != a.seed_len)
+        || k.key.is_some_and(|s| s.len() != a.sk_len)
+        || k.public.is_some_and(|s| s.len() != a.pk_len)
     {
         return Err(NcError::InvalidLength);
     }
@@ -311,7 +311,7 @@ pub fn pkcs8_decode(der_in: &[u8]) -> Result<PrivateKey<'_>, NcError> {
     if raw.params.is_some() {
         return Err(FORMAT); // parameters MUST be absent
     }
-    if raw.public_key.map_or(false, |p| p.len() != a.pk_len) {
+    if raw.public_key.is_some_and(|p| p.len() != a.pk_len) {
         return Err(NcError::InvalidLength);
     }
     let mut k = PrivateKey {

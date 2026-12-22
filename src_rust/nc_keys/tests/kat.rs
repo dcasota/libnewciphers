@@ -7,6 +7,9 @@
 
 use nc_keys::{der, pem, Alg, Form, Kind, NcError, PrivateKey, SkFormat, ALGS};
 
+/// A public and a private key, or the error of the scheme's import check.
+type KeyPair = Result<(Vec<u8>, Vec<u8>), NcError>;
+
 const FORMAT: NcError = NcError::InvalidInput;
 
 fn kat(name: &str) -> Vec<u8> {
@@ -361,7 +364,7 @@ fn form_of(s: &str) -> Form {
 }
 
 #[allow(unused_variables)]
-fn import(k: &PrivateKey<'_>) -> Option<Result<(Vec<u8>, Vec<u8>), NcError>> {
+fn import(k: &PrivateKey<'_>) -> Option<KeyPair> {
     let fam = k.alg.id() >> 8;
     #[cfg(feature = "mlkem")]
     if fam == 1 {
@@ -777,7 +780,7 @@ fn fuzz() {
         }
         for i in 1..=4usize {
             let mut d = der.clone();
-            d.extend(std::iter::repeat((i * 0x55) as u8).take(i));
+            d.extend(std::iter::repeat_n((i * 0x55) as u8, i));
             fuzz_one(&d, &mut ok);
             n += 1;
         }

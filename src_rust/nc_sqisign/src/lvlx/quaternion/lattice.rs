@@ -22,29 +22,31 @@ pub fn ibz_mat_4x4_is_hnf(mat: &IbzMat4x4) -> i32 {
     let mut zero = QB_IBZ_INIT;
     ibz_set(&mut zero, 0, 0);
     // upper triangular
-    for i in 0..4 {
+    for (i, row) in mat.m.iter().enumerate() {
         // upper triangular
-        for j in 0..i {
-            res = res && ibz_is_zero(&mat.m[i][j]) != 0;
+        for x in &row[..i] {
+            res = res && ibz_is_zero(x) != 0;
         }
         // find first non 0 element of line
         found = false;
-        for j in i..4 {
+        for (j, x) in row.iter().enumerate().skip(i) {
             if found {
                 // all values are positive, and first non-0 is the largest of that line
-                res = res && (ibz_cmp(&mat.m[i][j], &zero) >= 0);
-                res = res && (ibz_cmp(&mat.m[i][ind], &mat.m[i][j]) > 0);
-            } else if ibz_is_zero(&mat.m[i][j]) == 0 {
+                res = res && (ibz_cmp(x, &zero) >= 0);
+                res = res && (ibz_cmp(&row[ind], x) > 0);
+            } else if ibz_is_zero(x) == 0 {
                 found = true;
                 ind = j;
                 // must be non-negative
-                res = res && (ibz_cmp(&mat.m[i][j], &zero) > 0);
+                res = res && (ibz_cmp(x, &zero) > 0);
             }
         }
     }
     // check that first non-zero elements index per column is strictly increasing
     let linestart: i32 = -1;
     let mut i: i32 = 0;
+    // `i` changes inside the loop, so the row cannot be fixed by an iterator as clippy suggests
+    #[allow(clippy::needless_range_loop)]
     for j in 0..4 {
         while (i < 4) && (ibz_is_zero(&mat.m[i as usize][j]) != 0) {
             i += 1;
@@ -143,8 +145,8 @@ pub fn quat_lattice_gram(g: &mut IbzMat4x4, lattice: &QuatLattice) {
     for i in 0..4 {
         for j in 0..=i {
             ibz_set(&mut g.m[i][j], 0, 0);
-            for k in 0..4 {
-                ibz_mul(&mut tmp, &lattice.basis.m[k][i], &lattice.basis.m[k][j]);
+            for (k, row) in lattice.basis.m.iter().enumerate() {
+                ibz_mul(&mut tmp, &row[i], &row[j]);
                 if k >= 2 {
                     qb_mul_by(&mut tmp, &pinfty.p);
                 }

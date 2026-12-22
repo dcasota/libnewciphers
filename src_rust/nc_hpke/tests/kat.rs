@@ -18,10 +18,13 @@ fn read(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot open {path}: {e}"))
 }
 
+/// One encryption of a test vector: sequence number, aad, nonce, pt, ct.
+type Encryption = (u64, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
+
 #[derive(Default)]
 struct Vector {
     f: HashMap<String, String>,
-    enc: Vec<(u64, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)>, // seq, aad, nonce, pt, ct
+    enc: Vec<Encryption>,
     exp: Vec<(Vec<u8>, usize, Vec<u8>)>,
 }
 

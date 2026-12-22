@@ -106,8 +106,8 @@ impl<P: Params> Echelon<P> {
                 let dst = &mut e.mat[r * m..(r + 1) * m];
                 let mulv = dst[c] as u32;
                 let m_mul = mulv ^ P::Q; // q - mul, as q = 2^k - 1
-                for k in 0..=c {
-                    dst[k] = ct_sel8(mrow & ct_eq_mask(k as u32, rank), mulv, dst[k] as u32);
+                for (k, d) in dst[..=c].iter_mut().enumerate() {
+                    *d = ct_sel8(mrow & ct_eq_mask(k as u32, rank), mulv, *d as u32);
                 }
                 for k in c + 1..m {
                     let nv = reduce::<P>(dst[k] as u32 + m_mul * pv[k] as u32);
@@ -115,12 +115,8 @@ impl<P: Params> Echelon<P> {
                 }
             }
 
-            for k in 0..m {
-                e.index[k] = ct_sel8(
-                    ct_eq_mask(k as u32, rank) & found,
-                    c as u32,
-                    e.index[k] as u32,
-                );
+            for (k, idx) in e.index[..m].iter_mut().enumerate() {
+                *idx = ct_sel8(ct_eq_mask(k as u32, rank) & found, c as u32, *idx as u32);
             }
             rank += found & 1;
         }
@@ -145,8 +141,8 @@ impl<P: Params> Echelon<P> {
         let mut pivot_inv = vec![0u8; m];
         let mut qv = vec![0u8; m];
 
-        for k in 0..rank {
-            pivot_inv[k] = inv::<P>(self.mat[k * m + k]);
+        for (k, pi) in pivot_inv[..rank].iter_mut().enumerate() {
+            *pi = inv::<P>(self.mat[k * m + k]);
         }
         for h in 0..m - rank {
             let s = rank + h;
@@ -155,8 +151,8 @@ impl<P: Params> Echelon<P> {
             // order, so that consistency of A x = b is exactly row . b == 0.
             for k in (0..rank).rev() {
                 let mut acc = self.mat[s * m + k] as u32;
-                for p in k + 1..rank {
-                    acc += qv[p] as u32 * self.mat[p * m + k] as u32;
+                for (p, &q) in qv[..rank].iter().enumerate().skip(k + 1) {
+                    acc += q as u32 * self.mat[p * m + k] as u32;
                 }
                 let tmp = reduce::<P>(acc);
                 qv[k] = sub::<P>(0, mul::<P>(tmp, pivot_inv[k]));
@@ -165,8 +161,8 @@ impl<P: Params> Echelon<P> {
             let row = &mut cache[h * m..(h + 1) * m];
             for (t, out) in row.iter_mut().enumerate() {
                 let mut v = ct_eq_mask(self.orig[s] as u32, t as u32) & 1;
-                for k in 0..rank {
-                    v |= ct_eq_mask(self.orig[k] as u32, t as u32) & qv[k] as u32;
+                for (&o, &q) in self.orig[..rank].iter().zip(&qv[..rank]) {
+                    v |= ct_eq_mask(o as u32, t as u32) & q as u32;
                 }
                 *out = v as u8;
             }
@@ -187,8 +183,8 @@ impl<P: Params> Echelon<P> {
         if !self.has_consistency_cache {
             self.build_consistency_cache();
         }
-        for h in 0..m - self.rank {
-            rhs[h] = dotprod::<P>(&self.consistency_cache[h * m..(h + 1) * m], &u[..m]);
+        for (h, r) in rhs[..m - self.rank].iter_mut().enumerate() {
+            *r = dotprod::<P>(&self.consistency_cache[h * m..(h + 1) * m], &u[..m]);
         }
     }
 
@@ -203,9 +199,9 @@ impl<P: Params> Echelon<P> {
             self.build_consistency_cache();
         }
         let mut ok = !0u32;
-        for h in 0..m - self.rank {
+        for (h, &r) in rhs[..m - self.rank].iter().enumerate() {
             let d = dotprod::<P>(&self.consistency_cache[h * m..(h + 1) * m], &t[..m]);
-            ok &= ct_eq_mask(d as u32, rhs[h] as u32);
+            ok &= ct_eq_mask(d as u32, r as u32);
         }
         ok & 1
     }
@@ -221,8 +217,8 @@ impl<P: Params> Echelon<P> {
         // forward substitution: b2[i] = (b[orig[i]] - L_i . b2) / U_ii
         for i in 0..rank {
             let mut rhs = 0u32;
-            for t in 0..m {
-                rhs |= ct_eq_mask(self.orig[i] as u32, t as u32) & b[t] as u32;
+            for (t, &bt) in b[..m].iter().enumerate() {
+                rhs |= ct_eq_mask(self.orig[i] as u32, t as u32) & bt as u32;
             }
             let row = &self.mat[i * m..(i + 1) * m];
             let tmp = sub::<P>(rhs as u8, dotprod::<P>(&row[..i], &b2[..i]));

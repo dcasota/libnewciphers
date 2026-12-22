@@ -8,7 +8,7 @@
 //!   ([`set_randombytes_hook`], [`set_randombytes_try_hook`], for known-answer tests), and the
 //!   [`NistCtrDrbg`] that the NIST KAT files were generated with;
 //! * [`keccak`]: SHA-3, SHAKE128/256 and Keccak-f\[1600\];
-//! * [`sha2`]: SHA-224/256/384/512;
+//! * [`sha2`]: SHA-224, SHA-256, SHA-384 and SHA-512;
 //! * [`aes`]: constant-time (bitsliced) AES-128/192/256 with multi-block and CTR helpers;
 //! * [`ct`]: constant-time comparison and selection, secure wiping, value barriers;
 //! * [`NcError`], the error type of the whole port;

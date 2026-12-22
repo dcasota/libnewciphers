@@ -30,6 +30,8 @@ use std::collections::BTreeMap;
 
 type KeyPair = Result<(Vec<u8>, Vec<u8>), NcError>;
 type Sig = Result<Vec<u8>, NcError>;
+type Mu = Result<[u8; 64], NcError>;
+type VerifyCtx = fn(&[u8], &[u8], &[u8], &[u8]) -> bool;
 
 struct Ps {
     name: &'static str,
@@ -47,10 +49,10 @@ struct Ps {
     sign_extmu: fn(&[u8; 64], &[u8]) -> Sig,
     sign_extmu_det: fn(&[u8; 64], &[u8]) -> Sig,
     verify: fn(&[u8], &[u8], &[u8]) -> bool,
-    verify_ctx: fn(&[u8], &[u8], &[u8], &[u8]) -> bool,
+    verify_ctx: VerifyCtx,
     verify_internal: fn(&[u8], &[u8], &[u8]) -> bool,
     verify_extmu: fn(&[u8], &[u8; 64], &[u8]) -> bool,
-    compute_mu: fn(&[u8], &[u8], &[u8]) -> Result<[u8; 64], NcError>,
+    compute_mu: fn(&[u8], &[u8], &[u8]) -> Mu,
     pk_from_sk: fn(&[u8]) -> Result<Vec<u8>, NcError>,
 }
 

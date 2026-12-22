@@ -15,6 +15,7 @@ use super::ec::*;
 use super::gf::*;
 
 mod gluing;
+#[allow(clippy::module_inception)] // the file names follow the C sources (`hd.c`)
 mod hd;
 mod splitting;
 mod theta_isogenies;

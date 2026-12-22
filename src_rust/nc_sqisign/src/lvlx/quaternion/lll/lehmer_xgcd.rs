@@ -290,7 +290,7 @@ fn sizered_lehmer(
 /// over Z given by a 2x2 basis in HNF form [[A/g, 0], [B, g]], det = A <= 2^det_bits
 /// (`det_bits` is a public bound).
 pub fn quat_lll_dim2_short_basis(reduced: &mut IbzMat2x2, basis: &IbzMat2x2, det_bits: i32) {
-    debug_assert!(DIM2_WORK_BITS(det_bits) + 1 <= IBZ_MAX_BITS);
+    debug_assert!(DIM2_WORK_BITS(det_bits) < IBZ_MAX_BITS);
 
     // Number of outer iterations, currently set heuristically.
     let outer_iters = DIM2_OUTER_ITS(det_bits);
@@ -347,7 +347,7 @@ pub fn quat_lll_dim2_sumofsquares(x: &mut Ibz, y: &mut Ibz, p: &Ibz, r: &Ibz) {
     // The shape here is [[p, 0], [r, 1]], so det == p
     let det_bits = MAXB(ibz_get_bound(p), ibz_get_bound(r));
 
-    debug_assert!(DIM2_WORK_BITS(det_bits) + 1 <= IBZ_MAX_BITS);
+    debug_assert!(DIM2_WORK_BITS(det_bits) < IBZ_MAX_BITS);
     // Heuristic, see quat_lll_dim2_short_basis
     let outer_iters = DIM2_OUTER_ITS(det_bits);
 

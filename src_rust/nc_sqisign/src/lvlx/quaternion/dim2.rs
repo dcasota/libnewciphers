@@ -65,10 +65,8 @@ pub fn ibz_mat_2x2_scalar_mul(prod: &mut IbzMat2x2, scalar: &Ibz, mat: &IbzMat2x
 pub fn ibz_mat_2x2_mul(prod: &mut IbzMat2x2, mat_a: &IbzMat2x2, mat_b: &IbzMat2x2) {
     let mut mul = QB_IBZ_INIT;
     let mut sums = IbzMat2x2::default();
-    for i in 0..2 {
-        for j in 0..2 {
-            ibz_set(&mut sums.m[i][j], 0, 0);
-        }
+    for x in sums.m.iter_mut().flatten() {
+        ibz_set(x, 0, 0);
     }
     for i in 0..2 {
         for j in 0..2 {
@@ -119,10 +117,8 @@ pub fn ibz_mat_2x2_inv_with_det_as_denom(
 pub fn ibz_mat_2x2_mul_mod(prod: &mut IbzMat2x2, mat_a: &IbzMat2x2, mat_b: &IbzMat2x2, m: &Ibz) {
     let mut mul = QB_IBZ_INIT;
     let mut sums = IbzMat2x2::default();
-    for i in 0..2 {
-        for j in 0..2 {
-            ibz_set(&mut sums.m[i][j], 0, 0);
-        }
+    for x in sums.m.iter_mut().flatten() {
+        ibz_set(x, 0, 0);
     }
     for i in 0..2 {
         for j in 0..2 {
@@ -163,12 +159,10 @@ pub fn ibz_mat_2x2_inv_mod(inv: &mut IbzMat2x2, mat: &IbzMat2x2, m: &Ibz) -> i32
     ibz_copy(&mut inv.m[1][1], &prod);
     ibz_neg(&mut inv.m[1][0], &mat.m[1][0]);
     ibz_neg(&mut inv.m[0][1], &mat.m[0][1]);
-    for i in 0..2 {
-        for j in 0..2 {
-            qb_mul_by(&mut inv.m[i][j], &det);
-            let t = inv.m[i][j];
-            ibz_mod(&mut inv.m[i][j], &t, m);
-        }
+    for x in inv.m.iter_mut().flatten() {
+        qb_mul_by(x, &det);
+        let t = *x;
+        ibz_mod(x, &t, m);
     }
     res
 }
@@ -191,12 +185,10 @@ pub fn ibz_mat_2x2_normalize(mat: &mut IbzMat2x2, e: i32) {
                 // negate the matrix
                 let t = tmp;
                 ibz_mul_2exp(&mut tmp, &t, 1);
-                for k in 0..2 {
-                    for l in 0..2 {
-                        let t = mat.m[k][l];
-                        ibz_sub(&mut mat.m[k][l], &tmp, &t);
-                        debug_assert!(ibz_is_positive(&mat.m[k][l]) != 0);
-                    }
+                for x in mat.m.iter_mut().flatten() {
+                    let t = *x;
+                    ibz_sub(x, &tmp, &t);
+                    debug_assert!(ibz_is_positive(x) != 0);
                 }
                 return;
             }

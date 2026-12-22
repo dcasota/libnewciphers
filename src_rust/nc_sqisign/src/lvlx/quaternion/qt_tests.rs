@@ -38,8 +38,8 @@ struct Tr<'a> {
 fn fmt_z(label: &str, x: &Ibz) -> String {
     let n = ((x.bitlen + 63) / 64) as usize;
     let mut s = format!("{} {}", label, x.bitlen);
-    for i in 0..n {
-        s.push_str(&format!(" {:x}", x.limbs[i]));
+    for limb in &x.limbs[..n] {
+        s.push_str(&format!(" {:x}", limb));
     }
     s
 }
@@ -66,8 +66,8 @@ impl<'a> Tr<'a> {
     }
     fn elem(&mut self, label: &str, e: &QuatAlgElem) {
         self.z(&format!("{}.denom", label), &e.denom);
-        for i in 0..4 {
-            self.z(&format!("{}.c{}", label, i), &e.coord.v[i]);
+        for (i, c) in e.coord.v.iter().enumerate() {
+            self.z(&format!("{}.c{}", label, i), c);
         }
     }
     fn ideal(&mut self, label: &str, e: &QuatIdeal) {
@@ -138,9 +138,9 @@ fn run(tr: &mut Tr, idx: i32) {
         tr.ideal("x1.red", &red);
         quat_to_lattice(&mut lat, &sk);
         tr.z("x2.denom", &lat.denom);
-        for i in 0..4 {
-            for j in 0..4 {
-                tr.z(&format!("x2.m{}{}", i, j), &lat.basis.m[i][j]);
+        for (i, row) in lat.basis.m.iter().enumerate() {
+            for (j, x) in row.iter().enumerate() {
+                tr.z(&format!("x2.m{}{}", i, j), x);
             }
         }
         quat_ideal_odd_inert_gen(&mut gen, &sk);
@@ -190,8 +190,8 @@ fn run(tr: &mut Tr, idx: i32) {
         ibz_copy(&mut gen.coord.v[3], &vec.v[1]);
         let c = gen.coord.v[0];
         ibz_add(&mut gen.coord.v[0], &c, &vec.v[1]);
-        for i in 0..4 {
-            ibz_set_bound(&mut gen.coord.v[i], f + 10);
+        for x in gen.coord.v.iter_mut() {
+            ibz_set_bound(x, f + 10);
         }
         quat_alg_elem_set(&mut split_test, 1, 1, 1, 0, 0);
         let c = split_test;
@@ -343,10 +343,9 @@ fn run(tr: &mut Tr, idx: i32) {
         tr.int("d1.f", fb[0] as i32);
         tr.int("d1.big", fb[1] as i32);
         let js = [4u32, 9, 15];
-        for ji in 0..3 {
+        for (ji, &j) in js[..3].iter().enumerate() {
             for big in 0..2 {
                 for f1 in 0..2u32 {
-                    let j = js[ji];
                     ibz_mul_2exp(&mut absq.v[0], &IBZ_CONST_ONE, 2 * j);
                     ibz_set(&mut tmp, 5, 4);
                     ibz_mul_2exp(&mut absq.v[1], &tmp, 2 * j);
@@ -483,15 +482,15 @@ fn run(tr: &mut Tr, idx: i32) {
                 quat_ideal_mul_O0(&mut prod, &sk, &ideal_commit);
             }
             tr.z("d4.denom", &prod.denom);
-            for i in 0..4 {
-                for j in 0..4 {
-                    tr.z(&format!("d4.p{}{}", i, j), &prod.basis.m[i][j]);
+            for (i, row) in prod.basis.m.iter().enumerate() {
+                for (j, x) in row.iter().enumerate() {
+                    tr.z(&format!("d4.p{}{}", i, j), x);
                 }
             }
             quat_ideal_product_gram_matrix(&mut gram, &prod);
-            for i in 0..4 {
-                for j in 0..4 {
-                    tr.z(&format!("d4.g{}{}", i, j), &gram.m[i][j]);
+            for (i, row) in gram.m.iter().enumerate() {
+                for (j, x) in row.iter().enumerate() {
+                    tr.z(&format!("d4.g{}{}", i, j), x);
                 }
             }
         }
@@ -580,9 +579,9 @@ fn qt_flow_matches_c() {
     tr.z("const.p", &quatalg_pinfty().p);
     let o0 = maxord_o0();
     tr.z("const.o0denom", &o0.denom);
-    for i in 0..4 {
-        for j in 0..4 {
-            tr.z(&format!("const.o0m{}{}", i, j), &o0.basis.m[i][j]);
+    for (i, row) in o0.basis.m.iter().enumerate() {
+        for (j, x) in row.iter().enumerate() {
+            tr.z(&format!("const.o0m{}{}", i, j), x);
         }
     }
     tr.z("const.sec", &two_to_security_bits());

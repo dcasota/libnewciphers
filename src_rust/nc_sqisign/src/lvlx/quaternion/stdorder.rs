@@ -9,10 +9,8 @@ use crate::prng::PrngDomain;
 
 /// C: `quat_lattice_O0_set`.
 pub fn quat_lattice_O0_set(O0: &mut QuatLattice) {
-    for i in 0..4 {
-        for j in 0..4 {
-            ibz_set(&mut O0.basis.m[i][j], 0, 0);
-        }
+    for x in O0.basis.m.iter_mut().flatten() {
+        ibz_set(x, 0, 0);
     }
     ibz_set(&mut O0.denom, 2, 3);
     ibz_set(&mut O0.basis.m[0][0], 2, 3);
@@ -28,9 +26,9 @@ pub fn quat_lattice_O0_set(O0: &mut QuatLattice) {
 pub fn quat_mod_O0(red: &mut QuatAlgElem, x: &QuatAlgElem, r#mod: &Ibz) {
     let mut coords = IbzVec4::default();
     quat_change_to_O0_basis(&mut coords, x);
-    for i in 0..4 {
-        let t = coords.v[i];
-        ibz_mod(&mut coords.v[i], &t, r#mod);
+    for el in coords.v.iter_mut() {
+        let t = *el;
+        ibz_mod(el, &t, r#mod);
     }
     let o0 = maxord_o0();
     ibz_copy(&mut red.denom, &o0.denom);
@@ -129,11 +127,8 @@ pub fn quat_represent_integer(
         }
 
         if found != 0 {
-            for i in 0..2 {
-                ibz_set_bound(
-                    &mut coeffs.v[i],
-                    (ibz_get_bound(&cornacchia_target) / 2) + 2,
-                );
+            for el in coeffs.v[..2].iter_mut() {
+                ibz_set_bound(el, (ibz_get_bound(&cornacchia_target) / 2) + 2);
             }
         }
     }
@@ -163,8 +158,8 @@ pub fn quat_change_to_O0_basis(vec: &mut IbzVec4, el: &QuatAlgElem) {
     ibz_sub(&mut vec.v[0], &el.coord.v[0], &el.coord.v[3]);
     ibz_sub(&mut vec.v[1], &el.coord.v[1], &el.coord.v[2]);
 
-    for i in 0..4 {
-        let t = vec.v[i];
-        ibz_div(&mut vec.v[i], &mut tmp, &t, &el.denom);
+    for x in vec.v.iter_mut() {
+        let t = *x;
+        ibz_div(x, &mut tmp, &t, &el.denom);
     }
 }

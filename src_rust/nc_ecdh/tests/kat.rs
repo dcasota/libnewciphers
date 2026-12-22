@@ -15,6 +15,7 @@ use std::collections::HashMap;
 const KAT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/kat/ecdh/");
 
 type R<T> = Result<T, NcError>;
+type KeyPair = R<(Vec<u8>, Vec<u8>)>;
 
 #[derive(Clone, Copy)]
 struct Curve {
@@ -22,7 +23,7 @@ struct Curve {
     label: &'static str,
     flen: usize,
     n_hex: &'static str,
-    keypair: fn() -> R<(Vec<u8>, Vec<u8>)>,
+    keypair: fn() -> KeyPair,
     public_from_private: fn(&[u8]) -> R<Vec<u8>>,
     shared_secret: fn(&[u8], &[u8]) -> R<Vec<u8>>,
     validate_public: fn(&[u8]) -> bool,

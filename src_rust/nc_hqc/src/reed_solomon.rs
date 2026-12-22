@@ -115,8 +115,8 @@ pub(crate) fn reed_solomon_encode(p: &Params, cdw: &mut [u8], msg: &[u8]) {
 fn compute_syndromes(p: &Params, syndromes: &mut [u16], cdw: &[u8]) {
     let tab = &tables(p).alpha_ij_pow;
     for i in 0..2 * p.t {
-        for j in 1..p.n1 {
-            syndromes[i] ^= gf_mul(cdw[j] as u16, tab[i][j - 1]);
+        for (&c, &t) in cdw[1..p.n1].iter().zip(&tab[i][..p.n1 - 1]) {
+            syndromes[i] ^= gf_mul(c as u16, t);
         }
         syndromes[i] ^= cdw[0] as u16;
     }

@@ -184,8 +184,8 @@ impl Suite {
 
     /// An identifier belongs to the PROVISIONAL (Internet-Draft) part.
     pub fn is_provisional(&self) -> bool {
-        kem_find(self.kem).map_or(false, |k| k.kind != Kind::Dh)
-            || kdf_find(self.kdf).map_or(false, |d| d.xof != Xof::None)
+        kem_find(self.kem).is_some_and(|k| k.kind != Kind::Dh)
+            || kdf_find(self.kdf).is_some_and(|d| d.xof != Xof::None)
     }
 }
 
@@ -226,6 +226,7 @@ struct KemDesc {
     label: &'static [u8],
 }
 
+#[allow(clippy::too_many_arguments)] // one positional row of the KDF table
 const fn kd(
     id: u16,
     nsecret: usize,
@@ -473,13 +474,13 @@ pub fn kem_nrandom(kem: u16) -> usize {
 }
 /// The KEM offers the Auth and AuthPSK modes.
 pub fn kem_has_auth(kem: u16) -> bool {
-    kem_find(kem).map_or(false, |k| k.kind == Kind::Dh)
+    kem_find(kem).is_some_and(|k| k.kind == Kind::Dh)
 }
 pub fn kdf_nh(kdf: u16) -> usize {
     kdf_find(kdf).map_or(0, |d| d.nh)
 }
 pub fn kdf_is_one_stage(kdf: u16) -> bool {
-    kdf_find(kdf).map_or(false, |d| d.xof != Xof::None)
+    kdf_find(kdf).is_some_and(|d| d.xof != Xof::None)
 }
 pub fn aead_nk(aead: u16) -> usize {
     aead_nk_opt(aead).unwrap_or(0)
@@ -1289,7 +1290,7 @@ pub fn kem_encap_derand(
     if sk_s.is_some() && k.kind != Kind::Dh {
         return Err(HpkeError::Unsupported);
     }
-    if pk_r.len() != k.npk || sk_s.map_or(false, |s| s.len() != k.nsk) {
+    if pk_r.len() != k.npk || sk_s.is_some_and(|s| s.len() != k.nsk) {
         return Err(HpkeError::Key);
     }
     if k.kind != Kind::Dh && ikm_e.len() != k.nrandom {
@@ -1308,7 +1309,7 @@ pub fn kem_decap(kem: u16, enc: &[u8], sk_r: &[u8], pk_s: Option<&[u8]>) -> Res<
     if pk_s.is_some() && k.kind != Kind::Dh {
         return Err(HpkeError::Unsupported);
     }
-    if enc.len() != k.nenc || sk_r.len() != k.nsk || pk_s.map_or(false, |s| s.len() != k.npk) {
+    if enc.len() != k.nenc || sk_r.len() != k.nsk || pk_s.is_some_and(|s| s.len() != k.npk) {
         return Err(HpkeError::Key);
     }
     match k.kind {
@@ -1399,6 +1400,7 @@ impl core::fmt::Debug for Context {
 /// KeySchedule<ROLE>(mode, shared_secret, info, psk, psk_id) (RFC 9180 section 5.1; one-stage
 /// form of draft-ietf-hpke-hpke-05 section 5.1). A building block: [`setup_sender`] and
 /// [`setup_receiver`] call it.
+#[allow(clippy::too_many_arguments)] // the inputs of RFC 9180 KeySchedule plus the suite
 pub fn key_schedule(
     suite: &Suite,
     role: Role,
@@ -1693,6 +1695,7 @@ fn setup_checks(
     Ok(k)
 }
 
+#[allow(clippy::too_many_arguments)] // the inputs of RFC 9180 SetupS plus the suite and randomness
 fn setup_sender_inner(
     suite: &Suite,
     mode: u8,
@@ -1748,6 +1751,7 @@ pub fn setup_sender(
 /// with their own approved RBG: `ikm_e` must be fresh, uniform and secret for every call.
 /// DHKEM: `(skE, pkE) = DeriveKeyPair(ikm_e)`, at least Nsk bytes (shorter: `HpkeError::Fail`);
 /// other KEMs: exactly `kem_nrandom(kem)` bytes.
+#[allow(clippy::too_many_arguments)] // the inputs of RFC 9180 SetupS plus the suite and randomness
 pub fn setup_sender_derand(
     suite: &Suite,
     mode: u8,
@@ -1764,6 +1768,7 @@ pub fn setup_sender_derand(
 /// Setup<MODE>R: the receiver context. `pk_s` is `Some` exactly in the Auth and AuthPSK
 /// modes. A wrong but well-formed `enc`, key, info, PSK or `pk_s` is not detected here: the
 /// first [`Context::open`] fails.
+#[allow(clippy::too_many_arguments)] // the inputs of RFC 9180 SetupR plus the suite
 pub fn setup_receiver(
     suite: &Suite,
     mode: u8,
@@ -1783,6 +1788,7 @@ pub fn setup_receiver(
 
 // ---- single-shot (RFC 9180 section 6.1) -------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)] // the inputs of RFC 9180 Seal<MODE> plus the suite
 fn seal_any(
     suite: &Suite,
     mode: u8,
@@ -1802,6 +1808,7 @@ fn seal_any(
     Ok((enc, ct))
 }
 
+#[allow(clippy::too_many_arguments)] // the inputs of RFC 9180 Open<MODE> plus the suite
 fn open_any(
     suite: &Suite,
     mode: u8,
@@ -1856,6 +1863,7 @@ pub fn seal_psk(
     seal_any(suite, MODE_PSK, pk_r, info, aad, pt, psk, psk_id, None)
 }
 
+#[allow(clippy::too_many_arguments)] // the inputs of RFC 9180 OpenPSK plus the suite
 pub fn open_psk(
     suite: &Suite,
     enc: &[u8],
@@ -1904,6 +1912,7 @@ pub fn open_auth(
     )
 }
 
+#[allow(clippy::too_many_arguments)] // the inputs of RFC 9180 SealAuthPSK plus the suite
 pub fn seal_auth_psk(
     suite: &Suite,
     pk_r: &[u8],
@@ -1927,6 +1936,7 @@ pub fn seal_auth_psk(
     )
 }
 
+#[allow(clippy::too_many_arguments)] // the inputs of RFC 9180 OpenAuthPSK plus the suite
 pub fn open_auth_psk(
     suite: &Suite,
     enc: &[u8],

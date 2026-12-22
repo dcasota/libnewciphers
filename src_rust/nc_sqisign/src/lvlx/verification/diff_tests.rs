@@ -111,11 +111,11 @@ impl Ctx {
 }
 
 fn mask_scal(s: &mut [u64; NO], bits: usize) {
-    for i in 0..NO {
+    for (i, w) in s[..NO].iter_mut().enumerate() {
         if 64 * i >= bits {
-            s[i] = 0;
+            *w = 0;
         } else if 64 * (i + 1) > bits {
-            s[i] &= (1u64 << (bits - 64 * i)) - 1;
+            *w &= (1u64 << (bits - 64 * i)) - 1;
         }
     }
 }
@@ -367,8 +367,10 @@ fn test_fp2(c: &mut Ctx) {
         c.emit("fp2");
     }
     for _ in 0..6 {
-        let mut x = Fp2::default();
-        x.re = c.rnd_fp();
+        let mut x = Fp2 {
+            re: c.rnd_fp(),
+            ..Default::default()
+        };
         let mut z = x;
         fp2_sqrt(&mut z);
         c.h_fp2(&z);
@@ -741,10 +743,8 @@ fn test_chain(c: &mut Ctx, pkb: &[u8], sm: &[u8], idx: usize) {
     c.h_curve(&pk.curve);
     c.h_u32(pk.hint_pk as u32);
     c.h_fp2(&sig.E_aux_A);
-    for i in 0..2 {
-        for j in 0..2 {
-            c.h_scal(&sig.mat_Bchall_can_to_B_chall[i][j]);
-        }
+    for x in sig.mat_Bchall_can_to_B_chall.iter().flatten() {
+        c.h_scal(x);
     }
     c.h_scal(&sig.chall_coeff);
     c.h_u32(sig.hint_aux as u32);
@@ -998,8 +998,7 @@ fn signature_bit_flips_match_c_verifier() {
     let mut lines = Vec::new();
     for i in 0..SIGNATURE_BYTES {
         let allbits = (i >= SIGNATURE_BYTES - 2)
-            || ((i >= 2 * FB)
-                && (i < 2 * FB + 4 * RESPONSE_BYTES)
+            || ((2 * FB..2 * FB + 4 * RESPONSE_BYTES).contains(&i)
                 && ((i - 2 * FB) % RESPONSE_BYTES == RESPONSE_BYTES - 1))
             || i == FB - 1
             || i == 2 * FB - 1;

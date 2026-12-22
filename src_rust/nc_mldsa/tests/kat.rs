@@ -12,6 +12,9 @@ use std::collections::HashMap;
 
 type KeyPair = Result<(Vec<u8>, Vec<u8>), NcError>;
 type Sig = Result<Vec<u8>, NcError>;
+type Mu = Result<[u8; 64], NcError>;
+type VerifyCtx = fn(&[u8], &[u8], &[u8], &[u8]) -> bool;
+type HashVerify = fn(&[u8], &[u8], &[u8], Prehash, &[u8]) -> bool;
 
 struct Ps {
     name: &'static str,
@@ -25,13 +28,13 @@ struct Ps {
     sign_ctx: fn(&[u8], &[u8], &[u8]) -> Sig,
     sign_internal: fn(&[u8], &[u8; 32], &[u8]) -> Sig,
     verify: fn(&[u8], &[u8], &[u8]) -> bool,
-    verify_ctx: fn(&[u8], &[u8], &[u8], &[u8]) -> bool,
+    verify_ctx: VerifyCtx,
     verify_internal: fn(&[u8], &[u8], &[u8]) -> bool,
     sign_ctx_det: fn(&[u8], &[u8], &[u8]) -> Sig,
     hash_sign: fn(&[u8], &[u8], Prehash, &[u8]) -> Sig,
     hash_sign_det: fn(&[u8], &[u8], Prehash, &[u8]) -> Sig,
-    hash_verify: fn(&[u8], &[u8], &[u8], Prehash, &[u8]) -> bool,
-    compute_mu: fn(&[u8], &[u8], &[u8]) -> Result<[u8; 64], NcError>,
+    hash_verify: HashVerify,
+    compute_mu: fn(&[u8], &[u8], &[u8]) -> Mu,
     sign_extmu: fn(&[u8; 64], &[u8]) -> Sig,
     sign_extmu_det: fn(&[u8; 64], &[u8]) -> Sig,
     verify_extmu: fn(&[u8], &[u8; 64], &[u8]) -> bool,

@@ -21,28 +21,28 @@ pub fn quat_ideal_reduce_basis(reduced: &mut QuatLattice, ideal: &QuatIdeal) {
     ibz_set(&mut reduced.denom, 2, 3);
 
     // set output bounds similar to L2 case
-    for i in 0..4 {
-        for j in 0..4 {
+    for (i, row) in reduced.basis.m.iter_mut().enumerate() {
+        for x in row.iter_mut() {
             let b =
                 1 + ((((i < 2) as i32) * ibz_bitsize(&pinfty.p) + ibz_get_bound(&ideal.norm)) / 2);
-            debug_assert!(ibz_bitsize(&reduced.basis.m[i][j]) <= b);
-            ibz_set_bound_ct(&mut reduced.basis.m[i][j], b);
+            debug_assert!(ibz_bitsize(x) <= b);
+            ibz_set_bound_ct(x, b);
         }
     }
-    for j in 0..2 {
+    for row in reduced.basis.m[..2].iter_mut() {
         let b = 1 + ((ibz_bitsize(&pinfty.p) / 2 + ibz_get_bound(&ideal.norm)) / 2) + 1;
-        debug_assert!(ibz_bitsize(&reduced.basis.m[j][0]) <= b);
-        ibz_set_bound_ct(&mut reduced.basis.m[j][0], b);
+        debug_assert!(ibz_bitsize(&row[0]) <= b);
+        ibz_set_bound_ct(&mut row[0], b);
     }
-    for j in 2..4 {
+    for row in reduced.basis.m[2..].iter_mut() {
         let mut b = 1 + (-ibz_bitsize(&pinfty.p) / 2 + ibz_get_bound(&ideal.norm)) + 1;
         if b < 1 {
             // norm below sqrt(p)
-            debug_assert!(ibz_is_zero(&reduced.basis.m[j][0]) != 0);
+            debug_assert!(ibz_is_zero(&row[0]) != 0);
             b = 1;
         }
-        debug_assert!(ibz_bitsize(&reduced.basis.m[j][0]) <= b);
-        ibz_set_bound_ct(&mut reduced.basis.m[j][0], b);
+        debug_assert!(ibz_bitsize(&row[0]) <= b);
+        ibz_set_bound_ct(&mut row[0], b);
     }
 }
 
@@ -75,23 +75,21 @@ pub fn quat_lattice_bound_parallelogram(
     ibz_mul(&mut den, &lat.basis.m[0][0], &pinfty.p);
 
     let mut trivial: i32 = 1;
-    for i in 0..4 {
-        ibz_mul(&mut num, &gram_diag[i], radius);
+    for (g, bx) in gram_diag.iter().zip(box_.v.iter_mut()) {
+        ibz_mul(&mut num, g, radius);
         let t = num;
         ibz_div(&mut num, &mut rem, &t, &den);
-        ibz_sqrt_floor(&mut box_.v[i], &num);
-        trivial &= ibz_is_zero(&box_.v[i]);
+        ibz_sqrt_floor(bx, &num);
+        trivial &= ibz_is_zero(bx);
     }
 
-    for i in 0..4 {
-        for j in 0..4 {
-            let b = ibz_bitsize(&u.m[i][j]) + 1;
-            ibz_set_bound(&mut u.m[i][j], b);
-        }
+    for x in u.m.iter_mut().flatten() {
+        let b = ibz_bitsize(x) + 1;
+        ibz_set_bound(x, b);
     }
-    for i in 0..4 {
-        let b = ibz_bitsize(&box_.v[i]) + 1;
-        ibz_set_bound(&mut box_.v[i], b);
+    for x in box_.v.iter_mut() {
+        let b = ibz_bitsize(x) + 1;
+        ibz_set_bound(x, b);
     }
     (trivial == 0) as i32
 }

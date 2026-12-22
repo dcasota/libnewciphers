@@ -114,6 +114,7 @@ fn multiply_bins(mvl: usize, bins: &mut [u64], out: &mut [u64]) {
 }
 
 /// `acc += bs_mat * mat` for m upper-triangular (or full) matrices `bs_mat`.
+#[allow(clippy::too_many_arguments)] // the signature of the C function of the same name
 fn mul_add_m_upper_triangular_mat_x_mat(
     mvl: usize,
     bs_mat: &[u64],
@@ -216,6 +217,7 @@ pub(crate) fn m_upper(p: &Params, input: &[u64], out: &mut [u64], size: usize) {
 /// One signing attempt (implicit `L`): `M = V * ((P1 + P1^t) * O + P2)` with the lambda
 /// corrections of block 0, and all `v_i P1 v_j` (plus `Lambda(v_i)` in column 0) in `vpv`.
 /// `m_out` and `vpv` must be zero on entry.
+#[allow(clippy::too_many_arguments)] // the inputs of the C compute_M_and_VPV_implicit
 pub(crate) fn calculate_m_and_vpv(
     p: &Params,
     p1: &[u64],
@@ -383,7 +385,7 @@ fn extract_element(input: &[u64], index: usize) -> u8 {
 /// Puts `A` (`nrows x ncols`, one element per byte) in row echelon form with leading ones,
 /// in constant time: the pivot rows are secret, the pivot columns are not.
 fn ef(a: &mut [u8], nrows: usize, ncols: usize) {
-    let row_len = (ncols + 15) / 16;
+    let row_len = ncols.div_ceil(16);
     let mut pivot_row_v = vec![0u64; row_len];
     let mut pivot_row2 = vec![0u64; row_len];
     let mut packed = vec![0u64; row_len * nrows];

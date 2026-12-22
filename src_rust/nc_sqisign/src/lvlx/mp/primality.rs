@@ -191,16 +191,12 @@ fn probprime_mod_u64_preinv_internal(n: &Ibz, b: &SieveBatch) -> u64 {
 
     for i in (0..nlimbs as usize).rev() {
         let w = n.limbs[i];
-        let nh;
-        let nl;
 
-        if s == 0 {
-            nh = r;
-            nl = w;
+        let (nh, nl) = if s == 0 {
+            (r, w)
         } else {
-            nh = (r << s) | (w >> (64 - s));
-            nl = w << s;
-        }
+            ((r << s) | (w >> (64 - s)), w << s)
+        };
 
         let rn = probprime_rem_2by1_preinv_internal(nh, nl, dn, b.di);
 

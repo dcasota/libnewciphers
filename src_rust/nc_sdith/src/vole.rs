@@ -197,6 +197,7 @@ fn expand_tree(
 
 /// Leaf commitments and VOLE PRG outputs for the leaves `first .. first + n` (node indexes).
 /// `commits`: `2 * lb` bytes per leaf; `rs`: `lslice` bytes per leaf.
+#[allow(clippy::too_many_arguments)] // the buffers and ranges of the C leaf expansion, passed separately
 fn expand_leaves(
     e: &Ext,
     ggm_salt: &[u8; 32],

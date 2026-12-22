@@ -121,7 +121,6 @@ fn find_nqr_factor(P: &mut EcPoint, curve: &EcCurve, start: u8) -> u8 {
 
     // We return the hint as a u8, but use (uint16_t)n to give 2^16 - 1 to make failure cryptographically negligible,
     // with a fallback when n > 128 is required.
-    let hint: u8;
     let mut found: bool;
     let mut n: u16 = start as u16;
 
@@ -184,7 +183,7 @@ fn find_nqr_factor(P: &mut EcPoint, curve: &EcCurve, start: u8) -> u8 {
      * We set hint = 0 which signals failure and the need
      * to generate a value on the fly during verification
      */
-    hint = if n <= 128 { (n - 1) as u8 } else { 0 };
+    let hint: u8 = if n <= 128 { (n - 1) as u8 } else { 0 };
 
     return hint;
 }
@@ -297,7 +296,6 @@ pub fn ec_curve_to_basis_2f_to_hint(PQ2: &mut EcBasis, curve: &mut EcCurve, f: i
         return 0;
     }
 
-    let hint: u8;
     let hint_A: bool = fp2_is_square(&curve.A) != 0;
     // public: declassified in the C code (CT_TESTING_MAKE_PUBLIC)
 
@@ -305,13 +303,13 @@ pub fn ec_curve_to_basis_2f_to_hint(PQ2: &mut EcBasis, curve: &mut EcCurve, f: i
     let mut P = EcPoint::default();
     let mut Q = EcPoint::default();
 
-    if !hint_A {
+    let hint: u8 = if !hint_A {
         // when A is NQR we allow x(P) to be a multiple n*A of A
-        hint = PQ_from_qr(&mut P, &mut Q, curve, 1);
+        PQ_from_qr(&mut P, &mut Q, curve, 1)
     } else {
         // when A is QR we instead have to find (1 + b^2) a NQR such that P = (-A : (1 + i*b))
-        hint = PQ_from_nqr(&mut P, &mut Q, curve, 1);
-    }
+        PQ_from_nqr(&mut P, &mut Q, curve, 1)
+    };
 
     // clear out the odd cofactor to get a point of order 2^f
     clear_cofactor_for_maximal_even_order(&mut P, curve, f);

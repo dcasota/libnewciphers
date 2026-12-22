@@ -28,7 +28,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // index-heavy code that mirrors the C reference line by line
-#![allow(clippy::needless_range_loop, clippy::manual_is_multiple_of)]
+#![allow(clippy::needless_range_loop)]
 
 mod bavc;
 mod consts;

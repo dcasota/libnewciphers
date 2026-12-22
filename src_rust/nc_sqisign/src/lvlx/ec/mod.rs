@@ -19,6 +19,7 @@ use super::gf::*;
 
 mod basis;
 mod biextension;
+#[allow(clippy::module_inception)] // the file names follow the C sources (`ec.c`)
 mod ec;
 mod isog;
 mod normalize;

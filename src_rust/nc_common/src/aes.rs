@@ -397,11 +397,11 @@ impl Aes {
     fn encrypt8(&self, w: &mut State) {
         ortho(w);
         add_round_key(w, &self.round_keys[0]);
-        for r in 1..self.rounds {
+        for rk in &self.round_keys[1..self.rounds] {
             sub_bytes(w);
             shift_rows(w);
             mix_columns(w);
-            add_round_key(w, &self.round_keys[r]);
+            add_round_key(w, rk);
         }
         sub_bytes(w);
         shift_rows(w);

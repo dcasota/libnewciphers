@@ -1,0 +1,6 @@
+# Configuration of clippy for the workspace. Only the minimum supported Rust version: the
+# version CI tests every crate of the workspace with (.github/workflows/ci.yml, "minimum
+# version"). Without it clippy would propose APIs newer than that (`as_chunks`,
+# `is_multiple_of`), which the crates cannot use. Three crates also declare it as
+# `rust-version` in their manifest; both must agree.
+msrv = "1.83"

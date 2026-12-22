@@ -145,13 +145,13 @@ fn fe_mul(f: &Field, a: &Fe, b: &Fe) -> Fe {
             r[k] = (r[k] << 1) | (r[k - 1] >> 63);
         }
         r[0] <<= 1;
-        for k in 0..nw {
-            r[k] ^= m & f.red[k];
+        for (rk, &red) in r[..nw].iter_mut().zip(&f.red[..nw]) {
+            *rk ^= m & red;
         }
         let bit = (a[i >> 6] >> (i & 63)) & 1;
         let m = value_barrier_u64(0u64.wrapping_sub(bit));
-        for k in 0..nw {
-            r[k] ^= m & b[k];
+        for (rk, &bk) in r[..nw].iter_mut().zip(&b[..nw]) {
+            *rk ^= m & bk;
         }
     }
     r
@@ -175,8 +175,9 @@ impl Polyval {
 
     fn block(&mut self, blk: &[u8]) {
         let mut x = fe_load(self.f, blk);
-        for k in 0..self.f.nw {
-            x[k] ^= self.s[k];
+        let nw = self.f.nw;
+        for (xk, &sk) in x[..nw].iter_mut().zip(&self.s[..nw]) {
+            *xk ^= sk;
         }
         self.s = fe_mul(self.f, &x, &self.h);
         wipe(&mut x);
@@ -196,6 +197,7 @@ const MAXB: usize = 32;
 const XCTR_CHUNK: usize = 128;
 
 /// The block cipher under HCTR2 (round keys are wiped when the cipher is dropped).
+#[allow(clippy::large_enum_variant)] // a Box would put the round keys on the heap; one per call
 enum Bc {
     Aes(Aes),
     R256(Rijndael256),

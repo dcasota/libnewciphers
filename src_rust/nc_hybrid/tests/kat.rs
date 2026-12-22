@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 const KAT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/kat/hybrid/");
 
 type Pair = Result<(Vec<u8>, Vec<u8>), NcError>;
+type Secret = Result<Vec<u8>, NcError>;
 
 /// One construction behind a common shape.
 struct Set {
@@ -29,7 +30,7 @@ struct Set {
     keypair_derand: fn(&[u8]) -> Pair,
     encaps: fn(&[u8]) -> Pair,
     encaps_derand: fn(&[u8], &[u8]) -> Pair,
-    decaps: fn(&[u8], &[u8]) -> Result<Vec<u8>, NcError>,
+    decaps: fn(&[u8], &[u8]) -> Secret,
     tls: Option<Tls>,
 }
 
@@ -47,7 +48,7 @@ struct Tls {
     ec_shared: fn(&[u8], &[u8]) -> Vec<u8>,
     kem_keypair_derand: fn(&[u8; 64]) -> Pair,
     kem_encaps_derand: fn(&[u8], &[u8; 32]) -> Pair,
-    kem_decaps: fn(&[u8], &[u8]) -> Result<Vec<u8>, NcError>,
+    kem_decaps: fn(&[u8], &[u8]) -> Secret,
 }
 
 macro_rules! set {

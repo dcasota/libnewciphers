@@ -244,7 +244,7 @@ pub(crate) fn poly_frommsg(r: &mut Poly, msg: &[u8]) {
     for i in 0..N / 8 {
         for j in 0..8 {
             let mask = ct_mask_u32((msg[i] >> j) & 1) as u16;
-            r[8 * i + j] = (mask & ((Q as u16 + 1) / 2)) as i16;
+            r[8 * i + j] = (mask & (Q as u16).div_ceil(2)) as i16;
         }
     }
 }

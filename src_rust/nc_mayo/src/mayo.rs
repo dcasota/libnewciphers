@@ -32,7 +32,7 @@ fn encode(m: &[u8], menc: &mut [u8], mlen: usize) {
 
 /// Spreads `vecs` packed m-vectors (`m/2` bytes each) into limbs (little-endian).
 fn unpack_m_vecs(input: &[u8], out: &mut [u64], vecs: usize, m: usize) {
-    let mvl = (m + 15) / 16;
+    let mvl = m.div_ceil(16);
     let mut buf = [0u8; 8];
     for i in 0..vecs {
         let src = &input[i * m / 2..i * m / 2 + m / 2];
@@ -49,7 +49,7 @@ fn unpack_m_vecs(input: &[u8], out: &mut [u64], vecs: usize, m: usize) {
 }
 
 fn pack_m_vecs(input: &[u64], out: &mut [u8], vecs: usize, m: usize) {
-    let mvl = (m + 15) / 16;
+    let mvl = m.div_ceil(16);
     for i in 0..vecs {
         let dst = &mut out[i * m / 2..i * m / 2 + m / 2];
         for (l, chunk) in dst.chunks_mut(8).enumerate() {
@@ -94,8 +94,8 @@ fn compute_rhs(p: &Params, vpv: &[u64], t: &[u8], y: &mut [u8]) {
     let top_pos = ((m - 1) % 16) * 4;
     let mut temp = vec![0u64; mvl];
     let mut ftail = [0u64; 1];
-    for jj in 0..F_TAIL_LEN {
-        ftail[0] |= (p.f_tail[jj] as u64) << (4 * jj);
+    for (jj, &ft) in p.f_tail[..F_TAIL_LEN].iter().enumerate() {
+        ftail[0] |= (ft as u64) << (4 * jj);
     }
     for l in (0..k * (k + 1) / 2).rev() {
         let row = p.whip_pos[2 * l] as usize;
@@ -130,9 +130,9 @@ fn compute_rhs(p: &Params, vpv: &[u64], t: &[u8], y: &mut [u8]) {
 /// Builds the matrix `A` of the linear system from the whipped `M_i` (`vtl`, k*o m-vectors).
 fn compute_a(p: &Params, vtl: &mut [u64], a_out: &mut [u8]) {
     let (m, k, o, mvl, a_cols) = (p.m, p.k, p.o, p.m_vec_limbs, p.a_cols());
-    let a_width = ((o * k + 15) / 16) * 16;
+    let a_width = (o * k).div_ceil(16) * 16;
     let labels = k * (k + 1) / 2;
-    let limb_rows = (m + labels + 15) / 16 + 1;
+    let limb_rows = (m + labels).div_ceil(16) + 1;
     let mut a = vec![0u64; a_width * limb_rows];
 
     if m % 16 != 0 {
@@ -165,13 +165,13 @@ fn compute_a(p: &Params, vtl: &mut [u64], a_out: &mut [u8]) {
         }
     }
 
-    let nblocks = a_width * ((m + labels + 15) / 16) / 16;
+    let nblocks = a_width * (m + labels).div_ceil(16) / 16;
     for b in 0..nblocks {
         transpose_16x16_nibbles(&mut a[16 * b..16 * b + 16]);
     }
 
     // fold the tail rows m.. into the rows below them, one GF(16) multiply per tap
-    let ft_blocks = |n: usize| (n + 15) / 16 * 16;
+    let ft_blocks = |n: usize| n.div_ceil(16) * 16;
     let src_off = m % 16;
     let src_block = m / 16;
     let src_words = ft_blocks(src_off + labels);
@@ -317,7 +317,7 @@ pub fn sign(p: &Params, msg: &[u8], csk: &[u8]) -> Result<Vec<u8>, NcError> {
 
     let mut vbuf = vec![0u8; k * p.v_bytes + p.r_bytes];
     let mut vdec = vec![0u8; v * k];
-    let mut a = vec![0u8; ((p.m + 7) / 8 * 8) * a_cols + 32];
+    let mut a = vec![0u8; (p.m.div_ceil(8) * 8) * a_cols + 32];
     let mut vpv = vec![0u64; k * k * mvl];
     let mut mtmp = vec![0u64; k * o * mvl];
     let mut y = vec![0u8; p.m];
