@@ -2938,7 +2938,8 @@ memcheck: Valgrind executes `SHA256H`, `SHA256H2`, `SHA256SU0` and `SHA256SU1` a
 `HWCAP_SHA2` (section 1a). **On x86-64 the SHA-NI code cannot be checked with Valgrind**: the
 runners have SHA-NI (`sha_ni` in the job's `lscpu`), but under memcheck the program does not
 see it (the CPUID that Valgrind presents does not report it), so the library selects the
-portable compression and the `_hw` targets end with "not available here". The only timing evidence for the SHA-NI code is therefore dudect.
+portable compression and the `_hw` targets end with "not available here". For the SHA-NI code the
+machine-code audit below takes the place of memcheck, and dudect measures it.
 
 **dudect, binaries of the release compiler (zig 0.17.1), level `normal`, three runs per
 platform** (max|t| of each of the three runs; threshold 4.5):
@@ -2956,8 +2957,69 @@ platform** (max|t| of each of the three runs; threshold 4.5):
 No SHA-256 target was flagged on any platform. On macos-x86_64 the runner has no SHA-NI, so
 its `_hw` rows measured the portable code a second time (the program printed so).
 
-What this section does not show: memcheck does not see instruction latency, and the x86-64
-SHA-NI code has no Valgrind result at all. dudect on shared runners can only fail to find a
+**Machine-code audit (ctest `hash_hw_disasm`, `tools/ct/disasm_audit.py`).** Because the SHA-NI
+code cannot run under memcheck, its constant-time property is checked on the machine code
+instead, on every build that contains it. `sha256_hw_blocks` is kept out of line
+(`noinline`, with GCC also `noclone`) so that it is a function of its own in `libnc_hash.a`; the
+script disassembles it with llvm-objdump or objdump and fails unless both of these hold:
+
+- no conditional branch (`Jcc`, `JRCXZ`, `LOOP`; `B.cond`, `CBZ`, `CBNZ`, `TBZ`, `TBNZ`), no
+  conditional move or select (`CMOVcc`, `SETcc`; `CSEL` and the like, `CCMP`) depends on data;
+- no memory access has an address that depends on data.
+
+"Data" is every value loaded from memory into a general-purpose register and every value moved
+from a vector register into one; the analysis follows it through general-purpose registers and
+stack slots (and through the implicit operands of `CDQ`/`CQO`, `XCHG`) until nothing changes, with all instructions of the function taken together, so a
+value counts as data if any path could make it so. Public are the three arguments (state
+pointer, input pointer, block count), constants, addresses of the code's own tables and a stack
+slot that only ever receives public values. A conditional branch is judged by the instruction
+that set its flags or by the register it tests. It also fails on an indirect branch or call, a
+call to anything but the stack-protector handler, an instruction it does not decode, and a
+general-purpose-register-writing instruction that is not on its list of understood ones, so
+code it cannot judge does not pass (this includes every instruction with implicit
+general-purpose register operands other than `CDQE`, `CDQ` and the like, for example `MUL`,
+`DIV`, the string instructions, `CPUID` and `RDTSC`). Before every audit the script runs its built-in examples:
+two clean functions must be accepted and eleven negative controls (branch on a vector lane,
+table lookup indexed by data, data through a stack slot, `PTEST` + `Jcc`, `CMOVcc` and `CSEL` on
+data, indirect branch) must be rejected. A compiled negative control (SHA-256 instructions with
+a data-dependent `if` and a table lookup indexed by a state word) was rejected with GCC 13.2 on
+x86-64 and with clang 16 for AArch64 ELF and Mach-O; on AArch64 clang turned the `if` into a
+vector select, which is constant time, and the audit flagged the table lookup.
+
+What it found: in every build checked, the conditional branches of `sha256_hw_blocks` are the
+loop on the block count (`test`/`cmp` and `sub`/`subs` on the count or on the input pointer
+against its end) and, where the compiler keeps a loop over the round groups, its counter; every
+memory operand is the input pointer, the state pointer, the address of `K256` or the stack
+pointer plus a constant or a counter. Checked locally (MinGW GCC 13.2, clang 16; `-O0`, `-O1`,
+`-O2`, `-O3`, `-Os`): x86-64 COFF and Mach-O, AArch64 ELF, Mach-O and COFF. The ctest is
+registered wherever the hardware compression is compiled (GCC or clang, x86-64 or AArch64) and
+Python 3 and a disassembler are found; `NC_HASH_REQUIRE_DISASM_AUDIT=ON` makes their absence a
+configuration error. The C jobs of `ci` (GCC and clang on linux-x86_64, GCC on linux-arm64,
+MinGW GCC on windows-x86_64) and the six zig builds of the release workflow
+(`tools/release/build.sh`, `NC_REQUIRE_DISASM_AUDIT`, default `ON`) set it, so there the
+audit always runs. It audits the code for both instruction sets on every platform that
+compiles it, including macos-x86_64, whose runner has no SHA-NI and never executes it.
+
+What the audit cannot show: how long each instruction takes. It reads the instructions the
+processor runs, not their timing. Intel lists `SHA256RNDS2`, `SHA256MSG1` and `SHA256MSG2`, the vector
+instructions of this code (`PSHUFB`, `PALIGNR`, `PBLENDW`, `PADDD`, `PSHUFD`, `MOVDQA`, `MOVDQU`,
+`MOVAPS`, `MOVUPS`) and its integer instructions (`MOV`, `LEA`, `ADD`, `SUB`, `CMP`, `TEST`) as
+instructions with data operand independent timing; conditional jumps are not on the list, and
+here they depend on the block count only ("Data Operand Independent Timing
+Instructions", Intel, ID 768547, updated 2026-02-23). Per Intel's "Data Operand Independent
+Timing ISA Guidance" (ID 768873, updated 2026-11-13), on processors that enumerate DOITM (Intel
+Core from Ice Lake, Intel Atom from Gracemont) this holds when the bit
+`IA32_UARCH_MISC_CTL[DOITM]` is set; processors that do not enumerate it behave as if it were
+set. Setting the bit is a privileged operation of the operating system; the library does not
+set it and cannot see whether it is set. The x86-64 runners of the measurements (Xeon Platinum
+8573C, 8370C, Xeon 6975P-C) are server processors of Ice Lake or later generations. For AArch64, Arm defines
+`PSTATE.DIT`; the library does not set it, and this document does not establish which
+instructions Arm's DIT guarantee covers. Intel also says that the list does not cover power,
+thermal or frequency side channels.
+
+What this section does not show: memcheck does not see instruction latency; the
+SHA-NI code has the audit above instead of a memcheck run (the audit, like memcheck, checks
+branches and addresses, not instruction timing). dudect on shared runners can only fail to find a
 difference; the SHA-NI code was measured on one kind of x86-64 processor (Intel Xeon Platinum
 8573C on the linux-x86_64 and windows-x86_64 runners) and the ARMv8 code on the arm64 runners
 of linux, windows and macOS. Strict and audit modes were not run for the new targets.

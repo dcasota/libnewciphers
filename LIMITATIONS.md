@@ -600,9 +600,15 @@ has the details and the sources.
   stays the fallback (`NC_CPU_DISABLE=sha_ni,sha2`, `-DNC_HASH_HWACCEL=OFF`). The Rust port
   and the pure-Python backend do not have it. Its timing
   evidence (`docs/CT_EVIDENCE.md`, section 11): on AArch64 Valgrind (0 contexts with zig and
-  GCC on linux-arm64) and dudect on the three arm64 runners; **on x86-64 dudect only**, on one
-  processor model (Intel Xeon Platinum 8573C of the linux and windows runners), because the
-  SHA-NI code cannot run under Valgrind's emulated CPUID. The Intel macOS runner has no SHA-NI,
+  GCC on linux-arm64) and dudect on the three arm64 runners. **On x86-64 the SHA-NI code cannot
+  run under Valgrind** (its emulated CPUID hides SHA-NI); in place of memcheck the ctest
+  `hash_hw_disasm` audits the machine code of both instruction sets in every C CI job and every
+  release build: no branch and no memory address may depend on loaded data. Neither the audit
+  nor memcheck sees the timing of the instructions themselves: Intel documents the SHA
+  instructions as data operand independent timing, on Ice Lake and later only with the mode bit
+  DOITM set by the operating system, which the library does not do; for the ARMv8 instructions
+  no such statement is relied on. dudect measured the SHA-NI code on Intel Xeon server
+  processors of the GitHub runners only. The Intel macOS runner has no SHA-NI,
   so the release dry run executed the SHA-NI code on two of the six platforms only.
 - **HMAC accepts a key of any length, including 0,** and HKDF does not stretch a weak
   secret. Key strength, one tag length per key and distinct `info` values are the caller's

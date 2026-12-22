@@ -180,6 +180,10 @@ runner images; the job writes their versions on the page of the run. The ML-KEM 
 vector on the native (assembly) build and on the portable build of `nc_mlkem` where the runner's
 processor has AVX2 or Neon; `ctest` shows a test's output only when it fails, so the log of a
 passing job does not say which builds ran (the release dry run keeps every test's output).
+The job configures with `-DNC_HASH_REQUIRE_DISASM_AUDIT=ON`, so the ctest `hash_hw_disasm` (the
+machine-code audit of the hardware SHA-256 compression, `tools/ct/disasm_audit.py`) runs in all
+four entries and the configuration fails if Python 3 or a disassembler is missing; the release
+build sets the same option (`tools/release/build.sh`).
 After the tests, `tools/release/check_exports.py` compares the export table of the shared
 library with `src/common/nc_exports.txt`, the public functions of `include/nc_*.h`: it fails on
 any exported name that is not in the list and on any listed function that is not exported
