@@ -253,6 +253,13 @@ verdict.
   the loop counter. The barrier emits no instruction; outputs are unchanged. Checked in the
   machine code of GCC 13 for AArch64 (the exit is `cmp x1, 4`) and by memcheck with GCC 13.3
   and zig 0.17.1 on linux-arm64 and linux-x86_64: 0 contexts (run [50995693591](https://github.com/dcasota/libnewciphers/actions/runs/50995693591)).
+  The eight-block GCTR of the hardware backend met the same pattern: in the first version of
+  the pull request that added it, the eight counter blocks of the last partial group were
+  written by a loop over b with the counter c + b, and GCC 13 at `-O2` on AArch64 made c + b
+  the variable of that loop's exit test (ct-evidence run 50998947456, job `linux-arm64, gcc`,
+  target `aead_aes_gcm_hw`, 13-byte IV; zig and both x86-64 compilers were clean). They are
+  now written by straight-line code without a loop, and the counter of the whole groups sits
+  behind `AEAD_CT_OPAQUE` after each increment. No marking was added.
 
 Verification status:
 

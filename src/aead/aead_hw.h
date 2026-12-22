@@ -309,7 +309,6 @@ AEAD_HW_FN static void aead_hw_ctr32(const uint8_t *rk, unsigned nr, const uint8
     aead_v base, kv[8];
     size_t i = 0, j;
     uint32_t c = ctr0;
-    unsigned b;
     memcpy(ks, j0, 12);
     memset(ks + 12, 0, 4);
     base = AV_LOAD(ks);
@@ -324,8 +323,12 @@ AEAD_HW_FN static void aead_hw_ctr32(const uint8_t *rk, unsigned nr, const uint8
     if (i < len) {
         size_t m = len - i;
         unsigned nb = (unsigned)((m + 15) / 16);
-        for (b = 0; b < AEAD_HW_PAR; b++)     /* all eight written, nb of them used */
-            AV_STORE(ks + 16 * b, aead_hw_ctrblock(base, aead_hw_be32(c + (uint32_t)b)));
+        /* All eight written, nb of them used, and written without a loop: GCC 13 at -O2 on AArch64
+         * made the counter c + b the variable of the exit test of a loop over b (Valgrind,
+         * aead_aes_gcm_hw, 13-byte IV; the same pattern as in aead_gcm_ctr32). */
+#define AEAD_HW_CTRS(b) AV_STORE(ks + 16 * (b), aead_hw_ctrblock(base, aead_hw_be32(c + (uint32_t)(b))));
+        AEAD_HW_X8(AEAD_HW_CTRS)
+#undef AEAD_HW_CTRS
         aead_hw_encrypt_par(rk, nr, ks, nb);
         for (j = 0; j < m; j++) out[i + j] = (uint8_t)(in[i + j] ^ ks[j]);
     }
