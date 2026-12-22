@@ -544,7 +544,9 @@ NC_CPU_DISABLE=all ./app            # portable code only
   report. What it selects is the portable constant-time code that every platform has as its
   fallback, at lower speed.
 - **It cannot remove `dit`.** Data-independent timing is a protection, not an acceleration,
-  and an environment variable must not be able to switch a protection off.
+  and an environment variable must not be able to switch a protection off. Where `dit` is
+  reported, every public function of the library runs with the bit set and gives the caller
+  its own value back (`src/common/nc_dit.h`).
 - **A value that is not understood switches everything off.** A misspelt or unknown name
   (which includes `dit` and names that only a newer version knows) or a value longer than 255
   characters removes every feature the variable may remove. The library cannot report an error
@@ -1031,6 +1033,7 @@ Four defaults are deliberately not the most defensive setting. Each has a reason
 | `NC_MLKEM_KEYGEN_PCT`, `NC_MLDSA_KEYGEN_PCT` (pairwise consistency test after key generation) | off | The test draws extra random bytes, and the Rust and Python ports have no such test. With it on, "the same random bytes give the same keys in three languages" would no longer hold for the C library. **Recommended on** for deployments that are exposed to faults |
 | `NC_AEAD_GHASH_BITWISE` (GHASH without a multiplication instruction) | off | It helps only on a processor whose multiplier takes a time that depends on its operands. Poly1305, X25519 and ECDH make the same assumption and have no such switch, so the option alone does not make the library safe there. It is also much slower: GHASH alone ran at 8 to 38 MB/s instead of 143 to 158 MB/s in the measurement of `src/aead/README.md` |
 | `NC_AEAD_HWACCEL` (hardware AES, chosen at run time) | on | It meets the four conditions of `docs/CONVENTIONS.md` for an accelerated path, see [Security notes](#security-notes). The portable code stays the fallback |
+| `NC_ARM_DIT` (AArch64: PSTATE.DIT set for the duration of every public function, where the system reports FEAT_DIT) | on | Data-independent timing is a protection the processor offers for the instructions the architecture lists; the library takes it where it can and restores the caller's state on return. It costs about 40 ns per call on an Apple M1 when the caller has the bit clear. Not active on Windows and wherever Linux does not report `HWCAP_DIT`; no effect on x86 (`LIMITATIONS.md`, `docs/CT_EVIDENCE.md` section 12) |
 | `NC_FAEST_HWACCEL` (FAEST: hardware AES and SIMD field arithmetic, chosen at run time) | on | The same four conditions, with two stated gaps: no timing evidence on ARM, and one AVX2 path that Valgrind 3.20 cannot execute when the library is built with the release compiler (`docs/CONVENTIONS.md`, `src/faest/README.md`). Without it FAEST is slower by two orders of magnitude on every processor |
 | `NC_MLKEM_NATIVE` (mlkem-native's x86_64 AVX2 / AArch64 Neon assembly, chosen at run time) | on | It meets the same four conditions, and the assembly is what upstream proves in HOL Light (`src/mlkem/README.md`). What it does not have yet: timing measurements of its own on an ARM processor. `NC_CPU_DISABLE=avx2,asimd` or `-DNC_MLKEM_NATIVE=OFF` gives the portable code, which carries all the earlier evidence |
 | `NC_MLDSA_NATIVE` (mldsa-native assembly for ML-DSA, chosen at run time) | on | The same four conditions; the AArch64 half was measured on shared arm64 runners only (Valgrind and dudect, `docs/CT_EVIDENCE.md` sections 1a and 5e; `LIMITATIONS.md`). The portable code stays the fallback |

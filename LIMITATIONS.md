@@ -213,6 +213,27 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   remains true: the property rested on what one compiler version did with a loop, the
   barrier is an `asm` statement that only GCC and clang honour, and a build with another
   compiler or another GCC version for arm64 has no memcheck run.
+- **Arm DIT: set around every public function on AArch64, where the system reports it, and
+  tested on one machine.** Every public function of a scheme header is entered through a
+  generated wrapper that sets PSTATE.DIT and restores the caller's value on return
+  (`src/common/nc_dit.h`; `docs/CT_EVIDENCE.md`, section 12). What that does not give:
+  - It is active only where `nc_cpu` reports `dit`: Linux with `HWCAP_DIT`, macOS with
+    `hw.optional.arm.FEAT_DIT`. **On Windows it is never active** (Windows documents no way
+    to ask for the feature), and the Linux arm64 runners of GitHub do not report it, so of
+    the three arm64 release platforms only macOS has run with the bit set.
+  - DIT is the processor's promise about the instructions the architecture lists. It does
+    not cover division, and it does nothing about a branch or an address that depends on a
+    secret. No measurement here compares timing with the bit on and off.
+  - It costs about 40 ns per public call on the Apple M1 runner when the caller has the bit
+    clear (set and clear), about 1 ns where the bit is not used. A caller with many short
+    calls can set the bit itself; the wrappers then leave it as it is.
+  - The four functions of `nc_common.h` (`nc_randombytes`, `nc_randombytes_set_hook`,
+    `nc_memzero`, `nc_cpu_features`) are not wrapped. A callback the library calls (the hook
+    of `nc_randombytes_set_hook`) runs with the bit set.
+  - An AArch64 static library now also defines every public function a second time with
+    the suffix `_nodit` (the function behind the wrapper). These names are not part of the
+    API, are not exported by the shared library, and calling one skips the wrapper.
+  - `-DNC_ARM_DIT=OFF` builds without the wrappers. On x86 the option changes nothing.
 - **Valgrind cannot check everything an arm64 backend might use.** Measured on the runner:
   Valgrind 3.28.1 executes the AES, PMULL, SHA-256, SHA-512 and EOR3 instructions, and
   raises SIGILL on RAX1, XAR and BCAX (the rest of the SHA-3 extension) and on reads and
@@ -338,8 +359,9 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 - **The multiplier is assumed to be constant-time.** GHASH (portable), Poly1305, X25519
   and ECDH multiply secret values with the processor's multiply instruction. Valgrind does not
   model its latency. The assumption holds for the x86-64 and ARMv8-A processors whose vendors
-  list the instruction as data-independent; the library does not set the DOITM or DIT control
-  bits itself. It does not hold on some small or old cores (for example with the 32-bit
+  list the instruction as data-independent. On AArch64 the library sets the DIT bit for the
+  duration of every public function where the system reports the feature (next item); on x86
+  it does not set DOITM, which only the operating system can. It does not hold on some small or old cores (for example with the 32-bit
   field code on a core with an early-terminating multiplier). For GHASH,
   `-DNC_AEAD_GHASH_BITWISE=ON` avoids multiplications; for the others there is no workaround.
 - **ML-KEM's native build (mlkem-native's assembly, on by default since 2026-12-20) has timing
@@ -1134,7 +1156,12 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
     flagged in all four passes of 100,000 measurements (|t| 7.4 to 30.9), AES-GCM encryption
     in all four (5.0 to 6.2) and key wrap in two, with and without `prime=1`, while the
     null controls of the same targets stayed below 2.4. No other machine shows this, and
-    Valgrind reports no secret-dependent branch or address in that code. Whether these
+    Valgrind reports no secret-dependent branch or address in that code. A third run there
+    (51025598745) added controls with two different fixed values, one per class: they are
+    flagged too (ChaCha20-Poly1305 up to |t| 227) while the null controls stay below 2.4, so
+    the difference comes with the content of key and plaintext, not with one class repeating
+    its value. It is not stable between passes on identical input and does not show in the
+    medians. Whether these
     functions have a running time that depends on key or plaintext on that processor, or
     the measurement has a second defect there, is not known; it needs a dedicated machine
     with that processor and a control whose two classes hold two different fixed values.

@@ -635,7 +635,8 @@ at the level `extreme` in 5a (`hpke_mlkem1024_p384_open_public`, `mlkem_1024_dec
 of this section still said 62 for the harness as a whole. On 2026-12-20 twelve controls
 were added with the arm64 work (section 5e): four for ML-KEM decapsulation that make both
 classes reject or both accept, and eight null controls (two for ML-KEM, one for UOV, five
-for the symmetric targets of `nc_aead` and `nc_kdf`). **The harness has 78 targets** (the
+for the symmetric targets of `nc_aead` and `nc_kdf`). That made 78; the four `_native` targets of ML-DSA (section 10) made 82, and five
+two-fixed-values controls (section 5e) were added on 2026-12-22. **The harness has 87 targets** (the
 entries of the table `TARGETS` in `tests/ct/dudect.c`; `ct_dudect list` prints them). Where
 this file says 62, it describes a run of the harness of commit `cc7e61f`; where it says 66,
 70 or 73, one of the runs of section 5e, which lists the count of each. A target prepares 17 secrets, one fixed (class 0) and a pool of 16 random ones
@@ -1128,6 +1129,8 @@ builds the head commit merged into the base branch; the last column names that b
 | 50986576548 | `321b795` | `main` at `66758a4` | 82 | nothing (documentation) | complete; not evaluated in this document |
 | 50990465621 | `a2e0dad` | `main` at `c613cbf`, with the three loops of section 1a changed | 82 | **priming is the default**; `ct_check` prints the builds of the hybrid, HPKE and `keys` targets | complete; see "The runs with priming as the default" |
 | 50995693591 | `30592ac` | the same with the `memcpy` of SDitH changed | 82 | nothing | complete; see there and section 1a |
+| 51015260371 | `0e51bf1` | `main` at `d7053c0` | 82 | nothing (documentation) | complete; not evaluated in this document |
+| 51025598745 | `b35a4d5` | `main` at `c0bdb35`, with the Arm DIT entry wrappers (section 12) | 87 | the five two-fixed-values controls; the DIT tests | complete except for the macos-x86_64 job when this was written; see "Two fixed values per class" and section 12 |
 
 (One more run, 50633140142, started no job: the workflow file of commit `0116b3d` had a
 duplicated key and GitHub rejected it; the next commit removed it.)
@@ -2218,6 +2221,84 @@ What the two runs show about the new default:
 - **One more flag without a pattern:** `hpke_x25519_open` 9.32 in the `prime=0` run on the
   EPYC 9V74 under Windows (1,000 samples).
 
+##### Two fixed values per class, and the EPYC 7763 a third time (run 51025598745)
+
+Five targets were added on 2026-12-22 for the question the EPYC 7763 left open: a target
+flagged while its null control is clean. A two-fixed-values control (`_fix2`) holds one
+value A in pool entry 0 and one other value B in all 16 other entries, so class 0 always
+computes on A and class 1 always on B:
+
+| Measurement | Class 0 against class 1 | The classes differ in |
+|---|---|---|
+| target | A against 16 changing values | the value, and whether it repeats |
+| `_null` | A against A | nothing |
+| `_fix2` | A against B | the value only: both classes repeat |
+
+The harness has 87 targets with them (82 since the native ML-DSA targets). Run 51025598745
+(`b35a4d5` on `main` at `c0bdb35`; the library is that of run 50995693591 with the entry
+wrappers of section 12 on the three arm64 platforms) had them in its analysis passes,
+100,000 samples, passes 1 / 2 primed and 3 / 4 with `prime=0`. Machines: Neoverse-N2, Apple
+M1 (Virtual), Cobalt 100, AMD EPYC 9V45 (Linux), **AMD EPYC 7763 (Windows)**; the
+macos-x86_64 job had not finished when this was written.
+
+| Target | `linux-arm64` | `macos-arm64` | `windows-arm64` | `linux-x86_64` | `windows-x86_64` |
+|---|---|---|---|---|---|
+| `aead_aes_gcm_encrypt` | 1.77 / 1.79 / 4.26 / 2.96 | 1.94 / 3.15 / 2.60 / 1.97 | 0.75 / 2.10 / 1.66 / **10.68** | 1.76 / 1.31 / 1.20 / 1.46 | **5.29** / 2.16 / 3.62 / **6.09** |
+| `aead_aes_gcm_encrypt_null` | 1.29 / 0.47 / **5.55** / **6.34** | 1.72 / 0.81 / 2.03 / 2.10 | 1.85 / 1.15 / 2.01 / 1.67 | 1.81 / 1.94 / 1.35 / 1.29 | 1.38 / 2.07 / 1.19 / 1.40 |
+| `aead_aes_gcm_encrypt_fix2` | 1.80 / 1.45 / 1.63 / 1.79 | 1.30 / 1.06 / 1.13 / 2.14 | 1.89 / 1.64 / **9.55** / **6.06** | 1.29 / 1.07 / 0.63 / 2.96 | **9.58** / **4.53** / 3.80 / 4.35 |
+| `aead_aes_gcm_decrypt` | 1.28 / 1.67 / 1.86 / 1.37 | 2.87 / 2.19 / 2.19 / 1.77 | 1.18 / 0.77 / 2.33 / **9.67** | 2.35 / 1.18 / 1.44 / 1.06 | **4.54** / **4.79** / 2.58 / 1.20 |
+| `aead_aes_gcm_decrypt_null` | 2.73 / 1.58 / 0.75 / 1.34 | 1.91 / 1.40 / 1.31 / 2.70 | 1.52 / 1.81 / **8.50** / 3.39 | 1.16 / 1.24 / 2.16 / 1.48 | 1.52 / 1.43 / 2.07 / 1.54 |
+| `aead_aes_gcm_decrypt_fix2` | 2.62 / 1.53 / 1.47 / 1.55 | 0.70 / 1.59 / 2.18 / 3.74 | 0.59 / 2.04 / 2.29 / **8.24** | 4.43 / 1.32 / 0.97 / 1.56 | **4.83** / **8.19** / **4.88** / **10.06** |
+| `aead_chacha20_poly1305_encrypt` | 1.37 / 1.68 / 0.85 / 1.68 | 1.19 / 2.28 / 1.86 / 2.14 | 1.65 / 0.92 / 0.92 / 1.31 | 2.86 / 1.70 / 1.68 / 0.98 | **9.04** / **8.65** / **91.12** / **6.08** |
+| `aead_chacha20_poly1305_encrypt_null` | 1.01 / 1.45 / 0.90 / 2.08 | 0.70 / 2.16 / 1.43 / 2.12 | 1.03 / 1.38 / 1.99 / 1.02 | 1.58 / 1.86 / 2.50 / 1.17 | 1.78 / 2.14 / 1.94 / 1.56 |
+| `aead_chacha20_poly1305_encrypt_fix2` | 1.19 / 0.58 / 3.00 / 0.88 | 1.82 / 1.51 / 1.22 / 1.39 | 1.37 / 1.39 / 2.11 / 1.63 | 2.19 / 0.99 / 1.82 / 1.63 | **6.90** / **47.77** / **15.90** / **227.3** |
+| `aead_aes_kw_wrap` | 0.73 / 1.47 / **10.05** / **9.01** | 1.09 / 1.14 / 1.11 / 1.61 | 1.47 / 0.84 / 1.21 / **6.55** | 1.25 / 0.95 / 0.91 / 0.91 | **8.05** / **6.04** / 2.35 / **8.36** |
+| `aead_aes_kw_wrap_null` | 1.83 / 2.05 / 0.91 / **9.81** | 1.44 / 1.31 / 1.40 / 2.20 | 1.43 / 1.15 / 1.46 / 1.64 | 1.64 / 0.88 / 2.00 / 3.80 | 1.12 / 2.00 / 1.94 / 2.10 |
+| `aead_aes_kw_wrap_fix2` | 1.42 / 0.80 / **10.53** / 1.75 | 2.10 / 1.95 / 2.20 / 1.87 | 2.17 / 1.10 / **7.07** / **10.13** | 1.69 / 2.23 / 2.13 / 1.06 | 1.43 / **64.16** / 3.26 / **52.39** |
+| `kdf_hkdf_sha256` | 1.55 / 0.92 / 1.02 / 1.73 | 1.66 / 1.77 / 1.15 / 2.13 | 0.68 / 2.85 / 1.53 / 1.66 | 0.39 / 0.63 / 1.23 / 2.63 | 1.15 / 3.11 / 2.29 / 1.94 |
+| `kdf_hkdf_sha256_null` | 1.56 / 0.93 / 1.75 / 1.27 | 1.48 / 1.48 / 2.17 / 0.38 | 0.88 / 0.76 / 1.49 / 1.96 | 1.53 / 1.59 / 1.55 / 1.05 | 0.40 / 1.31 / 2.33 / 1.33 |
+| `kdf_hkdf_sha256_fix2` | 0.93 / 1.86 / 1.06 / 1.61 | 1.73 / 2.06 / 1.93 / 2.13 | 1.23 / 1.16 / 1.01 / 1.26 | 0.89 / 2.95 / 1.20 / 0.45 | 1.32 / 1.05 / 2.43 / **6.70** |
+
+- **On the EPYC 7763 the two-fixed-values controls are flagged where the null controls are
+  clean.** All 20 null values of that job are at most 2.33. `aead_chacha20_poly1305_encrypt_fix2`
+  is flagged in all four passes (6.90, 47.8, 15.9, 227), `aead_aes_gcm_decrypt_fix2` in all
+  four (4.83 to 10.1), `aead_aes_kw_wrap_fix2` in two (64.2, 52.4), `aead_aes_gcm_encrypt_fix2`
+  in two (9.58, 4.53) and `kdf_hkdf_sha256_fix2` in one (6.70); the targets themselves are
+  flagged as in the two earlier runs on this processor (`aead_chacha20_poly1305_encrypt` 9.04,
+  8.65, 91.1, 6.08). So two classes that each repeat one value differ as soon as the two
+  values differ: **the difference comes with the content of key and plaintext, not with one
+  class repeating and the other changing.** That rules out the second of the two explanations
+  given above for this machine.
+- **It does not show a fixed data-dependent running time of the code either.** The values A
+  and B are the same in every pass (the harness is deterministic), and a time that is a
+  function of the value would give about the same statistic each time. It does not:
+  `aead_aes_kw_wrap_fix2` reads 1.43, 64.2, 3.26, 52.4 and
+  `aead_chacha20_poly1305_encrypt_fix2` 6.90 to 227 on identical input, and the medians
+  of the ChaCha20-Poly1305 measurements are within one tick of each other (1,935 or 1,936
+  ticks for target, null control and `_fix2`, with one target median of 1,960). At the level `normal` (20,000 samples) the
+  same controls are flagged in 3 of 15 values. Whatever it is, it needs different content
+  in the two classes, it is not stable from process to process, and it sits in the tails of
+  the distribution, not in the median.
+- **Where it is, and where it is not.** In this job: ChaCha20-Poly1305 and the portable AES
+  code (`aead_aes_gcm_*`, `aead_aes_kw_wrap`), once HKDF. Not the hardware AES backend
+  (`aead_aes_gcm_encrypt_hw`, `aead_aes_kw_wrap_hw` at most 2.20 in the three runs at the
+  level `normal`). On the EPYC 9V45 under Linux nothing in this group is flagged with either
+  loop; on the M1 nothing; on the Neoverse-N2 and the Cobalt 100 the flags are those of
+  `prime=0` (passes 3 and 4), null controls included, as before.
+- **State of the finding: open.** Three jobs on this processor under Windows agree. Memcheck
+  reports no secret-dependent branch or address in this code with any compiler (section 1a).
+  Not known: whether Linux on the same processor shows it (no dudect job with these controls
+  has run there), which instruction or which part of the machine carries it, and whether an
+  attacker could use it. To be done on a dedicated Zen 3 machine: the same binary under
+  Windows and Linux, per-function variants (ChaCha20 alone, Poly1305 alone, the AES rounds
+  alone), and performance counters next to the time.
+- The other results of this run are those of the two runs before: with priming the ML-KEM
+  null controls and the 13 secret-only targets are below the threshold on all five machines
+  (largest 3.95; with `prime=0` up to 50.1 on the Neoverse-N2); UOV is flagged on the Cobalt
+  100 with priming (target 6.69 and 8.90, null control 4.74 in one pass); memcheck gives the
+  table of section 1a (96 of 105 with both compilers on arm64) with the entry wrappers in
+  the build.
+
 ##### What this says about the library, and what it does not
 
 What it says:
@@ -3059,6 +3140,78 @@ branches and addresses, not instruction timing). dudect on shared runners can on
 difference; the SHA-NI code was measured on two x86-64 processors (Intel Xeon Platinum 8573C,
 linux-x86_64; AMD EPYC 9V74, windows-x86_64) and the ARMv8 code on the arm64 runners of
 linux, windows and macOS. Strict and audit modes were not run for the new targets.
+## 12. Arm DIT around the public functions (2026-12-22)
+
+Since 2026-12-22 every public function of a scheme header runs with PSTATE.DIT set on
+AArch64, where the system reports the feature (`src/common/nc_dit.h` says what DIT promises
+and how the bit is read and written). This section records what was checked and measured.
+It is not a timing proof: DIT is a promise of the processor about the instructions it
+lists, and nothing here measures whether a processor keeps it.
+
+**How it is built in.** The build does not edit the functions. `gen_bindings.py` writes,
+from the same parse of the public headers that gives the export list of the shared
+library, a header that renames the 757 public functions of the scheme headers inside the
+library (suffix `_nodit`) and one entry wrapper per function under the public name:
+read the caller's bit, set it, call the function, restore the caller's bit. Every return
+path of the function, error paths included, comes back through the wrapper. The four
+functions of `nc_common.h` are not wrapped, each for a stated reason
+(`src_python/native/rules.py`, `DIT_NOT_WRAPPED`). The wrappers exist on AArch64 only; an
+x86 build compiles what it compiled before.
+
+**What the test checks** (`tests/test_dit.c`, two programs):
+
+- every generated wrapper, with a probe in place of the library function: the probe runs
+  once under the wrapper's name, its return value comes back, and on a machine with DIT the
+  bit is set inside and afterwards is what the caller had, for a caller with the bit clear
+  and for one with it set; with the feature removed by the test mask the wrapper leaves the
+  bit alone;
+- the libraries as built: the program refers to every public function and to the library
+  function behind it and links only if each library defines both; a real call
+  (`nc_mlkem_768_keypair`, whose random-number hook reads the bit from inside the library)
+  and an error return (`nc_aead_aes_gcm_encrypt` with a key length that does not exist) in
+  the same four situations.
+
+**Where it ran** (workflow `ct-evidence`, run 51025598745, binaries of the release compiler
+zig 0.17.1 with the release options):
+
+| Platform | Machine | DIT reported | Wrappers checked | Bit checked inside every wrapper | Libraries: link check, real call, error path |
+|---|---|---|---|---|---|
+| `macos-arm64` (`macos-15`, 20261215.0602.1, macOS 15.8.3) | Apple M1 (Virtual) | **yes** | 757, 0 failures in each of the four situations | **yes** | 757 functions with a wrapper each; bit set inside the call, restored after it and after the error |
+| `linux-arm64` (`ubuntu-24.04-arm`, 20261213.212.1) | Neoverse-N2 | no (`AT_HWCAP` without DIT, section 1a) | 757, 0 failures | not possible | 757 functions; call and error path run, bit not read |
+| `windows-arm64` (`windows-11-arm`, 20261213.244.1) | Cobalt 100 | no (never reported on Windows) | 757, 0 failures | not possible | the same |
+
+So the instructions that read and write the bit have been executed on one machine, the
+macOS arm64 runner, and on the other two arm64 systems the wrappers call their functions
+without touching the bit. On Linux arm64 the bit is used where the kernel reports
+`HWCAP_DIT`; no such machine was available, so that path has run only as far as the test
+on macOS covers the same code. Under Valgrind the feature is hidden and the wrappers are
+passive: memcheck gives the table of section 1a with them in the build (96 of 105 clean
+with both compilers on arm64, run 51025598745).
+
+**Cost**, measured in the same run by the test: one call of `nc_x25519_check_nonzero` (32
+bytes ORed together), best of 15 batches of 2,000,000 calls:
+
+| Call | `macos-arm64` (M1) | `linux-arm64` (Neoverse-N2) | `windows-arm64` (Cobalt 100) |
+|---|---|---|---|
+| the library function directly | 2.44 ns | 1.80 ns | 1.79 ns |
+| through the wrapper, DIT not reported or masked | 3.11 ns (masked) | 2.91 ns | 2.95 ns |
+| through the wrapper, caller already has DIT set | 2.89 ns | - | - |
+| through the wrapper, caller has DIT clear (set and clear) | **42.11 ns** | - | - |
+
+Setting and clearing the bit costs about 40 ns per call on the M1 runner (a virtual
+machine); where the bit is not used a wrapper costs about 1 ns. In the dudect medians of
+the macOS arm64 job the one-call operations are slower by that amount against run
+51015260371, the last without wrappers on the same kind of runner: `ascon_aead128` 412 to
+441 ns, `aead_chacha20_poly1305_encrypt` 466 to 513 ns, `aead_aes_gcm_encrypt_hw` 925 to
+967 ns, `kdf_hkdf_sha256` 4,438 to 4,557 ns, `mlkem_768_decaps_secret` 16,813 to 17,063 ns
+(different machines of one label, one run each). On the Neoverse-N2 the same five differ by
+at most 24 ns, in both directions. A caller that makes many short calls can set the bit once itself: the
+wrappers then only read it (2.89 ns).
+
+**Not covered.** A Linux or Windows machine on which DIT is active; a processor other than
+the M1; whether timing differs with the bit set (no dudect run compares DIT on and off);
+a build with a compiler other than GCC or clang for AArch64 (not built there). On x86
+nothing is done: Intel's DOITM and its counterparts are controls of the operating system.
 
 ## Residual leakage (known, documented)
 
@@ -3085,7 +3238,7 @@ linux, windows and macOS. Strict and audit modes were not run for the new target
 | dudect: class-dependent pool reads in the harness | **open, with a workaround.** `prep()` reads pool entry 0 for class 0 and one of 16 others for class 1. Null controls (identical input in both classes) are flagged on some machines: up to 71 on a Neoverse-N2 at 500,000 samples. Priming (`prime=1`, the default since 2026-12-22) removes the effect for the ML-KEM targets on most machines measured; not for UOV on the Neoverse-N2 and the Cobalt 100, and not reliably on the EPYC 9V74, where null controls are flagged with priming as well. No number of sections 5a to 5d was measured with a null control; section 5f repeats them with both loops and with null controls on the machine they came from |
 | `uov_ip_sign` in dudect on the Neoverse-N2 runners | **not resolved.** Flagged with and without priming; its null control is flagged as well. Mixed target (fresh key pair per sample), no secret-only variant. Not flagged with priming on the other four machines, nor on a Neoverse-V3 and a Cobalt 200 at a tenth of the samples (section 5e) |
 | `qruov_q7_sign`, `qruov_sign` in dudect on the arm64 server processors | **not resolved.** Flagged in a minority of the runs at 400 samples on the Neoverse-N2, Cobalt 100, Neoverse-V3 and Cobalt 200 runners (4.56 to 10.1, with and without priming) and on no other machine; mixed targets of a scheme with a possible public-data effect; no isolating variant (section 5e) |
-| Symmetric targets of `nc_aead` and `nc_kdf` (and `ascon_aead128_ex_dec`) in dudect on the Windows x86_64 runner | **not resolved; on the EPYC 7763 not explained by the harness.** In run 50958713973, the first with null controls on that processor, `aead_chacha20_poly1305_encrypt` (7.38 to 30.9 in four passes of 100,000 samples, two of them primed), `aead_aes_gcm_encrypt` (5.02 to 6.24) and `aead_aes_kw_wrap` are flagged while their null controls are at 0.56 to 1.88 (section 5e, "The runs after the FAEST update"). Open and unexplained; it needs a dedicated Zen 3 machine and a control with two different fixed values. On the EPYC 9V74, under Linux and Windows, targets of the family and the null control `aead_aes_gcm_decrypt_null` are flagged, some of them also with priming (run 50965550252). Earlier: flagged in some of the runs on the label `windows-2022` and not in others (table in section 5e). On the EPYC 9V45 machine of run 50648117602 the null control `aead_aes_gcm_decrypt_null` is flagged as strongly as the decryption targets and priming removes both: the harness artefact of the row above. On the EPYC 7763 machines of the other runs the flags also hit encryption targets and stayed with priming, and no null control has run on that processor |
+| Symmetric targets of `nc_aead` and `nc_kdf` (and `ascon_aead128_ex_dec`) in dudect on the Windows x86_64 runner | **not resolved; on the EPYC 7763 not explained by the harness.** Third run there (51025598745): the two-fixed-values controls are flagged (ChaCha20-Poly1305 6.90 to 227) with all null controls at most 2.33, so the difference comes with the content of key and plaintext, not with repetition; it is not stable between passes on identical input and not in the medians (section 5e, "Two fixed values per class"). In run 50958713973, the first with null controls on that processor, `aead_chacha20_poly1305_encrypt` (7.38 to 30.9 in four passes of 100,000 samples, two of them primed), `aead_aes_gcm_encrypt` (5.02 to 6.24) and `aead_aes_kw_wrap` are flagged while their null controls are at 0.56 to 1.88 (section 5e, "The runs after the FAEST update"). Open and unexplained; it needs a dedicated Zen 3 machine and a control with two different fixed values. On the EPYC 9V74, under Linux and Windows, targets of the family and the null control `aead_aes_gcm_decrypt_null` are flagged, some of them also with priming (run 50965550252). Earlier: flagged in some of the runs on the label `windows-2022` and not in others (table in section 5e). On the EPYC 9V45 machine of run 50648117602 the null control `aead_aes_gcm_decrypt_null` is flagged as strongly as the decryption targets and priming removes both: the harness artefact of the row above. On the EPYC 7763 machines of the other runs the flags also hit encryption targets and stayed with priming, and no null control has run on that processor |
 | Parameter sets not run under Valgrind | FAEST 192s / 256s / EM-192s / EM-256s (the level-3 and level-5 "f" sets were added on 2026-12-20, section 8), SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
 | Valgrind does not model variable-latency instructions | division/modulo on secrets reviewed per scheme |
 | ML-DSA native build, AArch64 Neon code | Valgrind 3.28.1 in normal mode on one Neoverse-N2 with zig 0.17.1 and GCC 13.3: 0 contexts on the six `_native` targets (section 1a). dudect: ML-DSA-65 signing on three arm64 runners, 2,000 and 10,000 samples, nothing flagged (section 5e). No strict mode, no audit, no dedicated machine, no dudect target for ML-DSA-44/87, key generation or verification |

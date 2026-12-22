@@ -372,12 +372,13 @@ jobs:
       # has all three arm64 systems on a pull request, and the macOS one is the only runner
       # that reports DIT: there the test executes the instructions and checks the bit inside
       # every wrapper; on the other two it checks what the wrappers call and return. The last
-      # lines are the measured cost of a wrapper. Unlike the timing statistics below, this is
+      # lines are the measured cost of a wrapper. The shared library is linked as well (its
+      # export table is checked by the release workflow). Unlike the timing statistics below, this is
       # a functional test, and its failure fails the job.
       - name: Arm DIT wrappers
         if: endsWith(matrix.platform, '-arm64')
         run: |
-          cmake --build "$RUNNER_TEMP/dudect" --parallel 4 --target test_dit_wrappers test_dit_lib
+          cmake --build "$RUNNER_TEMP/dudect" --parallel 4 --target test_dit_wrappers test_dit_lib newciphers
           ext=""
           case "$PLATFORM" in windows-*) ext=".exe" ;; esac
           {
