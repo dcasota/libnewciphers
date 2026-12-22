@@ -66,8 +66,11 @@ foreach(entry IN LISTS NC_MQOM_PARAMSETS)
     MQOM3_PARAM_TRADEOFF=${tradeoff} MQOM3_PARAM_OT_VARIANT=${ot}
     NC_MQOM_PFX=nc_mqom_${ps}_ NC_MQOM_PSU=${psu})
   # nc_mqom_namespace.h is found through the private include path (avoids quoting the non-ASCII path)
-  target_compile_options(${objlib} PRIVATE -include nc_mqom_namespace.h
-    -Wno-array-bounds -Wno-stringop-overflow -Wno-stringop-overread)
+  # The -Wno-* options silence false positives of GCC on the upstream code (upstream says the
+  # same for the tables in rijndael_table.c). -Wstringop-* are GCC options that clang does not
+  # know (-Wunknown-warning-option, two warnings per file): GCC only.
+  target_compile_options(${objlib} PRIVATE -include nc_mqom_namespace.h -Wno-array-bounds
+    "$<$<C_COMPILER_ID:GNU>:-Wno-stringop-overflow;-Wno-stringop-overread>")
   list(APPEND NC_MQOM_OBJS $<TARGET_OBJECTS:${objlib}>)
 endforeach()
 

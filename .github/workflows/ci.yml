@@ -87,7 +87,8 @@ jobs:
   # kept as the mechanism for such a case.) NC_FAEST_REQUIRE_HW: the FAEST test fails if the
   # library did not select hardware AES and a SIMD field backend on the runner
   # (tests/test_faest.c). macOS and the release compiler (zig) are covered by the dry run of
-  # the release workflow only (docs/CI.md).
+  # the release workflow only (docs/CI.md). -DNC_WERROR=ON: a compiler warning fails the build
+  # (here and in the jobs c-sanitizers and openssl-provider).
   c:
     name: C library / ${{ matrix.name }}
     needs: changes
@@ -123,7 +124,7 @@ jobs:
         run: |
           "$NC_CC" --version | head -n 1
           cmake --version | head -n 1
-          cmake -S . -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER="$NC_CC" -DNC_BUILD_SHARED=ON
+          cmake -S . -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER="$NC_CC" -DNC_BUILD_SHARED=ON -DNC_WERROR=ON
 
       - name: Build
         run: |
@@ -229,7 +230,7 @@ jobs:
       - name: Configure
         run: |
           clang --version | head -n 1
-          cmake -S . -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=RelWithDebInfo                 "-DCMAKE_C_FLAGS=-fsanitize=$NC_SANITIZER -fno-omit-frame-pointer"
+          cmake -S . -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNC_WERROR=ON "-DCMAKE_C_FLAGS=-fsanitize=$NC_SANITIZER -fno-omit-frame-pointer"
 
       - name: Build
         run: |
@@ -537,7 +538,7 @@ jobs:
       - name: Configure
         run: |
           gcc --version | head -n 1
-          args=(-S integrations/openssl-provider -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER=gcc
+          args=(-S integrations/openssl-provider -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER=gcc -DNC_WERROR=ON
                 -DPython3_EXECUTABLE=/usr/bin/python3)
           if [ -n "${NC_OPENSSL_ROOT:-}" ]; then args+=("-DOPENSSL_ROOT_DIR=$NC_OPENSSL_ROOT"); fi
           cmake "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/configure.log"

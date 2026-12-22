@@ -1068,6 +1068,7 @@ What the defaults do not do for you:
 | `-DNC_PACKAGE_SUFFIX=<name>` | describes the build machine | Suffix of the archive names that `cpack` writes (`libnewciphers-<version>-<suffix>`) |
 | `-DNC_CT_TESTING=ON` | `OFF` | Build the timing-check tools (Linux with Valgrind) |
 | `-DNC_CT_MODE=normal\|strict\|audit` | `normal` | Mode of the timing check |
+| `-DNC_WERROR=ON` | `OFF` | Compiler warnings are errors (`-Werror`, GCC and clang only) for the C and assembly sources of this tree, as in the CI workflow (`docs/CI.md`). Off by default because a newer compiler can warn about correct code. Adds no warning option and does not change the generated code |
 
 The build forces no warning, optimisation or hardening flags. Flags such as
 `-D_FORTIFY_SOURCE=2` or `-fstack-protector-strong` are passed through `CMAKE_C_FLAGS` and

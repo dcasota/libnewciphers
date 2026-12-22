@@ -9,7 +9,7 @@
  * The KAT uses the NIST AES-256 CTR_DRBG (as in the submission's rng.c), re-implemented here with a
  * small portable AES-256 so that no OpenSSL is needed. It is installed via nc_randombytes_set_hook().
  * The expected values are the first 3 vectors of upstream PQCsignKAT_SNOVA_I_{K,B,S}.rsp
- * (tests/kat/snova/*_first3.rsp), whose full files match the official round-3 KAT SHAKE256 digests. */
+ * (tests/kat/snova/<name>_first3.rsp), whose full files match the official round-3 KAT SHAKE256 digests. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

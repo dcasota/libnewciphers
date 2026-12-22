@@ -34,6 +34,20 @@ endif()
 # No warning, optimisation or hardening flags are forced here: pass them through CMAKE_C_FLAGS
 # (for example -D_FORTIFY_SOURCE=2 -fstack-protector-strong) and they apply to every target.
 
+# Compiler warnings as errors, for the CI workflow (docs/CI.md). OFF by default: a compiler newer
+# than the ones in CI may warn about code that is correct, and a user build must not fail on
+# that. It applies to the C and preprocessed assembly sources of this directory tree only (the
+# library, the vendored scheme code and the tests), not to a consuming project, and not to the
+# feature checks of CMake (check_c_source_compiles does not see directory compile options).
+option(NC_WERROR "Treat compiler warnings as errors (GCC and clang; meant for CI)" OFF)
+if(NC_WERROR)
+  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,ASM>:-Werror>")
+  else()
+    message(FATAL_ERROR "libnewciphers: NC_WERROR=ON supports GCC and clang only, not ${CMAKE_C_COMPILER_ID}")
+  endif()
+endif()
+
 include(GNUInstallDirs)
 
 # Assembly sources. A scheme directory may assemble upstream .S files (assembly that goes through
