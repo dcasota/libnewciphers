@@ -185,10 +185,20 @@ jobs:
             CC=gcc bash tools/ct/ct_build.sh "$RUNNER_TEMP/ct"
           fi
 
-      # All targets, CT_JOBS memcheck processes at a time. Fails if a target did not finish.
+      # All targets, CT_JOBS memcheck processes at a time. Fails if a target did not finish
+      # (exit code 3 of ct_run.sh). Exit code 4 says that a target ended with another exit
+      # code than 0; that is left to the next step, which tells a forced implementation that
+      # this processor does not have (the _sse2 and _avx2 targets of FAEST on arm64) from a
+      # failed target and fails on the latter.
       - name: Run ct_check under Valgrind
         run: |
-          bash tools/ct/ct_run.sh "$RUNNER_TEMP/ct"
+          rc=0
+          bash tools/ct/ct_run.sh "$RUNNER_TEMP/ct" || rc=$?
+          if [ "$rc" -eq 4 ]; then
+            echo "::notice::ct_run.sh: a target did not end with exit code 0; the step Results gives the verdict"
+            exit 0
+          fi
+          exit "$rc"
 
       # The verdict: fails on a finding that is not a documented residual.
       - name: Results
@@ -202,6 +212,12 @@ jobs:
             grep -E '^CMAKE_(BUILD_TYPE|C_FLAGS|C_FLAGS_RELEASE|C_FLAGS_RELWITHDEBINFO):' b/CMakeCache.txt || true
             echo "flags of src/mlkem as compiled: $(sed -n 's/^C_FLAGS = //p' b/src/mlkem/CMakeFiles/nc_mlkem.dir/flags.make | head -n 1)"
             size b/ct_check | tail -n 1
+            echo '```'
+            echo
+            echo "The implementation each FAEST target ran (printed by ct_check):"
+            echo
+            echo '```'
+            grep -H '^\[ct\] FAEST implementation' ctlogs/faest_*.log | sed 's|^ctlogs/||; s|\.log:\[ct\] FAEST implementation||' || true
             echo '```'
             echo
             python3 tools/ct/ct_results.py

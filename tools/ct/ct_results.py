@@ -7,7 +7,12 @@
 #
 # Exit status 0 if every target
 #   - has an "ERROR SUMMARY" line (memcheck finished),
-#   - ended with "ct_check exit code: 0" (the operations gave the right results),
+#   - ended with "ct_check exit code: 0" (the operations gave the right results), or is a
+#     target that forces one implementation and reported that this build or this processor
+#     does not have it (exit code 2 with one of the messages in NOT_AVAILABLE below: the
+#     _sse2 and _avx2 targets of FAEST on arm64, the _hw targets of nc_aead on a processor
+#     without AES instructions). Such a target is listed as "not available here" and counted
+#     separately: nothing was measured for it, and the table says so,
 #   - shows no instruction that Valgrind could not execute, and
 #   - has 0 contexts, or is listed in KNOWN below.
 # Otherwise 1. With --report-only the table is printed and the status is always 0 (use it for
@@ -22,6 +27,14 @@ import sys
 # Targets with findings that are known and documented (docs/CT_EVIDENCE.md, "Residual
 # leakage"): SQIsign's big-integer layers are not constant-time.
 KNOWN = {"sqisign_lvl1"}
+
+# What ct_check prints before it ends with exit code 2 because a forced implementation does
+# not exist in this build or on this processor (tests/ct/ct_check.c). Any other exit code 2
+# is a failed functional check.
+NOT_AVAILABLE = (
+    "is not in this build or not supported by this processor",
+    "no nc_aead hardware backend",
+)
 
 report_only = sys.argv[1:] == ["--report-only"]
 if sys.argv[1:] and not report_only:
@@ -41,6 +54,14 @@ for f in sorted(os.listdir(d)):
     contexts = int(m.group(2)) if m else None
     code = int(e.group(1)) if e else None
     notes = []
+    absent = code == 2 and any(s in txt for s in NOT_AVAILABLE)
+    if absent:
+        if contexts:
+            notes.append("FINDING")
+            bad.append(name)
+        notes.append("not available here")
+        rows.append((name, "-" if contexts is None else str(contexts), str(code), ", ".join(notes)))
+        continue
     if m is None:
         notes.append("memcheck did not finish")
     if code is None:
@@ -63,8 +84,9 @@ for r in rows:
     print("| `%s` | %s | %s | %s |" % r)
 clean = sum(1 for r in rows if r[1] == "0" and r[2] == "0" and not r[3])
 print()
-print("%d targets; %d with 0 contexts and exit code 0; %d known residual; %d not acceptable%s" % (
-    len(rows), clean, sum(1 for r in rows if r[3] == "known residual"), len(bad),
+print("%d targets; %d with 0 contexts and exit code 0; %d known residual; %d not available here; %d not acceptable%s" % (
+    len(rows), clean, sum(1 for r in rows if r[3] == "known residual"),
+    sum(1 for r in rows if r[3] == "not available here"), len(bad),
     (": " + ", ".join(bad)) if bad else ""))
 if not rows:
     sys.exit("no logs in ./ctlogs")
