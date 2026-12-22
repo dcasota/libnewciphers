@@ -23,6 +23,15 @@
 #include "rijndael256.h"
 #include "rijndael256_ctrle.h"
 
+/* Optimisation barrier: hides the value of v from the optimiser and emits no instruction. Used
+ * where a compiler would otherwise run a loop on a secret-derived value (see
+ * aes128_nocarry_ct). Without inline assembly it is a no-op. */
+#if defined(__GNUC__) || defined(__clang__)
+#define SDITH_CT_OPAQUE(v) __asm__("" : "+r"(v))
+#else
+#define SDITH_CT_OPAQUE(v) ((void)0)
+#endif
+
 /* ---------------- bitsliced S-box (BearSSL br_aes_ct64_bitslice_Sbox, MIT) ---------------- */
 static void ct_sbox_bitsliced(uint64_t *q) {
   uint64_t x0, x1, x2, x3, x4, x5, x6, x7;
@@ -324,7 +333,15 @@ static void aes128_nocarry_ct(void *out, const void *round_keys, const void *ctr
     const uint8_t *in[4];
     const uint8_t *k[4];
     for (int b = 0; b < n; b++) {
-      uint64_t c = lo + i + (uint64_t)b; /* low-64 increment only, no middle carry */
+      /* lo is secret-derived (the counter block comes from a seed). It passes an optimisation
+       * barrier in every iteration: GCC 13 -O2 for AArch64 otherwise runs this loop on
+       * c = lo + i + b, ends it by comparing c with lo + i + n, and addresses o[], in[] and k[]
+       * through c (minus a base that cancels lo). Same iterations and same addresses, but a
+       * jump and three addresses computed from secret-derived values. With the barrier the
+       * public b stays the loop counter and the index. */
+      uint64_t ls = lo;
+      SDITH_CT_OPAQUE(ls);
+      uint64_t c = ls + i + (uint64_t)b; /* low-64 increment only, no middle carry */
       memcpy(ctr[b], &c, 8);
       o[b] = oo + 16 * (i + (uint64_t)b);
       in[b] = ctr[b];
