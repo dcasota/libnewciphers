@@ -84,3 +84,7 @@ third of them; all with `NC_FULL_KAT=1`), tampering (a sample of the byte positi
 slow KEMs), cross-suite confusion, PSK rules, limits, invalid keys, roles, failed open,
 sequence-number limit, RNG use and failure. Sequence numbers 5 to 254, which the vector file
 skips, are reached by setting the private counter (the C and Rust tests send real messages).
+
+`tests/test_hpke_wycheproof.py`: all 367 tests of the twelve Project Wycheproof HPKE files
+(`wycheproof_hpke_*.txt`; X25519 and ML-KEM-512/768/1024; encap, decrypt and sequence tests),
+none not applicable, about 7 s with the pure backend (`../../../tests/kat/hpke/README.md`).

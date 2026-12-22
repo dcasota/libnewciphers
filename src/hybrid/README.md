@@ -221,12 +221,16 @@ Verification status:
 - Stack: all operations run on a 128 KB thread stack (test); the largest automatic buffers are
   the 2400-byte ML-KEM key and the 1216-byte encapsulation key in X-Wing `decaps`.
 
-## Tests (`tests/test_hybrid.c`, 1764 checks)
+## Tests (`tests/test_hybrid.c`, 1820 checks)
 
 - `tests/kat/hybrid/xwing_draft11.txt`: the three vectors of the draft's Appendix C, bit for
   bit (key generation, encapsulation, decapsulation).
+- `tests/kat/hybrid/acvp_xwing_keygen.txt`: the 25 tests of the NIST ACVP set
+  `X-WING-keyGen-1.0` (ACVP-Server commit `c719d09b`): `keypair_derand(seed)` gives `pk` and
+  `sk`. The set `X-WING-encapDecap-1.0` of that commit is not used: its expected values
+  contradict FIPS 203 and the draft (`tests/kat/hybrid/README.md` lists every case).
 - `tests/kat/hybrid/openssl_interop.txt`: RFC 10024 has no test vectors, and none were found in
-  the working group's repository or in Project Wycheproof. 36 samples created with OpenSSL
+  the working group's repository, in Project Wycheproof or in NIST ACVP. 36 samples created with OpenSSL
   3.5.8 and 3.5.9, all three groups, both directions (OpenSSL encapsulates to our key share;
   OpenSSL decapsulates our server share). This is the independent confirmation of the share
   layouts and of the order of the concatenated secret.

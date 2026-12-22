@@ -3,6 +3,7 @@
  *
  * Working directory: tests/kat/hybrid (set by CTest). Vector files (see README.md there):
  *   xwing_draft11.txt     the three test vectors of the draft, Appendix C
+ *   acvp_xwing_keygen.txt the NIST ACVP X-Wing keyGen vector set (25 tests)
  *   openssl_interop.txt   36 interoperability samples created with OpenSSL 3.5.8 and 3.5.9
  *                         (RFC 10024 has no test vectors)
  *
@@ -20,6 +21,7 @@
 #include "nc_x25519.h"
 #include "nc_ecdh.h"
 #include "nc_hash.h"
+#include "nc_test_records.h"
 
 static int failures = 0;
 static long checks = 0;
@@ -728,6 +730,39 @@ static int small_stack(void)
 }
 #endif
 
+/* ---- NIST ACVP X-Wing keyGen vector set (acvp_xwing_keygen.txt) ----
+ * Converted by tools/acvp/convert_xwing_ascon.py; README.md. All 25 tests run:
+ * keypair_derand(seed) gives pk, and sk = dk. (The encapDecap set of the same ACVP commit is
+ * not used: its data contradict FIPS 203 and the draft; README.md.) */
+static void test_xwing_acvp(void)
+{
+    nc_rec r;
+    long run = 0;
+    if (nc_rec_open(&r, "acvp_xwing_keygen.txt") != 0) {
+        CHECK(0, "cannot open acvp_xwing_keygen.txt");
+        return;
+    }
+    while (nc_rec_next(&r) == 1) {
+        long tc = nc_rec_num(&r.test, "tcId");
+        size_t sn = 0, pn = 0, dn = 0;
+        uint8_t *seed = nc_rec_hex(nc_rec_get(&r.test, "seed"), &sn), *pk = nc_rec_hex(nc_rec_get(&r.test, "pk"), &pn),
+                *dk = nc_rec_hex(nc_rec_get(&r.test, "dk"), &dn);
+        uint8_t gpk[NC_HYBRID_XWING_PUBLICKEYBYTES], gsk[NC_HYBRID_XWING_SECRETKEYBYTES];
+        int ok = seed && pk && dk && sn == NC_HYBRID_XWING_KEYPAIR_SEEDBYTES && pn == sizeof gpk && dn == sizeof gsk;
+        CHECK(ok, "acvp_xwing_keygen.txt tcId %ld: fields", tc);
+        if (ok) {
+            CHECK(nc_hybrid_xwing_keypair_derand(gpk, gsk, seed) == 0 && memcmp(gpk, pk, pn) == 0 &&
+                  memcmp(gsk, dk, dn) == 0, "acvp_xwing_keygen.txt tcId %ld: keyGen", tc);
+            run++;
+        }
+        free(seed); free(pk); free(dk);
+    }
+    CHECK(!r.error && run == 25 && r.tests == 25 && nc_rec_num(&r.file, "numberOfTests") == 25,
+          "acvp_xwing_keygen.txt: %ld of 25 tests run", run);
+    nc_rec_close(&r);
+    printf("ACVP acvp_xwing_keygen.txt: %ld tests run, 0 not applicable\n", run);
+}
+
 int main(void)
 {
     int i;
@@ -742,6 +777,7 @@ int main(void)
     CHECK(XWING.pk == 1216 && XWING.sk == 32 && XWING.ct == 1120 && XWING.ss == 32, "X-Wing sizes (draft Sec. 5.1)");
 
     test_xwing_vectors();
+    test_xwing_acvp();
     test_openssl_interop();
     test_xwing_construction();
     for (i = 0; i < 3; i++) test_tls_construction(&GROUPS[i]);

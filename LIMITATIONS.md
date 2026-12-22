@@ -87,6 +87,27 @@ machine. In the ports the update changed two things: FAEST signing refuses a mal
 key (`src_rust/nc_faest/src/faest.rs`, `src_python/newciphers/faest/__init__.py`, and their
 tests), and the parser of the Python table cross-check reads the new source layout.
 
+On 2026-12-22 further external conformance suites were added to the three test suites (vector
+files, two conversion scripts, test code; no library code changed): the twelve Project
+Wycheproof HPKE files, the Wycheproof Ascon-AEAD128 file, the four NIST ACVP Ascon sample sets
+and the ACVP X-Wing keyGen set. On the development machine (MinGW GCC 13.2, Rust 1.97, Python
+3.14 with both backends) only the affected programs were run: `test_hpke`, `test_ascon`,
+`test_hybrid`; `cargo test --release -p nc_hpke -p nc_ascon -p nc_hybrid`; the three new
+Python test files. The whole suites ran on the pull-request checks.
+
+| Suite: tests run / not applicable | C | Rust | Python (each backend) |
+|---|---|---|---|
+| Wycheproof HPKE, 12 files, 367 tests | 367 / 0 | 367 / 0 | 367 / 0 |
+| Wycheproof Ascon-AEAD128, 252 tests | 252 / 0 | 252 / 0 | 252 / 0 |
+| ACVP Ascon AEAD128 / Hash256 / XOF128 / CXOF128, 420 tests | 17 / 403 | 17 / 403 | 17 / 403 |
+| ACVP X-Wing keyGen, 25 tests | 25 / 0 | 25 / 0 | 25 / 0 |
+
+Every test that was run passed. Not applicable: the ACVP Ascon tests whose lengths in bits are
+not whole bytes (the interface takes byte strings; `tests/kat/ascon/README.md`). Not imported:
+the ACVP set `X-WING-encapDecap-1.0`, whose expected values contradict FIPS 203 and
+draft-connolly-cfrg-xwing-kem-11 (`tests/kat/hybrid/README.md` lists the 25 encapsulation and
+10 decapsulation tests concerned).
+
 Carried over from the audit of the sixteen schemes (commit `42ab79c`), not repeated on the
 tree with the new libraries:
 

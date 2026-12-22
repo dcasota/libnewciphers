@@ -38,7 +38,7 @@ Always test with `--release`: several schemes run large vector sets that are slo
 | `PORTING.md` | The conventions every port follows |
 | `nc_common/` | Shared foundation: `randombytes`, the NIST CTR_DRBG of the KAT files, SHA-3/SHAKE, SHA-2, AES, constant-time helpers, the error type, hex |
 | `nc_<scheme>/` | One crate per scheme, named like `../src/<scheme>` |
-| `nc_<scheme>/tests/kat.rs` | Known-answer and behaviour tests of the scheme |
+| `nc_<scheme>/tests/kat.rs` | Known-answer and behaviour tests of the scheme (some crates have further files there, such as `wycheproof.rs`, `external.rs` or `acvp.rs` for the external conformance suites) |
 | `nc_<scheme>/README.md` | What is ported, what is not, and the test status |
 
 The known-answer files are not copied; the tests read them from `../tests/kat/<scheme>/`.

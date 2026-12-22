@@ -18,7 +18,15 @@ Root: the repository root. Reference toolchain: MinGW-w64 gcc 13 + CMake + Ninja
   In use (2026-12-20): `tests/kat/mlkem`, 12 Wycheproof files, 8,198,023 bytes, next to the
   ACVP file of 1,340,166 bytes; `tests/kat/mldsa`, 9 Wycheproof files, 9,648,366 bytes, next to
   the five ACVP files of 3,845,499 bytes; largest single file 2,418,710 bytes. Converter:
-  `tools/wycheproof/convert_mlkem_mldsa.py`.
+  `tools/wycheproof/convert_mlkem_mldsa.py`. Added 2026-12-22 under the same requirements,
+  the suite files of each directory below 2 MB: `tests/kat/hpke`, 12 Wycheproof files,
+  1,457,245 bytes; `tests/kat/ascon`, 1 Wycheproof file of 87,050 bytes and 4 ACVP files of
+  198,994 bytes (next to the ascon-c KAT files of 2,865,286 bytes); `tests/kat/hybrid`, 1 ACVP
+  file of 65,688 bytes. Converters: `tools/wycheproof/convert_hpke_ascon.py`,
+  `tools/acvp/convert_xwing_ascon.py`. The ACVP Ascon files leave out the hex values of the
+  tests whose lengths in bits are not whole bytes, which no test can run (they would add
+  6.2 MB); their tcId and lengths are kept, so the tests still account for every test of the
+  suite (`tests/kat/ascon/README.md`).
 Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other schemes' dirs.
 
 ## Build target

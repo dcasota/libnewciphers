@@ -43,7 +43,7 @@ TLS group; in TLS an `illegal_parameter` alert); `Internal` (invalid private sta
 Bit-compatible with the C library: same outputs for the same coins and the same RNG draws
 (X-Wing: one draw of 32 / 64 bytes; TLS groups: the ML-KEM coins, then the ECDH key generation).
 
-## Tests (`tests/kat.rs`, 10 tests)
+## Tests (`tests/kat.rs`, 10 tests; `tests/acvp.rs`, 1 test)
 
 The same files as the C tests, from `../../tests/kat/hybrid/`: the three X-Wing vectors of the
 draft (bit for bit) and the 36 OpenSSL 3.5.8 / 3.5.9 interoperability samples for the TLS groups
@@ -52,6 +52,10 @@ randomised against derandomised functions (number and size of RNG draws); tamper
 half; low-order X25519 points (accepted by X-Wing as the draft specifies, rejected by
 X25519MLKEM768); invalid curve points; invalid ML-KEM keys; damaged private state; wrong
 lengths; RNG failure on every draw; all constructions on a 256 KiB stack.
+
+`tests/acvp.rs`: the 25 tests of the NIST ACVP set `X-WING-keyGen-1.0`
+(`acvp_xwing_keygen.txt`), all run; the encapDecap set is not used
+(`../../tests/kat/hybrid/README.md`).
 
     cargo test -p nc_hybrid --release
 

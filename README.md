@@ -1085,7 +1085,7 @@ answers and then runs round-trip and tamper tests.
 | ML-KEM, ML-DSA | NIST ACVP vectors; Project Wycheproof (1725 tests for ML-KEM, 1138 for ML-DSA: key generation from the seed, encapsulation and decapsulation, signing and verification, invalid keys, ciphertexts and signatures, context strings; see `tests/kat/mlkem/README.md` and `tests/kat/mldsa/README.md` for what each language runs) |
 | SLH-DSA | NIST ACVP vectors |
 | HQC, FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH, SQIsign | Official known-answer tests of the submissions, reproduced with the NIST CTR_DRBG |
-| Ascon | Official ascon-c vectors |
+| Ascon | Official ascon-c vectors; Project Wycheproof (252 Ascon-AEAD128 tests); NIST ACVP sample sets (the 17 of 420 tests with whole-byte lengths; the others give lengths in bits and are counted as not applicable; `tests/kat/ascon/README.md`) |
 | Accordion, HCTR2 over AES | Google's HCTR2 vectors |
 | Accordion, CHCTR2 | Three third-party vectors (hctr2-rs) plus vectors from an independent model written for this library |
 | Accordion, HCTR2 over Rijndael-256 | Vectors from an independent model written for this library only. No specification exists |
@@ -1097,9 +1097,9 @@ answers and then runs round-trip and tamper tests.
 | ChaCha20-Poly1305 | RFC 8439, Project Wycheproof |
 | X25519 | RFC 7748, Project Wycheproof |
 | ECDH P-256, P-384 | NIST CAVP (ECC CDH primitive, key pairs, public-key validation), RFC 5903, Project Wycheproof |
-| X-Wing | The three vectors of the Internet-Draft |
+| X-Wing | The three vectors of the Internet-Draft; the 25 NIST ACVP keyGen tests. The ACVP encapDecap set is not used: its expected values contradict FIPS 203 and the draft (`tests/kat/hybrid/README.md`) |
 | Hybrid TLS groups | RFC 10024 has no test vectors: 36 samples exchanged with OpenSSL 3.5 in both directions |
-| HPKE | The official RFC 9180 vectors of the KEMs the library has (DHKEM over P-256 and X25519; the official set has none for P-384); for the provisional part the 12 vectors of draft-ietf-hpke-pq-05 that do not need X448, and the TurboSHAKE vectors of RFC 9861 |
+| HPKE | The official RFC 9180 vectors of the KEMs the library has (DHKEM over P-256 and X25519; the official set has none for P-384); for the provisional part the 12 vectors of draft-ietf-hpke-pq-05 that do not need X448, and the TurboSHAKE vectors of RFC 9861; Project Wycheproof (367 tests in 12 files: base mode with DHKEM(X25519) and ML-KEM-512/768/1024, invalid keys and enc, modified ciphertexts, message sequences; `tests/kat/hpke/README.md`) |
 | Key encodings | The example keys of RFC 9935, RFC 9881, RFC 9909 and RFC 8410 (its Ed25519 examples as keys that must be refused as unsupported), and keys written by OpenSSL 3.5 |
 | Wrapped-key container, key hierarchy | Self-generated vectors only (the three languages agree); AES-256-KWP itself against NIST CAVP. **No other implementation of the container exists** |
 
@@ -1360,8 +1360,10 @@ tests/ct/           timing-check programs: ct_check, ct_audit, dudect
 tools/ct/           scripts that build and run the Valgrind check
 tools/keys/         nc_keytool.py: inspect, wrap, unwrap, re-wrap and derive keys
 tools/release/      scripts that build, test, package and check the release binaries
-tools/wycheproof/   script that fetches the pinned Project Wycheproof files for ML-KEM and
-                    ML-DSA and converts them to the record files in tests/kat/
+tools/wycheproof/   scripts that fetch the pinned Project Wycheproof files for ML-KEM, ML-DSA,
+                    HPKE and Ascon and convert them to the record files in tests/kat/
+tools/acvp/         script that fetches the pinned NIST ACVP files for X-Wing keyGen and
+                    Ascon and converts them to the record files in tests/kat/
 src_python/         Python package newciphers: native backend, pure port, tests, porting rules
 src_rust/           Rust port: Cargo workspace with one crate per scheme
 integrations/       TLS integrations, projects of their own: openssl-provider/ (OpenSSL 3
@@ -1409,7 +1411,15 @@ under the Apache License 2.0:
 | Where | Data | Licence text |
 |---|---|---|
 | `tests/kat/mlkem/wycheproof_*.txt` (12 files), `tests/kat/mldsa/wycheproof_*.txt` (9 files) | ML-KEM and ML-DSA vectors, converted to a line format by `tools/wycheproof/convert_mlkem_mldsa.py` (a changed form of the originals: every test and every value kept; source files and SHA-256 in the two `README.md`) | `tests/kat/mlkem/LICENSE.wycheproof`, `tests/kat/mldsa/LICENSE.wycheproof` (the upstream `LICENSE`, unchanged; upstream has no `NOTICE` file) |
+| `tests/kat/hpke/wycheproof_*.txt` (12 files), `tests/kat/ascon/wycheproof_ascon_sp800_232_aead128_test.txt` | HPKE and Ascon-AEAD128 vectors, converted by `tools/wycheproof/convert_hpke_ascon.py` (every test and every value kept; source files and SHA-256 in the two `README.md`) | `tests/kat/hpke/LICENSE.wycheproof`, `tests/kat/ascon/LICENSE.wycheproof` (the upstream `LICENSE`, unchanged) |
 | `tests/kat/aead/wycheproof_*`, `tests/kat/kdf/hkdf_*_test.json` and `hmac_*_test.json`, `tests/kat/x25519/wycheproof_x25519_test.json`, `tests/kat/ecdh/wycheproof_ecdh_ecpoint.txt` | AEAD, key wrap, HKDF, HMAC, X25519 and ECDH vectors | the same licence; source and commit are in the `README.md` of each directory |
+
+The NIST ACVP vectors (<https://github.com/usnistgov/ACVP-Server>, commit
+`c719d09ba78c58c8a2083f0967c23fafb2e088bc`) in `tests/kat/hybrid/acvp_xwing_keygen.txt` and
+`tests/kat/ascon/acvp_ascon_*.txt` are under the NIST software notice, copied next to them as
+`LICENSE.acvp`; they were converted by `tools/acvp/convert_xwing_ascon.py` (source files and
+SHA-256 in the two `README.md`). The other ACVP files under `tests/kat/` name their source in
+the `README.md` of their directory.
 
 ## Acknowledgements
 

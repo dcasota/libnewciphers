@@ -1,10 +1,12 @@
-/* libnewciphers - Ascon tests: round-trip/tamper + upstream LWC KAT files
- * (tests/kat/ascon, opened relative to the working directory set by ctest). */
+/* libnewciphers - Ascon tests: round-trip/tamper + upstream LWC KAT files + the Wycheproof
+ * AEAD128 file and the NIST ACVP sample vector sets (tests/kat/ascon, opened relative to the
+ * working directory set by ctest). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "nc_ascon.h"
+#include "nc_test_records.h"
 
 static int g_fail = 0;
 #define CHECK(c, ...)                                   \
@@ -327,6 +329,167 @@ static void roundtrip(void) {
     }
 }
 
+/* ---------------- external conformance suites ----------------
+ * wycheproof_ascon_sp800_232_aead128_test.txt: Project Wycheproof, 252 tests, all run
+ *   (valid: encrypt gives ct || tag and decrypt gives msg; invalid: decrypt must fail).
+ * acvp_ascon_{aead128,hash256,xof128,cxof128}.txt: NIST ACVP sample vector sets. Every test
+ *   whose bit lengths are all multiples of 8 runs: AEAD128 through the _ex functions (the
+ *   nonce-masking groups with the 32-byte key K || secondKey, the tag truncated to tagLen),
+ *   Hash256, XOF128 and CXOF128 one-shot. The others are counted as not applicable: ACVP gives
+ *   their lengths in bits, and this interface takes byte strings. run + not applicable must
+ *   equal the number of tests of the file. Both files: tests/kat/ascon/README.md. */
+static uint8_t *ext_hex(nc_rec *r, const char *k, size_t *n)
+{
+    uint8_t *b = nc_rec_hex(nc_rec_get(&r->test, k), n);
+    if (!b) nc_rec_fail(r, "missing or bad hex field");
+    return b;
+}
+
+static int ext_eq(const uint8_t *a, size_t an, const uint8_t *b, size_t bn)
+{
+    return an == bn && (an == 0 || memcmp(a, b, an) == 0);
+}
+
+static long wycheproof_aead(void)
+{
+    nc_rec r;
+    long run = 0;
+    if (nc_rec_open(&r, "wycheproof_ascon_sp800_232_aead128_test.txt") != 0) {
+        CHECK(0, "cannot open the Wycheproof Ascon file");
+        return 0;
+    }
+    while (nc_rec_next(&r) == 1) {
+        size_t kn, nn, an, mn, cn, tn, outn = 0;
+        uint8_t *k = ext_hex(&r, "key", &kn), *iv = ext_hex(&r, "iv", &nn), *aad = ext_hex(&r, "aad", &an),
+                *msg = ext_hex(&r, "msg", &mn), *ct = ext_hex(&r, "ct", &cn), *tag = ext_hex(&r, "tag", &tn);
+        const char *res = nc_rec_get(&r.test, "result");
+        long tc = nc_rec_num(&r.test, "tcId");
+        uint8_t *c = NULL, *m = NULL;
+        if (k && iv && aad && msg && ct && tag && res) {
+            int valid = strcmp(res, "valid") == 0;
+            CHECK(valid || strcmp(res, "invalid") == 0, "Wycheproof Ascon tcId %ld: result %s", tc, res);
+            CHECK(kn == NC_ASCON_AEAD128_KEYBYTES && nn == NC_ASCON_AEAD128_NONCEBYTES && tn == NC_ASCON_AEAD128_TAGBYTES,
+                  "Wycheproof Ascon tcId %ld: sizes", tc);
+            c = (uint8_t *)malloc(cn + tn + mn + NC_ASCON_AEAD128_TAGBYTES + 1);
+            m = (uint8_t *)malloc(cn + mn + 1);
+            if (c && m && kn == 16 && nn == 16 && tn == 16) {
+                int rd;
+                memcpy(c, ct, cn);
+                memcpy(c + cn, tag, tn);
+                rd = nc_ascon_aead128_decrypt(m, &outn, c, cn + tn, aad, an, iv, k);
+                if (valid) {
+                    size_t en = 0;
+                    CHECK(rd == 0 && ext_eq(m, outn, msg, mn), "Wycheproof Ascon tcId %ld: decrypt", tc);
+                    CHECK(nc_ascon_aead128_encrypt(c, &en, msg, mn, aad, an, iv, k) == 0 && en == cn + tn &&
+                          memcmp(c, ct, cn) == 0 && memcmp(c + cn, tag, tn) == 0,
+                          "Wycheproof Ascon tcId %ld: encrypt", tc);
+                } else {
+                    CHECK(rd != 0, "Wycheproof Ascon tcId %ld: invalid ciphertext accepted", tc);
+                }
+                run++;
+            }
+        }
+        free(k); free(iv); free(aad); free(msg); free(ct); free(tag); free(c); free(m);
+    }
+    CHECK(!r.error && run == 252 && r.tests == 252, "Wycheproof Ascon: %ld of 252 tests run", run);
+    CHECK(nc_rec_num(&r.file, "numberOfTests") == 252, "Wycheproof Ascon: numberOfTests");
+    nc_rec_close(&r);
+    printf("Wycheproof ascon_sp800_232_aead128_test: %ld tests run, 0 not applicable\n", run);
+    return run;
+}
+
+/* kind: 0 AEAD128, 1 Hash256, 2 XOF128, 3 CXOF128 */
+static void acvp_file(const char *name, int kind, long expected)
+{
+    nc_rec r;
+    long run = 0, na = 0;
+    if (nc_rec_open(&r, name) != 0) {
+        CHECK(0, "cannot open %s", name);
+        return;
+    }
+    while (nc_rec_next(&r) == 1) {
+        long tc = nc_rec_num(&r.test, "tcId");
+        if (nc_rec_get(&r.test, "bits")) {
+            /* lengths in bits that are not whole bytes: not applicable to a byte interface */
+            CHECK(strcmp(nc_rec_get(&r.test, "bits"), "not byte-aligned") == 0, "%s tcId %ld: bits", name, tc);
+            na++;
+            continue;
+        }
+        if (kind == 0) {
+            const char *dir = nc_rec_get(&r.group, "direction"), *nm = nc_rec_get(&r.group, "supportsNonceMasking");
+            const char *passed = nc_rec_get(&r.test, "testPassed");
+            long taglen = nc_rec_num(&r.test, "tagLen");
+            size_t kn, k2n = 0, nn, an, pn, cn, tn, outn = 0;
+            uint8_t *k = ext_hex(&r, "key", &kn), *nonce = ext_hex(&r, "nonce", &nn), *ad = ext_hex(&r, "ad", &an),
+                    *pt = ext_hex(&r, "pt", &pn), *ct = ext_hex(&r, "ct", &cn), *tag = ext_hex(&r, "tag", &tn);
+            uint8_t *k2 = NULL, key[NC_ASCON_AEAD128_NM_KEYBYTES], *c = NULL, *m = NULL;
+            int masked = nm && strcmp(nm, "true") == 0, decrypt = dir && strcmp(dir, "decrypt") == 0;
+            if (masked) k2 = ext_hex(&r, "secondKey", &k2n);
+            if (k && nonce && ad && pt && ct && tag && (!masked || k2) && dir && nm && taglen > 0) {
+                size_t klen = masked ? 32 : 16;
+                CHECK(kn == 16 && (!masked || k2n == 16) && nn == 16 && cn == pn && tn * 8 == (size_t)taglen,
+                      "%s tcId %ld: sizes", name, tc);
+                memcpy(key, k, 16);
+                if (masked) memcpy(key + 16, k2, 16);
+                c = (uint8_t *)malloc(cn + tn + 1);
+                m = (uint8_t *)malloc(cn + tn + 1);
+                if (c && m && kn == 16 && (!masked || k2n == 16) && nn == 16 && cn == pn) {
+                    memcpy(c, ct, cn);
+                    memcpy(c + cn, tag, tn);
+                    if (!decrypt || (passed && strcmp(passed, "true") == 0)) {
+                        size_t en = 0;
+                        uint8_t *e = (uint8_t *)malloc(pn + tn + 1);
+                        CHECK(e && nc_ascon_aead128_encrypt_ex(e, &en, pt, pn, ad, an, nonce, key, klen, tn) == 0 &&
+                              ext_eq(e, en, c, cn + tn), "%s tcId %ld: encrypt", name, tc);
+                        CHECK(nc_ascon_aead128_decrypt_ex(m, &outn, c, cn + tn, ad, an, nonce, key, klen, tn) == 0 &&
+                              ext_eq(m, outn, pt, pn), "%s tcId %ld: decrypt", name, tc);
+                        free(e);
+                    } else {
+                        CHECK(passed && strcmp(passed, "false") == 0, "%s tcId %ld: testPassed", name, tc);
+                        CHECK(nc_ascon_aead128_decrypt_ex(m, &outn, c, cn + tn, ad, an, nonce, key, klen, tn) != 0,
+                              "%s tcId %ld: invalid ciphertext accepted", name, tc);
+                    }
+                    run++;
+                }
+            }
+            free(k); free(k2); free(nonce); free(ad); free(pt); free(ct); free(tag); free(c); free(m);
+        } else {
+            size_t mn, dn, csn = 0;
+            uint8_t *msg = ext_hex(&r, "msg", &mn), *md = ext_hex(&r, "md", &dn), *cs = NULL, *out;
+            long len = nc_rec_num(&r.test, "len"), outlen = kind == 1 ? 256 : nc_rec_num(&r.test, "outLen");
+            if (kind == 3) cs = ext_hex(&r, "cs", &csn);
+            out = (uint8_t *)malloc(dn + 1);
+            if (msg && md && out && (kind != 3 || cs)) {
+                int rc;
+                CHECK(len >= 0 && (size_t)len == 8 * mn && outlen >= 0 && (size_t)outlen == 8 * dn,
+                      "%s tcId %ld: lengths", name, tc);
+                if (kind == 3)
+                    CHECK(nc_rec_num(&r.test, "csLen") == (long)(8 * csn), "%s tcId %ld: csLen", name, tc);
+                if (kind == 1) rc = dn == NC_ASCON_HASH256_BYTES ? nc_ascon_hash256(out, msg, mn) : -1;
+                else if (kind == 2) rc = nc_ascon_xof128(out, dn, msg, mn);
+                else rc = nc_ascon_cxof128(out, dn, msg, mn, cs, csn);
+                CHECK(rc == 0 && memcmp(out, md, dn) == 0, "%s tcId %ld: digest", name, tc);
+                run++;
+            }
+            free(msg); free(md); free(cs); free(out);
+        }
+    }
+    CHECK(!r.error && run + na == expected && r.tests == expected, "%s: %ld run + %ld not applicable of %ld", name, run, na,
+          expected);
+    CHECK(nc_rec_num(&r.file, "numberOfTests") == expected, "%s: numberOfTests", name);
+    nc_rec_close(&r);
+    printf("ACVP %s: %ld tests run, %ld not applicable (bit lengths that are not whole bytes)\n", name, run, na);
+}
+
+static void external_suites(void)
+{
+    wycheproof_aead();
+    acvp_file("acvp_ascon_aead128.txt", 0, 240);
+    acvp_file("acvp_ascon_hash256.txt", 1, 60);
+    acvp_file("acvp_ascon_xof128.txt", 2, 60);
+    acvp_file("acvp_ascon_cxof128.txt", 3, 60);
+}
+
 int main(void) {
     ascon_hex_tab_init();
     int na, nh, nx, nc;
@@ -337,6 +500,7 @@ int main(void) {
     nc = kat_hash("LWC_CXOF_KAT_128_512.txt", 2);
     printf("Ascon KAT vectors: AEAD128=%d Hash256=%d XOF128=%d CXOF128=%d\n", na, nh, nx, nc);
     CHECK(na == 1089 && nh == 1025 && nx == 1025 && nc == 1089, "unexpected KAT vector counts");
+    external_suites();
     if (g_fail) {
         printf("ascon: %d FAILURES\n", g_fail);
         return 1;
