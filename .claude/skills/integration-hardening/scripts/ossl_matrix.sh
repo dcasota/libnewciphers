@@ -105,12 +105,16 @@ failed=0
 record() {
   local name="$1" st="$2" file="$3" summary first status
   summary="$(grep -a -E '^test_[a-z_]+: [0-9]+ checks' "$file" | tail -n 1 || true)"
-  first="$(grep -a -m 1 -E '^FAIL |ERROR: (Address|Thread|Leak)Sanitizer|WARNING: ThreadSanitizer|runtime error:|SUMMARY: ' "$file" | cut -c 1-300 || true)"
+  # a sanitizer report first (its SUMMARY line names the access), otherwise the first failed check
+  first="$(grep -a -m 1 -E '^SUMMARY: (Address|Thread|Leak|UndefinedBehavior)Sanitizer|runtime error:' "$file" | cut -c 1-300 || true)"
+  if [ -z "$first" ]; then first="$(grep -a -m 1 -E '^FAIL ' "$file" | cut -c 1-300 || true)"; fi
+  reports="$(grep -a -c -E '^WARNING: ThreadSanitizer|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|runtime error:' "$file" || true)"
   if [ "$st" -eq 0 ] && [ -z "$(grep -a -m 1 -E 'WARNING: ThreadSanitizer|ERROR: (Address|Leak)Sanitizer|runtime error:' "$file" || true)" ]; then
     status=pass
   else
     status=fail; failed=1
   fi
+  if [ "${reports:-0}" -gt 0 ]; then summary="${summary:+$summary; }$reports sanitizer reports"; fi
   put test "$name	$status	$summary	$first"
   echo "ossl_matrix.sh: $name: $status${summary:+ ($summary)}${first:+; first: $first}"
 }

@@ -1,50 +1,97 @@
 {
-  "about": "Differences of scripts/surface_diff.py between ncprovider and OpenSSL's default provider that were read and judged. kind: keymgmt, kem, signature, tls-group or tls-sigalg; names: regular expression over the algorithm or capability name (whole match); list: the parameter list or *; item: the parameter or capability field; class (optional): only-default, type, field or only-ncprovider. status 'known gap (owner decision)' marks a difference that is a missing feature of the provider: it is listed in every report and in the findings of the pull request that judged it, so that it is not forgotten; it is not a decision that the gap stays. Every reason cites its evidence. A judgement that matches nothing in a run is reported so that it is removed. First judged on run 51145941595 (2026-12-22), OpenSSL 3.0.22 to 4.1.1.",
+  "about": "Differences of scripts/surface_diff.py between ncprovider and OpenSSL's default provider that were read and judged. kind: keymgmt, kem, signature, tls-group or tls-sigalg; names: regular expression over the algorithm or capability name (whole match); list: the parameter list or *; item: the parameter or capability field; class (optional): only-default, type, field, capability-missing or only-ncprovider; detail (optional): regular expression the text of the difference must match, so that a judgement covers exactly the values it was made for. status 'known gap (owner decision)' marks a difference that is a missing feature of the provider: it is listed in every report and in the findings of the pull request that judged it, so that it is not forgotten; it is not a decision that the gap stays. Every reason cites its evidence. A judgement that matches nothing in a run is reported so that it is removed. First judged on run 51145941595 (2026-12-22), OpenSSL 3.0.22 to 4.1.1.",
   "judgements": [
     {
-      "kind": "keymgmt", "names": ".*", "list": "gen_settable", "item": "properties", "class": "only-default",
+      "kind": "keymgmt",
+      "names": ".*",
+      "list": "gen_settable",
+      "item": "properties",
+      "class": "only-default",
       "status": "not applicable",
       "reason": "A property query for the algorithms a key manager fetches internally (digests, the classical parts of a hybrid). ncprovider fetches nothing from OpenSSL: it calls libnewciphers directly and takes randomness from nc_randombytes() (integrations/openssl-provider/README.md, Security notes, 'Randomness'; no *_fetch call in integrations/openssl-provider/src/)."
     },
     {
-      "kind": "keymgmt", "names": "X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024", "list": "settable", "item": "properties", "class": "only-default",
+      "kind": "keymgmt",
+      "names": "X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024",
+      "list": "settable",
+      "item": "properties",
+      "class": "only-default",
       "status": "not applicable",
       "reason": "The same property query, settable on OpenSSL's hybrid keys, which fetch their ML-KEM and ECDH parts. ncprovider's hybrids are libnewciphers' nc_hybrid and fetch nothing (as above)."
     },
     {
-      "kind": "signature", "names": "ML-DSA-.*|SLH-DSA-.*", "list": "settable_ctx", "item": "test-entropy", "class": "only-default",
+      "kind": "signature",
+      "names": "ML-DSA-.*|SLH-DSA-.*",
+      "list": "settable_ctx",
+      "item": "test-entropy",
+      "class": "only-default",
       "status": "not offered on purpose (security)",
       "reason": "OpenSSL's parameter to supply the signing randomness from the caller, meant for known-answer tests. Offering it would let any caller fix the randomness of hedged signatures. ncprovider offers the 'deterministic' variant instead (ncprov_ops.c:236), which is the FIPS 204 / FIPS 205 deterministic signing and never takes caller randomness."
     },
     {
-      "kind": "signature", "names": "ML-DSA-.*|SLH-DSA-.*", "list": "settable_ctx", "item": "message-encoding", "class": "only-default",
+      "kind": "signature",
+      "names": "ML-DSA-.*|SLH-DSA-.*",
+      "list": "settable_ctx",
+      "item": "message-encoding",
+      "class": "only-default",
       "status": "documented behaviour",
       "reason": "OpenSSL's switch between the pure encoding of the message (with context string) and none (the caller passes the already encoded M'). ncprovider signs with the pure variants over the whole message only (integrations/openssl-provider/README.md:376, 'Signatures are the pure variants over the whole message'); a raw M' interface is not offered."
     },
     {
-      "kind": "signature", "names": "ML-DSA-(44|65|87)", "list": "settable_ctx", "item": "mu", "class": "only-default",
+      "kind": "signature",
+      "names": "ML-DSA-(44|65|87)",
+      "list": "settable_ctx",
+      "item": "mu",
+      "class": "only-default",
       "status": "known gap (owner decision)",
       "reason": "OpenSSL 3.5+ lets an application sign and verify with an external mu (FIPS 204 Section 6.2, 'mu' context parameter). libnewciphers has that interface (include/nc_mldsa.h:37-41, NC_MLDSA_MUBYTES), the provider does not expose it. Whether it should is an owner decision; nothing in the provider README mentions it."
     },
     {
-      "kind": "keymgmt", "names": "ML-KEM-(512|768|1024)", "list": "gettable", "item": "kemri-kdf-alg", "class": "only-default",
+      "kind": "keymgmt",
+      "names": "ML-KEM-(512|768|1024)",
+      "list": "gettable",
+      "item": "kemri-kdf-alg",
+      "class": "only-default",
       "status": "known gap (owner decision)",
       "reason": "Added in OpenSSL 3.6 (core_names.h: OSSL_PKEY_PARAM_CMS_KEMRI_KDF_ALGORITHM): the KDF that CMS KEMRecipientInfo uses with an ML-KEM key. The provider README lists 'openssl cms' as not tested; with an ncprovider ML-KEM key CMS KEM recipients are not supported (inferred from the missing parameter; not run)."
     },
     {
-      "kind": "keymgmt", "names": "ML-KEM-(512|768|1024)", "list": "gettable", "item": "ri-type", "class": "only-default",
+      "kind": "keymgmt",
+      "names": "ML-KEM-(512|768|1024)",
+      "list": "gettable",
+      "item": "ri-type",
+      "class": "only-default",
       "status": "known gap (owner decision)",
       "reason": "Added in OpenSSL 3.6 together with kemri-kdf-alg (OSSL_PKEY_PARAM_CMS_RI_TYPE): the CMS RecipientInfo type of the key. Same gap as kemri-kdf-alg."
     },
     {
-      "kind": "tls-sigalg", "names": "ML-DSA-(44|65|87)", "list": "*", "item": "tls-min-dtls", "class": "field",
+      "kind": "tls-sigalg",
+      "names": "ML-DSA-(44|65|87)",
+      "list": "*",
+      "item": "tls-min-dtls",
+      "class": "field",
       "status": "equivalent",
-      "reason": "Where the OpenSSL the module is built for has no DTLS 1.3 (before 4.1), ncprovider leaves the optional DTLS range out of its TLS-SIGALG entries (ncprov.c:207-216); OpenSSL's own entries give -1. libssl initialises an absent value to -1 ('not in DTLS'): ssl/t1_lib.c:546 at tag openssl-3.5.10, sinf->mindtls = sinf->maxdtls = -1 before reading the optional parameters. With 4.1.1 both sides report the same values."
+      "reason": "Where the OpenSSL the module is built for has no DTLS 1.3 (before 4.1), ncprovider leaves the optional DTLS range out of its TLS-SIGALG entries (ncprov.c:207-216); OpenSSL's own entries give -1. libssl initialises an absent value to -1 ('not in DTLS'): ssl/t1_lib.c:546 at tag openssl-3.5.10, sinf->mindtls = sinf->maxdtls = -1 before reading the optional parameters. With 4.1.1 both sides report the same values.",
+      "detail": "ncprovider absent, OpenSSL's own -1"
     },
     {
-      "kind": "tls-sigalg", "names": "ML-DSA-(44|65|87)", "list": "*", "item": "tls-max-dtls", "class": "field",
+      "kind": "tls-sigalg",
+      "names": "ML-DSA-(44|65|87)",
+      "list": "*",
+      "item": "tls-max-dtls",
+      "class": "field",
       "status": "equivalent",
-      "reason": "As tls-min-dtls: absent means -1 for libssl (ssl/t1_lib.c:546 at openssl-3.5.10)."
+      "reason": "As tls-min-dtls: absent means -1 for libssl (ssl/t1_lib.c:546 at openssl-3.5.10).",
+      "detail": "ncprovider absent, OpenSSL's own -1"
+    },
+    {
+      "kind": "tls-group",
+      "names": "MLKEM(512|768|1024)",
+      "list": "*",
+      "item": "offered",
+      "class": "capability-missing",
+      "status": "documented behaviour",
+      "reason": "OpenSSL's pure ML-KEM TLS groups (3.5 and later). ncprovider registers only the three hybrid groups; libssl uses OpenSSL's own group entry and fetches the key management by name and property query, so with ncprovider preferred these groups run on ncprovider's ML-KEM. The tls test does exactly that ('OpenSSL's pure MLKEM groups on this provider's ML-KEM', integrations/openssl-provider/README.md, Tests, row tls)."
     }
   ]
 }
