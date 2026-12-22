@@ -124,7 +124,7 @@ jobs:
         run: |
           "$NC_CC" --version | head -n 1
           cmake --version | head -n 1
-          cmake -S . -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER="$NC_CC" -DNC_BUILD_SHARED=ON -DNC_WERROR=ON
+          cmake -S . -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_C_COMPILER="$NC_CC" -DNC_BUILD_SHARED=ON -DNC_WERROR=ON -DNC_HASH_REQUIRE_DISASM_AUDIT=ON
 
       - name: Build
         run: |

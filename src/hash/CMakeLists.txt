@@ -36,4 +36,33 @@ if(NC_BUILD_TESTS)
   # if a result is wrong, never because of a time).
   add_test(NAME hash_bench COMMAND test_hash bench
            WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/hash)
+  # Machine-code audit of the hardware compression in the built library: no conditional branch
+  # and no memory address may depend on loaded data (tools/ct/disasm_audit.py; it runs its own
+  # negative controls first). Registered wherever the hardware compression is compiled (GCC or
+  # clang on x86-64 / AArch64) and a disassembler exists; NC_HASH_REQUIRE_DISASM_AUDIT=ON makes a
+  # missing disassembler or Python a configuration error instead (CI and release builds).
+  option(NC_HASH_REQUIRE_DISASM_AUDIT "nc_hash: fail the configuration if hash_hw_disasm cannot be registered" OFF)
+  if(NC_HASH_HWACCEL AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang"
+     AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|aarch64|arm64|ARM64)$")
+    find_package(Python3 COMPONENTS Interpreter)
+    # llvm-objdump first: it reads every object format and architecture, while a GNU objdump on
+    # PATH may be one for another target (the MinGW x86-64 binutils on a Windows arm64 machine).
+    # The plain "objdump" of macOS is llvm-objdump. The script fails if the tool cannot decode
+    # the function, so a wrong choice cannot pass unnoticed.
+    set(_nc_objdump_names llvm-objdump)
+    foreach(_v RANGE 30 14 -1)
+      list(APPEND _nc_objdump_names llvm-objdump-${_v})
+    endforeach()
+    find_program(NC_HASH_OBJDUMP NAMES ${_nc_objdump_names} objdump)
+    if(Python3_Interpreter_FOUND AND NC_HASH_OBJDUMP)
+      add_test(NAME hash_hw_disasm
+               COMMAND ${Python3_EXECUTABLE} -I ${NC_ROOT_DIR}/tools/ct/disasm_audit.py
+                       ${NC_HASH_OBJDUMP} $<TARGET_FILE:nc_hash>)
+      message(STATUS "nc_hash: test hash_hw_disasm uses ${NC_HASH_OBJDUMP}")
+    elseif(NC_HASH_REQUIRE_DISASM_AUDIT)
+      message(FATAL_ERROR "nc_hash: hash_hw_disasm needs Python 3 and objdump or llvm-objdump")
+    else()
+      message(STATUS "nc_hash: test hash_hw_disasm not registered (needs Python 3 and objdump or llvm-objdump)")
+    endif()
+  endif()
 endif()

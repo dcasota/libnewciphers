@@ -33,6 +33,15 @@
 #ifndef NC_HASH_SHA256_HW_H
 #define NC_HASH_SHA256_HW_H
 
+/* The compression function stays a function of its own under its own name (never inlined, never
+ * cloned), so that tools/ct/disasm_audit.py (ctest hash_hw_disasm) can find and check its machine
+ * code in the built library. */
+#if defined(__clang__)
+#define SHA256_HW_KEEP __attribute__((noinline))
+#elif defined(__GNUC__)
+#define SHA256_HW_KEEP __attribute__((noinline, noclone))
+#endif
+
 #if defined(NC_HASH_HWACCEL) && (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
 /* ============================== x86-64: SHA-NI ============================== */
 #include <immintrin.h>
@@ -60,7 +69,7 @@
 #define SHA256_HW_SCHED(m0, m1, m2, m3) \
     (m0) = _mm_sha256msg2_epu32(_mm_add_epi32(_mm_sha256msg1_epu32((m0), (m1)), _mm_alignr_epi8((m3), (m2), 4)), (m3))
 
-SHA256_HW_FN static void sha256_hw_blocks(uint32_t h[8], const uint8_t *in, size_t nblocks)
+SHA256_HW_FN SHA256_HW_KEEP static void sha256_hw_blocks(uint32_t h[8], const uint8_t *in, size_t nblocks)
 {
     /* PSHUFB mask: big-endian words */
     const __m128i bswap = _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
@@ -134,7 +143,7 @@ SHA256_HW_FN static void sha256_hw_blocks(uint32_t h[8], const uint8_t *in, size
 /* Message schedule, as on x86-64: afterwards m0 holds W[t .. t+3]. */
 #define SHA256_HW_SCHED(m0, m1, m2, m3) (m0) = vsha256su1q_u32(vsha256su0q_u32((m0), (m1)), (m2), (m3))
 
-SHA256_HW_FN static void sha256_hw_blocks(uint32_t h[8], const uint8_t *in, size_t nblocks)
+SHA256_HW_FN SHA256_HW_KEEP static void sha256_hw_blocks(uint32_t h[8], const uint8_t *in, size_t nblocks)
 {
     uint32x4_t s0 = vld1q_u32(h), s1 = vld1q_u32(h + 4), save0, save1, m0, m1, m2, m3;
     int g;
