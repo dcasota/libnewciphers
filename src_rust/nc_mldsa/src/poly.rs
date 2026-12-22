@@ -31,7 +31,11 @@ const ZETAS: [i32; N] = {
     while i < N {
         let br = (i as u8).reverse_bits() as usize;
         let v = pw[br];
-        z[i] = if v > (Q as i64 - 1) / 2 { v - Q as i64 } else { v } as i32;
+        z[i] = if v > (Q as i64 - 1) / 2 {
+            v - Q as i64
+        } else {
+            v
+        } as i32;
         i += 1;
     }
     z

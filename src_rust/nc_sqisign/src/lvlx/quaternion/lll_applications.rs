@@ -23,7 +23,8 @@ pub fn quat_ideal_reduce_basis(reduced: &mut QuatLattice, ideal: &QuatIdeal) {
     // set output bounds similar to L2 case
     for i in 0..4 {
         for j in 0..4 {
-            let b = 1 + ((((i < 2) as i32) * ibz_bitsize(&pinfty.p) + ibz_get_bound(&ideal.norm)) / 2);
+            let b =
+                1 + ((((i < 2) as i32) * ibz_bitsize(&pinfty.p) + ibz_get_bound(&ideal.norm)) / 2);
             debug_assert!(ibz_bitsize(&reduced.basis.m[i][j]) <= b);
             ibz_set_bound_ct(&mut reduced.basis.m[i][j], b);
         }
@@ -47,7 +48,12 @@ pub fn quat_ideal_reduce_basis(reduced: &mut QuatLattice, ideal: &QuatIdeal) {
 
 /// C `quat_lattice_bound_parallelogram`: bounding parallelogram (box) for the ball of radius
 /// `radius` in `lat`. The radius is relative to the primal gram matrix of `lat` divided by 2N.
-pub fn quat_lattice_bound_parallelogram(box_: &mut IbzVec4, u: &mut IbzMat4x4, lat: &QuatLattice, radius: &Ibz) -> i32 {
+pub fn quat_lattice_bound_parallelogram(
+    box_: &mut IbzVec4,
+    u: &mut IbzMat4x4,
+    lat: &QuatLattice,
+    radius: &Ibz,
+) -> i32 {
     let pinfty = qb_quatalg_pinfty();
     let mut reduced = QuatLattice::default();
     let mut ainv = IbzMat4x4::default();

@@ -52,7 +52,11 @@ pub fn ec_find_max_coefficient_in_list(max: &mut Fp2, list: &[Fp2], len: u8) -> 
     return max_index as u8;
 }
 
-pub fn ec_theta_to_montgomery(E: &mut EcCurve, M: Option<&mut EcChangeCoordMatrix>, th: &EcPoint) -> bool {
+pub fn ec_theta_to_montgomery(
+    E: &mut EcCurve,
+    M: Option<&mut EcChangeCoordMatrix>,
+    th: &EcPoint,
+) -> bool {
     let mut mont1 = EcPoint::default();
     let mut mont2 = EcPoint::default();
     let mut mont3 = EcPoint::default();
@@ -132,14 +136,28 @@ pub fn ec_theta_to_montgomery(E: &mut EcCurve, M: Option<&mut EcChangeCoordMatri
         let t1_ = M.b;
         fp2_select(&mut M.b, &t1_, &ib, m25);
 
-        fp2_select(&mut M.c, &th.z, &mb, 0u32.wrapping_sub(((max == 2) | (max == 3) | (max == 4)) as u32));
-        fp2_select(&mut M.d, &th.x, &ma, 0u32.wrapping_sub(((max == 0) | (max == 1) | (max == 5)) as u32));
+        fp2_select(
+            &mut M.c,
+            &th.z,
+            &mb,
+            0u32.wrapping_sub(((max == 2) | (max == 3) | (max == 4)) as u32),
+        );
+        fp2_select(
+            &mut M.d,
+            &th.x,
+            &ma,
+            0u32.wrapping_sub(((max == 0) | (max == 1) | (max == 5)) as u32),
+        );
     }
 
     return true;
 }
 
-pub fn ec_normalize_montgomery(E: &mut EcCurve, four_torsion: &EcPoint, B: Option<&mut EcBasis>) -> bool {
+pub fn ec_normalize_montgomery(
+    E: &mut EcCurve,
+    four_torsion: &EcPoint,
+    B: Option<&mut EcBasis>,
+) -> bool {
     let mut M = EcChangeCoordMatrix::default();
 
     if !ec_theta_to_montgomery(E, Some(&mut M), four_torsion) {

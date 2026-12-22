@@ -42,7 +42,14 @@ fn cubicalADD(R: &mut EcPoint, P: &EcPoint, Q: &EcPoint, ixPQ: &Fp2) {
 
 // Given cubical reps of P, Q and x(P - Q) = (1 : ixPQ) compute P + Q, [2]Q
 // Cost: 6M + 4S + 4a + 4s
-fn cubicalDBLADD(PpQ: &mut EcPoint, QQ: &mut EcPoint, P: &EcPoint, Q: &EcPoint, ixPQ: &Fp2, A24: &EcPoint) {
+fn cubicalDBLADD(
+    PpQ: &mut EcPoint,
+    QQ: &mut EcPoint,
+    P: &EcPoint,
+    Q: &EcPoint,
+    ixPQ: &Fp2,
+    A24: &EcPoint,
+) {
     // A24 = (A+2C/4C: 1)
 
     let mut t0 = Fp2::default();
@@ -76,7 +83,15 @@ fn cubicalDBLADD(PpQ: &mut EcPoint, QQ: &mut EcPoint, P: &EcPoint, Q: &EcPoint, 
 }
 
 // iterative biextension doubling
-fn biext_ladder_2e(e: u32, PnQ: &mut EcPoint, nQ: &mut EcPoint, PQ: &EcPoint, Q: &EcPoint, ixP: &Fp2, A24: &EcPoint) {
+fn biext_ladder_2e(
+    e: u32,
+    PnQ: &mut EcPoint,
+    nQ: &mut EcPoint,
+    PQ: &EcPoint,
+    Q: &EcPoint,
+    ixP: &Fp2,
+    A24: &EcPoint,
+) {
     ec_copy_point(PnQ, PQ);
     ec_copy_point(nQ, Q);
     for _i in 0..e {
@@ -165,7 +180,15 @@ fn monodromy_i(R: &mut EcPoint, pairing_data: &PairingParams, swap_PQ: bool) {
     }
 
     // Compute the biextension ladder P + [2^e]Q
-    biext_ladder_2e(pairing_data.e - 1, &mut PnQ, &mut nQ, &pairing_data.PQ, &Q, &ixP, &pairing_data.A24);
+    biext_ladder_2e(
+        pairing_data.e - 1,
+        &mut PnQ,
+        &mut nQ,
+        &pairing_data.PQ,
+        &Q,
+        &ixP,
+        &pairing_data.A24,
+    );
     translate(&mut PnQ, &nQ);
     let t1_ = nQ;
     translate(&mut nQ, &t1_);
@@ -202,7 +225,14 @@ fn clear_cofac(r: &mut Fp2, a: &Fp2) {
 
 // reduced Tate pairing, normalizes the points, assumes PQ is P+Q in (X:Z) coordinates. Computes 1/x(P) and 1/x(Q) for
 // efficient cubical ladder
-pub fn pairing_reduced_tate(r: &mut Fp2, e: u32, P: &EcPoint, Q: &EcPoint, PQ: &EcPoint, E: &mut EcCurve) {
+pub fn pairing_reduced_tate(
+    r: &mut Fp2,
+    e: u32,
+    P: &EcPoint,
+    Q: &EcPoint,
+    PQ: &EcPoint,
+    E: &mut EcCurve,
+) {
     let e_full: u32 = TORSION_EVEN_POWER as u32;
     let e_diff: u32 = e_full - e;
     let mut R = EcPoint::default();
@@ -247,7 +277,13 @@ pub fn pairing_reduced_tate(r: &mut Fp2, e: u32, P: &EcPoint, Q: &EcPoint, PQ: &
 // is not implemented yet)
 
 // recursive dlog function
-fn fp2_dlog_2e_rec(a: &mut Scal, len: i64, pows_f: &mut [Fp2], pows_g: &mut [Fp2], stacklen: i64) -> bool {
+fn fp2_dlog_2e_rec(
+    a: &mut Scal,
+    len: i64,
+    pows_f: &mut [Fp2],
+    pows_g: &mut [Fp2],
+    stacklen: i64,
+) -> bool {
     // (C accumulates the result in an ibz_t; the fixed-width `Scal` holds the same value.)
     let sl = stacklen as usize;
     if len == 0 {
@@ -330,7 +366,14 @@ fn fp2_dlog_2e(scal: &mut [u64], f: &Fp2, g_inverse: &Fp2, e: i32) -> bool {
 
 // Normalize the bases (P, Q), (R, S) and store their inverse and additionally normalise the curve to (A/C : 1)
 fn cubical_normalization_dlog(pairing_dlog_data: &mut PairingDlogParams, curve: &mut EcCurve) {
-    let PairingDlogParams { PQ, RS, diff, ixP, ixQ, .. } = pairing_dlog_data;
+    let PairingDlogParams {
+        PQ,
+        RS,
+        diff,
+        ixP,
+        ixQ,
+        ..
+    } = pairing_dlog_data;
     let PairingDlogDiffPoints { PmR, PmS, RmQ, SmQ } = diff;
 
     let mut t = [Fp2::default(); 12];
@@ -392,7 +435,14 @@ fn cubical_normalization_dlog(pairing_dlog_data: &mut PairingDlogParams, curve: 
     fp2_set_one(&mut SmQ.z);
 }
 
-fn compute_kappa(k00: &mut Fp2, k01: &mut Fp2, k11: &mut Fp2, P: &EcPoint, Q: &EcPoint, E: &EcCurve) {
+fn compute_kappa(
+    k00: &mut Fp2,
+    k01: &mut Fp2,
+    k11: &mut Fp2,
+    P: &EcPoint,
+    Q: &EcPoint,
+    E: &EcCurve,
+) {
     let mut xP1xP2 = Fp2::default();
     let mut xP1zP2 = Fp2::default();
     let mut zP1xP2 = Fp2::default();
@@ -435,7 +485,14 @@ fn compute_kappa(k00: &mut Fp2, k01: &mut Fp2, k11: &mut Fp2, P: &EcPoint, Q: &E
     // k01=2*((XP1*XP2+ZP1*ZP2)*(XP1*ZP2+XP2*ZP1)*C+2*A*XP1*XP2*ZP1*ZP2)
 }
 
-fn shared_difference_point(P1mP2: &mut EcPoint, P1: &EcPoint, P2: &EcPoint, P1Q: &EcPoint, P2Q: &EcPoint, curve: &EcCurve) {
+fn shared_difference_point(
+    P1mP2: &mut EcPoint,
+    P1: &EcPoint,
+    P2: &EcPoint,
+    P1Q: &EcPoint,
+    P2Q: &EcPoint,
+    curve: &EcCurve,
+) {
     let mut k00 = Fp2::default();
     let mut k01 = Fp2::default();
     let mut k11 = Fp2::default();
@@ -467,7 +524,14 @@ fn compute_shared_difference_points(pairing_dlog_data: &mut PairingDlogParams, c
     let mut k00 = Fp2::default();
     let mut k01 = Fp2::default();
     let mut k11 = Fp2::default();
-    compute_kappa(&mut k00, &mut k01, &mut k11, &pairing_dlog_data.PQ.P, &pairing_dlog_data.RS.P, curve);
+    compute_kappa(
+        &mut k00,
+        &mut k01,
+        &mut k11,
+        &pairing_dlog_data.PQ.P,
+        &pairing_dlog_data.RS.P,
+        curve,
+    );
 
     //(X:Z) is solution of k11 X^2 - k01 XZ + k00 Z^2=0
     // delta=k01^2 - 4 k00 k11
@@ -488,16 +552,43 @@ fn compute_shared_difference_points(pairing_dlog_data: &mut PairingDlogParams, c
     fp2_add(&mut PmR.z, &k11, &k11); // 2k11
 
     // Q-R = (P-R) - (P-Q)
-    shared_difference_point(&mut pairing_dlog_data.diff.RmQ, &pairing_dlog_data.RS.P, &pairing_dlog_data.PQ.Q, PmR, &pairing_dlog_data.PQ.PmQ, curve);
+    shared_difference_point(
+        &mut pairing_dlog_data.diff.RmQ,
+        &pairing_dlog_data.RS.P,
+        &pairing_dlog_data.PQ.Q,
+        PmR,
+        &pairing_dlog_data.PQ.PmQ,
+        curve,
+    );
     // S-P = (R-P) - (R-S)
-    shared_difference_point(&mut pairing_dlog_data.diff.PmS, &pairing_dlog_data.PQ.P, &pairing_dlog_data.RS.Q, PmR, &pairing_dlog_data.RS.PmQ, curve);
+    shared_difference_point(
+        &mut pairing_dlog_data.diff.PmS,
+        &pairing_dlog_data.PQ.P,
+        &pairing_dlog_data.RS.Q,
+        PmR,
+        &pairing_dlog_data.RS.PmQ,
+        curve,
+    );
     // Q-S = (P-S) - (P-Q)
-    shared_difference_point(&mut pairing_dlog_data.diff.SmQ, &pairing_dlog_data.RS.Q, &pairing_dlog_data.PQ.Q, &pairing_dlog_data.diff.PmS, &pairing_dlog_data.PQ.PmQ, curve);
+    shared_difference_point(
+        &mut pairing_dlog_data.diff.SmQ,
+        &pairing_dlog_data.RS.Q,
+        &pairing_dlog_data.PQ.Q,
+        &pairing_dlog_data.diff.PmS,
+        &pairing_dlog_data.PQ.PmQ,
+        curve,
+    );
 }
 
 // Inline all the Tate pairing computations needed for pairing_dlog_2_tate including reduction, assumes a bases PQ of
 // the full E[2^e_full] torsion and a bases RS of smaller E[2^e] torsion
-fn tate_dlog_partial(r1: &mut [u64], r2: &mut [u64], s1: &mut [u64], s2: &mut [u64], pairing_dlog_data: &PairingDlogParams) {
+fn tate_dlog_partial(
+    r1: &mut [u64],
+    r2: &mut [u64],
+    s1: &mut [u64],
+    s2: &mut [u64],
+    pairing_dlog_data: &PairingDlogParams,
+) {
     let e_full: u32 = TORSION_EVEN_POWER as u32;
     let e_diff: u32 = e_full - pairing_dlog_data.e;
 
@@ -522,7 +613,14 @@ fn tate_dlog_partial(r1: &mut [u64], r2: &mut [u64], s1: &mut [u64], s2: &mut [u
     for _i in 0..e_full - 1 {
         let t1_ = nPQ;
         let t2_ = nP;
-        cubicalDBLADD(&mut nPQ, &mut nP, &t1_, &t2_, &pairing_dlog_data.ixQ, &pairing_dlog_data.A24);
+        cubicalDBLADD(
+            &mut nPQ,
+            &mut nP,
+            &t1_,
+            &t2_,
+            &pairing_dlog_data.ixQ,
+            &pairing_dlog_data.A24,
+        );
     }
 
     for _i in 0..pairing_dlog_data.e - 1 {
@@ -530,13 +628,27 @@ fn tate_dlog_partial(r1: &mut [u64], r2: &mut [u64], s1: &mut [u64], s2: &mut [u
         cubicalADD(&mut PnR, &t1_, &nR, &pairing_dlog_data.ixP);
         let t1_ = nRQ;
         let t2_ = nR;
-        cubicalDBLADD(&mut nRQ, &mut nR, &t1_, &t2_, &pairing_dlog_data.ixQ, &pairing_dlog_data.A24);
+        cubicalDBLADD(
+            &mut nRQ,
+            &mut nR,
+            &t1_,
+            &t2_,
+            &pairing_dlog_data.ixQ,
+            &pairing_dlog_data.A24,
+        );
 
         let t1_ = PnS;
         cubicalADD(&mut PnS, &t1_, &nS, &pairing_dlog_data.ixP);
         let t1_ = nSQ;
         let t2_ = nS;
-        cubicalDBLADD(&mut nSQ, &mut nS, &t1_, &t2_, &pairing_dlog_data.ixQ, &pairing_dlog_data.A24);
+        cubicalDBLADD(
+            &mut nSQ,
+            &mut nS,
+            &t1_,
+            &t2_,
+            &pairing_dlog_data.ixQ,
+            &pairing_dlog_data.A24,
+        );
     }
 
     translate(&mut nPQ, &nP);
@@ -621,7 +733,16 @@ fn tate_dlog_partial(r1: &mut [u64], r2: &mut [u64], s1: &mut [u64], s2: &mut [u
     fp2_dlog_2e(s1, &w1[4], &w1[0], pairing_dlog_data.e as i32);
 }
 
-pub fn pairing_dlog_2_tate(r1: &mut [u64], r2: &mut [u64], s1: &mut [u64], s2: &mut [u64], PQ: &EcBasis, RS: &EcBasis, curve: &mut EcCurve, e: i32) {
+pub fn pairing_dlog_2_tate(
+    r1: &mut [u64],
+    r2: &mut [u64],
+    s1: &mut [u64],
+    s2: &mut [u64],
+    PQ: &EcBasis,
+    RS: &EcBasis,
+    curve: &mut EcCurve,
+    e: i32,
+) {
     // assume PQ is a full torsion basis
     // returns a, b, c, d such that R = [a]P + [b]Q, S = [c]P + [d]Q
 
@@ -637,5 +758,4 @@ pub fn pairing_dlog_2_tate(r1: &mut [u64], r2: &mut [u64], s1: &mut [u64], s2: &
     compute_shared_difference_points(&mut pairing_dlog_data, curve);
     cubical_normalization_dlog(&mut pairing_dlog_data, curve);
     tate_dlog_partial(r1, r2, s1, s2, &pairing_dlog_data);
-
 }

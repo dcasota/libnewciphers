@@ -112,19 +112,75 @@ macro_rules! mont_field {
     };
 }
 
-mont_field!(P256F64, u64, 4, 32, [crate::fiat::p256_64],
-    fiat_p256_montgomery_domain_field_element, fiat_p256_non_montgomery_domain_field_element,
-    fiat_p256_mul, fiat_p256_square, fiat_p256_add, fiat_p256_sub, fiat_p256_to_montgomery,
-    fiat_p256_from_montgomery, fiat_p256_to_bytes, fiat_p256_from_bytes, fiat_p256_set_one);
-mont_field!(P256F32, u32, 8, 32, [crate::fiat::p256_32],
-    fiat_p256_montgomery_domain_field_element, fiat_p256_non_montgomery_domain_field_element,
-    fiat_p256_mul, fiat_p256_square, fiat_p256_add, fiat_p256_sub, fiat_p256_to_montgomery,
-    fiat_p256_from_montgomery, fiat_p256_to_bytes, fiat_p256_from_bytes, fiat_p256_set_one);
-mont_field!(P384F64, u64, 6, 48, [crate::fiat::p384_64],
-    fiat_p384_montgomery_domain_field_element, fiat_p384_non_montgomery_domain_field_element,
-    fiat_p384_mul, fiat_p384_square, fiat_p384_add, fiat_p384_sub, fiat_p384_to_montgomery,
-    fiat_p384_from_montgomery, fiat_p384_to_bytes, fiat_p384_from_bytes, fiat_p384_set_one);
-mont_field!(P384F32, u32, 12, 48, [crate::fiat::p384_32],
-    fiat_p384_montgomery_domain_field_element, fiat_p384_non_montgomery_domain_field_element,
-    fiat_p384_mul, fiat_p384_square, fiat_p384_add, fiat_p384_sub, fiat_p384_to_montgomery,
-    fiat_p384_from_montgomery, fiat_p384_to_bytes, fiat_p384_from_bytes, fiat_p384_set_one);
+mont_field!(
+    P256F64,
+    u64,
+    4,
+    32,
+    [crate::fiat::p256_64],
+    fiat_p256_montgomery_domain_field_element,
+    fiat_p256_non_montgomery_domain_field_element,
+    fiat_p256_mul,
+    fiat_p256_square,
+    fiat_p256_add,
+    fiat_p256_sub,
+    fiat_p256_to_montgomery,
+    fiat_p256_from_montgomery,
+    fiat_p256_to_bytes,
+    fiat_p256_from_bytes,
+    fiat_p256_set_one
+);
+mont_field!(
+    P256F32,
+    u32,
+    8,
+    32,
+    [crate::fiat::p256_32],
+    fiat_p256_montgomery_domain_field_element,
+    fiat_p256_non_montgomery_domain_field_element,
+    fiat_p256_mul,
+    fiat_p256_square,
+    fiat_p256_add,
+    fiat_p256_sub,
+    fiat_p256_to_montgomery,
+    fiat_p256_from_montgomery,
+    fiat_p256_to_bytes,
+    fiat_p256_from_bytes,
+    fiat_p256_set_one
+);
+mont_field!(
+    P384F64,
+    u64,
+    6,
+    48,
+    [crate::fiat::p384_64],
+    fiat_p384_montgomery_domain_field_element,
+    fiat_p384_non_montgomery_domain_field_element,
+    fiat_p384_mul,
+    fiat_p384_square,
+    fiat_p384_add,
+    fiat_p384_sub,
+    fiat_p384_to_montgomery,
+    fiat_p384_from_montgomery,
+    fiat_p384_to_bytes,
+    fiat_p384_from_bytes,
+    fiat_p384_set_one
+);
+mont_field!(
+    P384F32,
+    u32,
+    12,
+    48,
+    [crate::fiat::p384_32],
+    fiat_p384_montgomery_domain_field_element,
+    fiat_p384_non_montgomery_domain_field_element,
+    fiat_p384_mul,
+    fiat_p384_square,
+    fiat_p384_add,
+    fiat_p384_sub,
+    fiat_p384_to_montgomery,
+    fiat_p384_from_montgomery,
+    fiat_p384_to_bytes,
+    fiat_p384_from_bytes,
+    fiat_p384_set_one
+);

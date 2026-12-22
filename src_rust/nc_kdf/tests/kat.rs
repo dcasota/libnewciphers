@@ -20,7 +20,11 @@ const IDS: [HashId; 9] = [
 ];
 
 fn read(name: &str) -> String {
-    let path = format!("{}/../../tests/kat/kdf/{}", env!("CARGO_MANIFEST_DIR"), name);
+    let path = format!(
+        "{}/../../tests/kat/kdf/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        name
+    );
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot open {path}: {e}"))
 }
 
@@ -49,10 +53,18 @@ fn json_fields(name: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for line in read(name).lines() {
         let s = line.trim();
-        let Some(s) = s.strip_prefix('"') else { continue };
-        let Some((k, v)) = s.split_once("\": ") else { continue };
+        let Some(s) = s.strip_prefix('"') else {
+            continue;
+        };
+        let Some((k, v)) = s.split_once("\": ") else {
+            continue;
+        };
         let v = v.trim_end_matches(',').trim();
-        let v = if v.len() >= 2 && v.starts_with('"') && v.ends_with('"') { &v[1..v.len() - 1] } else { v };
+        let v = if v.len() >= 2 && v.starts_with('"') && v.ends_with('"') {
+            &v[1..v.len() - 1]
+        } else {
+            v
+        };
         out.push((k.to_string(), v.to_string()));
     }
     out
@@ -78,9 +90,16 @@ fn hmac_inc(id: HashId, key: &[u8], msg: &[u8], step: usize) -> Vec<u8> {
 fn check_valid_mac(id: HashId, key: &[u8], msg: &[u8], tag: &[u8], n: usize, what: &str) {
     let tl = tag.len();
     assert!(tl > 0 && tl <= id.digest_len(), "{what}: tag length");
-    assert_eq!(&kdf_hmac(id, key, msg).unwrap()[..tl], tag, "{what}: one-shot");
+    assert_eq!(
+        &kdf_hmac(id, key, msg).unwrap()[..tl],
+        tag,
+        "{what}: one-shot"
+    );
     let mut buf = [0u8; KDF_HMAC_MAX_BYTES];
-    assert_eq!(kdf_hmac_into(id, &mut buf, key, msg).unwrap(), id.digest_len());
+    assert_eq!(
+        kdf_hmac_into(id, &mut buf, key, msg).unwrap(),
+        id.digest_len()
+    );
     assert_eq!(&buf[..tl], tag, "{what}: into");
     assert_eq!(&hmac_inc(id, key, msg, n)[..tl], tag, "{what}: incremental");
     if taglen_ok(id, tl) {
@@ -90,9 +109,17 @@ fn check_valid_mac(id: HashId, key: &[u8], msg: &[u8], tag: &[u8], n: usize, wha
         assert_eq!(h.finalize_verify(tag), Ok(()), "{what}: finalize_verify");
         let mut bad = tag.to_vec();
         bad[n % tl] ^= 1 << (n % 8);
-        assert_eq!(kdf_hmac_verify(id, &bad, key, msg), Err(NcError::VerificationFailed), "{what}: tampered");
+        assert_eq!(
+            kdf_hmac_verify(id, &bad, key, msg),
+            Err(NcError::VerificationFailed),
+            "{what}: tampered"
+        );
     } else {
-        assert_eq!(kdf_hmac_verify(id, tag, key, msg), Err(NcError::InvalidLength), "{what}: refused length");
+        assert_eq!(
+            kdf_hmac_verify(id, tag, key, msg),
+            Err(NcError::InvalidLength),
+            "{what}: refused length"
+        );
     }
 }
 
@@ -119,8 +146,19 @@ fn run_hmac_rsp(name: &str, expect: usize) {
             "Mac" => {
                 n += 1;
                 let mac = hex::decode(&v);
-                assert_eq!((key.len(), mac.len()), (klen, tlen), "{name} vector {n}: lengths");
-                check_valid_mac(id.expect("section header"), &key, &msg, &mac, n, &format!("{name} vector {n}"));
+                assert_eq!(
+                    (key.len(), mac.len()),
+                    (klen, tlen),
+                    "{name} vector {n}: lengths"
+                );
+                check_valid_mac(
+                    id.expect("section header"),
+                    &key,
+                    &msg,
+                    &mac,
+                    n,
+                    &format!("{name} vector {n}"),
+                );
             }
             _ => {}
         }
@@ -155,9 +193,21 @@ fn rfc5869() {
                 n += 1;
                 let okm = hex::decode(&v);
                 assert_eq!(okm.len(), l);
-                assert_eq!(kdf_hkdf_extract(HashId::Sha256, &salt, &ikm).unwrap(), prk, "case {n}: PRK");
-                assert_eq!(kdf_hkdf_expand(HashId::Sha256, l, &prk, &info).unwrap(), okm, "case {n}: expand");
-                assert_eq!(kdf_hkdf(HashId::Sha256, l, &salt, &ikm, &info).unwrap(), okm, "case {n}: hkdf");
+                assert_eq!(
+                    kdf_hkdf_extract(HashId::Sha256, &salt, &ikm).unwrap(),
+                    prk,
+                    "case {n}: PRK"
+                );
+                assert_eq!(
+                    kdf_hkdf_expand(HashId::Sha256, l, &prk, &info).unwrap(),
+                    okm,
+                    "case {n}: expand"
+                );
+                assert_eq!(
+                    kdf_hkdf(HashId::Sha256, l, &salt, &ikm, &info).unwrap(),
+                    okm,
+                    "case {n}: hkdf"
+                );
             }
             _ => {}
         }
@@ -167,7 +217,8 @@ fn rfc5869() {
 
 fn run_wycheproof_hmac(name: &str, id: HashId, alg: &str) -> (usize, usize) {
     let (mut key, mut msg, mut tag) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut tagsize, mut total, mut n, mut valid, mut invalid) = (0usize, usize::MAX, 0usize, 0usize, 0usize);
+    let (mut tagsize, mut total, mut n, mut valid, mut invalid) =
+        (0usize, usize::MAX, 0usize, 0usize, 0usize);
     let mut alg_ok = false;
     for (k, v) in json_fields(name) {
         match k.as_str() {
@@ -183,15 +234,24 @@ fn run_wycheproof_hmac(name: &str, id: HashId, alg: &str) -> (usize, usize) {
                     "valid" => {
                         valid += 1;
                         assert_eq!(tag.len(), tagsize, "{name} test {n}");
-                        assert!(taglen_ok(id, tag.len()), "{name} test {n}: tag length not accepted");
+                        assert!(
+                            taglen_ok(id, tag.len()),
+                            "{name} test {n}: tag length not accepted"
+                        );
                         check_valid_mac(id, &key, &msg, &tag, n, &format!("{name} test {n}"));
                     }
                     "invalid" => {
                         invalid += 1;
-                        assert!(kdf_hmac_verify(id, &tag, &key, &msg).is_err(), "{name} test {n}: accepted");
+                        assert!(
+                            kdf_hmac_verify(id, &tag, &key, &msg).is_err(),
+                            "{name} test {n}: accepted"
+                        );
                         let mut h = Hmac::new(id, &key).unwrap();
                         h.update(&msg).unwrap();
-                        assert!(h.finalize_verify(&tag).is_err(), "{name} test {n}: accepted (incremental)");
+                        assert!(
+                            h.finalize_verify(&tag).is_err(),
+                            "{name} test {n}: accepted (incremental)"
+                        );
                     }
                     other => panic!("{name} test {n}: unexpected result {other}"),
                 }
@@ -206,20 +266,52 @@ fn run_wycheproof_hmac(name: &str, id: HashId, alg: &str) -> (usize, usize) {
 
 #[test]
 fn wycheproof_hmac() {
-    assert_eq!(run_wycheproof_hmac("hmac_sha224_test.json", HashId::Sha224, "HMACSHA224"), (66, 106));
-    assert_eq!(run_wycheproof_hmac("hmac_sha256_test.json", HashId::Sha256, "HMACSHA256"), (66, 108));
-    assert_eq!(run_wycheproof_hmac("hmac_sha384_test.json", HashId::Sha384, "HMACSHA384"), (66, 108));
-    assert_eq!(run_wycheproof_hmac("hmac_sha512_test.json", HashId::Sha512, "HMACSHA512"), (66, 108));
-    assert_eq!(run_wycheproof_hmac("hmac_sha512_256_test.json", HashId::Sha512_256, "HMACSHA512/256"), (66, 109));
-    assert_eq!(run_wycheproof_hmac("hmac_sha3_224_test.json", HashId::Sha3_224, "HMACSHA3-224"), (66, 106));
-    assert_eq!(run_wycheproof_hmac("hmac_sha3_256_test.json", HashId::Sha3_256, "HMACSHA3-256"), (66, 108));
-    assert_eq!(run_wycheproof_hmac("hmac_sha3_384_test.json", HashId::Sha3_384, "HMACSHA3-384"), (66, 108));
-    assert_eq!(run_wycheproof_hmac("hmac_sha3_512_test.json", HashId::Sha3_512, "HMACSHA3-512"), (66, 108));
+    assert_eq!(
+        run_wycheproof_hmac("hmac_sha224_test.json", HashId::Sha224, "HMACSHA224"),
+        (66, 106)
+    );
+    assert_eq!(
+        run_wycheproof_hmac("hmac_sha256_test.json", HashId::Sha256, "HMACSHA256"),
+        (66, 108)
+    );
+    assert_eq!(
+        run_wycheproof_hmac("hmac_sha384_test.json", HashId::Sha384, "HMACSHA384"),
+        (66, 108)
+    );
+    assert_eq!(
+        run_wycheproof_hmac("hmac_sha512_test.json", HashId::Sha512, "HMACSHA512"),
+        (66, 108)
+    );
+    assert_eq!(
+        run_wycheproof_hmac(
+            "hmac_sha512_256_test.json",
+            HashId::Sha512_256,
+            "HMACSHA512/256"
+        ),
+        (66, 109)
+    );
+    assert_eq!(
+        run_wycheproof_hmac("hmac_sha3_224_test.json", HashId::Sha3_224, "HMACSHA3-224"),
+        (66, 106)
+    );
+    assert_eq!(
+        run_wycheproof_hmac("hmac_sha3_256_test.json", HashId::Sha3_256, "HMACSHA3-256"),
+        (66, 108)
+    );
+    assert_eq!(
+        run_wycheproof_hmac("hmac_sha3_384_test.json", HashId::Sha3_384, "HMACSHA3-384"),
+        (66, 108)
+    );
+    assert_eq!(
+        run_wycheproof_hmac("hmac_sha3_512_test.json", HashId::Sha3_512, "HMACSHA3-512"),
+        (66, 108)
+    );
 }
 
 fn run_wycheproof_hkdf(name: &str, id: HashId, alg: &str) -> (usize, usize) {
     let (mut ikm, mut salt, mut info, mut okm) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut size, mut total, mut n, mut valid, mut invalid) = (0usize, usize::MAX, 0usize, 0usize, 0usize);
+    let (mut size, mut total, mut n, mut valid, mut invalid) =
+        (0usize, usize::MAX, 0usize, 0usize, 0usize);
     let mut alg_ok = false;
     for (k, v) in json_fields(name) {
         match k.as_str() {
@@ -236,16 +328,31 @@ fn run_wycheproof_hkdf(name: &str, id: HashId, alg: &str) -> (usize, usize) {
                     "valid" => {
                         valid += 1;
                         assert_eq!(okm.len(), size, "{name} test {n}");
-                        assert_eq!(kdf_hkdf(id, size, &salt, &ikm, &info).unwrap(), okm, "{name} test {n}: hkdf");
+                        assert_eq!(
+                            kdf_hkdf(id, size, &salt, &ikm, &info).unwrap(),
+                            okm,
+                            "{name} test {n}: hkdf"
+                        );
                         let prk = kdf_hkdf_extract(id, &salt, &ikm).unwrap();
-                        assert_eq!(kdf_hkdf_expand(id, size, &prk, &info).unwrap(), okm, "{name} test {n}: two steps");
+                        assert_eq!(
+                            kdf_hkdf_expand(id, size, &prk, &info).unwrap(),
+                            okm,
+                            "{name} test {n}: two steps"
+                        );
                     }
                     "invalid" => {
                         invalid += 1;
-                        assert_eq!(kdf_hkdf(id, size, &salt, &ikm, &info), Err(NcError::InvalidLength), "{name} test {n}");
+                        assert_eq!(
+                            kdf_hkdf(id, size, &salt, &ikm, &info),
+                            Err(NcError::InvalidLength),
+                            "{name} test {n}"
+                        );
                         let mut buf = vec![0xA5u8; size];
                         assert!(kdf_hkdf_into(id, &mut buf, &salt, &ikm, &info).is_err());
-                        assert!(buf.iter().all(|&b| b == 0xA5), "{name} test {n}: output written");
+                        assert!(
+                            buf.iter().all(|&b| b == 0xA5),
+                            "{name} test {n}: output written"
+                        );
                     }
                     other => panic!("{name} test {n}: unexpected result {other}"),
                 }
@@ -260,9 +367,18 @@ fn run_wycheproof_hkdf(name: &str, id: HashId, alg: &str) -> (usize, usize) {
 
 #[test]
 fn wycheproof_hkdf() {
-    assert_eq!(run_wycheproof_hkdf("hkdf_sha256_test.json", HashId::Sha256, "HKDF-SHA-256"), (83, 3));
-    assert_eq!(run_wycheproof_hkdf("hkdf_sha384_test.json", HashId::Sha384, "HKDF-SHA-384"), (80, 3));
-    assert_eq!(run_wycheproof_hkdf("hkdf_sha512_test.json", HashId::Sha512, "HKDF-SHA-512"), (80, 3));
+    assert_eq!(
+        run_wycheproof_hkdf("hkdf_sha256_test.json", HashId::Sha256, "HKDF-SHA-256"),
+        (83, 3)
+    );
+    assert_eq!(
+        run_wycheproof_hkdf("hkdf_sha384_test.json", HashId::Sha384, "HKDF-SHA-384"),
+        (80, 3)
+    );
+    assert_eq!(
+        run_wycheproof_hkdf("hkdf_sha512_test.json", HashId::Sha512, "HKDF-SHA-512"),
+        (80, 3)
+    );
 }
 
 #[test]
@@ -277,18 +393,31 @@ fn hmac_properties() {
                 let t = kdf_hmac(id, &key[..kl], &msg[..ml]).unwrap();
                 assert_eq!(t.len(), l);
                 for s in [1, 32, 63] {
-                    assert_eq!(hmac_inc(id, &key[..kl], &msg[..ml], s), t, "{id:?} kl {kl} ml {ml}");
+                    assert_eq!(
+                        hmac_inc(id, &key[..kl], &msg[..ml], s),
+                        t,
+                        "{id:?} kl {kl} ml {ml}"
+                    );
                 }
                 assert_eq!(kdf_hmac_verify(id, &t, &key[..kl], &msg[..ml]), Ok(()));
             }
         }
         // a key longer than the block equals the key H(key); a short key equals its zero padding
         let hk = hash_digest(id, &key[..b + 5]).unwrap();
-        assert_eq!(kdf_hmac(id, &key[..b + 5], &msg[..77]).unwrap(), kdf_hmac(id, &hk, &msg[..77]).unwrap());
+        assert_eq!(
+            kdf_hmac(id, &key[..b + 5], &msg[..77]).unwrap(),
+            kdf_hmac(id, &hk, &msg[..77]).unwrap()
+        );
         let mut padded = key[..20].to_vec();
         padded.resize(b, 0);
-        assert_eq!(kdf_hmac(id, &key[..20], &msg[..77]).unwrap(), kdf_hmac(id, &padded, &msg[..77]).unwrap());
-        assert_eq!(kdf_hmac(id, &[], &msg[..10]).unwrap(), kdf_hmac(id, &vec![0u8; b], &msg[..10]).unwrap());
+        assert_eq!(
+            kdf_hmac(id, &key[..20], &msg[..77]).unwrap(),
+            kdf_hmac(id, &padded, &msg[..77]).unwrap()
+        );
+        assert_eq!(
+            kdf_hmac(id, &[], &msg[..10]).unwrap(),
+            kdf_hmac(id, &vec![0u8; b], &msg[..10]).unwrap()
+        );
 
         // tamper: every bit of the tag, every byte of key and message
         let (k, m) = (&key[..40], &msg[..150]);
@@ -296,7 +425,10 @@ fn hmac_properties() {
         for i in 0..8 * l {
             let mut bad = t.clone();
             bad[i / 8] ^= 1 << (i % 8);
-            assert_eq!(kdf_hmac_verify(id, &bad, k, m), Err(NcError::VerificationFailed));
+            assert_eq!(
+                kdf_hmac_verify(id, &bad, k, m),
+                Err(NcError::VerificationFailed)
+            );
         }
         for i in 0..k.len() {
             let mut k2 = k.to_vec();
@@ -316,15 +448,30 @@ fn hmac_properties() {
         for i in 0..=l + 2 {
             let should = taglen_ok(id, i);
             let r = kdf_hmac_verify(id, &long[..i], k, m);
-            assert_eq!(r, if should { Ok(()) } else { Err(NcError::InvalidLength) }, "{id:?} taglen {i}");
+            assert_eq!(
+                r,
+                if should {
+                    Ok(())
+                } else {
+                    Err(NcError::InvalidLength)
+                },
+                "{id:?} taglen {i}"
+            );
             let mut h = Hmac::new(id, k).unwrap();
             h.update(m).unwrap();
             assert_eq!(h.finalize_verify(&long[..i]).is_ok(), should);
-            assert_eq!(h.update(m), Err(NcError::InvalidInput), "state must be gone");
+            assert_eq!(
+                h.update(m),
+                Err(NcError::InvalidInput),
+                "state must be gone"
+            );
             if should {
                 let mut bad = t[..i].to_vec();
                 bad[i - 1] ^= 0x40;
-                assert_eq!(kdf_hmac_verify(id, &bad, k, m), Err(NcError::VerificationFailed));
+                assert_eq!(
+                    kdf_hmac_verify(id, &bad, k, m),
+                    Err(NcError::VerificationFailed)
+                );
             }
         }
         // clone: one keyed state, two messages
@@ -342,7 +489,10 @@ fn hmac_properties() {
         e.clear();
         assert!(e.update(m).is_err() && e.finalize().is_err());
         let mut f = Hmac::new(id, k).unwrap();
-        assert_eq!(f.finalize_into(&mut vec![0u8; l - 1]), Err(NcError::InvalidLength));
+        assert_eq!(
+            f.finalize_into(&mut vec![0u8; l - 1]),
+            Err(NcError::InvalidLength)
+        );
         assert!(f.finalize().is_err());
     }
 }
@@ -362,7 +512,10 @@ fn hkdf_properties() {
             kdf_hkdf_extract(id, &[], &key[..50]).unwrap(),
             kdf_hkdf_extract(id, &vec![0u8; l], &key[..50]).unwrap()
         );
-        assert_eq!(kdf_hkdf_extract(id, &salt[..20], &[]).unwrap(), kdf_hmac(id, &salt[..20], &[]).unwrap());
+        assert_eq!(
+            kdf_hkdf_extract(id, &salt[..20], &[]).unwrap(),
+            kdf_hmac(id, &salt[..20], &[]).unwrap()
+        );
         // expand: T1 = HMAC(PRK, info | 1), T2 = HMAC(PRK, T1 | info | 2)
         let o = kdf_hkdf_expand(id, 2 * l, &prk, &info[..10]).unwrap();
         let t1 = kdf_hmac(id, &prk, &[&info[..10], &[1u8][..]].concat()).unwrap();
@@ -371,29 +524,68 @@ fn hkdf_properties() {
         // every length is a prefix of the maximal output; the maximum works, one more does not
         let full = kdf_hkdf_expand(id, max, &prk, &info[..30]).unwrap();
         for n in 0..=3 * l + 1 {
-            assert_eq!(kdf_hkdf_expand(id, n, &prk, &info[..30]).unwrap(), full[..n]);
+            assert_eq!(
+                kdf_hkdf_expand(id, n, &prk, &info[..30]).unwrap(),
+                full[..n]
+            );
         }
-        assert_eq!(kdf_hkdf_expand(id, max - 1, &prk, &info[..30]).unwrap(), full[..max - 1]);
-        assert_eq!(kdf_hkdf_expand(id, max + 1, &prk, &info[..30]), Err(NcError::InvalidLength));
-        assert_eq!(kdf_hkdf(id, max + 1, &salt[..20], &key[..50], &info[..30]), Err(NcError::InvalidLength));
+        assert_eq!(
+            kdf_hkdf_expand(id, max - 1, &prk, &info[..30]).unwrap(),
+            full[..max - 1]
+        );
+        assert_eq!(
+            kdf_hkdf_expand(id, max + 1, &prk, &info[..30]),
+            Err(NcError::InvalidLength)
+        );
+        assert_eq!(
+            kdf_hkdf(id, max + 1, &salt[..20], &key[..50], &info[..30]),
+            Err(NcError::InvalidLength)
+        );
         let mut buf = vec![0xEEu8; max + 1];
-        assert_eq!(kdf_hkdf_expand_into(id, &mut buf, &prk, &info[..30]), Err(NcError::InvalidLength));
+        assert_eq!(
+            kdf_hkdf_expand_into(id, &mut buf, &prk, &info[..30]),
+            Err(NcError::InvalidLength)
+        );
         assert!(buf.iter().all(|&b| b == 0xEE));
-        assert_eq!(kdf_hkdf_expand(id, usize::MAX, &prk, &info), Err(NcError::InvalidLength));
+        assert_eq!(
+            kdf_hkdf_expand(id, usize::MAX, &prk, &info),
+            Err(NcError::InvalidLength)
+        );
         // zero-length output; PRK shorter than HashLen refused, longer allowed
-        assert_eq!(kdf_hkdf_expand(id, 0, &prk, &info).unwrap(), Vec::<u8>::new());
-        assert_eq!(kdf_hkdf(id, 0, &salt, &key, &info).unwrap(), Vec::<u8>::new());
-        assert_eq!(kdf_hkdf_expand(id, 10, &prk[..l - 1], &info), Err(NcError::InvalidLength));
+        assert_eq!(
+            kdf_hkdf_expand(id, 0, &prk, &info).unwrap(),
+            Vec::<u8>::new()
+        );
+        assert_eq!(
+            kdf_hkdf(id, 0, &salt, &key, &info).unwrap(),
+            Vec::<u8>::new()
+        );
+        assert_eq!(
+            kdf_hkdf_expand(id, 10, &prk[..l - 1], &info),
+            Err(NcError::InvalidLength)
+        );
         assert!(kdf_hkdf_expand(id, 10, &key[..l + 9], &info).is_ok());
         // hkdf == extract + expand; every input matters
         let o1 = kdf_hkdf(id, 200, &salt[..20], &key[..50], &info[..30]).unwrap();
         assert_eq!(o1, kdf_hkdf_expand(id, 200, &prk, &info[..30]).unwrap());
-        assert_ne!(o1, kdf_hkdf(id, 200, &salt[..20], &key[..50], &info[..29]).unwrap());
-        assert_ne!(o1, kdf_hkdf(id, 200, &salt[..19], &key[..50], &info[..30]).unwrap());
-        assert_ne!(o1, kdf_hkdf(id, 200, &salt[..20], &key[..49], &info[..30]).unwrap());
+        assert_ne!(
+            o1,
+            kdf_hkdf(id, 200, &salt[..20], &key[..50], &info[..29]).unwrap()
+        );
+        assert_ne!(
+            o1,
+            kdf_hkdf(id, 200, &salt[..19], &key[..50], &info[..30]).unwrap()
+        );
+        assert_ne!(
+            o1,
+            kdf_hkdf(id, 200, &salt[..20], &key[..49], &info[..30]).unwrap()
+        );
         assert!(kdf_hkdf(id, 16, &[], &[], &[]).is_ok());
         let mut small = vec![0u8; l - 1];
-        assert_eq!(kdf_hkdf_extract_into(id, &mut small, &salt, &key), Err(NcError::InvalidLength));
+        assert_eq!(
+            kdf_hkdf_extract_into(id, &mut small, &salt, &key),
+            Err(NcError::InvalidLength)
+        );
     }
 }
 
@@ -402,12 +594,27 @@ fn xof_identifiers_are_refused() {
     for id in [HashId::Shake128, HashId::Shake256] {
         let mut buf = [0u8; 64];
         assert_eq!(kdf_hmac(id, b"k", b"m"), Err(NcError::Unsupported));
-        assert_eq!(kdf_hmac_into(id, &mut buf, b"k", b"m"), Err(NcError::Unsupported));
-        assert_eq!(kdf_hmac_verify(id, &buf[..32], b"k", b"m"), Err(NcError::Unsupported));
+        assert_eq!(
+            kdf_hmac_into(id, &mut buf, b"k", b"m"),
+            Err(NcError::Unsupported)
+        );
+        assert_eq!(
+            kdf_hmac_verify(id, &buf[..32], b"k", b"m"),
+            Err(NcError::Unsupported)
+        );
         assert!(matches!(Hmac::new(id, b"k"), Err(NcError::Unsupported)));
         assert_eq!(kdf_hkdf_extract(id, b"s", b"k"), Err(NcError::Unsupported));
-        assert_eq!(kdf_hkdf_expand(id, 16, &buf, b"i"), Err(NcError::Unsupported));
-        assert_eq!(kdf_hkdf(id, 16, b"s", b"k", b"i"), Err(NcError::Unsupported));
-        assert_eq!(kdf_hkdf_into(id, &mut buf, b"s", b"k", b"i"), Err(NcError::Unsupported));
+        assert_eq!(
+            kdf_hkdf_expand(id, 16, &buf, b"i"),
+            Err(NcError::Unsupported)
+        );
+        assert_eq!(
+            kdf_hkdf(id, 16, b"s", b"k", b"i"),
+            Err(NcError::Unsupported)
+        );
+        assert_eq!(
+            kdf_hkdf_into(id, &mut buf, b"s", b"k", b"i"),
+            Err(NcError::Unsupported)
+        );
     }
 }

@@ -19,20 +19,32 @@ fn read(name: &str) -> String {
 
 fn h32(s: &str) -> [u8; 32] {
     let v = hex::decode(s);
-    v.as_slice().try_into().unwrap_or_else(|_| panic!("not 32 bytes: {s}"))
+    v.as_slice()
+        .try_into()
+        .unwrap_or_else(|_| panic!("not 32 bytes: {s}"))
 }
 
 /// X25519(k, u) through the public function and both field implementations, which must agree.
 fn x(k: &[u8; 32], u: &[u8; 32]) -> [u8; 32] {
     let r = scalarmult(k, u).unwrap();
-    assert_eq!(scalarmult_fe64(k, u), r, "fe64 differs from the public function");
-    assert_eq!(scalarmult_fe32(k, u), r, "fe32 differs from the public function");
+    assert_eq!(
+        scalarmult_fe64(k, u),
+        r,
+        "fe64 differs from the public function"
+    );
+    assert_eq!(
+        scalarmult_fe32(k, u),
+        r,
+        "fe32 differs from the public function"
+    );
     r
 }
 
 #[test]
 fn rfc7748() {
-    let full = std::env::var("NC_FULL_KAT").map(|v| v == "1").unwrap_or(false);
+    let full = std::env::var("NC_FULL_KAT")
+        .map(|v| v == "1")
+        .unwrap_or(false);
     let (mut n_sm, mut n_it, mut n_skipped, mut n_dh) = (0, 0, 0, 0);
     let mut k = [0u8; 32];
     k[0] = 9;
@@ -59,12 +71,20 @@ fn rfc7748() {
                 }
                 while done < count {
                     // alternate the two field implementations along the chain
-                    let r = if done % 2 == 0 { scalarmult_fe64(&k, &u) } else { scalarmult_fe32(&k, &u) };
+                    let r = if done % 2 == 0 {
+                        scalarmult_fe64(&k, &u)
+                    } else {
+                        scalarmult_fe32(&k, &u)
+                    };
                     u = k;
                     k = r;
                     done += 1;
                 }
-                assert_eq!(k, h32(f[2]), "RFC 7748 5.2 iterated test, {count} iterations");
+                assert_eq!(
+                    k,
+                    h32(f[2]),
+                    "RFC 7748 5.2 iterated test, {count} iterations"
+                );
                 n_it += 1;
             }
             Some("dh") => {
@@ -126,14 +146,26 @@ fn wp_run(c: &WpCase, st: &mut WpStats) {
     // every case has a defined result (RFC 7748 defines the output for every input); the
     // flag says whether it is the all-zero value
     assert!(c.result_ok, "tcId {id}: unexpected result class");
-    assert_eq!(zero, has("ZeroSharedSecret"), "tcId {id}: flag and expected value disagree");
+    assert_eq!(
+        zero,
+        has("ZeroSharedSecret"),
+        "tcId {id}: flag and expected value disagree"
+    );
 
-    assert_eq!(shared_secret_raw(&sk, &pk).unwrap(), want, "tcId {id}: shared_secret_raw");
+    assert_eq!(
+        shared_secret_raw(&sk, &pk).unwrap(),
+        want,
+        "tcId {id}: shared_secret_raw"
+    );
     assert_eq!(x(&sk, &pk), want, "tcId {id}: scalarmult");
     assert_eq!(check_nonzero(&want), !zero, "tcId {id}: check_nonzero");
     let checked = shared_secret(&sk, &pk);
     if zero {
-        assert_eq!(checked, Err(NcError::InvalidInput), "tcId {id}: all-zero result must be rejected");
+        assert_eq!(
+            checked,
+            Err(NcError::InvalidInput),
+            "tcId {id}: all-zero result must be rejected"
+        );
     } else {
         assert_eq!(checked, Ok(want), "tcId {id}: shared_secret");
     }
@@ -162,7 +194,10 @@ fn wycheproof() {
                 wp_run(&c, &mut st);
             }
             let digits: String = line[p..].chars().filter(|c| c.is_ascii_digit()).collect();
-            cur = Some(WpCase { tcid: digits.parse().unwrap(), ..Default::default() });
+            cur = Some(WpCase {
+                tcid: digits.parse().unwrap(),
+                ..Default::default()
+            });
             in_flags = false;
         } else if let Some(c) = cur.as_mut() {
             if let Some(v) = value(line, "\"public\":") {
@@ -191,7 +226,10 @@ fn wycheproof() {
     assert_eq!(declared, 518);
     assert_eq!(st.total, declared);
     // counts of the pinned upstream file
-    assert_eq!((st.zero, st.low_order, st.non_canonical, st.twist), (31, 31, 19, 221));
+    assert_eq!(
+        (st.zero, st.low_order, st.non_canonical, st.twist),
+        (31, 31, 19, 221)
+    );
 }
 
 #[test]
@@ -208,7 +246,11 @@ fn crosscheck_selfgenerated() {
         assert_eq!(x(&k, &u), want, "crosscheck case {n} ({})", f[1]);
         if want == [0u8; 32] {
             nzero += 1;
-            assert_eq!(shared_secret(&k, &u), Err(NcError::InvalidInput), "case {n}");
+            assert_eq!(
+                shared_secret(&k, &u),
+                Err(NcError::InvalidInput),
+                "case {n}"
+            );
         } else {
             assert_eq!(shared_secret(&k, &u), Ok(want), "case {n}");
         }
@@ -231,7 +273,10 @@ fn xorshift_hook(seed: u64) {
 
 #[test]
 fn api_and_round_trip() {
-    assert_eq!((PUBLICKEYBYTES, SECRETKEYBYTES, BYTES, SCALARBYTES), (32, 32, 32, 32));
+    assert_eq!(
+        (PUBLICKEYBYTES, SECRETKEYBYTES, BYTES, SCALARBYTES),
+        (32, 32, 32, 32)
+    );
 
     // wrong lengths
     let good = [7u8; 32];
@@ -319,7 +364,11 @@ fn api_and_round_trip() {
             u = p;
             u[0] = 0xEC + (j - 2);
         }
-        assert_eq!(shared_secret(&k, &u), Err(NcError::InvalidInput), "low-order point {j}");
+        assert_eq!(
+            shared_secret(&k, &u),
+            Err(NcError::InvalidInput),
+            "low-order point {j}"
+        );
         assert_eq!(shared_secret_raw(&k, &u), Ok([0u8; 32]));
         assert_eq!(scalarmult(&k, &u), Ok([0u8; 32]));
     }
@@ -329,7 +378,10 @@ fn api_and_round_trip() {
     let (pk, sk) = keypair().unwrap();
     let (pk2, sk2) = keypair().unwrap();
     assert_ne!(sk, sk2);
-    assert_eq!(shared_secret(&sk, &pk2).unwrap(), shared_secret(&sk2, &pk).unwrap());
+    assert_eq!(
+        shared_secret(&sk, &pk2).unwrap(),
+        shared_secret(&sk2, &pk).unwrap()
+    );
 }
 
 #[test]

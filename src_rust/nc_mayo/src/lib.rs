@@ -66,17 +66,21 @@ macro_rules! mayo_set {
 
 mayo_set!(
     /// MAYO-1 (NIST level 1).
-    mayo_1, MAYO_1
+    mayo_1,
+    MAYO_1
 );
 mayo_set!(
     /// MAYO-2 (NIST level 1).
-    mayo_2, MAYO_2
+    mayo_2,
+    MAYO_2
 );
 mayo_set!(
     /// MAYO-3 (NIST level 3).
-    mayo_3, MAYO_3
+    mayo_3,
+    MAYO_3
 );
 mayo_set!(
     /// MAYO-5 (NIST level 5).
-    mayo_5, MAYO_5
+    mayo_5,
+    MAYO_5
 );

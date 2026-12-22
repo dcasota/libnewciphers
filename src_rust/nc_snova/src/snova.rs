@@ -43,15 +43,24 @@ macro_rules! snova_core {
 
 snova_core!(
     /// `l = 4`, `m1 = 5`: the level-I parameter sets.
-    l4m5, 4, 5, super::GF_S_L4
+    l4m5,
+    4,
+    5,
+    super::GF_S_L4
 );
 snova_core!(
     /// `l = 4`, `m1 = 7`: the level-III parameter sets.
-    l4m7, 4, 7, super::GF_S_L4
+    l4m7,
+    4,
+    7,
+    super::GF_S_L4
 );
 snova_core!(
     /// `l = 5`, `m1 = 6`: the level-V parameter sets.
-    l5m6, 5, 6, crate::abq::GF_S_L5
+    l5m6,
+    5,
+    6,
+    crate::abq::GF_S_L5
 );
 
 pub use l4m5::Params;

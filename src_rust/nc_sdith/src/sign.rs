@@ -33,7 +33,18 @@ fn layout(e: &Ext) -> SigLayout {
     let hash_piop = cz_pub + (e.degree - 1) * lb;
     let pow_ctr = hash_piop + 2 * lb;
     let end = pow_ctr + PROOFOW_CTR_REVEALED_BYTES;
-    SigLayout { salt, sibling_path, hidden_cmt, corr_u, cchk_u, in_pub, cz_pub, hash_piop, pow_ctr, end }
+    SigLayout {
+        salt,
+        sibling_path,
+        hidden_cmt,
+        corr_u,
+        cchk_u,
+        in_pub,
+        cz_pub,
+        hash_piop,
+        pow_ctr,
+        end,
+    }
 }
 
 /// Key generation from `2 * lambda / 8` entropy bytes (pk seed, then sk seed).
@@ -83,7 +94,10 @@ pub(crate) fn sign(e: &Ext, message: &[u8], sk: &[u8], entropy: &[u8]) -> Option
     {
         let (u0, rest) = u.split_at_mut(e.lslice);
         for i in 0..e.tau - 1 {
-            for (d, s) in rest[i * e.lslice..(i + 1) * e.lslice].iter_mut().zip(u0.iter()) {
+            for (d, s) in rest[i * e.lslice..(i + 1) * e.lslice]
+                .iter_mut()
+                .zip(u0.iter())
+            {
                 *d ^= *s;
             }
             let dst = lay.corr_u + i * e.lbyte;
@@ -143,14 +157,21 @@ pub(crate) fn sign(e: &Ext, message: &[u8], sk: &[u8], entropy: &[u8]) -> Option
     let mut inputs_f = vec![0u8; 2 * lb * num_inputs];
     for i in 0..num_inputs {
         inputs_f[2 * i * lb] = (sk_encoded[i >> 3] >> (i & 7)) & 1;
-        inputs_f[(2 * i + 1) * lb..(2 * i + 2) * lb].copy_from_slice(&v2[v_in + i * lb..v_in + (i + 1) * lb]);
+        inputs_f[(2 * i + 1) * lb..(2 * i + 2) * lb]
+            .copy_from_slice(&v2[v_in + i * lb..v_in + (i + 1) * lb]);
     }
     memzero(&mut u);
     memzero(&mut v2);
 
     let mut hash_lines = vec![0u8; 2 * lb];
     e.hash(
-        &[&[HASH_LINES_PREFIX], &hash_aux, &cchk_u, &cchk_res_v, &sig[lay.in_pub..lay.in_pub + in_pub_bytes]],
+        &[
+            &[HASH_LINES_PREFIX],
+            &hash_aux,
+            &cchk_u,
+            &cchk_res_v,
+            &sig[lay.in_pub..lay.in_pub + in_pub_bytes],
+        ],
         &mut hash_lines,
     );
     memzero(&mut cchk_res_v);
@@ -183,14 +204,27 @@ pub(crate) fn sign(e: &Ext, message: &[u8], sk: &[u8], entropy: &[u8]) -> Option
     // check-zero gate: publication of degree d-1 (the constant term of res_f is zero)
     let mut cz_pub_full = vec![0u8; e.degree * lb];
     for i in 0..e.degree {
-        f.store(&mut cz_pub_full[i * lb..], &Field::add(&rvp_f_cz[i], &res_f[i + 1]));
+        f.store(
+            &mut cz_pub_full[i * lb..],
+            &Field::add(&rvp_f_cz[i], &res_f[i + 1]),
+        );
     }
     wipe(&mut res_f);
     wipe(&mut rvp_f_cz);
     sig[lay.cz_pub..lay.cz_pub + (e.degree - 1) * lb].copy_from_slice(&cz_pub_full[lb..]);
 
     let mut hash_piop = vec![0u8; 2 * lb];
-    e.hash(&[&[HASH_PIOP_PREFIX], pkey_seed, pkey_y, &hash_lines, &cz_pub_full, message], &mut hash_piop);
+    e.hash(
+        &[
+            &[HASH_PIOP_PREFIX],
+            pkey_seed,
+            pkey_y,
+            &hash_lines,
+            &cz_pub_full,
+            message,
+        ],
+        &mut hash_piop,
+    );
     sig[lay.hash_piop..lay.hash_piop + 2 * lb].copy_from_slice(&hash_piop);
     // public: Fiat-Shamir challenge (round 3), written into the signature. The proof-of-work
     // grinding, delta0/delta1 and the hidden-leaf indexes of the GGM opening are all derived
@@ -275,9 +309,19 @@ pub(crate) fn verify(e: &Ext, sig: &[u8], message: &[u8], pk: &[u8]) -> bool {
     // ---- VOLE reconstruction ----
     let mut corr = vec![0u8; e.lslice * e.tau];
     for i in 0..e.tau - 1 {
-        corr[(i + 1) * e.lslice..(i + 1) * e.lslice + e.lbyte].copy_from_slice(&corr_u[i * e.lbyte..(i + 1) * e.lbyte]);
+        corr[(i + 1) * e.lslice..(i + 1) * e.lslice + e.lbyte]
+            .copy_from_slice(&corr_u[i * e.lbyte..(i + 1) * e.lbyte]);
     }
-    let (hash_com, q) = verifier_open(e, &mut corr, &hidden, hidden_cmt, sibling_path, topen, salt, &delta1);
+    let (hash_com, q) = verifier_open(
+        e,
+        &mut corr,
+        &hidden,
+        hidden_cmt,
+        sibling_path,
+        topen,
+        salt,
+        &delta1,
+    );
     let q2 = transpose(e, &q);
 
     let ncchk = e.num_cchk_pairs;
@@ -290,7 +334,10 @@ pub(crate) fn verify(e: &Ext, sig: &[u8], message: &[u8], pk: &[u8]) -> bool {
     let cmat = cchk_matrix(e, &hash_aux);
     let cchk_res_v = verifier_cchk(e, cchk_u, &q2, &cmat, &delta1);
     let mut hash_lines = vec![0u8; 2 * lb];
-    e.hash(&[&[HASH_LINES_PREFIX], &hash_aux, cchk_u, &cchk_res_v, in_pub], &mut hash_lines);
+    e.hash(
+        &[&[HASH_LINES_PREFIX], &hash_aux, cchk_u, &cchk_res_v, in_pub],
+        &mut hash_lines,
+    );
 
     // ---- PIOP (verifier side), evaluated at delta2 = 1 / delta1 ----
     let dm1 = e.degree - 1;
@@ -338,7 +385,17 @@ pub(crate) fn verify(e: &Ext, sig: &[u8], message: &[u8], pk: &[u8]) -> bool {
     cz_pub_full[lb..].copy_from_slice(cz_pub);
 
     let mut h = vec![0u8; 2 * lb];
-    e.hash(&[&[HASH_PIOP_PREFIX], pkey_seed, pkey_y, &hash_lines, &cz_pub_full, message], &mut h);
+    e.hash(
+        &[
+            &[HASH_PIOP_PREFIX],
+            pkey_seed,
+            pkey_y,
+            &hash_lines,
+            &cz_pub_full,
+            message,
+        ],
+        &mut h,
+    );
     // public data only: a plain comparison is fine (the C code uses memcmp)
     h.as_slice() == hash_piop
 }

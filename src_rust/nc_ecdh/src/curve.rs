@@ -37,7 +37,11 @@ struct Point<F: Field> {
 
 impl<F: Field> Point<F> {
     fn infinity() -> Self {
-        Point { x: F::ZERO, y: F::one(), z: F::ZERO }
+        Point {
+            x: F::ZERO,
+            y: F::one(),
+            z: F::ZERO,
+        }
     }
     fn wipe(&mut self) {
         self.x.wipe();
@@ -121,7 +125,11 @@ fn add<F: Field>(p: &Point<F>, q: &Point<F>, b: &F) -> Point<F> {
     for t in [&mut t0, &mut t1, &mut t2, &mut t3, &mut t4] {
         t.wipe();
     }
-    Point { x: x3, y: y3, z: z3 }
+    Point {
+        x: x3,
+        y: y3,
+        z: z3,
+    }
 }
 
 /// 2p for ANY point of the curve. RCB 2016, Algorithm 6.
@@ -163,13 +171,21 @@ fn double<F: Field>(p: &Point<F>, b: &F) -> Point<F> {
     for t in [&mut t0, &mut t1, &mut t2, &mut t3] {
         t.wipe();
     }
-    Point { x: x3, y: y3, z: z3 }
+    Point {
+        x: x3,
+        y: y3,
+        z: z3,
+    }
 }
 
 /// `table[index]`, index in 0..15 secret: every entry is read, the wanted one is kept by a mask
 /// that went through a value barrier (`ct_mask_u64`).
 fn table_select<F: Field>(table: &[Point<F>; 16], index: u8) -> Point<F> {
-    let mut r = Point { x: F::ZERO, y: F::ZERO, z: F::ZERO };
+    let mut r = Point {
+        x: F::ZERO,
+        y: F::ZERO,
+        z: F::ZERO,
+    };
     for (j, entry) in table.iter().enumerate() {
         let mask = ct_mask_u64(ct_is_zero_u64((j as u8 ^ index) as u64));
         r.x.or_masked(&entry.x, mask);
@@ -274,7 +290,11 @@ fn decode_public<F: Field>(c: &Params, b: &F, pk: &[u8]) -> Option<Point<F>> {
 /// `0x04 || X || Y` of d * G; d must already be known to be in [1, n-1].
 fn base_mult<F: Field>(c: &Params, d: &[u8]) -> Result<Vec<u8>, NcError> {
     let b = F::from_be(c.b);
-    let g = Point { x: F::from_be(c.gx), y: F::from_be(c.gy), z: F::one() };
+    let g = Point {
+        x: F::from_be(c.gx),
+        y: F::from_be(c.gy),
+        z: F::one(),
+    };
     let mut r = scalar_mult(d, &g, &b);
     let mut out = vec![0u8; 1 + 2 * c.flen];
     out[0] = 0x04;
@@ -314,8 +334,8 @@ pub(crate) fn keypair<F: Field>(c: &Params) -> Result<(Vec<u8>, Vec<u8>), NcErro
     let mut nm1 = [0u8; MAXF];
     nm1[..c.flen].copy_from_slice(c.n);
     nm1[c.flen - 1] -= 1; // n - 1 (n is odd)
-    // FIPS 186-5 A.2.2 / SP 800-56A Rev. 3 Sec. 5.6.1.2.2: c = len(n) random bits; if c > n - 2
-    // start again; d = c + 1.
+                          // FIPS 186-5 A.2.2 / SP 800-56A Rev. 3 Sec. 5.6.1.2.2: c = len(n) random bits; if c > n - 2
+                          // start again; d = c + 1.
     for _ in 0..KEYPAIR_MAX_TRIES {
         if let Err(e) = randombytes(&mut cand[..c.flen]) {
             memzero(&mut cand);
@@ -350,7 +370,11 @@ pub(crate) fn keypair<F: Field>(c: &Params) -> Result<(Vec<u8>, Vec<u8>), NcErro
     Err(NcError::Rng) // 64 rejected candidates in a row: the generator is broken
 }
 
-pub(crate) fn shared_secret<F: Field>(c: &Params, sk: &[u8], peer_pk: &[u8]) -> Result<Vec<u8>, NcError> {
+pub(crate) fn shared_secret<F: Field>(
+    c: &Params,
+    sk: &[u8],
+    peer_pk: &[u8],
+) -> Result<Vec<u8>, NcError> {
     if sk.len() != c.flen || peer_pk.len() != 1 + 2 * c.flen {
         return Err(NcError::InvalidLength);
     }

@@ -63,14 +63,20 @@ impl DeriveHash {
 }
 
 /// The `info` octets of [`derive`] (public).
-pub fn derive_info(purpose: &[u8], key_id: &[u8], epoch: u64, outlen: usize) -> Result<Vec<u8>, NcError> {
+pub fn derive_info(
+    purpose: &[u8],
+    key_id: &[u8],
+    epoch: u64,
+    outlen: usize,
+) -> Result<Vec<u8>, NcError> {
     if purpose.is_empty() || purpose.len() > MAX_PURPOSEBYTES || key_id.len() > MAX_KEYIDBYTES {
         return Err(NcError::InvalidLength);
     }
     if outlen == 0 || outlen as u64 > 0xffff_ffff {
         return Err(NcError::InvalidLength);
     }
-    let mut info = Vec::with_capacity(1 + LABEL.len() + 1 + 2 + purpose.len() + 2 + key_id.len() + 12);
+    let mut info =
+        Vec::with_capacity(1 + LABEL.len() + 1 + 2 + purpose.len() + 2 + key_id.len() + 12);
     info.push(LABEL.len() as u8);
     info.extend_from_slice(LABEL);
     info.push(VERSION);
@@ -86,7 +92,14 @@ pub fn derive_info(purpose: &[u8], key_id: &[u8], epoch: u64, outlen: usize) -> 
 /// Subkey of `outlen` bytes (1 .. 255 * HashLen) for `purpose` (1..255 bytes), `key_id`
 /// (0..255 bytes) and `epoch` (generation number) from `master` (32..1024 bytes of full
 /// entropy).
-pub fn derive(hash: DeriveHash, master: &[u8], purpose: &[u8], key_id: &[u8], epoch: u64, outlen: usize) -> Result<Secret, NcError> {
+pub fn derive(
+    hash: DeriveHash,
+    master: &[u8],
+    purpose: &[u8],
+    key_id: &[u8],
+    epoch: u64,
+    outlen: usize,
+) -> Result<Secret, NcError> {
     let (id, hlen) = hash.id();
     if master.len() < MIN_MASTERBYTES || master.len() > MAX_MASTERBYTES {
         return Err(NcError::InvalidLength);

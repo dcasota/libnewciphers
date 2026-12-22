@@ -181,13 +181,29 @@ pub fn signature_from_bytes_checked(sig: &mut Signature, enc: &[u8]) -> bool {
 pub fn signature_to_bytes(enc: &mut [u8], sig: &Signature) {
     let mut pos = fp2_to_bytes(enc, &sig.E_aux_A);
 
-    encode_digits(&mut enc[pos..], &sig.mat_Bchall_can_to_B_chall[0][0], RESPONSE_BYTES);
+    encode_digits(
+        &mut enc[pos..],
+        &sig.mat_Bchall_can_to_B_chall[0][0],
+        RESPONSE_BYTES,
+    );
     pos += RESPONSE_BYTES;
-    encode_digits(&mut enc[pos..], &sig.mat_Bchall_can_to_B_chall[0][1], RESPONSE_BYTES);
+    encode_digits(
+        &mut enc[pos..],
+        &sig.mat_Bchall_can_to_B_chall[0][1],
+        RESPONSE_BYTES,
+    );
     pos += RESPONSE_BYTES;
-    encode_digits(&mut enc[pos..], &sig.mat_Bchall_can_to_B_chall[1][0], RESPONSE_BYTES);
+    encode_digits(
+        &mut enc[pos..],
+        &sig.mat_Bchall_can_to_B_chall[1][0],
+        RESPONSE_BYTES,
+    );
     pos += RESPONSE_BYTES;
-    encode_digits(&mut enc[pos..], &sig.mat_Bchall_can_to_B_chall[1][1], RESPONSE_BYTES);
+    encode_digits(
+        &mut enc[pos..],
+        &sig.mat_Bchall_can_to_B_chall[1][1],
+        RESPONSE_BYTES,
+    );
     pos += RESPONSE_BYTES;
 
     encode_digits(&mut enc[pos..], &sig.chall_coeff, CHALLENGE_BYTES);
@@ -202,16 +218,41 @@ pub fn signature_to_bytes(enc: &mut [u8], sig: &Signature) {
 pub fn signature_from_bytes(sig: &mut Signature, enc: &[u8]) {
     let mut pos = fp2_from_bytes(&mut sig.E_aux_A, enc);
 
-    decode_digits(&mut sig.mat_Bchall_can_to_B_chall[0][0], &enc[pos..], RESPONSE_BYTES, NWORDS_ORDER);
+    decode_digits(
+        &mut sig.mat_Bchall_can_to_B_chall[0][0],
+        &enc[pos..],
+        RESPONSE_BYTES,
+        NWORDS_ORDER,
+    );
     pos += RESPONSE_BYTES;
-    decode_digits(&mut sig.mat_Bchall_can_to_B_chall[0][1], &enc[pos..], RESPONSE_BYTES, NWORDS_ORDER);
+    decode_digits(
+        &mut sig.mat_Bchall_can_to_B_chall[0][1],
+        &enc[pos..],
+        RESPONSE_BYTES,
+        NWORDS_ORDER,
+    );
     pos += RESPONSE_BYTES;
-    decode_digits(&mut sig.mat_Bchall_can_to_B_chall[1][0], &enc[pos..], RESPONSE_BYTES, NWORDS_ORDER);
+    decode_digits(
+        &mut sig.mat_Bchall_can_to_B_chall[1][0],
+        &enc[pos..],
+        RESPONSE_BYTES,
+        NWORDS_ORDER,
+    );
     pos += RESPONSE_BYTES;
-    decode_digits(&mut sig.mat_Bchall_can_to_B_chall[1][1], &enc[pos..], RESPONSE_BYTES, NWORDS_ORDER);
+    decode_digits(
+        &mut sig.mat_Bchall_can_to_B_chall[1][1],
+        &enc[pos..],
+        RESPONSE_BYTES,
+        NWORDS_ORDER,
+    );
     pos += RESPONSE_BYTES;
 
-    decode_digits(&mut sig.chall_coeff, &enc[pos..], CHALLENGE_BYTES, NWORDS_ORDER);
+    decode_digits(
+        &mut sig.chall_coeff,
+        &enc[pos..],
+        CHALLENGE_BYTES,
+        NWORDS_ORDER,
+    );
     pos += CHALLENGE_BYTES;
 
     sig.hint_aux = enc[pos];
@@ -239,7 +280,10 @@ fn check_canonical_basis_change_matrix(sig: &Signature) -> i32 {
     let mut normal = false;
     for i in 0..2 {
         for j in 0..2 {
-            let tmp = scal_copy_bits(&sig.mat_Bchall_can_to_B_chall[i][j], (NWORDS_ORDER * 64) as i32);
+            let tmp = scal_copy_bits(
+                &sig.mat_Bchall_can_to_B_chall[i][j],
+                (NWORDS_ORDER * 64) as i32,
+            );
             // (tmp is never negative)
             if scal_cmp(&tmp, &bound) >= 0 {
                 return 0;
@@ -261,7 +305,12 @@ fn check_canonical_basis_change_matrix(sig: &Signature) -> i32 {
 }
 
 // Compute the 2^n isogeny from the signature with kernel P + [chall_coeff]Q and store the codomain in E_chall
-fn compute_challenge_verify(E_chall: &mut EcCurve, sig: &Signature, Epk: &EcCurve, hint_pk: u8) -> i32 {
+fn compute_challenge_verify(
+    E_chall: &mut EcCurve,
+    sig: &Signature,
+    Epk: &EcCurve,
+    hint_pk: u8,
+) -> i32 {
     let mut bas_EA = EcBasis::default();
     let mut phi_chall = EcIsogEven::default();
 
@@ -270,14 +319,28 @@ fn compute_challenge_verify(E_chall: &mut EcCurve, sig: &Signature, Epk: &EcCurv
     phi_chall.length = (CHALLENGE_BITS + EC_EXTRA_TORSION) as u32;
 
     // Compute the basis from the supplied hint
-    if ec_curve_to_basis_2f_from_hint(&mut bas_EA, &mut phi_chall.curve, (CHALLENGE_BITS + EC_EXTRA_TORSION) as i32, hint_pk) == 0 {
+    if ec_curve_to_basis_2f_from_hint(
+        &mut bas_EA,
+        &mut phi_chall.curve,
+        (CHALLENGE_BITS + EC_EXTRA_TORSION) as i32,
+        hint_pk,
+    ) == 0
+    {
         // canonical
         return 0;
     }
 
     // recovering the exact challenge
     {
-        if ec_ladder3pt(&mut phi_chall.kernel, &sig.chall_coeff, &bas_EA.P, &bas_EA.Q, &bas_EA.PmQ, &phi_chall.curve) == 0 {
+        if ec_ladder3pt(
+            &mut phi_chall.kernel,
+            &sig.chall_coeff,
+            &bas_EA.P,
+            &bas_EA.Q,
+            &bas_EA.PmQ,
+            &phi_chall.curve,
+        ) == 0
+        {
             return 0;
         };
     }
@@ -296,7 +359,12 @@ fn compute_challenge_verify(E_chall: &mut EcCurve, sig: &Signature, Epk: &EcCurv
 //   assumed that the elements are already cannonical representatives modulo
 //   2^f; this is ensured by calling check_canonical_basis_change_matrix() at
 //   the beginning of protocols_verify().
-fn matrix_scalar_application_even_basis(bas: &mut EcBasis, E: &mut EcCurve, mat: &ScalarMtx2x2, f: i32) -> i32 {
+fn matrix_scalar_application_even_basis(
+    bas: &mut EcBasis,
+    E: &mut EcCurve,
+    mat: &ScalarMtx2x2,
+    f: i32,
+) -> i32 {
     let tmp_bas = *bas;
 
     // For a matrix [[a, c], [b, d]] we compute:
@@ -322,11 +390,23 @@ fn challenge_and_aux_basis_verify(
     E_aux: &mut EcCurve,
     sig: &Signature,
 ) -> i32 {
-    if ec_curve_to_basis_2f_from_hint(B_chall_can, E_chall, (RESPONSE_BITS + HD_EXTRA_TORSION) as i32, sig.hint_chall) == 0 {
+    if ec_curve_to_basis_2f_from_hint(
+        B_chall_can,
+        E_chall,
+        (RESPONSE_BITS + HD_EXTRA_TORSION) as i32,
+        sig.hint_chall,
+    ) == 0
+    {
         return 0;
     }
 
-    if ec_curve_to_basis_2f_from_hint(B_aux_can, E_aux, (RESPONSE_BITS + HD_EXTRA_TORSION) as i32, sig.hint_aux) == 0 {
+    if ec_curve_to_basis_2f_from_hint(
+        B_aux_can,
+        E_aux,
+        (RESPONSE_BITS + HD_EXTRA_TORSION) as i32,
+        sig.hint_aux,
+    ) == 0
+    {
         return 0;
     }
 
@@ -361,8 +441,14 @@ fn compute_commitment_curve_verify(
     // computing the isogeny
     let mut codomain = ThetaCoupleCurve::default();
 
-    let codomain_splits =
-        theta_chain_compute_and_eval_verify(RESPONSE_BITS as u16, &mut EchallxEaux, &dim_two_ker, &mut codomain, &mut [], 0);
+    let codomain_splits = theta_chain_compute_and_eval_verify(
+        RESPONSE_BITS as u16,
+        &mut EchallxEaux,
+        &dim_two_ker,
+        &mut codomain,
+        &mut [],
+        0,
+    );
 
     // computing the commitment curve
     // its always the first one because of our (2^n,2^n)-isogeny formulae
@@ -401,7 +487,14 @@ pub fn protocols_verify(sig: &mut Signature, pk: &PublicKey, m: &[u8]) -> i32 {
     let mut B_chall_can = EcBasis::default();
     let mut B_aux_can = EcBasis::default();
 
-    if challenge_and_aux_basis_verify(&mut B_chall_can, &mut B_aux_can, &mut E_chall, &mut E_aux, sig) == 0 {
+    if challenge_and_aux_basis_verify(
+        &mut B_chall_can,
+        &mut B_aux_can,
+        &mut E_chall,
+        &mut E_aux,
+        sig,
+    ) == 0
+    {
         return 0;
     }
 
@@ -409,7 +502,8 @@ pub fn protocols_verify(sig: &mut Signature, pk: &PublicKey, m: &[u8]) -> i32 {
     // The supplied signature did not compute an isogeny between eliptic products and so definitely is an invalid
     // signature.
     let mut E_com = EcCurve::default();
-    if compute_commitment_curve_verify(&mut E_com, &B_chall_can, &B_aux_can, &E_chall, &E_aux) == 0 {
+    if compute_commitment_curve_verify(&mut E_com, &B_chall_can, &B_aux_can, &E_chall, &E_aux) == 0
+    {
         return 0;
     }
 
@@ -444,7 +538,8 @@ pub fn sqisign_verify(sig: &[u8], msg: &[u8], pk: &[u8]) -> bool {
     // Strict decoding: upstream ignored the canonicity flag of fp2_decode, so a public key or signature
     // with a coordinate >= p was accepted with that coordinate silently replaced by 0. Honest
     // encodings are always canonical; non-canonical ones are rejected.
-    if !public_key_from_bytes_checked(&mut pkt, pk) || !signature_from_bytes_checked(&mut sigt, sig) {
+    if !public_key_from_bytes_checked(&mut pkt, pk) || !signature_from_bytes_checked(&mut sigt, sig)
+    {
         return false;
     }
 
@@ -465,6 +560,6 @@ pub fn sqisign_open(sm: &[u8], pk: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod diff_tests;
+#[cfg(test)]
+mod tests;

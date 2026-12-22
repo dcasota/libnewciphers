@@ -5,7 +5,15 @@
 //! places (`xDBLMUL`, `ec_biscalar_mul_verif`, `fp2_dlog_2e`); here they are replaced by a private
 //! fixed-width unsigned integer (`scalar.rs`) with identical values, so this layer does not depend on
 //! the `mp` layer.
-#![allow(non_snake_case, clippy::too_many_arguments, unused_assignments, unused_parens, unused_mut, unused_variables, clippy::needless_return)]
+#![allow(
+    non_snake_case,
+    clippy::too_many_arguments,
+    unused_assignments,
+    unused_parens,
+    unused_mut,
+    unused_variables,
+    clippy::needless_return
+)]
 
 use super::gf::*;
 
@@ -165,6 +173,3 @@ pub fn test_basis_order_twof(B: &EcBasis, E: &EcCurve, t: i32) -> u32 {
     let check_PmQ = test_point_order_twof(&B.PmQ, E, t);
     check_P & check_Q & check_PmQ
 }
-
-
-

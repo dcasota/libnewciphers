@@ -11,7 +11,11 @@ type Rec = HashMap<String, String>;
 /// "name = value" records separated by blank lines; '#' and '[' lines are skipped; a line
 /// without '=' (CAVP "FAIL") is a field with an empty value.
 fn records(name: &str) -> Vec<Rec> {
-    let path = format!("{}/../../tests/kat/aead/{}", env!("CARGO_MANIFEST_DIR"), name);
+    let path = format!(
+        "{}/../../tests/kat/aead/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        name
+    );
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot open {path}: {e}"));
     let mut out = Vec::new();
     let mut cur = Rec::new();
@@ -42,7 +46,14 @@ fn h(r: &Rec, k: &str) -> Vec<u8> {
 }
 
 fn gcm_check(r: &Rec) {
-    let (key, iv, aad, pt, ct, tag) = (h(r, "Key"), h(r, "IV"), h(r, "AAD"), h(r, "PT"), h(r, "CT"), h(r, "Tag"));
+    let (key, iv, aad, pt, ct, tag) = (
+        h(r, "Key"),
+        h(r, "IV"),
+        h(r, "AAD"),
+        h(r, "PT"),
+        h(r, "CT"),
+        h(r, "Tag"),
+    );
     let mut out = vec![0u8; pt.len()];
     let mut otag = vec![0u8; tag.len()];
     aead_aes_gcm_encrypt_iv(&key, &iv, &aad, &pt, &mut out, &mut otag).unwrap();
@@ -79,7 +90,13 @@ fn gcm_cavp_decrypt() {
         assert_eq!(recs.len(), 1125);
         let mut nfail = 0;
         for r in &recs {
-            let (key, iv, aad, ct, tag) = (h(r, "Key"), h(r, "IV"), h(r, "AAD"), h(r, "CT"), h(r, "Tag"));
+            let (key, iv, aad, ct, tag) = (
+                h(r, "Key"),
+                h(r, "IV"),
+                h(r, "AAD"),
+                h(r, "CT"),
+                h(r, "Tag"),
+            );
             let mut out = vec![0xA5u8; ct.len()];
             let res = aead_aes_gcm_decrypt_iv(&key, &iv, &aad, &ct, &mut out, &tag);
             if r.contains_key("FAIL") {
@@ -108,7 +125,14 @@ fn wycheproof_aes_gcm() {
     assert_eq!(recs.len(), 316);
     let (mut nv, mut ni) = (0, 0);
     for r in &recs {
-        let (key, iv, aad, msg, ct, tag) = (h(r, "key"), h(r, "iv"), h(r, "aad"), h(r, "msg"), h(r, "ct"), h(r, "tag"));
+        let (key, iv, aad, msg, ct, tag) = (
+            h(r, "key"),
+            h(r, "iv"),
+            h(r, "aad"),
+            h(r, "msg"),
+            h(r, "ct"),
+            h(r, "tag"),
+        );
         let mut out = vec![0xA5u8; ct.len()];
         let res = aead_aes_gcm_decrypt_iv(&key, &iv, &aad, &ct, &mut out, &tag);
         match r["result"].as_str() {
@@ -156,24 +180,48 @@ fn rfc8439_vectors() {
                 assert_eq!(data, h(r, "In"));
             }
             "poly1305" => {
-                assert_eq!(aead_poly1305(&key, &h(r, "In")).unwrap().to_vec(), h(r, "Tag"), "{}", r["Section"]);
+                assert_eq!(
+                    aead_poly1305(&key, &h(r, "In")).unwrap().to_vec(),
+                    h(r, "Tag"),
+                    "{}",
+                    r["Section"]
+                );
             }
             "aead" => {
-                let (nonce, aad, pt, ct, tag) = (h(r, "Nonce"), h(r, "AAD"), h(r, "PT"), h(r, "CT"), h(r, "Tag"));
+                let (nonce, aad, pt, ct, tag) = (
+                    h(r, "Nonce"),
+                    h(r, "AAD"),
+                    h(r, "PT"),
+                    h(r, "CT"),
+                    h(r, "Tag"),
+                );
                 let mut out = vec![0u8; pt.len()];
                 let mut otag = [0u8; 16];
-                aead_chacha20_poly1305_encrypt(&key, &nonce, &aad, &pt, &mut out, &mut otag).unwrap();
+                aead_chacha20_poly1305_encrypt(&key, &nonce, &aad, &pt, &mut out, &mut otag)
+                    .unwrap();
                 assert_eq!((&out, &otag.to_vec()), (&ct, &tag));
                 aead_chacha20_poly1305_decrypt(&key, &nonce, &aad, &ct, &mut out, &tag).unwrap();
                 assert_eq!(out, pt);
                 let sealed = aead_chacha20_poly1305_seal(&key, &nonce, &aad, &pt).unwrap();
                 assert_eq!(sealed, [ct, tag].concat());
-                assert_eq!(aead_chacha20_poly1305_open(&key, &nonce, &aad, &sealed).unwrap(), pt);
+                assert_eq!(
+                    aead_chacha20_poly1305_open(&key, &nonce, &aad, &sealed).unwrap(),
+                    pt
+                );
             }
             other => panic!("unknown type {other}"),
         }
     }
-    assert_eq!((per["block"], per["encrypt"], per["poly1305"], per["keygen"], per["aead"]), (6, 4, 12, 4, 2));
+    assert_eq!(
+        (
+            per["block"],
+            per["encrypt"],
+            per["poly1305"],
+            per["keygen"],
+            per["aead"]
+        ),
+        (6, 4, 12, 4, 2)
+    );
 }
 
 #[test]
@@ -182,7 +230,14 @@ fn wycheproof_chacha20_poly1305() {
     assert_eq!(recs.len(), 325);
     let (mut nv, mut ni) = (0, 0);
     for r in &recs {
-        let (key, iv, aad, msg, ct, tag) = (h(r, "key"), h(r, "iv"), h(r, "aad"), h(r, "msg"), h(r, "ct"), h(r, "tag"));
+        let (key, iv, aad, msg, ct, tag) = (
+            h(r, "key"),
+            h(r, "iv"),
+            h(r, "aad"),
+            h(r, "msg"),
+            h(r, "ct"),
+            h(r, "tag"),
+        );
         let mut out = vec![0xA5u8; ct.len()];
         let res = aead_chacha20_poly1305_decrypt(&key, &iv, &aad, &ct, &mut out, &tag);
         match r["result"].as_str() {
@@ -200,7 +255,10 @@ fn wycheproof_chacha20_poly1305() {
                 assert!(out.iter().all(|&b| b == 0));
                 if iv.len() != 12 {
                     let mut otag = [0u8; 16];
-                    assert!(aead_chacha20_poly1305_encrypt(&key, &iv, &aad, &msg, &mut out, &mut otag).is_err());
+                    assert!(aead_chacha20_poly1305_encrypt(
+                        &key, &iv, &aad, &msg, &mut out, &mut otag
+                    )
+                    .is_err());
                 }
             }
             other => panic!("unexpected result {other}"),
@@ -210,11 +268,19 @@ fn wycheproof_chacha20_poly1305() {
 }
 
 fn wrap(kwp: bool, k: &[u8], p: &[u8]) -> Result<Vec<u8>, NcError> {
-    if kwp { aead_aes_kwp_wrap(k, p) } else { aead_aes_kw_wrap(k, p) }
+    if kwp {
+        aead_aes_kwp_wrap(k, p)
+    } else {
+        aead_aes_kw_wrap(k, p)
+    }
 }
 
 fn unwrap(kwp: bool, k: &[u8], c: &[u8]) -> Result<Vec<u8>, NcError> {
-    if kwp { aead_aes_kwp_unwrap(k, c) } else { aead_aes_kw_unwrap(k, c) }
+    if kwp {
+        aead_aes_kwp_unwrap(k, c)
+    } else {
+        aead_aes_kw_unwrap(k, c)
+    }
 }
 
 #[test]
@@ -261,9 +327,10 @@ fn kw_cavp() {
 
 #[test]
 fn kw_wycheproof() {
-    for (name, kwp, total, counts) in
-        [("wycheproof_aes_wrap_test.txt", false, 165, (36, 126, 3)), ("wycheproof_aes_kwp_test.txt", true, 254, (77, 177, 0))]
-    {
+    for (name, kwp, total, counts) in [
+        ("wycheproof_aes_wrap_test.txt", false, 165, (36, 126, 3)),
+        ("wycheproof_aes_kwp_test.txt", true, 254, (77, 177, 0)),
+    ] {
         let recs = records(name);
         assert_eq!(recs.len(), total);
         let (mut nv, mut ni, mut na) = (0, 0, 0);
@@ -307,7 +374,9 @@ fn fill(n: usize, seed: u32) -> Vec<u8> {
 
 #[test]
 fn round_trips() {
-    for len in [0usize, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1000] {
+    for len in [
+        0usize, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1000,
+    ] {
         let pt = fill(len, len as u32);
         let nonce = fill(12, 7 + len as u32);
         let aad = fill(len * 7 % 41, 99 + len as u32);
@@ -350,7 +419,10 @@ fn round_trips() {
         assert_eq!(sealed, [data.clone(), tag.to_vec()].concat());
         aead_chacha20_poly1305_decrypt_in_place(&key, &nonce, &aad, &mut data, &tag).unwrap();
         assert_eq!(data, pt);
-        assert_eq!(aead_chacha20_poly1305_open(&key, &nonce, &aad, &sealed).unwrap(), pt);
+        assert_eq!(
+            aead_chacha20_poly1305_open(&key, &nonce, &aad, &sealed).unwrap(),
+            pt
+        );
     }
 }
 
@@ -397,29 +469,44 @@ fn tamper() {
     let mut sealed = aead_aes_gcm_seal(&key, &nonce, &aad, &pt).unwrap();
     for i in 0..sealed.len() {
         sealed[i] ^= 4;
-        assert_eq!(aead_aes_gcm_open(&key, &nonce, &aad, &sealed), Err(NcError::VerificationFailed));
+        assert_eq!(
+            aead_aes_gcm_open(&key, &nonce, &aad, &sealed),
+            Err(NcError::VerificationFailed)
+        );
         sealed[i] ^= 4;
     }
     let mut sealed = aead_chacha20_poly1305_seal(&key, &nonce, &aad, &pt).unwrap();
     for i in 0..8 * sealed.len() {
         sealed[i / 8] ^= 1 << (i % 8);
-        assert_eq!(aead_chacha20_poly1305_open(&key, &nonce, &aad, &sealed), Err(NcError::VerificationFailed));
+        assert_eq!(
+            aead_chacha20_poly1305_open(&key, &nonce, &aad, &sealed),
+            Err(NcError::VerificationFailed)
+        );
         sealed[i / 8] ^= 1 << (i % 8);
     }
     for i in 0..aad.len() {
         aad[i] ^= 1;
         let mut d = sealed[..45].to_vec();
-        assert!(aead_chacha20_poly1305_decrypt_in_place(&key, &nonce, &aad, &mut d, &sealed[45..]).is_err());
+        assert!(
+            aead_chacha20_poly1305_decrypt_in_place(&key, &nonce, &aad, &mut d, &sealed[45..])
+                .is_err()
+        );
         assert!(d.iter().all(|&b| b == 0));
         aad[i] ^= 1;
     }
-    assert_eq!(aead_chacha20_poly1305_open(&key, &nonce, &aad, &sealed).unwrap(), pt);
+    assert_eq!(
+        aead_chacha20_poly1305_open(&key, &nonce, &aad, &sealed).unwrap(),
+        pt
+    );
     // key wrap: every bit of a wrapped key
     for kl in [16usize, 24, 32] {
         let mut c = aead_aes_kw_wrap(&key[..kl], &pt[..40]).unwrap();
         for i in 0..8 * c.len() {
             c[i / 8] ^= 1 << (i % 8);
-            assert_eq!(aead_aes_kw_unwrap(&key[..kl], &c), Err(NcError::VerificationFailed));
+            assert_eq!(
+                aead_aes_kw_unwrap(&key[..kl], &c),
+                Err(NcError::VerificationFailed)
+            );
             c[i / 8] ^= 1 << (i % 8);
         }
         assert!(aead_aes_kwp_unwrap(&key[..kl], &c).is_err()); // KW is not KWP
@@ -427,7 +514,10 @@ fn tamper() {
             let mut c = aead_aes_kwp_wrap(&key[..kl], &pt[..n]).unwrap();
             for i in 0..8 * c.len() {
                 c[i / 8] ^= 1 << (i % 8);
-                assert_eq!(aead_aes_kwp_unwrap(&key[..kl], &c), Err(NcError::VerificationFailed));
+                assert_eq!(
+                    aead_aes_kwp_unwrap(&key[..kl], &c),
+                    Err(NcError::VerificationFailed)
+                );
                 c[i / 8] ^= 1 << (i % 8);
             }
             if c.len() >= 24 {
@@ -444,40 +534,82 @@ fn parameter_checks() {
     let mut t = [0u8; 16];
     let e = Err(NcError::InvalidLength);
     for kl in [0usize, 1, 15, 17, 23, 25, 31] {
-        assert_eq!(aead_aes_gcm_encrypt(&k[..kl], &n, &[], &buf[..16], &mut o, &mut t), e);
-        assert_eq!(aead_aes_gcm_decrypt(&k[..kl], &n, &[], &buf[..16], &mut o, &t), e);
+        assert_eq!(
+            aead_aes_gcm_encrypt(&k[..kl], &n, &[], &buf[..16], &mut o, &mut t),
+            e
+        );
+        assert_eq!(
+            aead_aes_gcm_decrypt(&k[..kl], &n, &[], &buf[..16], &mut o, &t),
+            e
+        );
         assert!(aead_aes_kw_wrap(&k[..kl], &buf[..16]).is_err());
         assert!(aead_aes_kw_unwrap(&k[..kl], &buf[..24]).is_err());
         assert!(aead_aes_kwp_wrap(&k[..kl], &buf[..16]).is_err());
         assert!(aead_aes_kwp_unwrap(&k[..kl], &buf[..24]).is_err());
-        assert_eq!(aead_chacha20_poly1305_encrypt(&k[..kl], &n, &[], &buf[..16], &mut o, &mut t), e);
+        assert_eq!(
+            aead_chacha20_poly1305_encrypt(&k[..kl], &n, &[], &buf[..16], &mut o, &mut t),
+            e
+        );
         assert!(aead_chacha20_xor(&k[..kl], &n, 0, &mut o).is_err());
         assert!(aead_poly1305(&k[..kl], &buf).is_err());
     }
     for tl in [0usize, 1, 4, 8, 11, 17, 32] {
         let mut tag = vec![0u8; tl];
-        assert_eq!(aead_aes_gcm_encrypt(&k, &n, &[], &buf[..16], &mut o, &mut tag), e);
-        assert_eq!(aead_aes_gcm_decrypt(&k, &n, &[], &buf[..16], &mut o, &tag), e);
+        assert_eq!(
+            aead_aes_gcm_encrypt(&k, &n, &[], &buf[..16], &mut o, &mut tag),
+            e
+        );
+        assert_eq!(
+            aead_aes_gcm_decrypt(&k, &n, &[], &buf[..16], &mut o, &tag),
+            e
+        );
         if tl != 16 {
-            assert_eq!(aead_chacha20_poly1305_encrypt(&k, &n, &[], &buf[..16], &mut o, &mut tag), e);
-            assert_eq!(aead_chacha20_poly1305_decrypt(&k, &n, &[], &buf[..16], &mut o, &tag), e);
+            assert_eq!(
+                aead_chacha20_poly1305_encrypt(&k, &n, &[], &buf[..16], &mut o, &mut tag),
+                e
+            );
+            assert_eq!(
+                aead_chacha20_poly1305_decrypt(&k, &n, &[], &buf[..16], &mut o, &tag),
+                e
+            );
         }
     }
     for nl in [0usize, 8, 11, 13, 16, 24] {
         let nonce = vec![0u8; nl];
-        assert_eq!(aead_aes_gcm_encrypt(&k, &nonce, &[], &buf[..16], &mut o, &mut t), e);
-        assert_eq!(aead_aes_gcm_decrypt(&k, &nonce, &[], &buf[..16], &mut o, &t), e);
+        assert_eq!(
+            aead_aes_gcm_encrypt(&k, &nonce, &[], &buf[..16], &mut o, &mut t),
+            e
+        );
+        assert_eq!(
+            aead_aes_gcm_decrypt(&k, &nonce, &[], &buf[..16], &mut o, &t),
+            e
+        );
         assert!(aead_aes_gcm_seal(&k, &nonce, &[], &buf).is_err());
         assert!(aead_aes_gcm_open(&k, &nonce, &[], &buf).is_err());
-        assert_eq!(aead_chacha20_poly1305_encrypt(&k, &nonce, &[], &buf[..16], &mut o, &mut t), e);
+        assert_eq!(
+            aead_chacha20_poly1305_encrypt(&k, &nonce, &[], &buf[..16], &mut o, &mut t),
+            e
+        );
         assert!(aead_chacha20_poly1305_seal(&k, &nonce, &[], &buf).is_err());
         assert!(aead_chacha20_poly1305_open(&k, &nonce, &[], &buf).is_err());
         assert!(aead_chacha20_xor(&k, &nonce, 0, &mut o).is_err());
     }
-    assert_eq!(aead_aes_gcm_encrypt_iv(&k, &[], &[], &buf[..16], &mut o, &mut t), e); // empty IV
-    assert_eq!(aead_aes_gcm_encrypt(&k, &n, &[], &buf[..15], &mut o, &mut t), e); // ct.len() != pt.len()
-    assert_eq!(aead_aes_gcm_open(&k, &n, &[], &buf[..15]), Err(NcError::InvalidLength));
-    assert_eq!(aead_chacha20_poly1305_open(&k, &n, &[], &buf[..15]), Err(NcError::InvalidLength));
+    assert_eq!(
+        aead_aes_gcm_encrypt_iv(&k, &[], &[], &buf[..16], &mut o, &mut t),
+        e
+    ); // empty IV
+    assert_eq!(
+        aead_aes_gcm_encrypt(&k, &n, &[], &buf[..15], &mut o, &mut t),
+        e
+    ); // ct.len() != pt.len()
+    assert_eq!(
+        aead_aes_gcm_open(&k, &n, &[], &buf[..15]),
+        Err(NcError::InvalidLength)
+    );
+    assert_eq!(
+        aead_chacha20_poly1305_open(&k, &n, &[], &buf[..15]),
+        Err(NcError::InvalidLength)
+    );
     // empty message
     aead_aes_gcm_encrypt(&k, &n, &[], &[], &mut [], &mut t).unwrap();
     aead_aes_gcm_decrypt(&k, &n, &[], &[], &mut [], &t).unwrap();
@@ -512,7 +644,10 @@ fn nonce_generators() {
     g.count = 0x0102_0304_0506_0708;
     assert_eq!(g.next().unwrap()[4..], [1, 2, 3, 4, 5, 6, 7, 8]);
     g.count = NONCE_MAX_DETERMINISTIC - 1;
-    assert_eq!(g.next().unwrap()[4..], [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe]);
+    assert_eq!(
+        g.next().unwrap()[4..],
+        [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe]
+    );
     assert_eq!(g.next(), Err(NcError::InvalidInput));
     assert_eq!(g.next(), Err(NcError::InvalidInput));
     assert_eq!(g.count, NONCE_MAX_DETERMINISTIC);
@@ -532,7 +667,9 @@ fn nonce_generators() {
         if calls == 2 {
             return Err(NcError::Rng);
         }
-        buf.iter_mut().enumerate().for_each(|(i, b)| *b = 0x40 + calls + i as u8);
+        buf.iter_mut()
+            .enumerate()
+            .for_each(|(i, b)| *b = 0x40 + calls + i as u8);
         Ok(())
     })));
     let mut g = NonceGen::init_random();

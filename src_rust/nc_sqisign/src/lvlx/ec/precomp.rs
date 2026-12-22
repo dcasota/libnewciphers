@@ -16,7 +16,10 @@ pub const CURVE_WITH_ENDOMORPHISMS_ACTION_OFFSET: usize = EC_CURVE_WORDS + EC_BA
 
 /// Rebuilds an `ec_point_t` (x, z) from `EC_POINT_WORDS` words of a generated table.
 pub fn ec_point_from_words(w: &[u64]) -> EcPoint {
-    EcPoint { x: Fp2::from_words(&w[..2 * NWORDS_FIELD]), z: Fp2::from_words(&w[2 * NWORDS_FIELD..4 * NWORDS_FIELD]) }
+    EcPoint {
+        x: Fp2::from_words(&w[..2 * NWORDS_FIELD]),
+        z: Fp2::from_words(&w[2 * NWORDS_FIELD..4 * NWORDS_FIELD]),
+    }
 }
 
 /// Rebuilds an `ec_curve_t` from `EC_CURVE_WORDS` words of a generated table.
@@ -46,7 +49,9 @@ pub fn CURVE_E0() -> EcCurve {
 
 /// C: `BASIS_EVEN` (`CURVE_WITH_ENDOMORPHISMS.basis_even`).
 pub fn BASIS_EVEN() -> EcBasis {
-    ec_basis_from_words(&params::CURVE_WITH_ENDOMORPHISMS[EC_CURVE_WORDS..EC_CURVE_WORDS + EC_BASIS_WORDS])
+    ec_basis_from_words(
+        &params::CURVE_WITH_ENDOMORPHISMS[EC_CURVE_WORDS..EC_CURVE_WORDS + EC_BASIS_WORDS],
+    )
 }
 
 /// C: `BASIS_E0_PX` as a field element (lower-case name: `params::BASIS_E0_PX` is the raw word table).

@@ -28,9 +28,22 @@ fn same(a: &[u8], b: &[u8]) -> Result<(), NcError> {
 }
 
 #[allow(dead_code)]
-fn shape<'a>(k: &PrivateKey<'a>, seed_len: usize, sk_len: usize, pk_len: usize) -> Result<(Option<&'a [u8]>, Option<&'a [u8]>), NcError> {
-    let seed = if matches!(k.form, Form::Seed | Form::Both) { Some(k.seed.ok_or(NcError::InvalidInput)?) } else { None };
-    let key = if k.form != Form::Seed { Some(k.key.ok_or(NcError::InvalidInput)?) } else { None };
+fn shape<'a>(
+    k: &PrivateKey<'a>,
+    seed_len: usize,
+    sk_len: usize,
+    pk_len: usize,
+) -> Result<(Option<&'a [u8]>, Option<&'a [u8]>), NcError> {
+    let seed = if matches!(k.form, Form::Seed | Form::Both) {
+        Some(k.seed.ok_or(NcError::InvalidInput)?)
+    } else {
+        None
+    };
+    let key = if k.form != Form::Seed {
+        Some(k.key.ok_or(NcError::InvalidInput)?)
+    } else {
+        None
+    };
     if seed.map_or(false, |s| s.len() != seed_len)
         || key.map_or(false, |s| s.len() != sk_len)
         || k.public.map_or(false, |s| s.len() != pk_len)

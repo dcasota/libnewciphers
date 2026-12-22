@@ -9,7 +9,11 @@
 //! Calling convention: outputs first as `&mut`, inputs as `&`. Where C passes the same object as
 //! output and input, the caller copies the input first (`let t = a; ibz_add(&mut a, &t, &b);`).
 #![allow(non_snake_case)]
-#![allow(clippy::needless_range_loop, clippy::too_many_arguments, clippy::many_single_char_names)]
+#![allow(
+    clippy::needless_range_loop,
+    clippy::too_many_arguments,
+    clippy::many_single_char_names
+)]
 
 use super::params::IBZ_NLIMBS;
 
@@ -38,7 +42,10 @@ impl Default for Ibz {
     /// The value C `ibz_init` produces: 0 with `bitlen == 1`.
     #[inline]
     fn default() -> Self {
-        Ibz { bitlen: 1, limbs: [0; IBZ_NLIMBS] }
+        Ibz {
+            bitlen: 1,
+            limbs: [0; IBZ_NLIMBS],
+        }
     }
 }
 
@@ -51,7 +58,10 @@ impl Ibz {
             limbs[i] = w[1 + i];
             i += 1;
         }
-        Ibz { bitlen: w[0] as i32, limbs }
+        Ibz {
+            bitlen: w[0] as i32,
+            limbs,
+        }
     }
 
     /// Number of `u64` words `from_words` consumes.

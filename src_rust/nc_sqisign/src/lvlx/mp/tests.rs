@@ -44,7 +44,10 @@ struct T {
 }
 
 fn z() -> Ibz {
-    Ibz { bitlen: 1, limbs: [0; IBZ_NLIMBS] }
+    Ibz {
+        bitlen: 1,
+        limbs: [0; IBZ_NLIMBS],
+    }
 }
 
 impl T {
@@ -177,7 +180,9 @@ fn to_spint(a: &mut Spint, x: &Ibz) {
     }
 }
 
-const WEIGHTS: [i32; 28] = [3, 4, 2, 3, 8, 6, 8, 5, 8, 2, 2, 4, 6, 3, 2, 3, 2, 3, 1, 4, 4, 4, 4, 2, 2, 2, 4, 3];
+const WEIGHTS: [i32; 28] = [
+    3, 4, 2, 3, 8, 6, 8, 5, 8, 2, 2, 4, 6, 3, 2, 3, 2, 3, 1, 4, 4, 4, 4, 2, 2, 2, 4, 3,
+];
 
 fn one_case(t_: &mut T, op: i32) {
     let mut a = z();
@@ -666,7 +671,11 @@ fn one_case(t_: &mut T, op: i32) {
             t_.gen(&mut a, m, false);
             let m = t_.mb();
             t_.gen(&mut b, m, false);
-            let rb = if t_.rnd(2) != 0 { imin(imax(a.bitlen, b.bitlen) + 1, CAP) } else { 1 + t_.rnd(CAP) };
+            let rb = if t_.rnd(2) != 0 {
+                imin(imax(a.bitlen, b.bitlen) + 1, CAP)
+            } else {
+                1 + t_.rnd(CAP)
+            };
             ibz_add_and_set_bound(&mut c, &a, &b, rb);
             t_.hi(&c);
             let mut k = t_.rng() as u32 as i32;
@@ -676,10 +685,18 @@ fn one_case(t_: &mut T, op: i32) {
             if t_.rnd(3) == 0 {
                 k = t_.rnd(5) - 2;
             }
-            let rb = if t_.rnd(2) != 0 { imin(a.bitlen + 32, CAP) } else { 1 + t_.rnd(CAP) };
+            let rb = if t_.rnd(2) != 0 {
+                imin(a.bitlen + 32, CAP)
+            } else {
+                1 + t_.rnd(CAP)
+            };
             ibz_mul_by_int_and_set_bound(&mut d, &a, k, rb);
             t_.hi(&d);
-            let rb = if t_.rnd(2) != 0 { imin(imax(a.bitlen, 32) + 1, CAP) } else { 1 + t_.rnd(CAP) };
+            let rb = if t_.rnd(2) != 0 {
+                imin(imax(a.bitlen, 32) + 1, CAP)
+            } else {
+                1 + t_.rnd(CAP)
+            };
             ibz_add_int_and_set_bound(&mut e, &a, k, rb);
             t_.hi(&e);
         }
@@ -834,7 +851,11 @@ fn one_case(t_: &mut T, op: i32) {
             t_.hs(ct_max0(x as i32));
             t_.hw(ct_mask(x & 1));
             t_.hw(ct_mask(x));
-            t_.hs(ct_select32((x & 1) as i32, (x >> 8) as i32, (y >> 8) as i32));
+            t_.hs(ct_select32(
+                (x & 1) as i32,
+                (x >> 8) as i32,
+                (y >> 8) as i32,
+            ));
             t_.hs(ct_max(x as i32, y as i32));
             t_.hs(ct_min(x as i32, y as i32));
             t_.hw(ct_select_u32((x & 1) as u32, (x >> 8) as u32, (y >> 8) as u32) as u64);
@@ -876,9 +897,16 @@ fn one_case(t_: &mut T, op: i32) {
 
 #[test]
 fn mp_differential_vs_c() {
-    let path = format!("{}/tests/data/mp_{}.txt", env!("CARGO_MANIFEST_DIR"), VARIANT);
+    let path = format!(
+        "{}/tests/data/mp_{}.txt",
+        env!("CARGO_MANIFEST_DIR"),
+        VARIANT
+    );
     let text = std::fs::read_to_string(&path).expect("vector file");
-    let trace: i64 = std::env::var("MP_TRACE").ok().and_then(|s| s.parse().ok()).unwrap_or(-1);
+    let trace: i64 = std::env::var("MP_TRACE")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(-1);
 
     let mut seed = [0u8; 48];
     for i in 0..48 {
@@ -886,7 +914,12 @@ fn mp_differential_vs_c() {
     }
     nc_common::set_randombytes_nist_drbg(&seed);
     prng_seed().expect("prng_seed");
-    let mut t_ = T { s: 0x9E3779B97F4A7C15, h: 0, trace: false, dom: PrngDomain::unseeded() };
+    let mut t_ = T {
+        s: 0x9E3779B97F4A7C15,
+        h: 0,
+        trace: false,
+        dom: PrngDomain::unseeded(),
+    };
     assert_eq!(t_.dom.seed(DS_RESPONSE_DOMAIN), 0);
 
     let total: i32 = WEIGHTS.iter().sum();
@@ -907,7 +940,11 @@ fn mp_differential_vs_c() {
         t_.trace = n as i64 == trace;
         one_case(&mut t_, op as i32);
         assert_eq!(op as i32, c_op, "case {}: op stream out of sync", n);
-        assert_eq!(t_.h, c_hash, "case {} (op {}): result differs from C", n, op);
+        assert_eq!(
+            t_.h, c_hash,
+            "case {} (op {}): result differs from C",
+            n, op
+        );
         ncases += 1;
         per_op[op] += 1;
     }
@@ -958,7 +995,10 @@ fn mp_string_edge_cases() {
     assert_eq!(ibz_convert_to_str(&ibz_const_zero(), &mut s, 10), -1);
     assert_eq!(s, "0");
     // the hex constants of the level parse (used by the quaternion layer)
-    assert_eq!(ibz_set_from_str(&mut x, super::super::params::QUAT_SQRT_P_HEX, 16), -1);
+    assert_eq!(
+        ibz_set_from_str(&mut x, super::super::params::QUAT_SQRT_P_HEX, 16),
+        -1
+    );
     assert_eq!(ibz_convert_to_str(&x, &mut s, 16), -1);
     assert_eq!(s, super::super::params::QUAT_SQRT_P_HEX);
 }
@@ -994,7 +1034,10 @@ fn fault_flag() {
     ibz_div(&mut q, &mut r, &big, &IBZ_CONST_THREE);
     ibz_mod(&mut r, &big, &IBZ_CONST_THREE);
     assert_eq!(ibz_legendre(&IBZ_CONST_TWO, &IBZ_CONST_THREE), -1);
-    assert!(!ibz_fault_get(), "in-range operations must not set the fault flag");
+    assert!(
+        !ibz_fault_get(),
+        "in-range operations must not set the fault flag"
+    );
 
     // every violation sets it
     let check = |name: &str, f: &dyn Fn()| {
@@ -1080,10 +1123,16 @@ fn fault_flag() {
     assert!(prng_seed().is_ok());
     let mut dom = PrngDomain::unseeded();
     assert_eq!(dom.seed(DS_RESPONSE_DOMAIN), 0);
-    assert_eq!(ibz_rand_interval_with_domain(&mut r, &IBZ_CONST_THREE, &IBZ_CONST_ONE, &mut dom), 0);
+    assert_eq!(
+        ibz_rand_interval_with_domain(&mut r, &IBZ_CONST_THREE, &IBZ_CONST_ONE, &mut dom),
+        0
+    );
     assert!(ibz_fault_get());
     ibz_fault_clear();
-    assert_eq!(ibz_rand_interval_with_domain(&mut r, &IBZ_CONST_ONE, &IBZ_CONST_THREE, &mut dom), -1);
+    assert_eq!(
+        ibz_rand_interval_with_domain(&mut r, &IBZ_CONST_ONE, &IBZ_CONST_THREE, &mut dom),
+        -1
+    );
     assert!(!ibz_fault_get());
     crate::prng::prng_clear();
 }

@@ -84,16 +84,26 @@ struct File {
 }
 
 fn put(map: &mut Fields, key: &str, value: &str, wh: &str) {
-    assert!(map.insert(key.to_string(), value.to_string()).is_none(), "{wh}: repeated key {key}");
+    assert!(
+        map.insert(key.to_string(), value.to_string()).is_none(),
+        "{wh}: repeated key {key}"
+    );
 }
 
 /// Reads a record file written by `tools/wycheproof/convert_mlkem_mldsa.py`. A key that has
 /// no line is absent from the map; an empty value is an empty string. Anything unexpected
 /// (unknown key, test outside a group, count that does not match) is a panic.
 fn read_file(name: &str, group_keys: &[&str], test_hex: &[&str]) -> File {
-    let path = format!("{}/../../tests/kat/mlkem/{}", env!("CARGO_MANIFEST_DIR"), name);
+    let path = format!(
+        "{}/../../tests/kat/mlkem/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        name
+    );
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
-    let mut file = File { head: Fields::new(), groups: Vec::new() };
+    let mut file = File {
+        head: Fields::new(),
+        groups: Vec::new(),
+    };
     let mut test: Option<Fields> = None;
     for (i, line) in text.split('\n').enumerate() {
         let wh = format!("{name} line {}", i + 1);
@@ -101,16 +111,29 @@ fn read_file(name: &str, group_keys: &[&str], test_hex: &[&str]) -> File {
             continue;
         }
         if line == "end" {
-            let t = test.take().unwrap_or_else(|| panic!("{wh}: 'end' outside a test"));
+            let t = test
+                .take()
+                .unwrap_or_else(|| panic!("{wh}: 'end' outside a test"));
             file.groups.last_mut().unwrap().tests.push(t);
             continue;
         }
-        let (key, value) = line.split_once(" = ").unwrap_or_else(|| panic!("{wh}: not a 'key = value' line"));
+        let (key, value) = line
+            .split_once(" = ")
+            .unwrap_or_else(|| panic!("{wh}: not a 'key = value' line"));
         if key == "group" {
-            assert!(test.is_none() && value == (file.groups.len() + 1).to_string(), "{wh}: unexpected group line");
-            file.groups.push(Group { fields: Fields::new(), tests: Vec::new() });
+            assert!(
+                test.is_none() && value == (file.groups.len() + 1).to_string(),
+                "{wh}: unexpected group line"
+            );
+            file.groups.push(Group {
+                fields: Fields::new(),
+                tests: Vec::new(),
+            });
         } else if key == "tcId" {
-            assert!(test.is_none() && !file.groups.is_empty(), "{wh}: unexpected tcId line");
+            assert!(
+                test.is_none() && !file.groups.is_empty(),
+                "{wh}: unexpected tcId line"
+            );
             let mut t = Fields::new();
             put(&mut t, key, value, &wh);
             test = Some(t);
@@ -119,20 +142,31 @@ fn read_file(name: &str, group_keys: &[&str], test_hex: &[&str]) -> File {
             assert!(known, "{wh}: unknown test key {key}");
             put(t, key, value, &wh);
         } else if let Some(g) = file.groups.last_mut() {
-            let known = ["type", "source", "parameterSet", "tests"].contains(&key) || group_keys.contains(&key);
+            let known = ["type", "source", "parameterSet", "tests"].contains(&key)
+                || group_keys.contains(&key);
             assert!(known, "{wh}: unknown group key {key}");
             put(&mut g.fields, key, value, &wh);
         } else if key == "note" {
             // one line per flag description; not used by the test
         } else {
-            assert!(["algorithm", "schema", "numberOfTests", "groups"].contains(&key), "{wh}: unknown file key {key}");
+            assert!(
+                ["algorithm", "schema", "numberOfTests", "groups"].contains(&key),
+                "{wh}: unknown file key {key}"
+            );
             put(&mut file.head, key, value, &wh);
         }
     }
     assert!(test.is_none(), "{name}: the last test has no 'end'");
-    assert_eq!(file.head["groups"], file.groups.len().to_string(), "{name}: 'groups'");
+    assert_eq!(
+        file.head["groups"],
+        file.groups.len().to_string(),
+        "{name}: 'groups'"
+    );
     for g in &file.groups {
-        assert!(!g.tests.is_empty() && g.fields["tests"] == g.tests.len().to_string(), "{name}: 'tests' of a group");
+        assert!(
+            !g.tests.is_empty() && g.fields["tests"] == g.tests.len().to_string(),
+            "{name}: 'tests' of a group"
+        );
     }
     file
 }
@@ -175,7 +209,10 @@ fn run_file(p: &Ps, part: &str, kind: &str, total: usize, run: Run) -> BTreeMap<
         assert_eq!(g.fields["parameterSet"], p.name, "{name}");
         for t in &g.tests {
             let wh = format!("{name} tcId {}", t["tcId"]);
-            assert!(seen.insert(t["tcId"].parse::<u32>().expect("tcId")), "{wh}: repeated tcId");
+            assert!(
+                seen.insert(t["tcId"].parse::<u32>().expect("tcId")),
+                "{wh}: repeated tcId"
+            );
             for flag in t["flags"].split(',').filter(|f| !f.is_empty()) {
                 assert!(FLAGS.contains(&flag), "{wh}: unknown flag {flag}");
             }
@@ -191,7 +228,10 @@ fn run_file(p: &Ps, part: &str, kind: &str, total: usize, run: Run) -> BTreeMap<
     let na = counts.get(&NaSeedLength).copied().unwrap_or(0);
     let all: usize = counts.values().sum();
     assert_eq!(all, total, "{name}: tests run + not applicable");
-    println!("Wycheproof {name}: {total} tests, {} run, {na} not applicable {counts:?}", all - na);
+    println!(
+        "Wycheproof {name}: {total} tests, {} run, {na} not applicable {counts:?}",
+        all - na
+    );
     counts
 }
 
@@ -201,27 +241,41 @@ fn expect(counts: BTreeMap<Outcome, usize>, want: &[(Outcome, usize)]) {
 
 /// `mlkem_*_keygen_seed_test`: ML-KEM.KeyGen_internal(d, z).
 fn keygen(p: &Ps, t: &Fields, valid: bool, wh: &str) -> Outcome {
-    assert!(valid && t.len() == 3 + 3 + usize::from(t.contains_key("comment")), "{wh}: unexpected fields");
-    let seed: [u8; 64] = need(t, "seed", wh).try_into().unwrap_or_else(|_| panic!("{wh}: seed length"));
+    assert!(
+        valid && t.len() == 3 + 3 + usize::from(t.contains_key("comment")),
+        "{wh}: unexpected fields"
+    );
+    let seed: [u8; 64] = need(t, "seed", wh)
+        .try_into()
+        .unwrap_or_else(|_| panic!("{wh}: seed length"));
     let (pk, sk) = (p.keypair_derand)(&seed).unwrap();
     assert_eq!(pk, need(t, "ek", wh), "{wh}: ek mismatch");
     assert_eq!(sk, need(t, "dk", wh), "{wh}: dk mismatch");
-    assert!((p.check_pk)(&pk).is_ok() && (p.check_sk)(&sk).is_ok(), "{wh}");
+    assert!(
+        (p.check_pk)(&pk).is_ok() && (p.check_sk)(&sk).is_ok(),
+        "{wh}"
+    );
     Valid
 }
 
 /// `mlkem_*_encaps_test`: ML-KEM.Encaps_internal(ek, m) and the checks on ek.
 fn encaps(p: &Ps, t: &Fields, valid: bool, wh: &str) -> Outcome {
     let (ek, c, k) = (need(t, "ek", wh), need(t, "c", wh), need(t, "K", wh));
-    let m: [u8; 32] = need(t, "m", wh).try_into().unwrap_or_else(|_| panic!("{wh}: m length"));
+    let m: [u8; 32] = need(t, "m", wh)
+        .try_into()
+        .unwrap_or_else(|_| panic!("{wh}: m length"));
     if valid {
         assert!((p.check_pk)(&ek).is_ok(), "{wh}: check_pk");
-        let (ct, ss) = (p.encaps_derand)(&ek, &m).unwrap_or_else(|e| panic!("{wh}: encaps_derand: {e:?}"));
+        let (ct, ss) =
+            (p.encaps_derand)(&ek, &m).unwrap_or_else(|e| panic!("{wh}: encaps_derand: {e:?}"));
         assert_eq!(ct, c, "{wh}: c mismatch");
         assert_eq!(ss, k, "{wh}: K mismatch");
         return Valid;
     }
-    assert!(c.is_empty() && k.is_empty(), "{wh}: invalid test with an expected output");
+    assert!(
+        c.is_empty() && k.is_empty(),
+        "{wh}: invalid test with an expected output"
+    );
     // a wrong length is the FIPS 203 7.2 type check, a coefficient that is not reduced the
     // modulus check
     let (err, outcome) = if ek.len() != p.pklen {
@@ -230,7 +284,11 @@ fn encaps(p: &Ps, t: &Fields, valid: bool, wh: &str) -> Outcome {
         (NcError::InvalidInput, BadEkModulus)
     };
     assert_eq!((p.check_pk)(&ek), Err(err), "{wh}: check_pk");
-    assert_eq!((p.encaps_derand)(&ek, &m).err(), Some(err), "{wh}: encaps_derand");
+    assert_eq!(
+        (p.encaps_derand)(&ek, &m).err(),
+        Some(err),
+        "{wh}: encaps_derand"
+    );
     assert_eq!((p.encaps)(&ek).err(), Some(err), "{wh}: encaps");
     outcome
 }
@@ -242,7 +300,10 @@ fn decaps(p: &Ps, t: &Fields, valid: bool, wh: &str) -> Outcome {
         assert!(k.is_empty(), "{wh}: invalid test with an expected output");
     }
     let Ok(seed) = <[u8; 64]>::try_from(seed) else {
-        assert!(!valid && c.len() == p.ctlen, "{wh}: seed length in a test that is not marked so");
+        assert!(
+            !valid && c.len() == p.ctlen,
+            "{wh}: seed length in a test that is not marked so"
+        );
         return NaSeedLength;
     };
     let (pk, sk) = (p.keypair_derand)(&seed).unwrap();
@@ -253,7 +314,11 @@ fn decaps(p: &Ps, t: &Fields, valid: bool, wh: &str) -> Outcome {
         return Valid;
     }
     assert_ne!(c.len(), p.ctlen, "{wh}: invalid for an unknown reason");
-    assert_eq!((p.decaps)(&c, &sk), Err(NcError::InvalidLength), "{wh}: decaps");
+    assert_eq!(
+        (p.decaps)(&c, &sk),
+        Err(NcError::InvalidLength),
+        "{wh}: decaps"
+    );
     BadCtLength
 }
 
@@ -263,35 +328,69 @@ fn semi_expanded(p: &Ps, t: &Fields, valid: bool, wh: &str) -> Outcome {
     assert_eq!(ek.len(), p.pklen, "{wh}: ek length");
     if valid {
         assert!((p.check_sk)(&dk).is_ok(), "{wh}: check_sk");
-        assert_eq!(&dk[p.sklen - 64 - p.pklen..p.sklen - 64], &ek[..], "{wh}: dk does not embed ek");
-        assert_eq!((p.decaps)(&c, &dk), Ok(need(t, "K", wh)), "{wh}: K mismatch");
+        assert_eq!(
+            &dk[p.sklen - 64 - p.pklen..p.sklen - 64],
+            &ek[..],
+            "{wh}: dk does not embed ek"
+        );
+        assert_eq!(
+            (p.decaps)(&c, &dk),
+            Ok(need(t, "K", wh)),
+            "{wh}: K mismatch"
+        );
         return Valid;
     }
-    assert!(!t.contains_key("K"), "{wh}: invalid test with an expected output");
+    assert!(
+        !t.contains_key("K"),
+        "{wh}: invalid test with an expected output"
+    );
     let flags = t["flags"].as_str();
     if dk.len() != p.sklen {
         assert_eq!(flags, "IncorrectDecapsulationKeyLength", "{wh}");
-        assert_eq!((p.check_sk)(&dk), Err(NcError::InvalidLength), "{wh}: check_sk");
-        assert_eq!((p.decaps)(&c, &dk), Err(NcError::InvalidLength), "{wh}: decaps");
+        assert_eq!(
+            (p.check_sk)(&dk),
+            Err(NcError::InvalidLength),
+            "{wh}: check_sk"
+        );
+        assert_eq!(
+            (p.decaps)(&c, &dk),
+            Err(NcError::InvalidLength),
+            "{wh}: decaps"
+        );
         return BadDkLength;
     }
     if c.len() != p.ctlen {
         assert_eq!(flags, "IncorrectCiphertextLength", "{wh}");
         assert!((p.check_sk)(&dk).is_ok(), "{wh}: check_sk");
-        assert_eq!((p.decaps)(&c, &dk), Err(NcError::InvalidLength), "{wh}: decaps");
+        assert_eq!(
+            (p.decaps)(&c, &dk),
+            Err(NcError::InvalidLength),
+            "{wh}: decaps"
+        );
         return BadCtLength;
     }
     // H(ek) does not match the embedded ek: the FIPS 203 7.3 hash check
     assert_eq!(flags, "InvalidDecapsulationKey", "{wh}");
-    assert_eq!((p.check_sk)(&dk), Err(NcError::InvalidInput), "{wh}: check_sk");
-    assert_eq!((p.decaps)(&c, &dk), Err(NcError::InvalidInput), "{wh}: decaps");
+    assert_eq!(
+        (p.check_sk)(&dk),
+        Err(NcError::InvalidInput),
+        "{wh}: check_sk"
+    );
+    assert_eq!(
+        (p.decaps)(&c, &dk),
+        Err(NcError::InvalidInput),
+        "{wh}: decaps"
+    );
     BadDkHash
 }
 
 #[test]
 fn wycheproof_keygen_seed() {
     for p in sets().iter() {
-        expect(run_file(p, "keygen_seed_", "MLKEMKeyGen", 100, keygen), &[(Valid, 100)]);
+        expect(
+            run_file(p, "keygen_seed_", "MLKEMKeyGen", 100, keygen),
+            &[(Valid, 100)],
+        );
     }
 }
 
@@ -319,8 +418,19 @@ fn wycheproof_decaps() {
 fn wycheproof_semi_expanded_decaps() {
     for p in sets().iter() {
         expect(
-            run_file(p, "semi_expanded_decaps_", "MLKEMDecapsValidationTest", 9, semi_expanded),
-            &[(Valid, 3), (BadCtLength, 2), (BadDkLength, 2), (BadDkHash, 2)],
+            run_file(
+                p,
+                "semi_expanded_decaps_",
+                "MLKEMDecapsValidationTest",
+                9,
+                semi_expanded,
+            ),
+            &[
+                (Valid, 3),
+                (BadCtLength, 2),
+                (BadDkLength, 2),
+                (BadDkHash, 2),
+            ],
         );
     }
 }

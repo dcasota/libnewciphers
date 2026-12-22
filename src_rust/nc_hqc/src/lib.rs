@@ -120,12 +120,16 @@ pub mod testing {
 
     /// The computed table `alpha_ij_pow`, row by row.
     pub fn alpha_ij_pow(level: u8) -> Vec<u16> {
-        crate::reed_solomon::tables(params(level)).alpha_ij_pow.concat()
+        crate::reed_solomon::tables(params(level))
+            .alpha_ij_pow
+            .concat()
     }
 
     /// The computed table `eval_alpha_pow`, row by row.
     pub fn eval_alpha_pow(level: u8) -> Vec<u8> {
-        crate::reed_solomon::tables(params(level)).eval_alpha_pow.concat()
+        crate::reed_solomon::tables(params(level))
+            .eval_alpha_pow
+            .concat()
     }
 
     /// GF(2^8) multiplication and inversion.

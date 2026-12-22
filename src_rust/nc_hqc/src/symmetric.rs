@@ -27,7 +27,11 @@ pub(crate) fn xof_init_dom_sep(seed: &[u8], domain_separator: u8) -> Shake256 {
 }
 
 /// G: SHA3-512(H(ek) || m || salt || 0).
-pub(crate) fn hash_g(hash_ek_kem: &[u8; SEED_BYTES], m: &[u8], salt: &[u8; SALT_BYTES]) -> [u8; 64] {
+pub(crate) fn hash_g(
+    hash_ek_kem: &[u8; SEED_BYTES],
+    m: &[u8],
+    salt: &[u8; SALT_BYTES],
+) -> [u8; 64] {
     let mut c = Sha3_512::new();
     c.update(hash_ek_kem);
     c.update(m);
@@ -54,7 +58,13 @@ pub(crate) fn hash_i(seed: &[u8; SEED_BYTES]) -> [u8; 64] {
 
 /// J: SHA3-256(H(ek) || sigma || u || v || salt || 3); `u_v` is the serialized `u || v`, i.e.
 /// the first VEC_N_SIZE_BYTES + VEC_N1N2_SIZE_BYTES bytes of the ciphertext.
-pub(crate) fn hash_j(p: &Params, hash_ek_kem: &[u8; SEED_BYTES], sigma: &[u8], u_v: &[u8], salt: &[u8; SALT_BYTES]) -> [u8; 32] {
+pub(crate) fn hash_j(
+    p: &Params,
+    hash_ek_kem: &[u8; SEED_BYTES],
+    sigma: &[u8],
+    u_v: &[u8],
+    salt: &[u8; SALT_BYTES],
+) -> [u8; 32] {
     debug_assert_eq!(u_v.len(), p.vec_n_bytes() + p.vec_n1n2_bytes());
     let mut c = Sha3_256::new();
     c.update(hash_ek_kem);

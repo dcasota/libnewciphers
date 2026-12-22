@@ -109,11 +109,15 @@ impl Params {
     }
     /// Correlated-Trees: size of the opening of one repetition.
     pub const fn ct_chunk(&self) -> usize {
-        self.nb_evals_log * self.seed() + self.digest() + (self.x_bytes() - self.seed()) + self.alpha_bytes()
+        self.nb_evals_log * self.seed()
+            + self.digest()
+            + (self.x_bytes() - self.seed())
+            + self.alpha_bytes()
     }
     pub const fn opening_bytes(&self) -> usize {
         if self.ot {
-            self.t_open * self.seed() + self.tau * (self.digest() + self.x_bytes() + self.alpha_bytes())
+            self.t_open * self.seed()
+                + self.tau * (self.digest() + self.x_bytes() + self.alpha_bytes())
         } else {
             self.tau * self.ct_chunk()
         }
@@ -123,39 +127,201 @@ impl Params {
     }
 }
 
-pub const CAT1_GF16_FAST_CT: Params =
-    Params { sec: 128, base_log: 4, ext_log: 8, n: 64, tau: 17, nb_evals_log: 8, w: 9, ot: false, t_open: 0 };
-pub const CAT1_GF16_FAST_OT: Params =
-    Params { sec: 128, base_log: 4, ext_log: 8, n: 64, tau: 17, nb_evals_log: 8, w: 9, ot: true, t_open: 119 };
-pub const CAT1_GF16_SHORT_CT: Params =
-    Params { sec: 128, base_log: 4, ext_log: 16, n: 64, tau: 12, nb_evals_log: 11, w: 8, ot: false, t_open: 0 };
-pub const CAT1_GF16_SHORT_OT: Params =
-    Params { sec: 128, base_log: 4, ext_log: 16, n: 64, tau: 12, nb_evals_log: 11, w: 8, ot: true, t_open: 120 };
-pub const CAT1_GF2_SHORTER_CT: Params =
-    Params { sec: 128, base_log: 1, ext_log: 16, n: 160, tau: 10, nb_evals_log: 12, w: 18, ot: false, t_open: 0 };
-pub const CAT1_GF2_SHORTER_OT: Params =
-    Params { sec: 128, base_log: 1, ext_log: 16, n: 160, tau: 10, nb_evals_log: 13, w: 8, ot: true, t_open: 110 };
-pub const CAT3_GF16_FAST_CT: Params =
-    Params { sec: 192, base_log: 4, ext_log: 8, n: 96, tau: 26, nb_evals_log: 8, w: 10, ot: false, t_open: 0 };
-pub const CAT3_GF16_FAST_OT: Params =
-    Params { sec: 192, base_log: 4, ext_log: 8, n: 96, tau: 26, nb_evals_log: 8, w: 10, ot: true, t_open: 186 };
-pub const CAT3_GF16_SHORT_CT: Params =
-    Params { sec: 192, base_log: 4, ext_log: 16, n: 96, tau: 18, nb_evals_log: 11, w: 12, ot: false, t_open: 0 };
-pub const CAT3_GF16_SHORT_OT: Params =
-    Params { sec: 192, base_log: 4, ext_log: 16, n: 96, tau: 19, nb_evals_log: 11, w: 2, ot: true, t_open: 175 };
-pub const CAT3_GF2_SHORTER_CT: Params =
-    Params { sec: 192, base_log: 1, ext_log: 16, n: 240, tau: 16, nb_evals_log: 12, w: 16, ot: false, t_open: 0 };
-pub const CAT3_GF2_SHORTER_OT: Params =
-    Params { sec: 192, base_log: 1, ext_log: 16, n: 240, tau: 17, nb_evals_log: 12, w: 5, ot: true, t_open: 170 };
-pub const CAT5_GF16_FAST_CT: Params =
-    Params { sec: 256, base_log: 4, ext_log: 8, n: 128, tau: 35, nb_evals_log: 8, w: 11, ot: false, t_open: 0 };
-pub const CAT5_GF16_FAST_OT: Params =
-    Params { sec: 256, base_log: 4, ext_log: 8, n: 128, tau: 36, nb_evals_log: 8, w: 4, ot: true, t_open: 235 };
-pub const CAT5_GF16_SHORT_CT: Params =
-    Params { sec: 256, base_log: 4, ext_log: 16, n: 128, tau: 25, nb_evals_log: 11, w: 6, ot: false, t_open: 0 };
-pub const CAT5_GF16_SHORT_OT: Params =
-    Params { sec: 256, base_log: 4, ext_log: 16, n: 128, tau: 25, nb_evals_log: 11, w: 6, ot: true, t_open: 238 };
-pub const CAT5_GF2_SHORTER_CT: Params =
-    Params { sec: 256, base_log: 1, ext_log: 16, n: 320, tau: 22, nb_evals_log: 12, w: 14, ot: false, t_open: 0 };
-pub const CAT5_GF2_SHORTER_OT: Params =
-    Params { sec: 256, base_log: 1, ext_log: 16, n: 320, tau: 22, nb_evals_log: 12, w: 14, ot: true, t_open: 241 };
+pub const CAT1_GF16_FAST_CT: Params = Params {
+    sec: 128,
+    base_log: 4,
+    ext_log: 8,
+    n: 64,
+    tau: 17,
+    nb_evals_log: 8,
+    w: 9,
+    ot: false,
+    t_open: 0,
+};
+pub const CAT1_GF16_FAST_OT: Params = Params {
+    sec: 128,
+    base_log: 4,
+    ext_log: 8,
+    n: 64,
+    tau: 17,
+    nb_evals_log: 8,
+    w: 9,
+    ot: true,
+    t_open: 119,
+};
+pub const CAT1_GF16_SHORT_CT: Params = Params {
+    sec: 128,
+    base_log: 4,
+    ext_log: 16,
+    n: 64,
+    tau: 12,
+    nb_evals_log: 11,
+    w: 8,
+    ot: false,
+    t_open: 0,
+};
+pub const CAT1_GF16_SHORT_OT: Params = Params {
+    sec: 128,
+    base_log: 4,
+    ext_log: 16,
+    n: 64,
+    tau: 12,
+    nb_evals_log: 11,
+    w: 8,
+    ot: true,
+    t_open: 120,
+};
+pub const CAT1_GF2_SHORTER_CT: Params = Params {
+    sec: 128,
+    base_log: 1,
+    ext_log: 16,
+    n: 160,
+    tau: 10,
+    nb_evals_log: 12,
+    w: 18,
+    ot: false,
+    t_open: 0,
+};
+pub const CAT1_GF2_SHORTER_OT: Params = Params {
+    sec: 128,
+    base_log: 1,
+    ext_log: 16,
+    n: 160,
+    tau: 10,
+    nb_evals_log: 13,
+    w: 8,
+    ot: true,
+    t_open: 110,
+};
+pub const CAT3_GF16_FAST_CT: Params = Params {
+    sec: 192,
+    base_log: 4,
+    ext_log: 8,
+    n: 96,
+    tau: 26,
+    nb_evals_log: 8,
+    w: 10,
+    ot: false,
+    t_open: 0,
+};
+pub const CAT3_GF16_FAST_OT: Params = Params {
+    sec: 192,
+    base_log: 4,
+    ext_log: 8,
+    n: 96,
+    tau: 26,
+    nb_evals_log: 8,
+    w: 10,
+    ot: true,
+    t_open: 186,
+};
+pub const CAT3_GF16_SHORT_CT: Params = Params {
+    sec: 192,
+    base_log: 4,
+    ext_log: 16,
+    n: 96,
+    tau: 18,
+    nb_evals_log: 11,
+    w: 12,
+    ot: false,
+    t_open: 0,
+};
+pub const CAT3_GF16_SHORT_OT: Params = Params {
+    sec: 192,
+    base_log: 4,
+    ext_log: 16,
+    n: 96,
+    tau: 19,
+    nb_evals_log: 11,
+    w: 2,
+    ot: true,
+    t_open: 175,
+};
+pub const CAT3_GF2_SHORTER_CT: Params = Params {
+    sec: 192,
+    base_log: 1,
+    ext_log: 16,
+    n: 240,
+    tau: 16,
+    nb_evals_log: 12,
+    w: 16,
+    ot: false,
+    t_open: 0,
+};
+pub const CAT3_GF2_SHORTER_OT: Params = Params {
+    sec: 192,
+    base_log: 1,
+    ext_log: 16,
+    n: 240,
+    tau: 17,
+    nb_evals_log: 12,
+    w: 5,
+    ot: true,
+    t_open: 170,
+};
+pub const CAT5_GF16_FAST_CT: Params = Params {
+    sec: 256,
+    base_log: 4,
+    ext_log: 8,
+    n: 128,
+    tau: 35,
+    nb_evals_log: 8,
+    w: 11,
+    ot: false,
+    t_open: 0,
+};
+pub const CAT5_GF16_FAST_OT: Params = Params {
+    sec: 256,
+    base_log: 4,
+    ext_log: 8,
+    n: 128,
+    tau: 36,
+    nb_evals_log: 8,
+    w: 4,
+    ot: true,
+    t_open: 235,
+};
+pub const CAT5_GF16_SHORT_CT: Params = Params {
+    sec: 256,
+    base_log: 4,
+    ext_log: 16,
+    n: 128,
+    tau: 25,
+    nb_evals_log: 11,
+    w: 6,
+    ot: false,
+    t_open: 0,
+};
+pub const CAT5_GF16_SHORT_OT: Params = Params {
+    sec: 256,
+    base_log: 4,
+    ext_log: 16,
+    n: 128,
+    tau: 25,
+    nb_evals_log: 11,
+    w: 6,
+    ot: true,
+    t_open: 238,
+};
+pub const CAT5_GF2_SHORTER_CT: Params = Params {
+    sec: 256,
+    base_log: 1,
+    ext_log: 16,
+    n: 320,
+    tau: 22,
+    nb_evals_log: 12,
+    w: 14,
+    ot: false,
+    t_open: 0,
+};
+pub const CAT5_GF2_SHORTER_OT: Params = Params {
+    sec: 256,
+    base_log: 1,
+    ext_log: 16,
+    n: 320,
+    tau: 22,
+    nb_evals_log: 12,
+    w: 14,
+    ot: true,
+    t_open: 241,
+};

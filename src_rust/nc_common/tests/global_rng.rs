@@ -3,7 +3,9 @@
 //! This lives in its own test binary, with a single test function, because the generator is
 //! shared by all threads of the process: it must not disturb the tests of `vectors.rs`.
 
-use nc_common::{randombytes, set_global_randombytes, set_randombytes_hook, GlobalRandombytes, NcError};
+use nc_common::{
+    randombytes, set_global_randombytes, set_randombytes_hook, GlobalRandombytes, NcError,
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -57,7 +59,9 @@ fn global_randombytes() {
     a = [0xEE; 32];
     assert_eq!(randombytes(&mut a), Err(NcError::Rng));
     assert_eq!(a, [0xEE; 32]);
-    let from_thread = std::thread::spawn(|| randombytes(&mut [0u8; 8])).join().unwrap();
+    let from_thread = std::thread::spawn(|| randombytes(&mut [0u8; 8]))
+        .join()
+        .unwrap();
     assert_eq!(from_thread, Err(NcError::Rng));
 
     // replacing the generator while other threads draw from it is safe

@@ -132,14 +132,22 @@ fn load(profile: Profile, b: &[u8]) -> Fe {
     for (i, w) in r.iter_mut().enumerate() {
         let x: [u8; 8] = b[8 * i..8 * i + 8].try_into().expect("8 bytes");
         // public: the profile is a public parameter
-        *w = if profile == Profile::Wghash { u64::from_be_bytes(x) } else { u64::from_le_bytes(x) };
+        *w = if profile == Profile::Wghash {
+            u64::from_be_bytes(x)
+        } else {
+            u64::from_le_bytes(x)
+        };
     }
     r
 }
 
 fn store(profile: Profile, b: &mut [u8; 32], a: &Fe) {
     for (i, w) in a.iter().enumerate() {
-        let x = if profile == Profile::Wghash { w.to_be_bytes() } else { w.to_le_bytes() };
+        let x = if profile == Profile::Wghash {
+            w.to_be_bytes()
+        } else {
+            w.to_le_bytes()
+        };
         b[8 * i..8 * i + 8].copy_from_slice(&x);
     }
 }
@@ -225,7 +233,11 @@ struct Ghash {
 
 impl Ghash {
     fn new(profile: Profile, h: &[u8; 32]) -> Ghash {
-        Ghash { h: load(profile, h), y: [0; 4], profile }
+        Ghash {
+            h: load(profile, h),
+            y: [0; 4],
+            profile,
+        }
     }
 
     fn block(&mut self, b: &[u8]) {
@@ -309,7 +321,14 @@ fn gctr(ctx: &Rijndael256, iv: &[u8], data: &mut [u8]) {
 
 /// Absorbs the ciphertext and the length block and returns the full 32-byte tag value
 /// `E_K(J0) ^ S`.
-fn finish_tag(profile: Profile, ctx: &Rijndael256, g: &mut Ghash, iv: &[u8], aadlen: usize, c: &[u8]) -> [u8; 32] {
+fn finish_tag(
+    profile: Profile,
+    ctx: &Rijndael256,
+    g: &mut Ghash,
+    iv: &[u8],
+    aadlen: usize,
+    c: &[u8],
+) -> [u8; 32] {
     g.data(c);
     // length block, bit lengths: WGHASH [len(A)]_128 || [len(C)]_128 big-endian;
     // DGGP/AVANZI LE128(len(A)) || LE128(len(C))
@@ -346,7 +365,14 @@ fn finish_tag(profile: Profile, ctx: &Rijndael256, g: &mut Ghash, iv: &[u8], aad
 /// `t.len()` bytes of the tag value are compared with `t` BEFORE any keystream is applied: on a
 /// mismatch the result is [`NcError::VerificationFailed`] and `data` has not been touched, so
 /// unverified plaintext never exists in the caller's buffer.
-fn core(profile: Profile, key: &[u8], iv: &[u8], aad: &[u8], data: &mut [u8], tag: Option<&[u8]>) -> Result<[u8; 32], NcError> {
+fn core(
+    profile: Profile,
+    key: &[u8],
+    iv: &[u8],
+    aad: &[u8],
+    data: &mut [u8],
+    tag: Option<&[u8]>,
+) -> Result<[u8; 32], NcError> {
     if key.len() != KEYBYTES || iv.len() != NONCEBYTES {
         return Err(NcError::InvalidLength);
     }
@@ -388,7 +414,14 @@ fn core(profile: Profile, key: &[u8], iv: &[u8], aad: &[u8], data: &mut [u8], ta
 
 /// Encrypts `data` in place with an explicit profile and writes the tag (`tag.len()` must be
 /// 16, 24 or 32). On error nothing is written.
-pub fn wgcm_encrypt_profile_in_place(profile: Profile, key: &[u8], nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &mut [u8]) -> Result<(), NcError> {
+pub fn wgcm_encrypt_profile_in_place(
+    profile: Profile,
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    data: &mut [u8],
+    tag: &mut [u8],
+) -> Result<(), NcError> {
     if !taglen_ok(tag.len()) {
         return Err(NcError::InvalidLength);
     }
@@ -401,8 +434,19 @@ pub fn wgcm_encrypt_profile_in_place(profile: Profile, key: &[u8], nonce: &[u8],
 /// Verifies the tag and decrypts `data` in place with an explicit profile. The tag is checked
 /// before anything is decrypted. On a tag mismatch ([`NcError::VerificationFailed`]) or invalid
 /// parameters ([`NcError::InvalidLength`]) the buffer is zeroed, as in the C library.
-pub fn wgcm_decrypt_profile_in_place(profile: Profile, key: &[u8], nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &[u8]) -> Result<(), NcError> {
-    let rc = if taglen_ok(tag.len()) { core(profile, key, nonce, aad, data, Some(tag)).map(|_| ()) } else { Err(NcError::InvalidLength) };
+pub fn wgcm_decrypt_profile_in_place(
+    profile: Profile,
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    data: &mut [u8],
+    tag: &[u8],
+) -> Result<(), NcError> {
+    let rc = if taglen_ok(tag.len()) {
+        core(profile, key, nonce, aad, data, Some(tag)).map(|_| ())
+    } else {
+        Err(NcError::InvalidLength)
+    };
     if rc.is_err() {
         memzero(data);
     }
@@ -412,8 +456,20 @@ pub fn wgcm_decrypt_profile_in_place(profile: Profile, key: &[u8], nonce: &[u8],
 /// `nc_wgcm_encrypt_profile`: encrypts `pt` into `ct` (same length) and writes the tag
 /// (`tag.len()` = 16, 24 or 32 bytes). Key 32 bytes, nonce 24 bytes; anything else gives
 /// [`NcError::InvalidLength`].
-pub fn wgcm_encrypt_profile(profile: Profile, key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8], ct: &mut [u8], tag: &mut [u8]) -> Result<(), NcError> {
-    if pt.len() != ct.len() || !taglen_ok(tag.len()) || key.len() != KEYBYTES || nonce.len() != NONCEBYTES {
+pub fn wgcm_encrypt_profile(
+    profile: Profile,
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+    ct: &mut [u8],
+    tag: &mut [u8],
+) -> Result<(), NcError> {
+    if pt.len() != ct.len()
+        || !taglen_ok(tag.len())
+        || key.len() != KEYBYTES
+        || nonce.len() != NONCEBYTES
+    {
         return Err(NcError::InvalidLength);
     }
     ct.copy_from_slice(pt);
@@ -427,7 +483,15 @@ pub fn wgcm_encrypt_profile(profile: Profile, key: &[u8], nonce: &[u8], aad: &[u
 /// `nc_wgcm_decrypt_profile`: verifies the tag and decrypts `ct` into `pt` (same length).
 /// On a tag mismatch ([`NcError::VerificationFailed`]) or invalid parameters
 /// ([`NcError::InvalidLength`]) `pt` is zeroed.
-pub fn wgcm_decrypt_profile(profile: Profile, key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8], pt: &mut [u8], tag: &[u8]) -> Result<(), NcError> {
+pub fn wgcm_decrypt_profile(
+    profile: Profile,
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    ct: &[u8],
+    pt: &mut [u8],
+    tag: &[u8],
+) -> Result<(), NcError> {
     if pt.len() != ct.len() {
         memzero(pt);
         return Err(NcError::InvalidLength);
@@ -437,12 +501,26 @@ pub fn wgcm_decrypt_profile(profile: Profile, key: &[u8], nonce: &[u8], aad: &[u
 }
 
 /// `nc_wgcm_encrypt`: [`wgcm_encrypt_profile`] with the default profile (WGHASH).
-pub fn wgcm_encrypt(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8], ct: &mut [u8], tag: &mut [u8]) -> Result<(), NcError> {
+pub fn wgcm_encrypt(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+    ct: &mut [u8],
+    tag: &mut [u8],
+) -> Result<(), NcError> {
     wgcm_encrypt_profile(Profile::DEFAULT, key, nonce, aad, pt, ct, tag)
 }
 
 /// `nc_wgcm_decrypt`: [`wgcm_decrypt_profile`] with the default profile (WGHASH).
-pub fn wgcm_decrypt(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8], pt: &mut [u8], tag: &[u8]) -> Result<(), NcError> {
+pub fn wgcm_decrypt(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    ct: &[u8],
+    pt: &mut [u8],
+    tag: &[u8],
+) -> Result<(), NcError> {
     wgcm_decrypt_profile(Profile::DEFAULT, key, nonce, aad, ct, pt, tag)
 }
 
@@ -484,12 +562,20 @@ pub struct IvGen {
 impl IvGen {
     /// `nc_wgcm_ivgen_init_deterministic`.
     pub fn init_deterministic(fixed: &[u8; FIXEDBYTES]) -> IvGen {
-        IvGen { fixed: *fixed, count: 0, random: false }
+        IvGen {
+            fixed: *fixed,
+            count: 0,
+            random: false,
+        }
     }
 
     /// `nc_wgcm_ivgen_init_random`.
     pub fn init_random() -> IvGen {
-        IvGen { fixed: [0; FIXEDBYTES], count: 0, random: true }
+        IvGen {
+            fixed: [0; FIXEDBYTES],
+            count: 0,
+            random: true,
+        }
     }
 
     /// `nc_wgcm_ivgen_next`: the next IV. Fails with [`NcError::InvalidInput`] once the

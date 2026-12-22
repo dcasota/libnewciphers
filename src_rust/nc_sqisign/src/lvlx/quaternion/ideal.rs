@@ -17,7 +17,9 @@ use crate::prng::PrngDomain;
 
 /// Copy of two consecutive coordinates as a Gaussian integer (C: `(ibz_vec_2_t *)&coord.v[off]`).
 pub(super) fn qt_vec2_of(c: &IbzVec4, off: usize) -> IbzVec2 {
-    IbzVec2 { v: [c.v[off], c.v[off + 1]] }
+    IbzVec2 {
+        v: [c.v[off], c.v[off + 1]],
+    }
 }
 
 /// `ibz_rand_interval_with_domain` on `Some(domain)`, `ibz_rand_interval` (default domain) on `None`.
@@ -147,7 +149,11 @@ pub fn quat_ideal_create_O0_inert_odd(ideal: &mut QuatIdeal, gen: &QuatAlgElem, 
         // x = 2 ((ac + bd)t mod N )
         let c = tmp_gen.coord.v[3];
         ibz_neg(&mut tmp_gen.coord.v[3], &c);
-        ibz_vec_2_gaussian_mul(&mut tmp_g, &qt_vec2_of(&tmp_gen.coord, 0), &qt_vec2_of(&tmp_gen.coord, 2));
+        ibz_vec_2_gaussian_mul(
+            &mut tmp_g,
+            &qt_vec2_of(&tmp_gen.coord, 0),
+            &qt_vec2_of(&tmp_gen.coord, 2),
+        );
         let c = tmp_gen.coord.v[3];
         ibz_neg(&mut tmp_gen.coord.v[3], &c);
         let c = tmp_g.v[0];
@@ -171,7 +177,12 @@ pub fn quat_ideal_create_O0_inert_odd(ideal: &mut QuatIdeal, gen: &QuatAlgElem, 
 
 /// C: `quat_ideal_create_O0_odd`. Where C passes the same element as `split_gen` and `gen`, the caller
 /// copies `gen` first (C reads `gen` completely before writing `split_gen`).
-pub fn quat_ideal_create_O0_odd(ideal: &mut QuatIdeal, split_gen: &mut QuatAlgElem, gen: &QuatAlgElem, norm: &Ibz) {
+pub fn quat_ideal_create_O0_odd(
+    ideal: &mut QuatIdeal,
+    split_gen: &mut QuatAlgElem,
+    gen: &QuatAlgElem,
+    norm: &Ibz,
+) {
     let alg = quatalg_pinfty();
     let mut tmp = QT_IBZ_INIT;
     let mut n = QT_IBZ_INIT;
@@ -198,7 +209,11 @@ pub fn quat_ideal_create_O0_odd(ideal: &mut QuatIdeal, split_gen: &mut QuatAlgEl
     // to fix ij -> ji
     let c = tmp_gen.coord.v[3];
     ibz_neg(&mut tmp_gen.coord.v[3], &c);
-    ibz_vec_2_gaussian_gcd(&mut uv, &qt_vec2_of(&tmp_gen.coord, 0), &qt_vec2_of(&tmp_gen.coord, 2));
+    ibz_vec_2_gaussian_gcd(
+        &mut uv,
+        &qt_vec2_of(&tmp_gen.coord, 0),
+        &qt_vec2_of(&tmp_gen.coord, 2),
+    );
     // to fix ji -> ij
     let c = tmp_gen.coord.v[3];
     ibz_neg(&mut tmp_gen.coord.v[3], &c);
@@ -304,7 +319,7 @@ pub fn quat_ideal_create_O0_pow_two(ideal: &mut QuatIdeal, gen: &QuatAlgElem, no
         ibz_mul(&mut x, &t, &c);
         let c = x;
         ibz_mod(&mut x, &c, norm); // This should just be truncation
-        //  y= 1 + 2 t(bc - da -d^2) mod 2^e
+                                   //  y= 1 + 2 t(bc - da -d^2) mod 2^e
         ibz_mul(&mut y, &abcd.v[1], &abcd.v[2]);
         ibz_mul(&mut tmp, &abcd.v[0], &abcd.v[3]);
         let c = y;
@@ -325,7 +340,11 @@ pub fn quat_ideal_create_O0_pow_two(ideal: &mut QuatIdeal, gen: &QuatAlgElem, no
 }
 
 /// C: `quat_random_ideal_O0_given_prime_norm`.
-pub fn quat_random_ideal_O0_given_prime_norm(ideal: &mut QuatIdeal, norm: &Ibz, prng_domain: &mut PrngDomain) -> i32 {
+pub fn quat_random_ideal_O0_given_prime_norm(
+    ideal: &mut QuatIdeal,
+    norm: &Ibz,
+    prng_domain: &mut PrngDomain,
+) -> i32 {
     let alg = quatalg_pinfty();
     let mut x = QT_IBZ_INIT;
     let mut y = QT_IBZ_INIT;
@@ -342,7 +361,9 @@ pub fn quat_random_ideal_O0_given_prime_norm(ideal: &mut QuatIdeal, norm: &Ibz, 
     ibz_sub(&mut nm1, norm, &IBZ_CONST_ONE);
 
     while !found {
-        ret = (ret != 0 && ibz_rand_interval_with_domain(&mut x, &IBZ_CONST_ZERO, &nm1, prng_domain) != 0) as i32;
+        ret = (ret != 0
+            && ibz_rand_interval_with_domain(&mut x, &IBZ_CONST_ZERO, &nm1, prng_domain) != 0)
+            as i32;
         if ret == 0 {
             return ret;
         }
@@ -369,7 +390,9 @@ pub fn quat_random_ideal_O0_given_prime_norm(ideal: &mut QuatIdeal, norm: &Ibz, 
     ibz_set(&mut y, 4, 4);
     let c = y;
     ibz_crt(&mut y, &r4, &rp, &c, norm);
-    ret = (ret != 0 && ibz_rand_interval_with_domain(&mut r4, &IBZ_CONST_ZERO, &IBZ_CONST_ONE, prng_domain) != 0) as i32;
+    ret = (ret != 0
+        && ibz_rand_interval_with_domain(&mut r4, &IBZ_CONST_ZERO, &IBZ_CONST_ONE, prng_domain)
+            != 0) as i32;
     if ret == 0 {
         return ret;
     }
@@ -419,7 +442,13 @@ pub fn quat_random_ideal_O0_given_arbitrary_odd_norm(
     found = 0;
     while found == 0 {
         for i in 0..4 {
-            if ibz_rand_interval_with_domain(&mut gen_rerand.coord.v[i], &IBZ_CONST_ONE, norm, prng_domain) == 0 {
+            if ibz_rand_interval_with_domain(
+                &mut gen_rerand.coord.v[i],
+                &IBZ_CONST_ONE,
+                norm,
+                prng_domain,
+            ) == 0
+            {
                 return 0;
             }
         }
@@ -449,7 +478,12 @@ pub fn quat_random_ideal_O0_given_arbitrary_odd_norm(
 }
 
 /// C: `quat_ideal_intersect_O0`. `split_a == None` is C `NULL` (1 + 0i, i.e. `a` inert).
-pub fn quat_ideal_intersect_O0(intersection: &mut QuatIdeal, a: &QuatIdeal, b: &QuatIdeal, split_a: Option<&QuatAlgElem>) {
+pub fn quat_ideal_intersect_O0(
+    intersection: &mut QuatIdeal,
+    a: &QuatIdeal,
+    b: &QuatIdeal,
+    split_a: Option<&QuatAlgElem>,
+) {
     let mut x2 = QT_IBZ_INIT;
     let mut y2 = QT_IBZ_INIT;
     let mut x = QT_IBZ_INIT;
@@ -723,7 +757,8 @@ pub fn quat_ideal_create_O0_inert(ideal: &mut QuatIdeal, gen: &QuatAlgElem, norm
         quat_alg_elem_set(&mut split, 2, 1, -1, 0, 0);
         while ibz_is_one(&n_even) == 0
             && (ibz_is_odd(&coeffs.v[2]) == ibz_is_odd(&coeffs.v[3]))
-            && ((ibz_is_even(&coeffs.v[1]) == ibz_is_even(&coeffs.v[0])) || ibz_is_even(&coeffs.v[3]) != 0)
+            && ((ibz_is_even(&coeffs.v[1]) == ibz_is_even(&coeffs.v[0]))
+                || ibz_is_even(&coeffs.v[3]) != 0)
         {
             inert_two = 0;
             let c = elem;
@@ -764,7 +799,10 @@ pub fn quat_ideal_shortest_equivalent(
     ibz_copy(&mut elem.denom, &lat.denom);
     let pbits = ibz_bitsize(&alg.p);
     for i in 0..2 {
-        ibz_set_bound(&mut elem.coord.v[i], (pbits / 2 + ibz_get_bound(&ideal.norm)) / 2 + 1);
+        ibz_set_bound(
+            &mut elem.coord.v[i],
+            (pbits / 2 + ibz_get_bound(&ideal.norm)) / 2 + 1,
+        );
     }
     for i in 2..4 {
         let mut b = (-pbits / 2 + ibz_get_bound(&ideal.norm)) / 2 + 1;
@@ -864,8 +902,12 @@ fn qt_small_equivalent_coprime_enumeration(
 
     while found == 0 {
         for i in 0..4 {
-            ret = (ret != 0 && qt_rand_interval_minm_m(&mut coeffs.v[i], QUAT_equiv_bound_coeff as i32, &mut dom) != 0)
-                as i32;
+            ret = (ret != 0
+                && qt_rand_interval_minm_m(
+                    &mut coeffs.v[i],
+                    QUAT_equiv_bound_coeff as i32,
+                    &mut dom,
+                ) != 0) as i32;
             if ret == 0 {
                 return found;
             }
@@ -937,7 +979,14 @@ pub fn quat_ideal_small_equivalent_coprime_enumeration(
     coprime_to: Option<&Ibz>,
     prng_domain: &mut PrngDomain,
 ) -> i32 {
-    qt_small_equivalent_coprime_enumeration(gen, equiv, ideal, ideal_norm, coprime_to, Some(prng_domain))
+    qt_small_equivalent_coprime_enumeration(
+        gen,
+        equiv,
+        ideal,
+        ideal_norm,
+        coprime_to,
+        Some(prng_domain),
+    )
 }
 
 /// C: `quat_ideal_small_equivalent_coprime_enumeration(..., &PRNG_default_domain)`.
@@ -969,17 +1018,32 @@ fn qt_small_equivalent_coprime(
     quat_ideal_reduce_basis(&mut red, ideal);
     ibz_copy(&mut r#in, &ideal.norm);
 
-    ibz_vec_4_copy_ibz(&mut elem.coord, &red.basis.m[0][3], &red.basis.m[1][3], &red.basis.m[2][3], &red.basis.m[3][3]);
+    ibz_vec_4_copy_ibz(
+        &mut elem.coord,
+        &red.basis.m[0][3],
+        &red.basis.m[1][3],
+        &red.basis.m[2][3],
+        &red.basis.m[3][3],
+    );
     ibz_copy(&mut elem.denom, &red.denom);
     quat_alg_norm(&mut n, &mut d, &elem, &alg);
     let c = n;
     ibz_div(&mut n, &mut d, &c, &ideal.norm);
-    let found =
-        qt_small_equivalent_coprime_enumeration(gen.as_deref_mut(), equiv, &red, &ideal.norm, coprime_to, dom);
+    let found = qt_small_equivalent_coprime_enumeration(
+        gen.as_deref_mut(),
+        equiv,
+        &red,
+        &ideal.norm,
+        coprime_to,
+        dom,
+    );
     if let Some(gen) = gen.as_deref_mut() {
         quat_alg_normalize(gen);
         for j in 0..4 {
-            ibz_set_bound(&mut gen.coord.v[j], (ibz_get_bound(&r#in) + ibz_get_bound(&equiv.norm)) / 2 + 1);
+            ibz_set_bound(
+                &mut gen.coord.v[j],
+                (ibz_get_bound(&r#in) + ibz_get_bound(&equiv.norm)) / 2 + 1,
+            );
         }
         ibz_set_bound(&mut gen.denom, 3);
     }

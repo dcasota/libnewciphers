@@ -3,7 +3,13 @@
 use super::super::params::{p_cofactor_for_2f, P_COFACTOR_FOR_2F_BITLENGTH, TORSION_EVEN_POWER};
 use super::*;
 
-fn difference_point(PQ: &mut EcPoint, PmQ: &mut EcPoint, P: &EcPoint, Q: &EcPoint, curve: &EcCurve) {
+fn difference_point(
+    PQ: &mut EcPoint,
+    PmQ: &mut EcPoint,
+    P: &EcPoint,
+    Q: &EcPoint,
+    curve: &EcCurve,
+) {
     // Given P,Q in projective x-only, computes a deterministic choice for (P-Q)
     // Based on Proposition 3 of https://eprint.iacr.org/2017/518.pdf
 
@@ -93,7 +99,13 @@ fn is_on_curve(x: &Fp2, curve: &EcCurve) -> u32 {
 fn clear_cofactor_for_maximal_even_order(P: &mut EcPoint, curve: &mut EcCurve, f: i32) {
     // clear out the odd cofactor to get a point of order 2^n
     let t1_ = *P;
-    ec_mul(P, &p_cofactor_for_2f, P_COFACTOR_FOR_2F_BITLENGTH as i32, &t1_, curve);
+    ec_mul(
+        P,
+        &p_cofactor_for_2f,
+        P_COFACTOR_FOR_2F_BITLENGTH as i32,
+        &t1_,
+        curve,
+    );
 
     // clear the power of two to get a point of order 2^f
     for _i in 0..(TORSION_EVEN_POWER as i32 - f) {
@@ -123,7 +135,10 @@ fn find_nqr_factor(P: &mut EcPoint, curve: &EcCurve, start: u8) -> u8 {
     loop {
         while qr_b {
             // find b with 1 + b^2 a non-quadratic residue
-            fp_set_small(&mut tmp, ((n as u32).wrapping_mul(n as u32).wrapping_add(1)) as u64);
+            fp_set_small(
+                &mut tmp,
+                ((n as u32).wrapping_mul(n as u32).wrapping_add(1)) as u64,
+            );
             qr_b = fp_is_square(&tmp) != 0;
             n = n.wrapping_add(1); // keeps track of b = n - 1
         }
@@ -293,7 +308,6 @@ pub fn ec_curve_to_basis_2f_to_hint(PQ2: &mut EcBasis, curve: &mut EcCurve, f: i
     if !hint_A {
         // when A is NQR we allow x(P) to be a multiple n*A of A
         hint = PQ_from_qr(&mut P, &mut Q, curve, 1);
-
     } else {
         // when A is QR we instead have to find (1 + b^2) a NQR such that P = (-A : (1 + i*b))
         hint = PQ_from_nqr(&mut P, &mut Q, curve, 1);
@@ -356,7 +370,12 @@ pub fn ec_curve_to_basis_2f_to_hint(PQ2: &mut EcBasis, curve: &mut EcCurve, f: i
 // while the hint function was called as
 //    ec_curve_to_basis_2f_to_hint(&B, E, f, e);
 // with e<f.
-pub fn ec_curve_to_basis_2f_from_hint(PQ2: &mut EcBasis, curve: &mut EcCurve, f: i32, hint: u8) -> i32 {
+pub fn ec_curve_to_basis_2f_from_hint(
+    PQ2: &mut EcBasis,
+    curve: &mut EcCurve,
+    f: i32,
+    hint: u8,
+) -> i32 {
     // Normalise (A/C : 1) and ((A + 2)/4 : 1)
     ec_normalize_curve_and_A24(curve);
 
@@ -387,7 +406,6 @@ pub fn ec_curve_to_basis_2f_from_hint(PQ2: &mut EcBasis, curve: &mut EcCurve, f:
         // values which will not work
         if !hint_A {
             PQ_from_qr(&mut P, &mut Q, curve, 128);
-
         } else {
             PQ_from_nqr(&mut P, &mut Q, curve, 128);
         }

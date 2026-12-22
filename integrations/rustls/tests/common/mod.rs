@@ -8,7 +8,10 @@ use std::sync::Arc;
 use rustls::crypto::{CryptoProvider, SupportedKxGroup};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use rustls::{ClientConfig, ClientConnection, ConnectionCommon, Error, RootCertStore, ServerConfig, ServerConnection, SupportedCipherSuite};
+use rustls::{
+    ClientConfig, ClientConnection, ConnectionCommon, Error, RootCertStore, ServerConfig,
+    ServerConnection, SupportedCipherSuite,
+};
 
 pub const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data");
 
@@ -17,7 +20,9 @@ pub fn read(name: &str) -> Vec<u8> {
 }
 
 pub fn certs(name: &str) -> Vec<CertificateDer<'static>> {
-    CertificateDer::pem_slice_iter(&read(name)).collect::<Result<Vec<_>, _>>().unwrap()
+    CertificateDer::pem_slice_iter(&read(name))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
 }
 
 pub fn key(name: &str) -> PrivateKeyDer<'static> {
@@ -33,8 +38,15 @@ pub fn roots(name: &str) -> RootCertStore {
 }
 
 /// The provider restricted to one cipher suite and one key-exchange group.
-pub fn provider_with(suite: SupportedCipherSuite, group: &'static dyn SupportedKxGroup) -> Arc<CryptoProvider> {
-    Arc::new(CryptoProvider { cipher_suites: vec![suite], kx_groups: vec![group], ..nc_rustls::provider() })
+pub fn provider_with(
+    suite: SupportedCipherSuite,
+    group: &'static dyn SupportedKxGroup,
+) -> Arc<CryptoProvider> {
+    Arc::new(CryptoProvider {
+        cipher_suites: vec![suite],
+        kx_groups: vec![group],
+        ..nc_rustls::provider()
+    })
 }
 
 pub fn client_config(provider: Arc<CryptoProvider>, ca: &str) -> ClientConfig {
@@ -54,11 +66,18 @@ pub fn server_config(provider: Arc<CryptoProvider>, cert: &str, key_file: &str) 
         .unwrap()
 }
 
-pub fn connect(client: &Arc<ClientConfig>, server: &Arc<ServerConfig>) -> (ClientConnection, ServerConnection) {
+pub fn connect(
+    client: &Arc<ClientConfig>,
+    server: &Arc<ServerConfig>,
+) -> (ClientConnection, ServerConnection) {
     connect_to(client, server, "localhost")
 }
 
-pub fn connect_to(client: &Arc<ClientConfig>, server: &Arc<ServerConfig>, name: &'static str) -> (ClientConnection, ServerConnection) {
+pub fn connect_to(
+    client: &Arc<ClientConfig>,
+    server: &Arc<ServerConfig>,
+    name: &'static str,
+) -> (ClientConnection, ServerConnection) {
     let c = ClientConnection::new(client.clone(), ServerName::try_from(name).unwrap()).unwrap();
     let s = ServerConnection::new(server.clone()).unwrap();
     (c, s)
@@ -84,7 +103,10 @@ pub fn pump_with<A, B>(
     Ok(wire.len())
 }
 
-pub fn pump<A, B>(from: &mut ConnectionCommon<A>, to: &mut ConnectionCommon<B>) -> Result<usize, Error> {
+pub fn pump<A, B>(
+    from: &mut ConnectionCommon<A>,
+    to: &mut ConnectionCommon<B>,
+) -> Result<usize, Error> {
     pump_with(from, to, &mut |_| {})
 }
 
@@ -112,7 +134,10 @@ pub fn handshake(c: &mut ClientConnection, s: &mut ServerConnection) -> Result<(
 
 /// After `failed` reported an error: delivers its alert to the other side and returns what
 /// the other side makes of it.
-pub fn deliver_alert<A, B>(failed: &mut ConnectionCommon<A>, other: &mut ConnectionCommon<B>) -> Error {
+pub fn deliver_alert<A, B>(
+    failed: &mut ConnectionCommon<A>,
+    other: &mut ConnectionCommon<B>,
+) -> Error {
     pump(failed, other).expect_err("the peer must receive a fatal alert")
 }
 

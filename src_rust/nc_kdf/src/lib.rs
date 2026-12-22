@@ -33,8 +33,8 @@
 
 use nc_common::ct::{ct_eq, memzero};
 pub use nc_common::NcError;
-use nc_hash::{hash_digest_into, Hash, HASH_MAX_BLOCKBYTES, HASH_MAX_BYTES};
 pub use nc_hash::HashId;
+use nc_hash::{hash_digest_into, Hash, HASH_MAX_BLOCKBYTES, HASH_MAX_BYTES};
 
 /// Largest tag (= largest digest) of any supported hash.
 pub const KDF_HMAC_MAX_BYTES: usize = HASH_MAX_BYTES;
@@ -200,12 +200,21 @@ pub fn kdf_hmac_verify(id: HashId, tag: &[u8], key: &[u8], msg: &[u8]) -> Result
 /// HKDF-Extract into a caller buffer (RFC 5869 section 2.2): `PRK = HMAC-Hash(salt, IKM)`,
 /// `id.digest_len()` bytes written to the front of `prk`; returns that length. An empty salt
 /// means "no salt": HashLen zero bytes, as the RFC says.
-pub fn kdf_hkdf_extract_into(id: HashId, prk: &mut [u8], salt: &[u8], ikm: &[u8]) -> Result<usize, NcError> {
+pub fn kdf_hkdf_extract_into(
+    id: HashId,
+    prk: &mut [u8],
+    salt: &[u8],
+    ikm: &[u8],
+) -> Result<usize, NcError> {
     if id.is_xof() {
         return Err(NcError::Unsupported);
     }
     let zeros = [0u8; HASH_MAX_BYTES];
-    let salt = if salt.is_empty() { &zeros[..id.digest_len()] } else { salt };
+    let salt = if salt.is_empty() {
+        &zeros[..id.digest_len()]
+    } else {
+        salt
+    };
     kdf_hmac_into(id, prk, salt, ikm)
 }
 
@@ -219,7 +228,12 @@ pub fn kdf_hkdf_extract(id: HashId, salt: &[u8], ikm: &[u8]) -> Result<Vec<u8>, 
 /// HKDF-Expand into a caller buffer (RFC 5869 section 2.3): fills `okm`.
 /// `prk` must be at least HashLen bytes and `okm` at most `255 * HashLen` bytes
 /// (`NcError::InvalidLength` otherwise; nothing is written). `okm` may be empty.
-pub fn kdf_hkdf_expand_into(id: HashId, okm: &mut [u8], prk: &[u8], info: &[u8]) -> Result<(), NcError> {
+pub fn kdf_hkdf_expand_into(
+    id: HashId,
+    okm: &mut [u8],
+    prk: &[u8],
+    info: &[u8],
+) -> Result<(), NcError> {
     if id.is_xof() {
         return Err(NcError::Unsupported);
     }
@@ -254,7 +268,12 @@ pub fn kdf_hkdf_expand_into(id: HashId, okm: &mut [u8], prk: &[u8], info: &[u8])
 }
 
 /// HKDF-Expand (C: `nc_kdf_hkdf_expand`); returns `okmlen` bytes of output keying material.
-pub fn kdf_hkdf_expand(id: HashId, okmlen: usize, prk: &[u8], info: &[u8]) -> Result<Vec<u8>, NcError> {
+pub fn kdf_hkdf_expand(
+    id: HashId,
+    okmlen: usize,
+    prk: &[u8],
+    info: &[u8],
+) -> Result<Vec<u8>, NcError> {
     if !id.is_xof() && okmlen > KDF_HKDF_MAX_BLOCKS * id.digest_len() {
         return Err(NcError::InvalidLength); // before allocating
     }
@@ -265,7 +284,13 @@ pub fn kdf_hkdf_expand(id: HashId, okmlen: usize, prk: &[u8], info: &[u8]) -> Re
 
 /// HKDF, extract-then-expand, into a caller buffer (RFC 5869 section 2.1). The intermediate
 /// PRK is wiped. Same rules as the two steps.
-pub fn kdf_hkdf_into(id: HashId, okm: &mut [u8], salt: &[u8], ikm: &[u8], info: &[u8]) -> Result<(), NcError> {
+pub fn kdf_hkdf_into(
+    id: HashId,
+    okm: &mut [u8],
+    salt: &[u8],
+    ikm: &[u8],
+    info: &[u8],
+) -> Result<(), NcError> {
     if id.is_xof() {
         return Err(NcError::Unsupported);
     }
@@ -280,7 +305,13 @@ pub fn kdf_hkdf_into(id: HashId, okm: &mut [u8], salt: &[u8], ikm: &[u8], info: 
 }
 
 /// HKDF, extract-then-expand (C: `nc_kdf_hkdf`); returns `okmlen` bytes.
-pub fn kdf_hkdf(id: HashId, okmlen: usize, salt: &[u8], ikm: &[u8], info: &[u8]) -> Result<Vec<u8>, NcError> {
+pub fn kdf_hkdf(
+    id: HashId,
+    okmlen: usize,
+    salt: &[u8],
+    ikm: &[u8],
+    info: &[u8],
+) -> Result<Vec<u8>, NcError> {
     if !id.is_xof() && okmlen > KDF_HKDF_MAX_BLOCKS * id.digest_len() {
         return Err(NcError::InvalidLength); // before allocating
     }

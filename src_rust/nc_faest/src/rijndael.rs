@@ -12,8 +12,8 @@ const MAX_ROUNDS: usize = 14;
 const MAX_BLOCK_BYTES: usize = 32;
 
 const ROUND_CONSTANTS: [u8; 30] = [
-    0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36, 0x6c, 0xd8, 0xab, 0x4d, 0x9a, 0x2f, 0x5e, 0xbc, 0x63,
-    0xc6, 0x97, 0x35, 0x6a, 0xd4, 0xb3, 0x7d, 0xfa, 0xef, 0xc5, 0x91,
+    0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36, 0x6c, 0xd8, 0xab, 0x4d, 0x9a, 0x2f,
+    0x5e, 0xbc, 0x63, 0xc6, 0x97, 0x35, 0x6a, 0xd4, 0xb3, 0x7d, 0xfa, 0xef, 0xc5, 0x91,
 ];
 
 fn compute_sbox(x: u8) -> u8 {
@@ -49,14 +49,33 @@ impl RoundKeys {
 }
 
 /// Rijndael key expansion for `key_words` key words, `block_words` block words.
-pub(crate) fn expand_key(key: &[u8], key_words: usize, block_words: usize, num_rounds: usize) -> RoundKeys {
-    let mut rk = RoundKeys { bytes: [0; (MAX_ROUNDS + 1) * MAX_BLOCK_BYTES], block_words, rounds: num_rounds };
+pub(crate) fn expand_key(
+    key: &[u8],
+    key_words: usize,
+    block_words: usize,
+    num_rounds: usize,
+) -> RoundKeys {
+    let mut rk = RoundKeys {
+        bytes: [0; (MAX_ROUNDS + 1) * MAX_BLOCK_BYTES],
+        block_words,
+        rounds: num_rounds,
+    };
     rk.bytes[..4 * key_words].copy_from_slice(&key[..4 * key_words]);
     for k in key_words..block_words * (num_rounds + 1) {
-        let mut tmp = [rk.bytes[4 * k - 4], rk.bytes[4 * k - 3], rk.bytes[4 * k - 2], rk.bytes[4 * k - 1]];
+        let mut tmp = [
+            rk.bytes[4 * k - 4],
+            rk.bytes[4 * k - 3],
+            rk.bytes[4 * k - 2],
+            rk.bytes[4 * k - 1],
+        ];
         // public: the branches depend only on the word index
         if k % key_words == 0 {
-            tmp = [compute_sbox(tmp[1]), compute_sbox(tmp[2]), compute_sbox(tmp[3]), compute_sbox(tmp[0])];
+            tmp = [
+                compute_sbox(tmp[1]),
+                compute_sbox(tmp[2]),
+                compute_sbox(tmp[3]),
+                compute_sbox(tmp[0]),
+            ];
             tmp[0] ^= ROUND_CONSTANTS[k / key_words - 1];
         }
         if key_words > 6 && k % key_words == 4 {
@@ -87,7 +106,11 @@ fn sub_bytes(state: &mut [u8]) {
 
 fn shift_row(state: &mut [u8], block_words: usize) {
     let mut new_state = [0u8; MAX_BLOCK_BYTES];
-    let shifts: [usize; 4] = if block_words == 8 { [0, 1, 3, 4] } else { [0, 1, 2, 3] };
+    let shifts: [usize; 4] = if block_words == 8 {
+        [0, 1, 3, 4]
+    } else {
+        [0, 1, 2, 3]
+    };
     for i in 0..block_words {
         for r in 0..4 {
             new_state[4 * i + r] = state[4 * ((i + shifts[r]) % block_words) + r];
@@ -207,13 +230,17 @@ mod tests {
     #[test]
     fn aes_matches_common() {
         for len in [16usize, 24, 32] {
-            let key: Vec<u8> = (0..len as u8).map(|i| i.wrapping_mul(7).wrapping_add(3)).collect();
+            let key: Vec<u8> = (0..len as u8)
+                .map(|i| i.wrapping_mul(7).wrapping_add(3))
+                .collect();
             let mut block = [0u8; 16];
             for (i, b) in block.iter_mut().enumerate() {
                 *b = (i as u8).wrapping_mul(17);
             }
             let mut expect = block;
-            nc_common::aes::Aes::new(&key).unwrap().encrypt_block(&mut expect);
+            nc_common::aes::Aes::new(&key)
+                .unwrap()
+                .encrypt_block(&mut expect);
             let rk = expand_key(&key, len / 4, 4, len / 4 + 6);
             encrypt_block(&rk, &mut block);
             assert_eq!(block, expect);

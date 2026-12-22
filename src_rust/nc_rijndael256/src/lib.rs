@@ -296,7 +296,10 @@ impl Rijndael256 {
     /// # Panics
     /// Panics if `data.len()` is not a multiple of 32.
     pub fn encrypt_blocks(&self, data: &mut [u8]) {
-        assert!(data.len() % BLOCKBYTES == 0, "Rijndael-256: data length must be a multiple of 32 bytes");
+        assert!(
+            data.len() % BLOCKBYTES == 0,
+            "Rijndael-256: data length must be a multiple of 32 bytes"
+        );
         for group in data.chunks_mut(PAR * BLOCKBYTES) {
             self.encrypt_group(group);
         }
@@ -307,7 +310,10 @@ impl Rijndael256 {
     /// # Panics
     /// Panics if `data.len()` is not a multiple of 32.
     pub fn decrypt_blocks(&self, data: &mut [u8]) {
-        assert!(data.len() % BLOCKBYTES == 0, "Rijndael-256: data length must be a multiple of 32 bytes");
+        assert!(
+            data.len() % BLOCKBYTES == 0,
+            "Rijndael-256: data length must be a multiple of 32 bytes"
+        );
         for group in data.chunks_mut(PAR * BLOCKBYTES) {
             self.decrypt_group(group);
         }

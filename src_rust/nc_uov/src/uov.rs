@@ -64,7 +64,11 @@ impl Sizes {
     pub const fn new(gf16: bool, n: usize, m: usize) -> Sizes {
         let o = m;
         let v = n - m;
-        let (v_byte, o_byte, n_byte) = if gf16 { (v / 2, o / 2, n / 2) } else { (v, o, n) };
+        let (v_byte, o_byte, n_byte) = if gf16 {
+            (v / 2, o / 2, n / 2)
+        } else {
+            (v, o, n)
+        };
         Sizes {
             n,
             o,
@@ -126,7 +130,10 @@ fn prng_public(pk_seed: &[u8], out: &mut [u8]) {
 impl<F: Field> Uov<F> {
     /// Creates the instance with `n` variables and `m` equations.
     pub const fn new(n: usize, m: usize) -> Self {
-        Uov { s: Sizes::new(F::GF16, n, m), _f: PhantomData }
+        Uov {
+            s: Sizes::new(F::GF16, n, m),
+            _f: PhantomData,
+        }
     }
 
     /// Element `(k, j)` of the `v x o` matrix `O` (column-major).
@@ -139,7 +146,11 @@ impl<F: Field> Uov<F> {
     fn mat_prod(c: &mut [u8], a: &[u8], col_bytes: usize, width: usize, b: &[u8]) {
         c[..col_bytes].iter_mut().for_each(|x| *x = 0);
         for i in 0..width {
-            F::madd(&mut c[..col_bytes], &a[i * col_bytes..(i + 1) * col_bytes], F::get(b, i));
+            F::madd(
+                &mut c[..col_bytes],
+                &a[i * col_bytes..(i + 1) * col_bytes],
+                F::get(b, i),
+            );
         }
     }
 
@@ -182,7 +193,13 @@ impl<F: Field> Uov<F> {
         p3.iter_mut().for_each(|x| *x = 0);
         for i in 0..no {
             // row = sum_k S[k][*] * O[k][i]
-            Self::mat_prod(&mut row, s, no * ob, v, &o[i * self.s.v_byte..(i + 1) * self.s.v_byte]);
+            Self::mat_prod(
+                &mut row,
+                s,
+                no * ob,
+                v,
+                &o[i * self.s.v_byte..(i + 1) * self.s.v_byte],
+            );
             for j in 0..no {
                 let (r, c) = if j < i { (j, i) } else { (i, j) };
                 // index of (r, c) in the triangular layout
@@ -335,7 +352,11 @@ impl<F: Field> Uov<F> {
 
         let rb = F::vec_bytes(no + 1);
         let mut aug = vec![0u8; no * rb];
-        let mut p1v = if implicit { vec![0u8; v * ob] } else { Vec::new() };
+        let mut p1v = if implicit {
+            vec![0u8; v * ob]
+        } else {
+            Vec::new()
+        };
         let mut found = false;
 
         for attempt in 0..MAX_ATTEMPT_VINEGAR {
@@ -362,7 +383,11 @@ impl<F: Field> Uov<F> {
                 }
                 for i in 0..no {
                     for j in 0..v {
-                        F::madd(&mut mat_l1[i * ob..(i + 1) * ob], &p1v[j * ob..(j + 1) * ob], self.o_ele(o, j, i));
+                        F::madd(
+                            &mut mat_l1[i * ob..(i + 1) * ob],
+                            &p1v[j * ob..(j + 1) * ob],
+                            self.o_ele(o, j, i),
+                        );
                     }
                 }
             }

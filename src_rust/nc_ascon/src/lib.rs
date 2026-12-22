@@ -63,10 +63,14 @@ const ASCON_HASH_IV: u64 = ASCON_HASH_VARIANT
     | (ASCON_HASH_PB_ROUNDS << 20)
     | ((ASCON_HASH_SIZE * 8) << 24)
     | ((ASCON_HASH_RATE as u64) << 40);
-const ASCON_XOF_IV: u64 =
-    ASCON_XOF_VARIANT | (ASCON_PA_ROUNDS << 16) | (ASCON_HASH_PB_ROUNDS << 20) | ((ASCON_HASH_RATE as u64) << 40);
-const ASCON_CXOF_IV: u64 =
-    ASCON_CXOF_VARIANT | (ASCON_PA_ROUNDS << 16) | (ASCON_HASH_PB_ROUNDS << 20) | ((ASCON_HASH_RATE as u64) << 40);
+const ASCON_XOF_IV: u64 = ASCON_XOF_VARIANT
+    | (ASCON_PA_ROUNDS << 16)
+    | (ASCON_HASH_PB_ROUNDS << 20)
+    | ((ASCON_HASH_RATE as u64) << 40);
+const ASCON_CXOF_IV: u64 = ASCON_CXOF_VARIANT
+    | (ASCON_PA_ROUNDS << 16)
+    | (ASCON_HASH_PB_ROUNDS << 20)
+    | ((ASCON_HASH_RATE as u64) << 40);
 
 // ---- word.h ----
 /// Padding byte at byte position `i` of a 64-bit Ascon word.
@@ -136,7 +140,9 @@ fn round(s: &mut State, c: u64) {
     s[4] = t[4] ^ t[4].rotate_right(7) ^ t[4].rotate_right(41);
 }
 
-const RC: [u64; 12] = [0xf0, 0xe1, 0xd2, 0xc3, 0xb4, 0xa5, 0x96, 0x87, 0x78, 0x69, 0x5a, 0x4b];
+const RC: [u64; 12] = [
+    0xf0, 0xe1, 0xd2, 0xc3, 0xb4, 0xa5, 0x96, 0x87, 0x78, 0x69, 0x5a, 0x4b,
+];
 
 fn p12(s: &mut State) {
     for &c in RC.iter() {
@@ -229,7 +235,12 @@ fn aead_check_ex(npub: &[u8], k: &[u8], taglen: usize) -> Result<(), NcError> {
 ///
 /// A (key, nonce) pair must never be reused. A key or nonce of the wrong length gives
 /// [`NcError::InvalidLength`].
-pub fn ascon_aead128_encrypt(m: &[u8], ad: &[u8], npub: &[u8], k: &[u8]) -> Result<Vec<u8>, NcError> {
+pub fn ascon_aead128_encrypt(
+    m: &[u8],
+    ad: &[u8],
+    npub: &[u8],
+    k: &[u8],
+) -> Result<Vec<u8>, NcError> {
     aead_check(npub, k)?;
     ascon_aead128_encrypt_ex(m, ad, npub, k, ASCON_AEAD128_TAGBYTES)
 }
@@ -245,7 +256,13 @@ pub fn ascon_aead128_encrypt(m: &[u8], ad: &[u8], npub: &[u8], k: &[u8]) -> Resu
 ///   matter. A 16-byte key is plain Ascon-AEAD128.
 ///
 /// Any other key, nonce or tag length gives [`NcError::InvalidLength`].
-pub fn ascon_aead128_encrypt_ex(m: &[u8], ad: &[u8], npub: &[u8], k: &[u8], taglen: usize) -> Result<Vec<u8>, NcError> {
+pub fn ascon_aead128_encrypt_ex(
+    m: &[u8],
+    ad: &[u8],
+    npub: &[u8],
+    k: &[u8],
+    taglen: usize,
+) -> Result<Vec<u8>, NcError> {
     aead_check_ex(npub, k, taglen)?;
     let clen = m.len().checked_add(taglen).ok_or(NcError::InvalidLength)?;
     let (mut s, mut k0, mut k1) = aead_init(ad, npub, k);
@@ -292,7 +309,12 @@ pub fn ascon_aead128_encrypt_ex(m: &[u8], ad: &[u8], npub: &[u8], k: &[u8], tagl
 /// On authentication failure the result is [`NcError::VerificationFailed`] and the decrypted
 /// bytes are wiped, never returned. A ciphertext shorter than the tag, or a key or nonce of
 /// the wrong length, gives [`NcError::InvalidLength`].
-pub fn ascon_aead128_decrypt(c: &[u8], ad: &[u8], npub: &[u8], k: &[u8]) -> Result<Vec<u8>, NcError> {
+pub fn ascon_aead128_decrypt(
+    c: &[u8],
+    ad: &[u8],
+    npub: &[u8],
+    k: &[u8],
+) -> Result<Vec<u8>, NcError> {
     aead_check(npub, k)?;
     ascon_aead128_decrypt_ex(c, ad, npub, k, ASCON_AEAD128_TAGBYTES)
 }
@@ -304,7 +326,13 @@ pub fn ascon_aead128_decrypt(c: &[u8], ad: &[u8], npub: &[u8], k: &[u8]) -> Resu
 /// On authentication failure the result is [`NcError::VerificationFailed`] and the decrypted
 /// bytes are wiped, never returned. A ciphertext shorter than the tag or a bad key, nonce or
 /// tag length gives [`NcError::InvalidLength`].
-pub fn ascon_aead128_decrypt_ex(c: &[u8], ad: &[u8], npub: &[u8], k: &[u8], taglen: usize) -> Result<Vec<u8>, NcError> {
+pub fn ascon_aead128_decrypt_ex(
+    c: &[u8],
+    ad: &[u8],
+    npub: &[u8],
+    k: &[u8],
+    taglen: usize,
+) -> Result<Vec<u8>, NcError> {
     aead_check_ex(npub, k, taglen)?;
     if c.len() < taglen {
         return Err(NcError::InvalidLength);
@@ -459,7 +487,12 @@ impl Sponge {
     fn new(iv: u64) -> Sponge {
         let mut s: State = [iv, 0, 0, 0, 0];
         p12(&mut s);
-        Sponge { s, buf: [0; ASCON_HASH_RATE], pos: 0, squeezing: false }
+        Sponge {
+            s,
+            buf: [0; ASCON_HASH_RATE],
+            pos: 0,
+            squeezing: false,
+        }
     }
 
     fn absorb(&mut self, mut input: &[u8]) {

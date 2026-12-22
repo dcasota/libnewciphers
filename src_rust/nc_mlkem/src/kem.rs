@@ -234,7 +234,11 @@ pub(crate) fn keypair(p: &Params) -> Result<(Vec<u8>, Vec<u8>), NcError> {
 }
 
 /// ML-KEM.Encaps_internal(ek, m), including the section 7.2 check.
-pub(crate) fn encaps_derand(p: &Params, pk: &[u8], m: &[u8; 32]) -> Result<(Vec<u8>, Vec<u8>), NcError> {
+pub(crate) fn encaps_derand(
+    p: &Params,
+    pk: &[u8],
+    m: &[u8; 32],
+) -> Result<(Vec<u8>, Vec<u8>), NcError> {
     check_pk(p, pk)?;
     let mut buf = [0u8; 2 * SYMBYTES];
     buf[..SYMBYTES].copy_from_slice(m);

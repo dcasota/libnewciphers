@@ -107,13 +107,22 @@ macro_rules! mldsa_module {
             }
 
             /// Deterministic variant of [`sign_ctx`] (`rnd = 0^32`); does not use the RNG.
-            pub fn sign_ctx_deterministic(msg: &[u8], ctx: &[u8], sk: &[u8]) -> Result<Vec<u8>, NcError> {
+            pub fn sign_ctx_deterministic(
+                msg: &[u8],
+                ctx: &[u8],
+                sk: &[u8],
+            ) -> Result<Vec<u8>, NcError> {
                 sign::sign_ctx(&P, msg, ctx, sk, false)
             }
 
             /// HashML-DSA.Sign (hedged) on the digest `ph = PH(M)` computed by the caller
             /// with the hash function `alg`. `ph` must be `alg.digest_len()` bytes.
-            pub fn hash_sign_digest(ph: &[u8], ctx: &[u8], alg: Prehash, sk: &[u8]) -> Result<Vec<u8>, NcError> {
+            pub fn hash_sign_digest(
+                ph: &[u8],
+                ctx: &[u8],
+                alg: Prehash,
+                sk: &[u8],
+            ) -> Result<Vec<u8>, NcError> {
                 sign::hash_sign_digest(&P, ph, ctx, alg, sk, true)
             }
 
@@ -128,7 +137,13 @@ macro_rules! mldsa_module {
             }
 
             /// HashML-DSA.Verify on the digest `ph`. `false` for any invalid input.
-            pub fn hash_verify_digest(sig: &[u8], ph: &[u8], ctx: &[u8], alg: Prehash, pk: &[u8]) -> bool {
+            pub fn hash_verify_digest(
+                sig: &[u8],
+                ph: &[u8],
+                ctx: &[u8],
+                alg: Prehash,
+                pk: &[u8],
+            ) -> bool {
                 sign::hash_verify_digest(&P, sig, ph, ctx, alg, pk)
             }
 
@@ -162,7 +177,11 @@ macro_rules! mldsa_module {
 
             /// ML-DSA.Sign_internal on the formatted message `M'` with an explicit `rnd`
             /// (all-zero `rnd` is the deterministic variant). For testing only.
-            pub fn sign_internal(mprime: &[u8], rnd: &[u8; 32], sk: &[u8]) -> Result<Vec<u8>, NcError> {
+            pub fn sign_internal(
+                mprime: &[u8],
+                rnd: &[u8; 32],
+                sk: &[u8],
+            ) -> Result<Vec<u8>, NcError> {
                 sign::sign_internal(&P, &[mprime], rnd, sk)
             }
 
@@ -185,6 +204,39 @@ macro_rules! mldsa_module {
     };
 }
 
-mldsa_module!(mldsa_44, "ML-DSA-44 (NIST category 2).", 4, 4, 2, 39, 17, 88, 80, 32);
-mldsa_module!(mldsa_65, "ML-DSA-65 (NIST category 3).", 6, 5, 4, 49, 19, 32, 55, 48);
-mldsa_module!(mldsa_87, "ML-DSA-87 (NIST category 5).", 8, 7, 2, 60, 19, 32, 75, 64);
+mldsa_module!(
+    mldsa_44,
+    "ML-DSA-44 (NIST category 2).",
+    4,
+    4,
+    2,
+    39,
+    17,
+    88,
+    80,
+    32
+);
+mldsa_module!(
+    mldsa_65,
+    "ML-DSA-65 (NIST category 3).",
+    6,
+    5,
+    4,
+    49,
+    19,
+    32,
+    55,
+    48
+);
+mldsa_module!(
+    mldsa_87,
+    "ML-DSA-87 (NIST category 5).",
+    8,
+    7,
+    2,
+    60,
+    19,
+    32,
+    75,
+    64
+);

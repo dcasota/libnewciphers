@@ -52,7 +52,10 @@ use super::params::IBZ_NLIMBS;
 
 /// C `ibz_t x = { 0 };`: all-zero object (bound 0), used for scratch values that are fully written
 /// before they are read.
-const QB_IBZ_ZEROED: Ibz = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
+const QB_IBZ_ZEROED: Ibz = Ibz {
+    bitlen: 0,
+    limbs: [0; IBZ_NLIMBS],
+};
 
 /// `a = a + b` (C: `ibz_add(&a, &a, &b)`).
 #[inline]
@@ -98,13 +101,19 @@ fn qb_neg_mask(x: &Ibz) -> u64 {
 /// The algebra `QUATALG_PINFTY` rebuilt from the generated table (`bitlen` followed by the limbs).
 fn qb_quatalg_pinfty() -> QuatAlg {
     let raw = &super::params::QUATALG_PINFTY;
-    let mut p = Ibz { bitlen: raw[0] as i32, limbs: [0; IBZ_NLIMBS] };
+    let mut p = Ibz {
+        bitlen: raw[0] as i32,
+        limbs: [0; IBZ_NLIMBS],
+    };
     p.limbs.copy_from_slice(&raw[1..1 + IBZ_NLIMBS]);
     QuatAlg { p }
 }
 
 /// C `ibz_init` state: value 0 with bound 1 (`ibz_set(x, 0, 0)`).
-const QB_IBZ_INIT: Ibz = Ibz { bitlen: 1, limbs: [0; IBZ_NLIMBS] };
+const QB_IBZ_INIT: Ibz = Ibz {
+    bitlen: 1,
+    limbs: [0; IBZ_NLIMBS],
+};
 /// Value 1 with bound 2 (`ibz_set(x, 1, 2)`), the initial denominator of elements and lattices.
 const QB_IBZ_ONE: Ibz = {
     let mut limbs = [0u64; IBZ_NLIMBS];
@@ -167,25 +176,33 @@ pub struct QuatIdeal {
 impl Default for IbzVec2 {
     /// C `ibz_vec_2_init`.
     fn default() -> Self {
-        IbzVec2 { v: [QB_IBZ_INIT; 2] }
+        IbzVec2 {
+            v: [QB_IBZ_INIT; 2],
+        }
     }
 }
 impl Default for IbzVec4 {
     /// C `ibz_vec_4_init`.
     fn default() -> Self {
-        IbzVec4 { v: [QB_IBZ_INIT; 4] }
+        IbzVec4 {
+            v: [QB_IBZ_INIT; 4],
+        }
     }
 }
 impl Default for IbzMat2x2 {
     /// C `ibz_mat_2x2_init`.
     fn default() -> Self {
-        IbzMat2x2 { m: [[QB_IBZ_INIT; 2]; 2] }
+        IbzMat2x2 {
+            m: [[QB_IBZ_INIT; 2]; 2],
+        }
     }
 }
 impl Default for IbzMat4x4 {
     /// C `ibz_mat_4x4_init`.
     fn default() -> Self {
-        IbzMat4x4 { m: [[QB_IBZ_INIT; 4]; 4] }
+        IbzMat4x4 {
+            m: [[QB_IBZ_INIT; 4]; 4],
+        }
     }
 }
 impl Default for QuatAlg {
@@ -197,19 +214,29 @@ impl Default for QuatAlg {
 impl Default for QuatAlgElem {
     /// C `quat_alg_elem_init`: coordinates 0 (bound 1), denominator 1 (bound 2).
     fn default() -> Self {
-        QuatAlgElem { denom: QB_IBZ_ONE, coord: IbzVec4::default() }
+        QuatAlgElem {
+            denom: QB_IBZ_ONE,
+            coord: IbzVec4::default(),
+        }
     }
 }
 impl Default for QuatLattice {
     /// C `quat_lattice_init`: basis 0 (bound 1), denominator 1 (bound 2).
     fn default() -> Self {
-        QuatLattice { denom: QB_IBZ_ONE, basis: IbzMat4x4::default() }
+        QuatLattice {
+            denom: QB_IBZ_ONE,
+            basis: IbzMat4x4::default(),
+        }
     }
 }
 impl Default for QuatIdeal {
     /// C `quat_ideal_init`.
     fn default() -> Self {
-        QuatIdeal { x: QB_IBZ_INIT, y: QB_IBZ_INIT, norm: QB_IBZ_INIT }
+        QuatIdeal {
+            x: QB_IBZ_INIT,
+            y: QB_IBZ_INIT,
+            norm: QB_IBZ_INIT,
+        }
     }
 }
 

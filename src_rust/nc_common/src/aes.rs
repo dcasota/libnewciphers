@@ -250,7 +250,16 @@ fn rot_rows2(x: u128) -> u128 {
 /// Multiplies every state byte by `x` in GF(2^8) (reduction polynomial 0x11B).
 #[inline(always)]
 fn xtime(t: &State) -> State {
-    [t[7], t[0] ^ t[7], t[1], t[2] ^ t[7], t[3] ^ t[7], t[4], t[5], t[6]]
+    [
+        t[7],
+        t[0] ^ t[7],
+        t[1],
+        t[2] ^ t[7],
+        t[3] ^ t[7],
+        t[4],
+        t[5],
+        t[6],
+    ]
 }
 
 /// MixColumns: `out[row] = 2 a[row] ^ 3 a[row+1] ^ a[row+2] ^ a[row+3]
@@ -435,7 +444,10 @@ impl Aes {
     }
 
     fn process_blocks(&self, data: &mut [u8], encrypt: bool) {
-        assert!(data.len() % 16 == 0, "AES: data length must be a multiple of 16 bytes");
+        assert!(
+            data.len() % 16 == 0,
+            "AES: data length must be a multiple of 16 bytes"
+        );
         for group in data.chunks_mut(128) {
             let mut w: State = [0; 8];
             for (x, b) in w.iter_mut().zip(group.chunks_exact(16)) {
@@ -542,7 +554,11 @@ mod tests {
         for _ in 0..254 {
             inv = mul(inv, x);
         }
-        inv ^ inv.rotate_left(1) ^ inv.rotate_left(2) ^ inv.rotate_left(3) ^ inv.rotate_left(4) ^ 0x63
+        inv ^ inv.rotate_left(1)
+            ^ inv.rotate_left(2)
+            ^ inv.rotate_left(3)
+            ^ inv.rotate_left(4)
+            ^ 0x63
     }
 
     #[test]

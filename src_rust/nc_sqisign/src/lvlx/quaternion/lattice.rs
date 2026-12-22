@@ -73,7 +73,11 @@ pub fn quat_lattice_reduce_denom(reduced: &mut QuatLattice, lat: &QuatLattice) {
 
 /// C `quat_lattice_contains`: checks if `elem` is in `lat` (which must have a triangular basis).
 /// `coords` may be `None` (C: `NULL`).
-pub fn quat_lattice_contains(coords: Option<&mut IbzVec4>, lat: &QuatLattice, elem: &QuatAlgElem) -> i32 {
+pub fn quat_lattice_contains(
+    coords: Option<&mut IbzVec4>,
+    lat: &QuatLattice,
+    elem: &QuatAlgElem,
+) -> i32 {
     debug_assert!(ibz_mat_4x4_is_triangular(&lat.basis) != 0);
     let mut res = true;
     let mut r = QB_IBZ_INIT;
@@ -84,9 +88,20 @@ pub fn quat_lattice_contains(coords: Option<&mut IbzVec4>, lat: &QuatLattice, el
     ibz_vec_4_scalar_mul(&mut elem_vec, &lat.denom, &elem.coord);
     ibz_mat_4x4_scalar_mul(&mut prod, &elem.denom, &lat.basis);
     for i in (0..4).rev() {
-        ibz_div(&mut replace_coords.v[i], &mut r, &elem_vec.v[i], &prod.m[i][i]);
+        ibz_div(
+            &mut replace_coords.v[i],
+            &mut r,
+            &elem_vec.v[i],
+            &prod.m[i][i],
+        );
         res = res && ibz_is_zero(&r) != 0;
-        ibz_vec_4_copy_ibz(&mut tmp, &prod.m[0][i], &prod.m[1][i], &prod.m[2][i], &prod.m[3][i]);
+        ibz_vec_4_copy_ibz(
+            &mut tmp,
+            &prod.m[0][i],
+            &prod.m[1][i],
+            &prod.m[2][i],
+            &prod.m[3][i],
+        );
         let t = tmp;
         ibz_vec_4_scalar_mul(&mut tmp, &replace_coords.v[i], &t);
         let t = elem_vec;
@@ -191,7 +206,8 @@ pub fn quat_lattice_sample_from_ball(
                 ibz_copy(&mut x.v[i], &IBZ_CONST_ZERO);
             } else {
                 ibz_mul_2exp(&mut tmp, &box_.v[i], 1);
-                ok &= ibz_rand_interval_with_domain(&mut x.v[i], &IBZ_CONST_ZERO, &tmp, prng_domain);
+                ok &=
+                    ibz_rand_interval_with_domain(&mut x.v[i], &IBZ_CONST_ZERO, &tmp, prng_domain);
                 qb_sub_from(&mut x.v[i], &box_.v[i]);
                 ibz_set_bound(&mut x.v[i], ibz_get_bound(&box_.v[i]));
                 if ok == 0 {
@@ -222,7 +238,9 @@ pub fn quat_lattice_sample_from_ball(
     for i in 0..4 {
         ibz_set_bound(
             &mut res.coord.v[i],
-            (ibz_get_bound(radius) + ibz_get_bound(&lat.basis.m[0][0])) / 2 + ibz_get_bound(&res.denom) + 3,
+            (ibz_get_bound(radius) + ibz_get_bound(&lat.basis.m[0][0])) / 2
+                + ibz_get_bound(&res.denom)
+                + 3,
         );
     }
     if let Some(n) = res_ideal_norm {

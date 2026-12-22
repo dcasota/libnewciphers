@@ -23,8 +23,16 @@ fn block(s: &str) -> [u8; 16] {
 fn aes_fips197_vectors() {
     let pt = "00112233445566778899aabbccddeeff";
     let cases = [
-        ("000102030405060708090a0b0c0d0e0f", pt, "69c4e0d86a7b0430d8cdb78070b4c55a"),
-        ("000102030405060708090a0b0c0d0e0f1011121314151617", pt, "dda97ca4864cdfe06eaf70a0ec0d7191"),
+        (
+            "000102030405060708090a0b0c0d0e0f",
+            pt,
+            "69c4e0d86a7b0430d8cdb78070b4c55a",
+        ),
+        (
+            "000102030405060708090a0b0c0d0e0f1011121314151617",
+            pt,
+            "dda97ca4864cdfe06eaf70a0ec0d7191",
+        ),
         (
             "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
             pt,
@@ -81,7 +89,9 @@ fn aes_sp800_38a_ctr() {
 #[test]
 fn aes_multi_block_matches_single_block() {
     for key_len in [16usize, 24, 32] {
-        let key: Vec<u8> = (0..key_len as u8).map(|i| i.wrapping_mul(29) ^ 0xA5).collect();
+        let key: Vec<u8> = (0..key_len as u8)
+            .map(|i| i.wrapping_mul(29) ^ 0xA5)
+            .collect();
         let aes = Aes::new(&key).unwrap();
         // 21 blocks: two full groups of eight and a partial group
         let data: Vec<u8> = (0..21 * 16).map(|i| (i * 7 + i / 5) as u8).collect();
@@ -180,10 +190,13 @@ fn sha2_vectors() {
 #[test]
 fn sha2_incremental() {
     let data: Vec<u8> = (0..1000u32).map(|i| (i * 31 + 7) as u8).collect();
-    for len in [0usize, 1, 55, 56, 63, 64, 65, 111, 112, 119, 120, 127, 128, 129, 300, 1000] {
+    for len in [
+        0usize, 1, 55, 56, 63, 64, 65, 111, 112, 119, 120, 127, 128, 129, 300, 1000,
+    ] {
         let m = &data[..len];
         for step in [1usize, 3, 63, 64, 65, 127, 128, 129, 500] {
-            let (mut a, mut b, mut c, mut d) = (Sha224::new(), Sha256::new(), Sha384::new(), Sha512::new());
+            let (mut a, mut b, mut c, mut d) =
+                (Sha224::new(), Sha256::new(), Sha384::new(), Sha512::new());
             for piece in m.chunks(step) {
                 a.update(piece);
                 b.update(piece);
@@ -252,14 +265,32 @@ fn shake_vectors() {
     let a3 = [0xA3u8; 200];
     let msgs: [&[u8]; 3] = [b"", &a3, b"abc"];
     let s128 = [
-        ("7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26", "43e41b45a653f2a5c4492c1add544512dda2529833462b71a41a45be97290b6f"),
-        ("131ab8d2b594946b9c81333f9bb6e0ce75c3b93104fa3469d3917457385da037", "44c9fb359fd56ac0a9a75a743cff6862f17d7259ab075216c0699511643b6439"),
-        ("5881092dd818bf5cf8a3ddb793fbcba74097d5c526a6d35f97b83351940f2cc8", "7085901803ec6f17f0ec650a292198275211a56bf13f0bf7241268b50d3f1ec8"),
+        (
+            "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26",
+            "43e41b45a653f2a5c4492c1add544512dda2529833462b71a41a45be97290b6f",
+        ),
+        (
+            "131ab8d2b594946b9c81333f9bb6e0ce75c3b93104fa3469d3917457385da037",
+            "44c9fb359fd56ac0a9a75a743cff6862f17d7259ab075216c0699511643b6439",
+        ),
+        (
+            "5881092dd818bf5cf8a3ddb793fbcba74097d5c526a6d35f97b83351940f2cc8",
+            "7085901803ec6f17f0ec650a292198275211a56bf13f0bf7241268b50d3f1ec8",
+        ),
     ];
     let s256 = [
-        ("46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f", "ab0bae316339894304e35877b0c28a9b1fd166c796b9cc258a064a8f57e27f2a"),
-        ("cd8a920ed141aa0407a22d59288652e9d9f1a7ee0c1e7c1ca699424da84a904d", "6a1a9d7846436e4dca5728b6f760eef0ca92bf0be5615e96959d767197a0beeb"),
-        ("483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739", "9440b99d6088e20203aebafa8e9dffa94ed35ef1f41f5fdf549fbcc5a0f68298"),
+        (
+            "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f",
+            "ab0bae316339894304e35877b0c28a9b1fd166c796b9cc258a064a8f57e27f2a",
+        ),
+        (
+            "cd8a920ed141aa0407a22d59288652e9d9f1a7ee0c1e7c1ca699424da84a904d",
+            "6a1a9d7846436e4dca5728b6f760eef0ca92bf0be5615e96959d767197a0beeb",
+        ),
+        (
+            "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739",
+            "9440b99d6088e20203aebafa8e9dffa94ed35ef1f41f5fdf549fbcc5a0f68298",
+        ),
     ];
     for (i, m) in msgs.iter().enumerate() {
         let mut out = [0u8; 512];
@@ -282,7 +313,15 @@ fn shake_incremental() {
         let mut ref256 = [0u8; 700];
         keccak::shake128(m, &mut ref128);
         keccak::shake256(m, &mut ref256);
-        for (in_step, out_step) in [(1usize, 1usize), (3, 7), (8, 136), (135, 137), (168, 168), (169, 500), (700, 700)] {
+        for (in_step, out_step) in [
+            (1usize, 1usize),
+            (3, 7),
+            (8, 136),
+            (135, 137),
+            (168, 168),
+            (169, 500),
+            (700, 700),
+        ] {
             let (mut a, mut b) = (Shake128::new(), Shake256::new());
             for piece in m.chunks(in_step) {
                 a.absorb(piece);
@@ -299,8 +338,14 @@ fn shake_incremental() {
             for piece in out256.chunks_mut(out_step) {
                 b.squeeze(piece);
             }
-            assert_eq!(out128, ref128, "shake128 len {len} steps {in_step}/{out_step}");
-            assert_eq!(out256, ref256, "shake256 len {len} steps {in_step}/{out_step}");
+            assert_eq!(
+                out128, ref128,
+                "shake128 len {len} steps {in_step}/{out_step}"
+            );
+            assert_eq!(
+                out256, ref256,
+                "shake256 len {len} steps {in_step}/{out_step}"
+            );
         }
     }
     // a cloned state continues independently
@@ -339,7 +384,10 @@ fn keccak_permutation() {
 fn kat_fields(path: &str, key: &str) -> Vec<Vec<u8>> {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
     let prefix = format!("{key} = ");
-    text.lines().filter_map(|l| l.strip_prefix(prefix.as_str())).map(hex::decode).collect()
+    text.lines()
+        .filter_map(|l| l.strip_prefix(prefix.as_str()))
+        .map(hex::decode)
+        .collect()
 }
 
 fn master_drbg() -> NistCtrDrbg {
@@ -355,7 +403,10 @@ fn master_drbg() -> NistCtrDrbg {
 /// `tests/test_hqc.c`). The repository keeps the first vectors of each file.
 #[test]
 fn ctr_drbg_reproduces_kem_kat_seeds() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/kat/hqc/PQCkemKAT_32_hqc-1.rsp");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/kat/hqc/PQCkemKAT_32_hqc-1.rsp"
+    );
     let seeds = kat_fields(path, "seed");
     assert!(seeds.len() >= 5, "expected at least 5 vectors in {path}");
     let mut drbg = master_drbg();
@@ -371,7 +422,10 @@ fn ctr_drbg_reproduces_kem_kat_seeds() {
 /// several lengths that are not multiples of the block size.
 #[test]
 fn ctr_drbg_reproduces_sign_kat_seeds_and_messages() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/kat/mayo/PQCsignKAT_24_MAYO_1.rsp");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/kat/mayo/PQCsignKAT_24_MAYO_1.rsp"
+    );
     let seeds = kat_fields(path, "seed");
     let msgs = kat_fields(path, "msg");
     assert!(seeds.len() >= 3, "expected at least 3 vectors in {path}");
@@ -481,7 +535,10 @@ fn ct_helpers() {
 
     assert_eq!(ct::value_barrier_u8(0xAB), 0xAB);
     assert_eq!(ct::value_barrier_u32(0xABCD_EF01), 0xABCD_EF01);
-    assert_eq!(ct::value_barrier_u64(0xABCD_EF01_2345_6789), 0xABCD_EF01_2345_6789);
+    assert_eq!(
+        ct::value_barrier_u64(0xABCD_EF01_2345_6789),
+        0xABCD_EF01_2345_6789
+    );
 
     let mut secret = [0x5Au8; 100];
     ct::memzero(&mut secret);
@@ -529,13 +586,34 @@ fn hash_all_lengths_0_to_600() {
         }
         hex::encode(&acc.finalize())
     }
-    assert_eq!(chain(&|m| sha2::sha224(m).to_vec()), "8150617ab47b4d341991cb3be822bdff26f53a428779f86eca4f496ddc2668cd");
-    assert_eq!(chain(&|m| sha2::sha256(m).to_vec()), "17895e40389edd27ba1f40159357d56e3b850e2d125be2a24d113968b71ceef3");
-    assert_eq!(chain(&|m| sha2::sha384(m).to_vec()), "cce2ed851bd5cd204388969fc4ecfd33104d7a56b249cc4a7827249493e71d6c");
-    assert_eq!(chain(&|m| sha2::sha512(m).to_vec()), "e81d095353ca11f5d028ea422fae11fbebf3fb69f1857a51a319fe375a463e7f");
-    assert_eq!(chain(&|m| keccak::sha3_256(m).to_vec()), "0e8c4b6409214129d0733c7111135038ce27a7b6b4c474ecf65f95e801603d88");
-    assert_eq!(chain(&|m| keccak::sha3_384(m).to_vec()), "5cccd16e765cdfac4553d7d38a03ef4d24ee43f1229f16630aafe9bc70cb9365");
-    assert_eq!(chain(&|m| keccak::sha3_512(m).to_vec()), "ef945d16456676b7863d272a980c2ec64407184b7d74598b73dd280ac1c18c79");
+    assert_eq!(
+        chain(&|m| sha2::sha224(m).to_vec()),
+        "8150617ab47b4d341991cb3be822bdff26f53a428779f86eca4f496ddc2668cd"
+    );
+    assert_eq!(
+        chain(&|m| sha2::sha256(m).to_vec()),
+        "17895e40389edd27ba1f40159357d56e3b850e2d125be2a24d113968b71ceef3"
+    );
+    assert_eq!(
+        chain(&|m| sha2::sha384(m).to_vec()),
+        "cce2ed851bd5cd204388969fc4ecfd33104d7a56b249cc4a7827249493e71d6c"
+    );
+    assert_eq!(
+        chain(&|m| sha2::sha512(m).to_vec()),
+        "e81d095353ca11f5d028ea422fae11fbebf3fb69f1857a51a319fe375a463e7f"
+    );
+    assert_eq!(
+        chain(&|m| keccak::sha3_256(m).to_vec()),
+        "0e8c4b6409214129d0733c7111135038ce27a7b6b4c474ecf65f95e801603d88"
+    );
+    assert_eq!(
+        chain(&|m| keccak::sha3_384(m).to_vec()),
+        "5cccd16e765cdfac4553d7d38a03ef4d24ee43f1229f16630aafe9bc70cb9365"
+    );
+    assert_eq!(
+        chain(&|m| keccak::sha3_512(m).to_vec()),
+        "ef945d16456676b7863d272a980c2ec64407184b7d74598b73dd280ac1c18c79"
+    );
     // SHAKE with an output length that also sweeps the rate boundaries: (3 n mod 400) + 1 bytes
     assert_eq!(
         chain(&|m| {
@@ -568,7 +646,10 @@ fn hash_long_messages() {
     }
     a.update(&[1]);
     b.update(&[1]);
-    assert_eq!(hex::encode(&a.finalize()), "bae94e27df354fea71f36769de3a4a563d4e86a285bdec9e94b765c55a20ab95");
+    assert_eq!(
+        hex::encode(&a.finalize()),
+        "bae94e27df354fea71f36769de3a4a563d4e86a285bdec9e94b765c55a20ab95"
+    );
     assert_eq!(
         hex::encode(&b.finalize()),
         "98b7c22ca8e4dc5f0f395e496f8de9afa683f22c8e0cdc461aba358c47737b8055794f291d19328e4a6d849ab15a6909527346f33cd43702d87d5f3e37194ab5"
@@ -577,7 +658,10 @@ fn hash_long_messages() {
     for _ in 0..64 {
         c.update(&zeros);
     }
-    assert_eq!(hex::encode(&c.finalize()), "c0d42faa6cbdfa486a2bb7334b1fba414a37a11f13adc468a33f23311229cc80");
+    assert_eq!(
+        hex::encode(&c.finalize()),
+        "c0d42faa6cbdfa486a2bb7334b1fba414a37a11f13adc468a33f23311229cc80"
+    );
 }
 
 // ---------------------------------------------------------------- fallible RNG hook
@@ -628,9 +712,21 @@ fn randombytes_try_hook() {
 #[test]
 fn aes_monte_carlo_all_key_sizes() {
     let expected = [
-        (16usize, "325a61c5acca7fc5b687477b0ce91422", "52d6bfa1891e81f5cff3841cdd612496"),
-        (24, "eb54756cba98c2c6d571a486af5329ec", "96ced9ee777289eab5728541865e8572"),
-        (32, "a9243d8f3bed8b797cf6ce0c9034c55d", "949140b30acdf36762318ab8194694f9"),
+        (
+            16usize,
+            "325a61c5acca7fc5b687477b0ce91422",
+            "52d6bfa1891e81f5cff3841cdd612496",
+        ),
+        (
+            24,
+            "eb54756cba98c2c6d571a486af5329ec",
+            "96ced9ee777289eab5728541865e8572",
+        ),
+        (
+            32,
+            "a9243d8f3bed8b797cf6ce0c9034c55d",
+            "949140b30acdf36762318ab8194694f9",
+        ),
     ];
     for (klen, enc, dec) in expected {
         let mut key: Vec<u8> = (0..klen).map(|i| (i * 11 + klen) as u8).collect();

@@ -62,7 +62,11 @@ pub enum Cipher {
     Aes(Aes),
     /// Categories 3 and 5: Rijndael-256-256 with its expanded key (a public key in every
     /// use, see the module documentation); `block` is the logical block size (24 or 32).
-    Rijndael { c: rijndael::Cipher, rk: Vec<u8>, block: usize },
+    Rijndael {
+        c: rijndael::Cipher,
+        rk: Vec<u8>,
+        block: usize,
+    },
 }
 
 impl Cipher {

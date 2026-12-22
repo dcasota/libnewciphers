@@ -177,12 +177,15 @@ impl Suite {
 
     /// All three identifiers are known (export-only counts as known).
     pub fn is_supported(&self) -> bool {
-        kem_find(self.kem).is_some() && kdf_find(self.kdf).is_some() && aead_nk_opt(self.aead).is_some()
+        kem_find(self.kem).is_some()
+            && kdf_find(self.kdf).is_some()
+            && aead_nk_opt(self.aead).is_some()
     }
 
     /// An identifier belongs to the PROVISIONAL (Internet-Draft) part.
     pub fn is_provisional(&self) -> bool {
-        kem_find(self.kem).map_or(false, |k| k.kind != Kind::Dh) || kdf_find(self.kdf).map_or(false, |d| d.xof != Xof::None)
+        kem_find(self.kem).map_or(false, |k| k.kind != Kind::Dh)
+            || kdf_find(self.kdf).map_or(false, |d| d.xof != Xof::None)
     }
 }
 
@@ -223,21 +226,153 @@ struct KemDesc {
     label: &'static [u8],
 }
 
-const fn kd(id: u16, nsecret: usize, nenc: usize, npk: usize, nsk: usize, nrandom: usize, kind: Kind, grp: Grp, ml: Ml, hash: HashId, label: &'static [u8]) -> KemDesc {
-    KemDesc { id, nsecret, nenc, npk, nsk, nrandom, kind, grp, ml, hash, label }
+const fn kd(
+    id: u16,
+    nsecret: usize,
+    nenc: usize,
+    npk: usize,
+    nsk: usize,
+    nrandom: usize,
+    kind: Kind,
+    grp: Grp,
+    ml: Ml,
+    hash: HashId,
+    label: &'static [u8],
+) -> KemDesc {
+    KemDesc {
+        id,
+        nsecret,
+        nenc,
+        npk,
+        nsk,
+        nrandom,
+        kind,
+        grp,
+        ml,
+        hash,
+        label,
+    }
 }
 
 static KEMS: [KemDesc; 9] = [
-    kd(0x0010, 32, 65, 65, 32, 32, Kind::Dh, Grp::P256, Ml::None, HashId::Sha256, b""),
-    kd(0x0011, 48, 97, 97, 48, 48, Kind::Dh, Grp::P384, Ml::None, HashId::Sha384, b""),
-    kd(0x0020, 32, 32, 32, 32, 32, Kind::Dh, Grp::X25519, Ml::None, HashId::Sha256, b""),
-    kd(0x0040, 32, 768, 800, 64, 32, Kind::MlKem, Grp::None, Ml::L512, HashId::Sha256, b""),
-    kd(0x0041, 32, 1088, 1184, 64, 32, Kind::MlKem, Grp::None, Ml::L768, HashId::Sha256, b""),
-    kd(0x0042, 32, 1568, 1568, 64, 32, Kind::MlKem, Grp::None, Ml::L1024, HashId::Sha256, b""),
+    kd(
+        0x0010,
+        32,
+        65,
+        65,
+        32,
+        32,
+        Kind::Dh,
+        Grp::P256,
+        Ml::None,
+        HashId::Sha256,
+        b"",
+    ),
+    kd(
+        0x0011,
+        48,
+        97,
+        97,
+        48,
+        48,
+        Kind::Dh,
+        Grp::P384,
+        Ml::None,
+        HashId::Sha384,
+        b"",
+    ),
+    kd(
+        0x0020,
+        32,
+        32,
+        32,
+        32,
+        32,
+        Kind::Dh,
+        Grp::X25519,
+        Ml::None,
+        HashId::Sha256,
+        b"",
+    ),
+    kd(
+        0x0040,
+        32,
+        768,
+        800,
+        64,
+        32,
+        Kind::MlKem,
+        Grp::None,
+        Ml::L512,
+        HashId::Sha256,
+        b"",
+    ),
+    kd(
+        0x0041,
+        32,
+        1088,
+        1184,
+        64,
+        32,
+        Kind::MlKem,
+        Grp::None,
+        Ml::L768,
+        HashId::Sha256,
+        b"",
+    ),
+    kd(
+        0x0042,
+        32,
+        1568,
+        1568,
+        64,
+        32,
+        Kind::MlKem,
+        Grp::None,
+        Ml::L1024,
+        HashId::Sha256,
+        b"",
+    ),
     // draft-irtf-cfrg-concrete-hybrid-kems-04 section 4; nrandom = 32 + Nseed of the group
-    kd(0x0050, 32, 1153, 1249, 32, 32 + 128, Kind::Hybrid, Grp::P256, Ml::L768, HashId::Sha256, b"MLKEM768-P256"),
-    kd(0x0051, 32, 1665, 1665, 32, 32 + 48, Kind::Hybrid, Grp::P384, Ml::L1024, HashId::Sha256, b"MLKEM1024-P384"),
-    kd(0x647a, 32, 1120, 1216, 32, 32 + 32, Kind::Hybrid, Grp::X25519, Ml::L768, HashId::Sha256, b"\\.//^\\"),
+    kd(
+        0x0050,
+        32,
+        1153,
+        1249,
+        32,
+        32 + 128,
+        Kind::Hybrid,
+        Grp::P256,
+        Ml::L768,
+        HashId::Sha256,
+        b"MLKEM768-P256",
+    ),
+    kd(
+        0x0051,
+        32,
+        1665,
+        1665,
+        32,
+        32 + 48,
+        Kind::Hybrid,
+        Grp::P384,
+        Ml::L1024,
+        HashId::Sha256,
+        b"MLKEM1024-P384",
+    ),
+    kd(
+        0x647a,
+        32,
+        1120,
+        1216,
+        32,
+        32 + 32,
+        Kind::Hybrid,
+        Grp::X25519,
+        Ml::L768,
+        HashId::Sha256,
+        b"\\.//^\\",
+    ),
 ];
 
 fn kem_find(id: u16) -> Option<&'static KemDesc> {
@@ -261,13 +396,48 @@ struct KdfDesc {
 }
 
 static KDFS: [KdfDesc; 7] = [
-    KdfDesc { id: 0x0001, nh: 32, hash: HashId::Sha256, xof: Xof::None },
-    KdfDesc { id: 0x0002, nh: 48, hash: HashId::Sha384, xof: Xof::None },
-    KdfDesc { id: 0x0003, nh: 64, hash: HashId::Sha512, xof: Xof::None },
-    KdfDesc { id: 0x0010, nh: 32, hash: HashId::Shake128, xof: Xof::Shake128 },
-    KdfDesc { id: 0x0011, nh: 64, hash: HashId::Shake256, xof: Xof::Shake256 },
-    KdfDesc { id: 0x0012, nh: 32, hash: HashId::Shake128, xof: Xof::Turbo128 },
-    KdfDesc { id: 0x0013, nh: 64, hash: HashId::Shake256, xof: Xof::Turbo256 },
+    KdfDesc {
+        id: 0x0001,
+        nh: 32,
+        hash: HashId::Sha256,
+        xof: Xof::None,
+    },
+    KdfDesc {
+        id: 0x0002,
+        nh: 48,
+        hash: HashId::Sha384,
+        xof: Xof::None,
+    },
+    KdfDesc {
+        id: 0x0003,
+        nh: 64,
+        hash: HashId::Sha512,
+        xof: Xof::None,
+    },
+    KdfDesc {
+        id: 0x0010,
+        nh: 32,
+        hash: HashId::Shake128,
+        xof: Xof::Shake128,
+    },
+    KdfDesc {
+        id: 0x0011,
+        nh: 64,
+        hash: HashId::Shake256,
+        xof: Xof::Shake256,
+    },
+    KdfDesc {
+        id: 0x0012,
+        nh: 32,
+        hash: HashId::Shake128,
+        xof: Xof::Turbo128,
+    },
+    KdfDesc {
+        id: 0x0013,
+        nh: 64,
+        hash: HashId::Shake256,
+        xof: Xof::Turbo256,
+    },
 ];
 
 fn kdf_find(id: u16) -> Option<&'static KdfDesc> {
@@ -315,10 +485,18 @@ pub fn aead_nk(aead: u16) -> usize {
     aead_nk_opt(aead).unwrap_or(0)
 }
 pub fn aead_nn(aead: u16) -> usize {
-    if aead_nk(aead) != 0 { NN } else { 0 }
+    if aead_nk(aead) != 0 {
+        NN
+    } else {
+        0
+    }
 }
 pub fn aead_nt(aead: u16) -> usize {
-    if aead_nk(aead) != 0 { NT } else { 0 }
+    if aead_nk(aead) != 0 {
+        NT
+    } else {
+        0
+    }
 }
 
 // ---- helpers -----------------------------------------------------------------------------
@@ -334,7 +512,18 @@ fn kem_suite_id(kem: u16) -> [u8; 5] {
 }
 
 fn hpke_suite_id(s: &Suite) -> [u8; 10] {
-    [b'H', b'P', b'K', b'E', (s.kem >> 8) as u8, s.kem as u8, (s.kdf >> 8) as u8, s.kdf as u8, (s.aead >> 8) as u8, s.aead as u8]
+    [
+        b'H',
+        b'P',
+        b'K',
+        b'E',
+        (s.kem >> 8) as u8,
+        s.kem as u8,
+        (s.kdf >> 8) as u8,
+        s.kdf as u8,
+        (s.aead >> 8) as u8,
+        s.aead as u8,
+    ]
 }
 
 // RFC 9180 section 7.2.1, table 4, for HKDF-SHA256 (the SHA-384/512 limits exceed any usize).
@@ -347,7 +536,14 @@ const SHA256_MAX_IKM: u64 = (1u64 << 61) - 84;
 // ---- two-stage KDF (RFC 9180 section 4) ----------------------------------------------------
 
 /// LabeledExtract(salt, label, ikm) = HMAC(salt, "HPKE-v1" || suite_id || label || ikm).
-fn labeled_extract(h: HashId, prk: &mut [u8], salt: &[u8], sid: &[u8], label: &[u8], ikm: &[u8]) -> Res<()> {
+fn labeled_extract(
+    h: HashId,
+    prk: &mut [u8],
+    salt: &[u8],
+    sid: &[u8],
+    label: &[u8],
+    ikm: &[u8],
+) -> Res<()> {
     let mut m = Hmac::new(h, salt).map_err(|_| HpkeError::Fail)?;
     let r = (|| {
         m.update(HPKE_V1)?;
@@ -362,7 +558,14 @@ fn labeled_extract(h: HashId, prk: &mut [u8], salt: &[u8], sid: &[u8], label: &[
 
 /// LabeledExpand(prk, label, info, L) = HKDF-Expand(prk, I2OSP(L, 2) || "HPKE-v1" || suite_id
 /// || label || info, L), on the incremental HMAC so that `info` needs no copy.
-fn labeled_expand(h: HashId, out: &mut [u8], prk: &[u8], sid: &[u8], label: &[u8], info: &[&[u8]]) -> Res<()> {
+fn labeled_expand(
+    h: HashId,
+    out: &mut [u8],
+    prk: &[u8],
+    sid: &[u8],
+    label: &[u8],
+    info: &[&[u8]],
+) -> Res<()> {
     let nh = h.digest_len();
     let l = out.len();
     if nh == 0 || l > 255 * nh {
@@ -411,15 +614,37 @@ fn labeled_expand(h: HashId, out: &mut [u8], prk: &[u8], sid: &[u8], label: &[u8
 // ---- one-stage KDF: SHAKE (nc_hash) and TurboSHAKE (RFC 9861) --------------------------------
 
 const KECCAK_RC: [u64; 24] = [
-    0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
-    0x000000000000808B, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
-    0x000000000000008A, 0x0000000000000088, 0x0000000080008009, 0x000000008000000A,
-    0x000000008000808B, 0x800000000000008B, 0x8000000000008089, 0x8000000000008003,
-    0x8000000000008002, 0x8000000000000080, 0x000000000000800A, 0x800000008000000A,
-    0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+    0x0000000000000001,
+    0x0000000000008082,
+    0x800000000000808A,
+    0x8000000080008000,
+    0x000000000000808B,
+    0x0000000080000001,
+    0x8000000080008081,
+    0x8000000000008009,
+    0x000000000000008A,
+    0x0000000000000088,
+    0x0000000080008009,
+    0x000000008000000A,
+    0x000000008000808B,
+    0x800000000000008B,
+    0x8000000000008089,
+    0x8000000000008003,
+    0x8000000000008002,
+    0x8000000000000080,
+    0x000000000000800A,
+    0x800000008000000A,
+    0x8000000080008081,
+    0x8000000000008080,
+    0x0000000080000001,
+    0x8000000080008008,
 ];
-const KECCAK_ROT: [u32; 24] = [1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14, 27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44];
-const KECCAK_PI: [usize; 24] = [10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1];
+const KECCAK_ROT: [u32; 24] = [
+    1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14, 27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44,
+];
+const KECCAK_PI: [usize; 24] = [
+    10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1,
+];
 
 /// Keccak-p[1600, 12 rounds]: the last 12 rounds of Keccak-f[1600] (RFC 9861 section 2.2).
 fn keccak_p1600_12(s: &mut [u64; 25]) {
@@ -454,7 +679,11 @@ fn keccak_p1600_12(s: &mut [u64; 25]) {
 
 enum XofState {
     Shake(Hash),
-    Turbo { st: [u64; 25], pos: usize, rate: usize },
+    Turbo {
+        st: [u64; 25],
+        pos: usize,
+        rate: usize,
+    },
 }
 
 impl XofState {
@@ -462,8 +691,16 @@ impl XofState {
         Ok(match x {
             Xof::Shake128 => XofState::Shake(Hash::new(HashId::Shake128)),
             Xof::Shake256 => XofState::Shake(Hash::new(HashId::Shake256)),
-            Xof::Turbo128 => XofState::Turbo { st: [0; 25], pos: 0, rate: 168 },
-            Xof::Turbo256 => XofState::Turbo { st: [0; 25], pos: 0, rate: 136 },
+            Xof::Turbo128 => XofState::Turbo {
+                st: [0; 25],
+                pos: 0,
+                rate: 168,
+            },
+            Xof::Turbo256 => XofState::Turbo {
+                st: [0; 25],
+                pos: 0,
+                rate: 136,
+            },
             Xof::None => return Err(HpkeError::Unsupported),
         })
     }
@@ -517,7 +754,14 @@ impl XofState {
 
 /// LabeledDerive(ikm, label, context, L) = Derive(ikm || "HPKE-v1" || suite_id ||
 /// lengthPrefixed(label) || I2OSP(L, 2) || context, L) (draft-ietf-hpke-hpke-05 section 4.4).
-fn labeled_derive(x: Xof, out: &mut [u8], ikm: &[&[u8]], sid: &[u8], label: &[u8], context: &[&[u8]]) -> Res<()> {
+fn labeled_derive(
+    x: Xof,
+    out: &mut [u8],
+    ikm: &[&[u8]],
+    sid: &[u8],
+    label: &[u8],
+    context: &[&[u8]],
+) -> Res<()> {
     if out.len() > ONESTAGE_MAX_INPUT {
         return Err(HpkeError::Fail);
     }
@@ -564,7 +808,6 @@ fn grp_nsk(g: Grp) -> usize {
         Grp::None => 0,
     }
 }
-
 
 /// pk = sk * G; `Key` if sk is not a valid private key (NIST curves: outside [1, n-1]; the
 /// component crate checks that in constant time and reveals only the verdict).
@@ -706,7 +949,14 @@ fn dhkem_derive(k: &KemDesc, ikm: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
         }
         // rejection sampling: the first candidate in [1, n-1] is the key
         for counter in 0..=255u8 {
-            labeled_expand(k.hash, &mut sk, &prk[..nh], &sid, b"candidate", &[&[counter]])?;
+            labeled_expand(
+                k.hash,
+                &mut sk,
+                &prk[..nh],
+                &sid,
+                b"candidate",
+                &[&[counter]],
+            )?;
             // the bitmask of RFC 9180 section 7.1.3 is 0xFF for P-256 and P-384: nothing to clear
             if let Ok(pk) = grp_pk(k.grp, &sk) {
                 return Ok(pk);
@@ -725,20 +975,48 @@ fn dhkem_derive(k: &KemDesc, ikm: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
 }
 
 /// ExtractAndExpand(dh, kem_context) with kem_context = enc || pkRm [|| pkSm]
-fn dhkem_extract_and_expand(k: &KemDesc, dh: &[u8], enc: &[u8], pk_r: &[u8], pk_s: Option<&[u8]>) -> Res<Vec<u8>> {
+fn dhkem_extract_and_expand(
+    k: &KemDesc,
+    dh: &[u8],
+    enc: &[u8],
+    pk_r: &[u8],
+    pk_s: Option<&[u8]>,
+) -> Res<Vec<u8>> {
     let sid = kem_suite_id(k.id);
     let nh = k.hash.digest_len();
     let mut prk = [0u8; 64];
     let mut ss = vec![0u8; k.nsecret];
-    let r = labeled_extract(k.hash, &mut prk[..nh], &[], &sid, b"eae_prk", dh).and_then(|_| match pk_s {
-        Some(s) => labeled_expand(k.hash, &mut ss, &prk[..nh], &sid, b"shared_secret", &[enc, pk_r, s]),
-        None => labeled_expand(k.hash, &mut ss, &prk[..nh], &sid, b"shared_secret", &[enc, pk_r]),
-    });
+    let r =
+        labeled_extract(k.hash, &mut prk[..nh], &[], &sid, b"eae_prk", dh).and_then(
+            |_| match pk_s {
+                Some(s) => labeled_expand(
+                    k.hash,
+                    &mut ss,
+                    &prk[..nh],
+                    &sid,
+                    b"shared_secret",
+                    &[enc, pk_r, s],
+                ),
+                None => labeled_expand(
+                    k.hash,
+                    &mut ss,
+                    &prk[..nh],
+                    &sid,
+                    b"shared_secret",
+                    &[enc, pk_r],
+                ),
+            },
+        );
     memzero(&mut prk);
     r.map(|_| ss)
 }
 
-fn dhkem_encap(k: &KemDesc, pk_r: &[u8], sk_s: Option<&[u8]>, ikm_e: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
+fn dhkem_encap(
+    k: &KemDesc,
+    pk_r: &[u8],
+    sk_s: Option<&[u8]>,
+    ikm_e: &[u8],
+) -> Res<(Vec<u8>, Vec<u8>)> {
     let (enc, mut sk_e) = dhkem_derive(k, ikm_e)?;
     let mut dh = Vec::with_capacity(2 * 48);
     let r = (|| {
@@ -791,7 +1069,14 @@ fn pq_derive_seed(k: &KemDesc, ikm: &[u8]) -> Res<Vec<u8>> {
         return Err(HpkeError::Fail);
     }
     let mut seed = vec![0u8; k.nsk];
-    labeled_derive(Xof::Shake256, &mut seed, &[ikm], &kem_suite_id(k.id), b"DeriveKeyPair", &[])?;
+    labeled_derive(
+        Xof::Shake256,
+        &mut seed,
+        &[ikm],
+        &kem_suite_id(k.id),
+        b"DeriveKeyPair",
+        &[],
+    )?;
     Ok(seed)
 }
 
@@ -835,7 +1120,11 @@ fn hyb_expand(k: &KemDesc, seed: &[u8]) -> Res<HybKey> {
     nc_hash::hash_shake256(&mut full[..nfull], seed);
     let r = (|| -> Res<HybKey> {
         let (mut ek, dk_pq) = mlkem_keypair_derand(k.ml, &full[..64])?;
-        let mut key = HybKey { ek: Vec::new(), dk_pq, dk_t: Vec::new() };
+        let mut key = HybKey {
+            ek: Vec::new(),
+            dk_pq,
+            dk_t: Vec::new(),
+        };
         let (dk_t, ek_t) = hyb_random_scalar(k.grp, &full[64..nfull])?;
         key.dk_t = dk_t;
         ek.extend_from_slice(&ek_t);
@@ -990,7 +1279,12 @@ pub fn generate_key_pair(kem: u16) -> Res<(Vec<u8>, Vec<u8>)> {
 
 /// Encap / AuthEncap with caller-supplied randomness -> `(shared_secret, enc)`. See
 /// [`setup_sender_derand`] for `ikm_e`.
-pub fn kem_encap_derand(kem: u16, pk_r: &[u8], sk_s: Option<&[u8]>, ikm_e: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
+pub fn kem_encap_derand(
+    kem: u16,
+    pk_r: &[u8],
+    sk_s: Option<&[u8]>,
+    ikm_e: &[u8],
+) -> Res<(Vec<u8>, Vec<u8>)> {
     let k = kem_find(kem).ok_or(HpkeError::Unsupported)?;
     if sk_s.is_some() && k.kind != Kind::Dh {
         return Err(HpkeError::Unsupported);
@@ -1051,10 +1345,17 @@ fn check_schedule_inputs(d: &KdfDesc, mode: u8, info: &[u8], psk: &[u8], psk_id:
         return Err(HpkeError::Fail);
     }
     if d.xof != Xof::None {
-        if psk.len() > ONESTAGE_MAX_INPUT || psk_id.len() > ONESTAGE_MAX_INPUT || info.len() > ONESTAGE_MAX_INPUT {
+        if psk.len() > ONESTAGE_MAX_INPUT
+            || psk_id.len() > ONESTAGE_MAX_INPUT
+            || info.len() > ONESTAGE_MAX_INPUT
+        {
             return Err(HpkeError::Fail);
         }
-    } else if d.hash == HashId::Sha256 && (psk.len() as u64 > SHA256_MAX_PSK || psk_id.len() as u64 > SHA256_MAX_PSK_ID || info.len() as u64 > SHA256_MAX_INFO) {
+    } else if d.hash == HashId::Sha256
+        && (psk.len() as u64 > SHA256_MAX_PSK
+            || psk_id.len() as u64 > SHA256_MAX_PSK_ID
+            || info.len() as u64 > SHA256_MAX_INFO)
+    {
         return Err(HpkeError::Fail);
     }
     Ok(())
@@ -1087,14 +1388,27 @@ impl Drop for Context {
 
 impl core::fmt::Debug for Context {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "Context {{ suite: {:?}, role: {:?}, seq: {} }}", self.suite, self.role, self.seq)
+        write!(
+            f,
+            "Context {{ suite: {:?}, role: {:?}, seq: {} }}",
+            self.suite, self.role, self.seq
+        )
     }
 }
 
 /// KeySchedule<ROLE>(mode, shared_secret, info, psk, psk_id) (RFC 9180 section 5.1; one-stage
 /// form of draft-ietf-hpke-hpke-05 section 5.1). A building block: [`setup_sender`] and
 /// [`setup_receiver`] call it.
-pub fn key_schedule(suite: &Suite, role: Role, mode: u8, shared_secret: &[u8], info: &[u8], psk: &[u8], psk_id: &[u8], trace: Option<&mut KatTrace>) -> Res<Context> {
+pub fn key_schedule(
+    suite: &Suite,
+    role: Role,
+    mode: u8,
+    shared_secret: &[u8],
+    info: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+    trace: Option<&mut KatTrace>,
+) -> Res<Context> {
     let k = kem_find(suite.kem).ok_or(HpkeError::Unsupported)?;
     let d = kdf_find(suite.kdf).ok_or(HpkeError::Unsupported)?;
     let nk = aead_nk_opt(suite.aead).ok_or(HpkeError::Unsupported)?;
@@ -1108,21 +1422,70 @@ pub fn key_schedule(suite: &Suite, role: Role, mode: u8, shared_secret: &[u8], i
     let nn = if nk != 0 { NN } else { 0 };
     let nh = d.nh;
     let sid = hpke_suite_id(suite);
-    let mut ctx = Context { key: [0; MAX_NK], base_nonce: [0; NN], exporter_secret: [0; MAX_NH], seq: 0, suite: *suite, role: Some(role) };
+    let mut ctx = Context {
+        key: [0; MAX_NK],
+        base_nonce: [0; NN],
+        exporter_secret: [0; MAX_NH],
+        seq: 0,
+        suite: *suite,
+        role: Some(role),
+    };
     let mut secret = [0u8; MAX_NK + NN + MAX_NH];
     let r = if d.xof == Xof::None {
         let mut ksc = [0u8; 1 + 2 * MAX_NH];
         ksc[0] = mode;
         let ksclen = 1 + 2 * nh;
         (|| -> Res<()> {
-            labeled_extract(d.hash, &mut ksc[1..1 + nh], &[], &sid, b"psk_id_hash", psk_id)?;
-            labeled_extract(d.hash, &mut ksc[1 + nh..ksclen], &[], &sid, b"info_hash", info)?;
-            labeled_extract(d.hash, &mut secret[..nh], shared_secret, &sid, b"secret", psk)?;
+            labeled_extract(
+                d.hash,
+                &mut ksc[1..1 + nh],
+                &[],
+                &sid,
+                b"psk_id_hash",
+                psk_id,
+            )?;
+            labeled_extract(
+                d.hash,
+                &mut ksc[1 + nh..ksclen],
+                &[],
+                &sid,
+                b"info_hash",
+                info,
+            )?;
+            labeled_extract(
+                d.hash,
+                &mut secret[..nh],
+                shared_secret,
+                &sid,
+                b"secret",
+                psk,
+            )?;
             if nk != 0 {
-                labeled_expand(d.hash, &mut ctx.key[..nk], &secret[..nh], &sid, b"key", &[&ksc[..ksclen]])?;
-                labeled_expand(d.hash, &mut ctx.base_nonce[..nn], &secret[..nh], &sid, b"base_nonce", &[&ksc[..ksclen]])?;
+                labeled_expand(
+                    d.hash,
+                    &mut ctx.key[..nk],
+                    &secret[..nh],
+                    &sid,
+                    b"key",
+                    &[&ksc[..ksclen]],
+                )?;
+                labeled_expand(
+                    d.hash,
+                    &mut ctx.base_nonce[..nn],
+                    &secret[..nh],
+                    &sid,
+                    b"base_nonce",
+                    &[&ksc[..ksclen]],
+                )?;
             }
-            labeled_expand(d.hash, &mut ctx.exporter_secret[..nh], &secret[..nh], &sid, b"exp", &[&ksc[..ksclen]])?;
+            labeled_expand(
+                d.hash,
+                &mut ctx.exporter_secret[..nh],
+                &secret[..nh],
+                &sid,
+                b"exp",
+                &[&ksc[..ksclen]],
+            )?;
             if let Some(t) = trace {
                 t.key_schedule_context = ksc[..ksclen].to_vec();
                 t.secret = secret[..nh].to_vec();
@@ -1138,10 +1501,21 @@ pub fn key_schedule(suite: &Suite, role: Role, mode: u8, shared_secret: &[u8], i
         let r = labeled_derive(
             d.xof,
             &mut secret[..total],
-            &[&i2osp2(psk.len()), psk, &i2osp2(shared_secret.len()), shared_secret],
+            &[
+                &i2osp2(psk.len()),
+                psk,
+                &i2osp2(shared_secret.len()),
+                shared_secret,
+            ],
             &sid,
             b"secret",
-            &[&[mode], &i2osp2(psk_id.len()), psk_id, &i2osp2(info.len()), info],
+            &[
+                &[mode],
+                &i2osp2(psk_id.len()),
+                psk_id,
+                &i2osp2(info.len()),
+                info,
+            ],
         );
         if r.is_ok() {
             ctx.key[..nk].copy_from_slice(&secret[..nk]);
@@ -1174,7 +1548,11 @@ impl Context {
     #[doc(hidden)]
     pub fn kat_secrets(&self) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         let nk = aead_nk(self.suite.aead);
-        (self.key[..nk].to_vec(), self.base_nonce[..aead_nn(self.suite.aead)].to_vec(), self.exporter_secret[..kdf_nh(self.suite.kdf)].to_vec())
+        (
+            self.key[..nk].to_vec(),
+            self.base_nonce[..aead_nn(self.suite.aead)].to_vec(),
+            self.exporter_secret[..kdf_nh(self.suite.kdf)].to_vec(),
+        )
     }
 
     fn nonce(&self) -> [u8; NN] {
@@ -1248,18 +1626,34 @@ impl Context {
         let d = kdf_find(self.suite.kdf).ok_or(HpkeError::Fail)?;
         let sid = hpke_suite_id(&self.suite);
         if d.xof == Xof::None {
-            if outlen > 255 * d.nh || (d.hash == HashId::Sha256 && exporter_context.len() as u64 > SHA256_MAX_EXPCTX) {
+            if outlen > 255 * d.nh
+                || (d.hash == HashId::Sha256 && exporter_context.len() as u64 > SHA256_MAX_EXPCTX)
+            {
                 return Err(HpkeError::Fail);
             }
             let mut out = vec![0u8; outlen];
-            labeled_expand(d.hash, &mut out, &self.exporter_secret[..d.nh], &sid, b"sec", &[exporter_context])?;
+            labeled_expand(
+                d.hash,
+                &mut out,
+                &self.exporter_secret[..d.nh],
+                &sid,
+                b"sec",
+                &[exporter_context],
+            )?;
             Ok(out)
         } else {
             if outlen > ONESTAGE_MAX_INPUT {
                 return Err(HpkeError::Fail);
             }
             let mut out = vec![0u8; outlen];
-            labeled_derive(d.xof, &mut out, &[&self.exporter_secret[..d.nh]], &sid, b"sec", &[exporter_context])?;
+            labeled_derive(
+                d.xof,
+                &mut out,
+                &[&self.exporter_secret[..d.nh]],
+                &sid,
+                b"sec",
+                &[exporter_context],
+            )?;
             Ok(out)
         }
     }
@@ -1274,7 +1668,14 @@ impl Context {
     }
 }
 
-fn setup_checks(suite: &Suite, mode: u8, info: &[u8], psk: &[u8], psk_id: &[u8], auth_key: Option<&[u8]>) -> Res<&'static KemDesc> {
+fn setup_checks(
+    suite: &Suite,
+    mode: u8,
+    info: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+    auth_key: Option<&[u8]>,
+) -> Res<&'static KemDesc> {
     let k = kem_find(suite.kem).ok_or(HpkeError::Unsupported)?;
     let d = kdf_find(suite.kdf).ok_or(HpkeError::Unsupported)?;
     aead_nk_opt(suite.aead).ok_or(HpkeError::Unsupported)?;
@@ -1292,7 +1693,16 @@ fn setup_checks(suite: &Suite, mode: u8, info: &[u8], psk: &[u8], psk_id: &[u8],
     Ok(k)
 }
 
-fn setup_sender_inner(suite: &Suite, mode: u8, pk_r: &[u8], info: &[u8], psk: &[u8], psk_id: &[u8], sk_s: Option<&[u8]>, ikm_e: Option<&[u8]>) -> Res<(Vec<u8>, Context)> {
+fn setup_sender_inner(
+    suite: &Suite,
+    mode: u8,
+    pk_r: &[u8],
+    info: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+    sk_s: Option<&[u8]>,
+    ikm_e: Option<&[u8]>,
+) -> Res<(Vec<u8>, Context)> {
     let k = setup_checks(suite, mode, info, psk, psk_id, sk_s)?;
     let mut rnd = [0u8; MAX_IKME];
     let ikm: &[u8] = match ikm_e {
@@ -1322,7 +1732,15 @@ fn setup_sender_inner(suite: &Suite, mode: u8, pk_r: &[u8], info: &[u8], psk: &[
 /// Setup<MODE>S (RFC 9180 section 5.1): returns `(enc, sender context)`. `psk` and `psk_id`
 /// are both empty (Base, Auth) or both non-empty (PSK, AuthPSK; `psk.len() >= 32`); `sk_s` is
 /// `Some` exactly in the Auth and AuthPSK modes. One call of `randombytes`.
-pub fn setup_sender(suite: &Suite, mode: u8, pk_r: &[u8], info: &[u8], psk: &[u8], psk_id: &[u8], sk_s: Option<&[u8]>) -> Res<(Vec<u8>, Context)> {
+pub fn setup_sender(
+    suite: &Suite,
+    mode: u8,
+    pk_r: &[u8],
+    info: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+    sk_s: Option<&[u8]>,
+) -> Res<(Vec<u8>, Context)> {
     setup_sender_inner(suite, mode, pk_r, info, psk, psk_id, sk_s, None)
 }
 
@@ -1330,14 +1748,32 @@ pub fn setup_sender(suite: &Suite, mode: u8, pk_r: &[u8], info: &[u8], psk: &[u8
 /// with their own approved RBG: `ikm_e` must be fresh, uniform and secret for every call.
 /// DHKEM: `(skE, pkE) = DeriveKeyPair(ikm_e)`, at least Nsk bytes (shorter: `HpkeError::Fail`);
 /// other KEMs: exactly `kem_nrandom(kem)` bytes.
-pub fn setup_sender_derand(suite: &Suite, mode: u8, pk_r: &[u8], info: &[u8], psk: &[u8], psk_id: &[u8], sk_s: Option<&[u8]>, ikm_e: &[u8]) -> Res<(Vec<u8>, Context)> {
+pub fn setup_sender_derand(
+    suite: &Suite,
+    mode: u8,
+    pk_r: &[u8],
+    info: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+    sk_s: Option<&[u8]>,
+    ikm_e: &[u8],
+) -> Res<(Vec<u8>, Context)> {
     setup_sender_inner(suite, mode, pk_r, info, psk, psk_id, sk_s, Some(ikm_e))
 }
 
 /// Setup<MODE>R: the receiver context. `pk_s` is `Some` exactly in the Auth and AuthPSK
 /// modes. A wrong but well-formed `enc`, key, info, PSK or `pk_s` is not detected here: the
 /// first [`Context::open`] fails.
-pub fn setup_receiver(suite: &Suite, mode: u8, enc: &[u8], sk_r: &[u8], info: &[u8], psk: &[u8], psk_id: &[u8], pk_s: Option<&[u8]>) -> Res<Context> {
+pub fn setup_receiver(
+    suite: &Suite,
+    mode: u8,
+    enc: &[u8],
+    sk_r: &[u8],
+    info: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+    pk_s: Option<&[u8]>,
+) -> Res<Context> {
     setup_checks(suite, mode, info, psk, psk_id, pk_s)?;
     let mut ss = kem_decap(suite.kem, enc, sk_r, pk_s)?;
     let ctx = key_schedule(suite, Role::Receiver, mode, &ss, info, psk, psk_id, None);
@@ -1347,7 +1783,17 @@ pub fn setup_receiver(suite: &Suite, mode: u8, enc: &[u8], sk_r: &[u8], info: &[
 
 // ---- single-shot (RFC 9180 section 6.1) -------------------------------------------------------------
 
-fn seal_any(suite: &Suite, mode: u8, pk_r: &[u8], info: &[u8], aad: &[u8], pt: &[u8], psk: &[u8], psk_id: &[u8], sk_s: Option<&[u8]>) -> Res<(Vec<u8>, Vec<u8>)> {
+fn seal_any(
+    suite: &Suite,
+    mode: u8,
+    pk_r: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+    sk_s: Option<&[u8]>,
+) -> Res<(Vec<u8>, Vec<u8>)> {
     if suite.aead == AEAD_EXPORT_ONLY {
         return Err(HpkeError::Unsupported);
     }
@@ -1356,7 +1802,18 @@ fn seal_any(suite: &Suite, mode: u8, pk_r: &[u8], info: &[u8], aad: &[u8], pt: &
     Ok((enc, ct))
 }
 
-fn open_any(suite: &Suite, mode: u8, enc: &[u8], sk_r: &[u8], info: &[u8], aad: &[u8], ct: &[u8], psk: &[u8], psk_id: &[u8], pk_s: Option<&[u8]>) -> Res<Vec<u8>> {
+fn open_any(
+    suite: &Suite,
+    mode: u8,
+    enc: &[u8],
+    sk_r: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    ct: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+    pk_s: Option<&[u8]>,
+) -> Res<Vec<u8>> {
     if suite.aead == AEAD_EXPORT_ONLY {
         return Err(HpkeError::Unsupported);
     }
@@ -1365,38 +1822,134 @@ fn open_any(suite: &Suite, mode: u8, enc: &[u8], sk_r: &[u8], info: &[u8], aad: 
 }
 
 /// Base mode: encrypt one message to `pk_r`. Returns `(enc, ciphertext || tag)`.
-pub fn seal(suite: &Suite, pk_r: &[u8], info: &[u8], aad: &[u8], pt: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
+pub fn seal(
+    suite: &Suite,
+    pk_r: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+) -> Res<(Vec<u8>, Vec<u8>)> {
     seal_any(suite, MODE_BASE, pk_r, info, aad, pt, &[], &[], None)
 }
 
 /// Base mode: decrypt one message.
-pub fn open(suite: &Suite, enc: &[u8], sk_r: &[u8], info: &[u8], aad: &[u8], ct: &[u8]) -> Res<Vec<u8>> {
+pub fn open(
+    suite: &Suite,
+    enc: &[u8],
+    sk_r: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    ct: &[u8],
+) -> Res<Vec<u8>> {
     open_any(suite, MODE_BASE, enc, sk_r, info, aad, ct, &[], &[], None)
 }
 
-pub fn seal_psk(suite: &Suite, pk_r: &[u8], info: &[u8], aad: &[u8], pt: &[u8], psk: &[u8], psk_id: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
+pub fn seal_psk(
+    suite: &Suite,
+    pk_r: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+) -> Res<(Vec<u8>, Vec<u8>)> {
     seal_any(suite, MODE_PSK, pk_r, info, aad, pt, psk, psk_id, None)
 }
 
-pub fn open_psk(suite: &Suite, enc: &[u8], sk_r: &[u8], info: &[u8], aad: &[u8], ct: &[u8], psk: &[u8], psk_id: &[u8]) -> Res<Vec<u8>> {
+pub fn open_psk(
+    suite: &Suite,
+    enc: &[u8],
+    sk_r: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    ct: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+) -> Res<Vec<u8>> {
     open_any(suite, MODE_PSK, enc, sk_r, info, aad, ct, psk, psk_id, None)
 }
 
 /// Auth mode (DHKEMs only). Subject to key-compromise impersonation (RFC 9180 section 9.1.1).
-pub fn seal_auth(suite: &Suite, pk_r: &[u8], info: &[u8], aad: &[u8], pt: &[u8], sk_s: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
+pub fn seal_auth(
+    suite: &Suite,
+    pk_r: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+    sk_s: &[u8],
+) -> Res<(Vec<u8>, Vec<u8>)> {
     seal_any(suite, MODE_AUTH, pk_r, info, aad, pt, &[], &[], Some(sk_s))
 }
 
-pub fn open_auth(suite: &Suite, enc: &[u8], sk_r: &[u8], info: &[u8], aad: &[u8], ct: &[u8], pk_s: &[u8]) -> Res<Vec<u8>> {
-    open_any(suite, MODE_AUTH, enc, sk_r, info, aad, ct, &[], &[], Some(pk_s))
+pub fn open_auth(
+    suite: &Suite,
+    enc: &[u8],
+    sk_r: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    ct: &[u8],
+    pk_s: &[u8],
+) -> Res<Vec<u8>> {
+    open_any(
+        suite,
+        MODE_AUTH,
+        enc,
+        sk_r,
+        info,
+        aad,
+        ct,
+        &[],
+        &[],
+        Some(pk_s),
+    )
 }
 
-pub fn seal_auth_psk(suite: &Suite, pk_r: &[u8], info: &[u8], aad: &[u8], pt: &[u8], psk: &[u8], psk_id: &[u8], sk_s: &[u8]) -> Res<(Vec<u8>, Vec<u8>)> {
-    seal_any(suite, MODE_AUTH_PSK, pk_r, info, aad, pt, psk, psk_id, Some(sk_s))
+pub fn seal_auth_psk(
+    suite: &Suite,
+    pk_r: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+    sk_s: &[u8],
+) -> Res<(Vec<u8>, Vec<u8>)> {
+    seal_any(
+        suite,
+        MODE_AUTH_PSK,
+        pk_r,
+        info,
+        aad,
+        pt,
+        psk,
+        psk_id,
+        Some(sk_s),
+    )
 }
 
-pub fn open_auth_psk(suite: &Suite, enc: &[u8], sk_r: &[u8], info: &[u8], aad: &[u8], ct: &[u8], psk: &[u8], psk_id: &[u8], pk_s: &[u8]) -> Res<Vec<u8>> {
-    open_any(suite, MODE_AUTH_PSK, enc, sk_r, info, aad, ct, psk, psk_id, Some(pk_s))
+pub fn open_auth_psk(
+    suite: &Suite,
+    enc: &[u8],
+    sk_r: &[u8],
+    info: &[u8],
+    aad: &[u8],
+    ct: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+    pk_s: &[u8],
+) -> Res<Vec<u8>> {
+    open_any(
+        suite,
+        MODE_AUTH_PSK,
+        enc,
+        sk_r,
+        info,
+        aad,
+        ct,
+        psk,
+        psk_id,
+        Some(pk_s),
+    )
 }
 
 #[cfg(test)]
@@ -1406,7 +1959,11 @@ mod tests {
     /// Sequence-number limit and nonce computation (needs the private fields).
     #[test]
     fn sequence_limit() {
-        let suite = Suite::new(KEM_DHKEM_X25519_HKDF_SHA256, KDF_HKDF_SHA256, AEAD_AES_128_GCM);
+        let suite = Suite::new(
+            KEM_DHKEM_X25519_HKDF_SHA256,
+            KDF_HKDF_SHA256,
+            AEAD_AES_128_GCM,
+        );
         let (pk, sk) = generate_key_pair(suite.kem).unwrap();
         let (enc, mut cs) = setup_sender(&suite, MODE_BASE, &pk, b"", b"", b"", None).unwrap();
         let mut cr = setup_receiver(&suite, MODE_BASE, &enc, &sk, b"", b"", b"", None).unwrap();
@@ -1426,7 +1983,11 @@ mod tests {
         assert_eq!(cr.open(b"", &ct), Err(HpkeError::Limit));
         assert!(cs.export(b"", 16).is_ok());
         cs.clear();
-        assert!(cs.key.iter().all(|&b| b == 0) && cs.exporter_secret.iter().all(|&b| b == 0) && cs.base_nonce == [0; 12]);
+        assert!(
+            cs.key.iter().all(|&b| b == 0)
+                && cs.exporter_secret.iter().all(|&b| b == 0)
+                && cs.base_nonce == [0; 12]
+        );
         assert_eq!(cs.seal(b"", b"x"), Err(HpkeError::Fail));
         assert_eq!(cs.export(b"", 16), Err(HpkeError::Fail));
     }

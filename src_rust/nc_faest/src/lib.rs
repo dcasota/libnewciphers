@@ -119,49 +119,97 @@ macro_rules! faest_param_set {
 
 faest_param_set!(
     /// FAEST-128s (NIST level 1, small signatures).
-    faest_128s, FAEST_128S, 32, 32, 4066
+    faest_128s,
+    FAEST_128S,
+    32,
+    32,
+    4066
 );
 faest_param_set!(
     /// FAEST-128f (NIST level 1, fast).
-    faest_128f, FAEST_128F, 32, 32, 5170
+    faest_128f,
+    FAEST_128F,
+    32,
+    32,
+    5170
 );
 faest_param_set!(
     /// FAEST-192s (NIST level 3, small signatures).
-    faest_192s, FAEST_192S, 48, 40, 9410
+    faest_192s,
+    FAEST_192S,
+    48,
+    40,
+    9410
 );
 faest_param_set!(
     /// FAEST-192f (NIST level 3, fast).
-    faest_192f, FAEST_192F, 48, 40, 11738
+    faest_192f,
+    FAEST_192F,
+    48,
+    40,
+    11738
 );
 faest_param_set!(
     /// FAEST-256s (NIST level 5, small signatures).
-    faest_256s, FAEST_256S, 48, 48, 16626
+    faest_256s,
+    FAEST_256S,
+    48,
+    48,
+    16626
 );
 faest_param_set!(
     /// FAEST-256f (NIST level 5, fast).
-    faest_256f, FAEST_256F, 48, 48, 20856
+    faest_256f,
+    FAEST_256F,
+    48,
+    48,
+    20856
 );
 faest_param_set!(
     /// FAEST-EM-128s (Even-Mansour variant, NIST level 1, small signatures).
-    faest_em_128s, FAEST_EM_128S, 32, 32, 3466
+    faest_em_128s,
+    FAEST_EM_128S,
+    32,
+    32,
+    3466
 );
 faest_param_set!(
     /// FAEST-EM-128f (Even-Mansour variant, NIST level 1, fast).
-    faest_em_128f, FAEST_EM_128F, 32, 32, 4170
+    faest_em_128f,
+    FAEST_EM_128F,
+    32,
+    32,
+    4170
 );
 faest_param_set!(
     /// FAEST-EM-192s (Even-Mansour variant, NIST level 3, small signatures).
-    faest_em_192s, FAEST_EM_192S, 48, 48, 7874
+    faest_em_192s,
+    FAEST_EM_192S,
+    48,
+    48,
+    7874
 );
 faest_param_set!(
     /// FAEST-EM-192f (Even-Mansour variant, NIST level 3, fast).
-    faest_em_192f, FAEST_EM_192F, 48, 48, 9818
+    faest_em_192f,
+    FAEST_EM_192F,
+    48,
+    48,
+    9818
 );
 faest_param_set!(
     /// FAEST-EM-256s (Even-Mansour variant, NIST level 5, small signatures).
-    faest_em_256s, FAEST_EM_256S, 64, 64, 14554
+    faest_em_256s,
+    FAEST_EM_256S,
+    64,
+    64,
+    14554
 );
 faest_param_set!(
     /// FAEST-EM-256f (Even-Mansour variant, NIST level 5, fast).
-    faest_em_256f, FAEST_EM_256F, 64, 64, 18084
+    faest_em_256f,
+    FAEST_EM_256F,
+    64,
+    64,
+    18084
 );

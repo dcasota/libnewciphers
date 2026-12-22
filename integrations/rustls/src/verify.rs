@@ -16,7 +16,9 @@
 //! another provider.
 
 use rustls::crypto::WebPkiSupportedAlgorithms;
-use rustls::pki_types::{alg_id, AlgorithmIdentifier, InvalidSignature, SignatureVerificationAlgorithm};
+use rustls::pki_types::{
+    alg_id, AlgorithmIdentifier, InvalidSignature, SignatureVerificationAlgorithm,
+};
 use rustls::SignatureScheme;
 
 struct Verifier {
@@ -35,7 +37,12 @@ impl core::fmt::Debug for Verifier {
 }
 
 impl SignatureVerificationAlgorithm for Verifier {
-    fn verify_signature(&self, public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<(), InvalidSignature> {
+    fn verify_signature(
+        &self,
+        public_key: &[u8],
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), InvalidSignature> {
         if (self.verify)(signature, message, public_key) {
             Ok(())
         } else {
@@ -53,16 +60,25 @@ impl SignatureVerificationAlgorithm for Verifier {
 }
 
 /// ML-DSA-44 (FIPS 204; `id-ml-dsa-44`, 2.16.840.1.101.3.4.3.17).
-pub static ML_DSA_44: &dyn SignatureVerificationAlgorithm =
-    &Verifier { name: "ML_DSA_44", id: alg_id::ML_DSA_44, verify: nc_mldsa::mldsa_44::verify };
+pub static ML_DSA_44: &dyn SignatureVerificationAlgorithm = &Verifier {
+    name: "ML_DSA_44",
+    id: alg_id::ML_DSA_44,
+    verify: nc_mldsa::mldsa_44::verify,
+};
 
 /// ML-DSA-65 (FIPS 204; `id-ml-dsa-65`, 2.16.840.1.101.3.4.3.18).
-pub static ML_DSA_65: &dyn SignatureVerificationAlgorithm =
-    &Verifier { name: "ML_DSA_65", id: alg_id::ML_DSA_65, verify: nc_mldsa::mldsa_65::verify };
+pub static ML_DSA_65: &dyn SignatureVerificationAlgorithm = &Verifier {
+    name: "ML_DSA_65",
+    id: alg_id::ML_DSA_65,
+    verify: nc_mldsa::mldsa_65::verify,
+};
 
 /// ML-DSA-87 (FIPS 204; `id-ml-dsa-87`, 2.16.840.1.101.3.4.3.19).
-pub static ML_DSA_87: &dyn SignatureVerificationAlgorithm =
-    &Verifier { name: "ML_DSA_87", id: alg_id::ML_DSA_87, verify: nc_mldsa::mldsa_87::verify };
+pub static ML_DSA_87: &dyn SignatureVerificationAlgorithm = &Verifier {
+    name: "ML_DSA_87",
+    id: alg_id::ML_DSA_87,
+    verify: nc_mldsa::mldsa_87::verify,
+};
 
 macro_rules! slh_dsa {
     ($stat:ident, $module:ident, $arc:literal, $doc:literal) => {
@@ -72,24 +88,86 @@ macro_rules! slh_dsa {
         pub static $stat: &dyn SignatureVerificationAlgorithm = &Verifier {
             name: stringify!($stat),
             // OBJECT IDENTIFIER 2.16.840.1.101.3.4.3.<arc>, no parameters (RFC 9909 section 3)
-            id: AlgorithmIdentifier::from_slice(&[0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, $arc]),
+            id: AlgorithmIdentifier::from_slice(&[
+                0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, $arc,
+            ]),
             verify: nc_slhdsa::$module::verify,
         };
     };
 }
 
-slh_dsa!(SLH_DSA_SHA2_128S, sha2_128s, 20, "SLH-DSA-SHA2-128s (FIPS 205; 2.16.840.1.101.3.4.3.20).");
-slh_dsa!(SLH_DSA_SHA2_128F, sha2_128f, 21, "SLH-DSA-SHA2-128f (FIPS 205; 2.16.840.1.101.3.4.3.21).");
-slh_dsa!(SLH_DSA_SHA2_192S, sha2_192s, 22, "SLH-DSA-SHA2-192s (FIPS 205; 2.16.840.1.101.3.4.3.22).");
-slh_dsa!(SLH_DSA_SHA2_192F, sha2_192f, 23, "SLH-DSA-SHA2-192f (FIPS 205; 2.16.840.1.101.3.4.3.23).");
-slh_dsa!(SLH_DSA_SHA2_256S, sha2_256s, 24, "SLH-DSA-SHA2-256s (FIPS 205; 2.16.840.1.101.3.4.3.24).");
-slh_dsa!(SLH_DSA_SHA2_256F, sha2_256f, 25, "SLH-DSA-SHA2-256f (FIPS 205; 2.16.840.1.101.3.4.3.25).");
-slh_dsa!(SLH_DSA_SHAKE_128S, shake_128s, 26, "SLH-DSA-SHAKE-128s (FIPS 205; 2.16.840.1.101.3.4.3.26).");
-slh_dsa!(SLH_DSA_SHAKE_128F, shake_128f, 27, "SLH-DSA-SHAKE-128f (FIPS 205; 2.16.840.1.101.3.4.3.27).");
-slh_dsa!(SLH_DSA_SHAKE_192S, shake_192s, 28, "SLH-DSA-SHAKE-192s (FIPS 205; 2.16.840.1.101.3.4.3.28).");
-slh_dsa!(SLH_DSA_SHAKE_192F, shake_192f, 29, "SLH-DSA-SHAKE-192f (FIPS 205; 2.16.840.1.101.3.4.3.29).");
-slh_dsa!(SLH_DSA_SHAKE_256S, shake_256s, 30, "SLH-DSA-SHAKE-256s (FIPS 205; 2.16.840.1.101.3.4.3.30).");
-slh_dsa!(SLH_DSA_SHAKE_256F, shake_256f, 31, "SLH-DSA-SHAKE-256f (FIPS 205; 2.16.840.1.101.3.4.3.31).");
+slh_dsa!(
+    SLH_DSA_SHA2_128S,
+    sha2_128s,
+    20,
+    "SLH-DSA-SHA2-128s (FIPS 205; 2.16.840.1.101.3.4.3.20)."
+);
+slh_dsa!(
+    SLH_DSA_SHA2_128F,
+    sha2_128f,
+    21,
+    "SLH-DSA-SHA2-128f (FIPS 205; 2.16.840.1.101.3.4.3.21)."
+);
+slh_dsa!(
+    SLH_DSA_SHA2_192S,
+    sha2_192s,
+    22,
+    "SLH-DSA-SHA2-192s (FIPS 205; 2.16.840.1.101.3.4.3.22)."
+);
+slh_dsa!(
+    SLH_DSA_SHA2_192F,
+    sha2_192f,
+    23,
+    "SLH-DSA-SHA2-192f (FIPS 205; 2.16.840.1.101.3.4.3.23)."
+);
+slh_dsa!(
+    SLH_DSA_SHA2_256S,
+    sha2_256s,
+    24,
+    "SLH-DSA-SHA2-256s (FIPS 205; 2.16.840.1.101.3.4.3.24)."
+);
+slh_dsa!(
+    SLH_DSA_SHA2_256F,
+    sha2_256f,
+    25,
+    "SLH-DSA-SHA2-256f (FIPS 205; 2.16.840.1.101.3.4.3.25)."
+);
+slh_dsa!(
+    SLH_DSA_SHAKE_128S,
+    shake_128s,
+    26,
+    "SLH-DSA-SHAKE-128s (FIPS 205; 2.16.840.1.101.3.4.3.26)."
+);
+slh_dsa!(
+    SLH_DSA_SHAKE_128F,
+    shake_128f,
+    27,
+    "SLH-DSA-SHAKE-128f (FIPS 205; 2.16.840.1.101.3.4.3.27)."
+);
+slh_dsa!(
+    SLH_DSA_SHAKE_192S,
+    shake_192s,
+    28,
+    "SLH-DSA-SHAKE-192s (FIPS 205; 2.16.840.1.101.3.4.3.28)."
+);
+slh_dsa!(
+    SLH_DSA_SHAKE_192F,
+    shake_192f,
+    29,
+    "SLH-DSA-SHAKE-192f (FIPS 205; 2.16.840.1.101.3.4.3.29)."
+);
+slh_dsa!(
+    SLH_DSA_SHAKE_256S,
+    shake_256s,
+    30,
+    "SLH-DSA-SHAKE-256s (FIPS 205; 2.16.840.1.101.3.4.3.30)."
+);
+slh_dsa!(
+    SLH_DSA_SHAKE_256F,
+    shake_256f,
+    31,
+    "SLH-DSA-SHAKE-256f (FIPS 205; 2.16.840.1.101.3.4.3.31)."
+);
 
 /// The ML-DSA algorithms (certificates and handshake signatures).
 pub static ML_DSA_ALGS: &[&dyn SignatureVerificationAlgorithm] = &[ML_DSA_44, ML_DSA_65, ML_DSA_87];
@@ -162,5 +240,8 @@ pub fn extend(base: WebPkiSupportedAlgorithms) -> WebPkiSupportedAlgorithms {
             mapping.push(*entry);
         }
     }
-    WebPkiSupportedAlgorithms { all: Vec::leak(all), mapping: Vec::leak(mapping) }
+    WebPkiSupportedAlgorithms {
+        all: Vec::leak(all),
+        mapping: Vec::leak(mapping),
+    }
 }

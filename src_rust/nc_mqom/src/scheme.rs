@@ -1,10 +1,14 @@
 //! KeyGen, Sign and Verify (the `_default` code path of the C library).
 
 use crate::blc;
-use crate::field::{base_lift_vec, ext_dot, ext_parse, ext_serialize, tri_inf_mat_mul, SecBytes, SecExt};
+use crate::field::{
+    base_lift_vec, ext_dot, ext_parse, ext_serialize, tri_inf_mat_mul, SecBytes, SecExt,
+};
 use crate::mq::{compute_p_alpha, expand_equations, recompute_p_alpha};
 use crate::params::{Params, NONCE};
-use crate::sym::{xof, Cipher, DS_CHALLENGE, DS_COM2, DS_GRINDING, DS_MSGDIGEST, DS_PRESIGID, DS_SIGID};
+use crate::sym::{
+    xof, Cipher, DS_CHALLENGE, DS_COM2, DS_GRINDING, DS_MSGDIGEST, DS_PRESIGID, DS_SIGID,
+};
 use nc_common::ct::{ct_eq, memzero};
 use nc_common::{randombytes, NcError};
 
@@ -59,7 +63,13 @@ impl Grinding {
         let mut k1 = buf[2 * h + sd..].to_vec();
         k0[sd - 1] = (k0[sd - 1] & 0x3f) | 0x80;
         k1[sd - 1] = (k1[sd - 1] & 0x3f) | 0xc0;
-        Grinding { sd, g0, g1, k0: Cipher::new(p, &k0), k1: Cipher::new(p, &k1) }
+        Grinding {
+            sd,
+            g0,
+            g1,
+            k0: Cipher::new(p, &k0),
+            k1: Cipher::new(p, &k1),
+        }
     }
 
     /// Encrypts `g0 || nonce` and `g1 || nonce` for `count` consecutive nonces from `first`.
@@ -89,12 +99,25 @@ fn grinding_passes(p: &Params, ct0: &[u8], ct1: &[u8]) -> bool {
 }
 
 /// i* = XOF_6(sig_id, nonce, ct0, ct1); also checks the One-Tree opening-size condition.
-fn challenge_from(p: &Params, sig_id: &[u8], nonce: &[u8], ct0: &[u8], ct1: &[u8]) -> Option<Vec<u16>> {
+fn challenge_from(
+    p: &Params,
+    sig_id: &[u8],
+    nonce: &[u8],
+    ct0: &[u8],
+    ct1: &[u8],
+) -> Option<Vec<u16>> {
     let mut tmp = vec![0u8; 2 * p.tau];
-    xof(p, DS_CHALLENGE, &[sig_id, nonce, &ct0[..p.seed()], &ct1[..p.seed()]], &mut tmp);
+    xof(
+        p,
+        DS_CHALLENGE,
+        &[sig_id, nonce, &ct0[..p.seed()], &ct1[..p.seed()]],
+        &mut tmp,
+    );
     let mask = (p.nb_evals() - 1) as u16;
-    let i_star: Vec<u16> =
-        tmp.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]) & mask).collect();
+    let i_star: Vec<u16> = tmp
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]) & mask)
+        .collect();
     if p.ot {
         let hidden: Vec<usize> = (0..p.tau).map(|e| p.tau * i_star[e] as usize + e).collect();
         if !blc::ot_is_valid_opening_set(p, &hidden) {
@@ -145,7 +168,14 @@ fn derive_challenge(p: &Params, sig_id: &[u8], nonce: &[u8]) -> Option<Vec<u16>>
 }
 
 /// com2 = Hash_1(alpha0[0], alpha1[0], ...); sig_id = Hash_4(Hash_2(pk, com1, com2), msg_hash).
-fn fiat_shamir(p: &Params, pk: &[u8], com1: &[u8], alpha0: &[u16], alpha1: &[u16], msg_hash: &[u8]) -> Vec<u8> {
+fn fiat_shamir(
+    p: &Params,
+    pk: &[u8],
+    com1: &[u8],
+    alpha0: &[u16],
+    alpha1: &[u16],
+    msg_hash: &[u8],
+) -> Vec<u8> {
     let (eta, ab) = (p.eta(), p.alpha_bytes());
     let mut pairs = SecBytes::new(p.tau * 2 * ab);
     for e in 0..p.tau {
@@ -164,7 +194,13 @@ fn fiat_shamir(p: &Params, pk: &[u8], com1: &[u8], alpha0: &[u16], alpha1: &[u16
 }
 
 /// Sign with explicit randomness (`mseed` secret, `salt` public).
-fn sign_internal(p: &Params, sk: &[u8], msg: &[u8], salt: &[u8], mseed: &[u8]) -> Result<Vec<u8>, NcError> {
+fn sign_internal(
+    p: &Params,
+    sk: &[u8],
+    msg: &[u8],
+    salt: &[u8],
+    mseed: &[u8],
+) -> Result<Vec<u8>, NcError> {
     let pk = &sk[..p.pk_bytes()];
     let x_packed = &sk[p.pk_bytes()..];
     let x = base_lift_vec(p, x_packed, p.n);
@@ -173,7 +209,8 @@ fn sign_internal(p: &Params, sk: &[u8], msg: &[u8], salt: &[u8], mseed: &[u8]) -
     xof(p, DS_MSGDIGEST, &[msg], &mut msg_hash);
 
     let c = blc::commit(p, mseed, salt, x_packed);
-    let (alpha0, alpha1) = compute_p_alpha(p, &c.com1, &c.x0, &c.u0, &c.u1, &x, &pk[..2 * p.seed()]);
+    let (alpha0, alpha1) =
+        compute_p_alpha(p, &c.com1, &c.x0, &c.u0, &c.u1, &x, &pk[..2 * p.seed()]);
 
     // public: sig_id is the Fiat-Shamir digest written in clear at the head of the signature;
     // the grinding nonce and the challenge i_star derived from it are public.
@@ -185,7 +222,13 @@ fn sign_internal(p: &Params, sk: &[u8], msg: &[u8], salt: &[u8], mseed: &[u8]) -
     sig[p.digest()..p.digest() + p.salt()].copy_from_slice(salt);
     sig[p.digest() + p.salt()..p.digest() + p.salt() + NONCE].copy_from_slice(&nonce);
     // alpha1 is published in the opening
-    if !blc::open(p, &c.key, &i_star, &alpha1, &mut sig[p.digest() + p.salt() + NONCE..]) {
+    if !blc::open(
+        p,
+        &c.key,
+        &i_star,
+        &alpha1,
+        &mut sig[p.digest() + p.salt() + NONCE..],
+    ) {
         memzero(&mut sig);
         return Err(NcError::Internal);
     }
@@ -225,8 +268,9 @@ pub fn verify(p: &Params, sig: &[u8], msg: &[u8], pk: &[u8]) -> bool {
     let Some(ev) = blc::eval(p, salt, opening, &i_star) else {
         return false;
     };
-    let alpha0 =
-        recompute_p_alpha(p, &ev.com1, &ev.alpha1, &i_star, &ev.x_eval, &ev.u_eval, mseed_eq, &y);
+    let alpha0 = recompute_p_alpha(
+        p, &ev.com1, &ev.alpha1, &i_star, &ev.x_eval, &ev.u_eval, mseed_eq, &y,
+    );
     let sig_id2 = fiat_shamir(p, pk, &ev.com1, &alpha0, &ev.alpha1, &msg_hash);
     ct_eq(sig_id, &sig_id2)
 }

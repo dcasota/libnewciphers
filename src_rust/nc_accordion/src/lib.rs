@@ -101,11 +101,20 @@ struct Field {
     xinv: Fe,
 }
 
-static GF128: Field = Field { nw: 2, red: [1, 0xC200000000000000, 0, 0], xinv: [1, 0x9204000000000000, 0, 0] };
+static GF128: Field = Field {
+    nw: 2,
+    red: [1, 0xC200000000000000, 0, 0],
+    xinv: [1, 0x9204000000000000, 0, 0],
+};
 static GF256: Field = Field {
     nw: 4,
     red: [0x425, 0, 0, 0],
-    xinv: [0x5189a6f882b7a4ee, 0x702d4c7c879aa949, 0x17ed7dccd9265d23, 0xe111db761b47ab19],
+    xinv: [
+        0x5189a6f882b7a4ee,
+        0x702d4c7c879aa949,
+        0x17ed7dccd9265d23,
+        0xe111db761b47ab19,
+    ],
 };
 
 fn fe_load(f: &Field, b: &[u8]) -> Fe {
@@ -261,13 +270,25 @@ fn lengths_ok(b: usize, maxbytes: u64, len: u64, tweaklen: u64) -> Result<(), Nc
 }
 
 /// HCTR2 in place. `maxbytes`: per-mode cap for both message and tweak length (public).
-fn hctr2(key: &[u8], keylen: usize, b: usize, maxbytes: u64, tweak: &[u8], data: &mut [u8], decrypt: bool) -> Result<(), NcError> {
+fn hctr2(
+    key: &[u8],
+    keylen: usize,
+    b: usize,
+    maxbytes: u64,
+    tweak: &[u8],
+    data: &mut [u8],
+    decrypt: bool,
+) -> Result<(), NcError> {
     if key.len() != keylen {
         return Err(NcError::InvalidLength);
     }
     lengths_ok(b, maxbytes, data.len() as u64, tweak.len() as u64)?;
     let f: &'static Field = if b == 32 { &GF256 } else { &GF128 };
-    let k = if b == 32 { Bc::R256(Rijndael256::new(key)?) } else { Bc::Aes(Aes::new(key)?) };
+    let k = if b == 32 {
+        Bc::R256(Rijndael256::new(key)?)
+    } else {
+        Bc::Aes(Aes::new(key)?)
+    };
     let n = data.len() - b;
     let tweaklen = tweak.len() as u64;
 
@@ -342,7 +363,14 @@ fn hctr2(key: &[u8], keylen: usize, b: usize, maxbytes: u64, tweak: &[u8], data:
 // key = K1 || K2 (each klen bytes; library key layout, the spec only names two keys).
 // Both HCTR2 layers run under the CHCTR2 cap: the cap belongs to the composed mode, whose
 // 2n/3-bit (beyond-birthday) bound is what justifies inputs above the HCTR2 cap.
-fn chctr2(key: &[u8], klen: usize, maxbytes: u64, tweak: &[u8], data: &mut [u8], decrypt: bool) -> Result<(), NcError> {
+fn chctr2(
+    key: &[u8],
+    klen: usize,
+    maxbytes: u64,
+    tweak: &[u8],
+    data: &mut [u8],
+    decrypt: bool,
+) -> Result<(), NcError> {
     if key.len() != 2 * klen {
         return Err(NcError::InvalidLength);
     }
@@ -359,7 +387,11 @@ fn chctr2(key: &[u8], klen: usize, maxbytes: u64, tweak: &[u8], data: &mut [u8],
     }
 }
 
-fn out_of_place(input: &[u8], output: &mut [u8], f: impl FnOnce(&mut [u8]) -> Result<(), NcError>) -> Result<(), NcError> {
+fn out_of_place(
+    input: &[u8],
+    output: &mut [u8],
+    f: impl FnOnce(&mut [u8]) -> Result<(), NcError>,
+) -> Result<(), NcError> {
     if input.len() != output.len() {
         return Err(NcError::InvalidLength);
     }
@@ -395,18 +427,66 @@ macro_rules! define_mode {
     };
 }
 
-define_mode!(accordion_hctr2_aes128_encrypt, accordion_hctr2_aes128_decrypt, accordion_hctr2_aes128_encrypt_in_place, accordion_hctr2_aes128_decrypt_in_place,
-    hctr2, "HCTR2-AES-128", "16 bytes", (16, 16, HCTR2_MAXBYTES));
-define_mode!(accordion_hctr2_aes192_encrypt, accordion_hctr2_aes192_decrypt, accordion_hctr2_aes192_encrypt_in_place, accordion_hctr2_aes192_decrypt_in_place,
-    hctr2, "HCTR2-AES-192", "24 bytes", (24, 16, HCTR2_MAXBYTES));
-define_mode!(accordion_hctr2_aes256_encrypt, accordion_hctr2_aes256_decrypt, accordion_hctr2_aes256_encrypt_in_place, accordion_hctr2_aes256_decrypt_in_place,
-    hctr2, "HCTR2-AES-256", "32 bytes", (32, 16, HCTR2_MAXBYTES));
-define_mode!(accordion_hctr2_r256_encrypt, accordion_hctr2_r256_decrypt, accordion_hctr2_r256_encrypt_in_place, accordion_hctr2_r256_decrypt_in_place,
-    hctr2, "EXPERIMENTAL HCTR2-Rijndael-256 (not NIST Acc256)", "32 bytes; block and minimum length 32 bytes", (32, 32, HCTR2_R256_MAXBYTES));
-define_mode!(accordion_chctr2_aes128_encrypt, accordion_chctr2_aes128_decrypt, accordion_chctr2_aes128_encrypt_in_place, accordion_chctr2_aes128_decrypt_in_place,
-    chctr2, "CHCTR2-AES-128", "32 bytes = K1 || K2 (two independent uniformly random keys)", (16, CHCTR2_MAXBYTES));
-define_mode!(accordion_chctr2_aes256_encrypt, accordion_chctr2_aes256_decrypt, accordion_chctr2_aes256_encrypt_in_place, accordion_chctr2_aes256_decrypt_in_place,
-    chctr2, "CHCTR2-AES-256", "64 bytes = K1 || K2 (two independent uniformly random keys)", (32, CHCTR2_MAXBYTES));
+define_mode!(
+    accordion_hctr2_aes128_encrypt,
+    accordion_hctr2_aes128_decrypt,
+    accordion_hctr2_aes128_encrypt_in_place,
+    accordion_hctr2_aes128_decrypt_in_place,
+    hctr2,
+    "HCTR2-AES-128",
+    "16 bytes",
+    (16, 16, HCTR2_MAXBYTES)
+);
+define_mode!(
+    accordion_hctr2_aes192_encrypt,
+    accordion_hctr2_aes192_decrypt,
+    accordion_hctr2_aes192_encrypt_in_place,
+    accordion_hctr2_aes192_decrypt_in_place,
+    hctr2,
+    "HCTR2-AES-192",
+    "24 bytes",
+    (24, 16, HCTR2_MAXBYTES)
+);
+define_mode!(
+    accordion_hctr2_aes256_encrypt,
+    accordion_hctr2_aes256_decrypt,
+    accordion_hctr2_aes256_encrypt_in_place,
+    accordion_hctr2_aes256_decrypt_in_place,
+    hctr2,
+    "HCTR2-AES-256",
+    "32 bytes",
+    (32, 16, HCTR2_MAXBYTES)
+);
+define_mode!(
+    accordion_hctr2_r256_encrypt,
+    accordion_hctr2_r256_decrypt,
+    accordion_hctr2_r256_encrypt_in_place,
+    accordion_hctr2_r256_decrypt_in_place,
+    hctr2,
+    "EXPERIMENTAL HCTR2-Rijndael-256 (not NIST Acc256)",
+    "32 bytes; block and minimum length 32 bytes",
+    (32, 32, HCTR2_R256_MAXBYTES)
+);
+define_mode!(
+    accordion_chctr2_aes128_encrypt,
+    accordion_chctr2_aes128_decrypt,
+    accordion_chctr2_aes128_encrypt_in_place,
+    accordion_chctr2_aes128_decrypt_in_place,
+    chctr2,
+    "CHCTR2-AES-128",
+    "32 bytes = K1 || K2 (two independent uniformly random keys)",
+    (16, CHCTR2_MAXBYTES)
+);
+define_mode!(
+    accordion_chctr2_aes256_encrypt,
+    accordion_chctr2_aes256_decrypt,
+    accordion_chctr2_aes256_encrypt_in_place,
+    accordion_chctr2_aes256_decrypt_in_place,
+    chctr2,
+    "CHCTR2-AES-256",
+    "64 bytes = K1 || K2 (two independent uniformly random keys)",
+    (32, CHCTR2_MAXBYTES)
+);
 
 /// Hooks for the crate's own tests. Not part of the supported API.
 ///
@@ -450,7 +530,14 @@ pub mod testing {
     /// Runs `mode` in place with the cap `maxbytes` instead of the default one. Like the C
     /// compile-time macros, this can only lower a cap: a value above the mode's default is
     /// replaced by the default, so the hook cannot be used to exceed the documented limits.
-    pub fn crypt_with_cap(mode: Mode, maxbytes: u64, key: &[u8], tweak: &[u8], data: &mut [u8], decrypt: bool) -> Result<(), NcError> {
+    pub fn crypt_with_cap(
+        mode: Mode,
+        maxbytes: u64,
+        key: &[u8],
+        tweak: &[u8],
+        data: &mut [u8],
+        decrypt: bool,
+    ) -> Result<(), NcError> {
         let maxbytes = maxbytes.min(mode.block_and_cap().1);
         match mode {
             Mode::Hctr2Aes128 => hctr2(key, 16, 16, maxbytes, tweak, data, decrypt),

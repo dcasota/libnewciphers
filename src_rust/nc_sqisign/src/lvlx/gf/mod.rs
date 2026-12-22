@@ -255,7 +255,9 @@ pub struct Fp {
 
 impl Default for Fp {
     fn default() -> Self {
-        Fp { fp: [0; NWORDS_FIELD] }
+        Fp {
+            fp: [0; NWORDS_FIELD],
+        }
     }
 }
 
@@ -271,9 +273,15 @@ impl Fp {
 /// C: `ONE`.
 pub const ONE: Fp = Fp { fp: fp_level::ONE };
 /// C: `ZERO`.
-pub const ZERO: Fp = Fp { fp: [0; NWORDS_FIELD] };
-const TWO_INV: Fp = Fp { fp: fp_level::TWO_INV };
-const THREE_INV: Fp = Fp { fp: fp_level::THREE_INV };
+pub const ZERO: Fp = Fp {
+    fp: [0; NWORDS_FIELD],
+};
+const TWO_INV: Fp = Fp {
+    fp: fp_level::TWO_INV,
+};
+const THREE_INV: Fp = Fp {
+    fp: fp_level::THREE_INV,
+};
 
 pub fn fp_set_small(x: &mut Fp, val: u64) {
     x.fp = modint(val as i32);
@@ -444,7 +452,10 @@ pub struct Fp2 {
 impl Fp2 {
     /// Rebuilds an element from `2 * NWORDS_FIELD` words of a generated table (re, then im).
     pub fn from_words(w: &[u64]) -> Fp2 {
-        Fp2 { re: Fp::from_words(&w[..NWORDS_FIELD]), im: Fp::from_words(&w[NWORDS_FIELD..2 * NWORDS_FIELD]) }
+        Fp2 {
+            re: Fp::from_words(&w[..NWORDS_FIELD]),
+            im: Fp::from_words(&w[NWORDS_FIELD..2 * NWORDS_FIELD]),
+        }
     }
 }
 
@@ -545,7 +556,9 @@ pub fn fp2_frob(out: &mut Fp2, a: &Fp2) {
 
 /// In-place inversion (0 -> 0).
 pub fn fp2_inv(x: &mut Fp2) {
-    let mut t0 = Fp { fp: modadd(&modsqr(&x.re.fp), &modsqr(&x.im.fp)) };
+    let mut t0 = Fp {
+        fp: modadd(&modsqr(&x.re.fp), &modsqr(&x.im.fp)),
+    };
     fp_inv(&mut t0);
     x.re.fp = modmul(&x.re.fp, &t0.fp);
     x.im.fp = modmul(&x.im.fp, &t0.fp);
@@ -554,13 +567,16 @@ pub fn fp2_inv(x: &mut Fp2) {
 
 /// Returns 0xFFFFFFFF if x is a square in GF(p^2), 0 otherwise.
 pub fn fp2_is_square(x: &Fp2) -> u32 {
-    let t0 = Fp { fp: modadd(&modsqr(&x.re.fp), &modsqr(&x.im.fp)) };
+    let t0 = Fp {
+        fp: modadd(&modsqr(&x.re.fp), &modsqr(&x.im.fp)),
+    };
     fp_is_square(&t0)
 }
 
 /// In-place square root (the specific root the C code computes; garbage if a is not a square).
 pub fn fp2_sqrt(a: &mut Fp2) {
-    let (mut x0, mut x1, mut t0, mut t1) = (Fp::default(), Fp::default(), Fp::default(), Fp::default());
+    let (mut x0, mut x1, mut t0, mut t1) =
+        (Fp::default(), Fp::default(), Fp::default(), Fp::default());
 
     /* From "Optimized One-Dimensional SQIsign Verification on Intel and Cortex-M4" by Aardal et al:
      * https://eprint.iacr.org/2024/1563 */
@@ -722,4 +738,3 @@ pub fn fp2_less_than(x1: &Fp2, x2: &Fp2) -> u32 {
 
     result
 }
-

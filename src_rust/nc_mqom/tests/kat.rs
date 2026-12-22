@@ -20,14 +20,22 @@ fn parse_rsp(text: &str) -> Vec<Vector> {
     let mut out = Vec::new();
     let mut cur: Option<Vector> = None;
     for line in text.lines() {
-        let Some((key, value)) = line.split_once(" = ") else { continue };
+        let Some((key, value)) = line.split_once(" = ") else {
+            continue;
+        };
         let value = value.trim();
         match key.trim() {
             "count" => {
                 if let Some(v) = cur.take() {
                     out.push(v);
                 }
-                cur = Some(Vector { seed: vec![], msg: vec![], pk: vec![], sk: vec![], sm: vec![] });
+                cur = Some(Vector {
+                    seed: vec![],
+                    msg: vec![],
+                    pk: vec![],
+                    sk: vec![],
+                    sm: vec![],
+                });
             }
             "seed" => cur.as_mut().unwrap().seed = hex::decode(value),
             "msg" => cur.as_mut().unwrap().msg = hex::decode(value),
@@ -97,11 +105,22 @@ fn with_failing_rng<T>(good: usize, f: impl FnOnce() -> T) -> (T, usize) {
 fn check_rng_failure<T>(what: &str, expect_calls: usize, op: impl Fn() -> Result<T, NcError>) -> T {
     let (ok, calls) = with_failing_rng(usize::MAX, &op);
     let ok = ok.unwrap_or_else(|e| panic!("{what}: failed with a working RNG: {e:?}"));
-    assert_eq!(calls, expect_calls, "{what}: number of randombytes requests");
+    assert_eq!(
+        calls, expect_calls,
+        "{what}: number of randombytes requests"
+    );
     for k in 0..calls {
         let (r, n) = with_failing_rng(k, &op);
-        assert_eq!(r.err(), Some(NcError::Rng), "{what}: request {k} failed, so the operation must fail");
-        assert_eq!(n, k + 1, "{what}: no request may follow the failed request {k}");
+        assert_eq!(
+            r.err(),
+            Some(NcError::Rng),
+            "{what}: request {k} failed, so the operation must fail"
+        );
+        assert_eq!(
+            n,
+            k + 1,
+            "{what}: no request may follow the failed request {k}"
+        );
     }
     ok
 }
@@ -109,7 +128,10 @@ fn check_rng_failure<T>(what: &str, expect_calls: usize, op: impl Fn() -> Result
 /// Runs a deterministic operation under a failing RNG: it must not ask for randomness.
 fn check_no_rng<T>(what: &str, op: impl FnOnce() -> T) -> T {
     let (r, calls) = with_failing_rng(0, op);
-    assert_eq!(calls, 0, "{what}: a deterministic function called randombytes");
+    assert_eq!(
+        calls, 0,
+        "{what}: a deterministic function called randombytes"
+    );
     r
 }
 
@@ -147,7 +169,10 @@ macro_rules! tests {
                     assert_eq!(v.sm.len(), v.msg.len() + BYTES, "smlen of vector {k}");
                     assert_eq!(&v.sm[..v.msg.len()], &v.msg[..], "sm prefix of vector {k}");
                     assert_eq!(sig, &v.sm[v.msg.len()..], "signature of vector {k}");
-                    assert!(verify(&v.sm[v.msg.len()..], &v.msg, &v.pk), "KAT signature {k} must verify");
+                    assert!(
+                        verify(&v.sm[v.msg.len()..], &v.msg, &v.pk),
+                        "KAT signature {k} must verify"
+                    );
                 }
             }
 
@@ -172,7 +197,17 @@ macro_rules! tests {
                 // middle and end of the opening)
                 let dg = digest_bytes(BYTES);
                 let sl = dg / 2;
-                for pos in [0, dg - 1, dg, dg + sl - 1, dg + sl, dg + sl + 3, dg + sl + 4, BYTES / 2, BYTES - 1] {
+                for pos in [
+                    0,
+                    dg - 1,
+                    dg,
+                    dg + sl - 1,
+                    dg + sl,
+                    dg + sl + 3,
+                    dg + sl + 4,
+                    BYTES / 2,
+                    BYTES - 1,
+                ] {
                     sig[pos] ^= 0x10;
                     assert!(!verify(&sig, &msg, &pk), "tampered byte {pos} accepted");
                     sig[pos] ^= 0x10;
@@ -190,7 +225,10 @@ macro_rules! tests {
                 assert!(!verify(&long, &msg, &pk));
                 assert!(!verify(&sig, &msg, &pk[..PUBLICKEYBYTES - 1]));
                 assert!(!verify(&sig, &msg, &[]));
-                assert_eq!(sign(&msg, &sk[..SECRETKEYBYTES - 1]), Err(nc_common::NcError::InvalidLength));
+                assert_eq!(
+                    sign(&msg, &sk[..SECRETKEYBYTES - 1]),
+                    Err(nc_common::NcError::InvalidLength)
+                );
                 assert_eq!(sign(&msg, &[]), Err(nc_common::NcError::InvalidLength));
             }
 
@@ -236,7 +274,9 @@ macro_rules! tests {
             #[test]
             fn rng_failure() {
                 let (_, sk) = keypair().unwrap();
-                nc_common::set_randombytes_try_hook(Some(Box::new(|_buf: &mut [u8]| Err(nc_common::NcError::Rng))));
+                nc_common::set_randombytes_try_hook(Some(Box::new(|_buf: &mut [u8]| {
+                    Err(nc_common::NcError::Rng)
+                })));
                 let k = keypair();
                 let s = sign(b"m", &sk);
                 set_randombytes_hook(None);
@@ -278,21 +318,129 @@ macro_rules! tests {
     };
 }
 
-tests!(cat1_gf16_fast_ct, "PQCsignKAT_cat1_gf16_fast_ct.rsp", 64, 96, 3316);
-tests!(cat1_gf16_fast_ot, "PQCsignKAT_cat1_gf16_fast_ot.rsp", 64, 96, 3316);
-tests!(cat1_gf16_short_ct, "PQCsignKAT_cat1_gf16_short_ct.rsp", 64, 96, 2932);
-tests!(cat1_gf16_short_ot, "PQCsignKAT_cat1_gf16_short_ot.rsp", 64, 96, 2932);
-tests!(cat1_gf2_shorter_ct, "PQCsignKAT_cat1_gf2_shorter_ct.rsp", 52, 72, 2492);
-tests!(cat1_gf2_shorter_ot, "PQCsignKAT_cat1_gf2_shorter_ot.rsp", 52, 72, 2492);
-tests!(cat3_gf16_fast_ct, "PQCsignKAT_cat3_gf16_fast_ct.rsp", 96, 144, 7564);
-tests!(cat3_gf16_fast_ot, "PQCsignKAT_cat3_gf16_fast_ot.rsp", 96, 144, 7660);
-tests!(cat3_gf16_short_ct, "PQCsignKAT_cat3_gf16_short_ct.rsp", 96, 144, 6556);
-tests!(cat3_gf16_short_ot, "PQCsignKAT_cat3_gf16_short_ot.rsp", 96, 144, 6556);
-tests!(cat3_gf2_shorter_ct, "PQCsignKAT_cat3_gf2_shorter_ct.rsp", 78, 108, 5932);
-tests!(cat3_gf2_shorter_ot, "PQCsignKAT_cat3_gf2_shorter_ot.rsp", 78, 108, 5890);
-tests!(cat5_gf16_fast_ct, "PQCsignKAT_cat5_gf16_fast_ct.rsp", 128, 192, 13540);
-tests!(cat5_gf16_fast_ot, "PQCsignKAT_cat5_gf16_fast_ot.rsp", 128, 192, 13380);
-tests!(cat5_gf16_short_ct, "PQCsignKAT_cat5_gf16_short_ct.rsp", 128, 192, 12100);
-tests!(cat5_gf16_short_ot, "PQCsignKAT_cat5_gf16_short_ot.rsp", 128, 192, 11716);
-tests!(cat5_gf2_shorter_ct, "PQCsignKAT_cat5_gf2_shorter_ct.rsp", 104, 144, 10836);
-tests!(cat5_gf2_shorter_ot, "PQCsignKAT_cat5_gf2_shorter_ot.rsp", 104, 144, 10804);
+tests!(
+    cat1_gf16_fast_ct,
+    "PQCsignKAT_cat1_gf16_fast_ct.rsp",
+    64,
+    96,
+    3316
+);
+tests!(
+    cat1_gf16_fast_ot,
+    "PQCsignKAT_cat1_gf16_fast_ot.rsp",
+    64,
+    96,
+    3316
+);
+tests!(
+    cat1_gf16_short_ct,
+    "PQCsignKAT_cat1_gf16_short_ct.rsp",
+    64,
+    96,
+    2932
+);
+tests!(
+    cat1_gf16_short_ot,
+    "PQCsignKAT_cat1_gf16_short_ot.rsp",
+    64,
+    96,
+    2932
+);
+tests!(
+    cat1_gf2_shorter_ct,
+    "PQCsignKAT_cat1_gf2_shorter_ct.rsp",
+    52,
+    72,
+    2492
+);
+tests!(
+    cat1_gf2_shorter_ot,
+    "PQCsignKAT_cat1_gf2_shorter_ot.rsp",
+    52,
+    72,
+    2492
+);
+tests!(
+    cat3_gf16_fast_ct,
+    "PQCsignKAT_cat3_gf16_fast_ct.rsp",
+    96,
+    144,
+    7564
+);
+tests!(
+    cat3_gf16_fast_ot,
+    "PQCsignKAT_cat3_gf16_fast_ot.rsp",
+    96,
+    144,
+    7660
+);
+tests!(
+    cat3_gf16_short_ct,
+    "PQCsignKAT_cat3_gf16_short_ct.rsp",
+    96,
+    144,
+    6556
+);
+tests!(
+    cat3_gf16_short_ot,
+    "PQCsignKAT_cat3_gf16_short_ot.rsp",
+    96,
+    144,
+    6556
+);
+tests!(
+    cat3_gf2_shorter_ct,
+    "PQCsignKAT_cat3_gf2_shorter_ct.rsp",
+    78,
+    108,
+    5932
+);
+tests!(
+    cat3_gf2_shorter_ot,
+    "PQCsignKAT_cat3_gf2_shorter_ot.rsp",
+    78,
+    108,
+    5890
+);
+tests!(
+    cat5_gf16_fast_ct,
+    "PQCsignKAT_cat5_gf16_fast_ct.rsp",
+    128,
+    192,
+    13540
+);
+tests!(
+    cat5_gf16_fast_ot,
+    "PQCsignKAT_cat5_gf16_fast_ot.rsp",
+    128,
+    192,
+    13380
+);
+tests!(
+    cat5_gf16_short_ct,
+    "PQCsignKAT_cat5_gf16_short_ct.rsp",
+    128,
+    192,
+    12100
+);
+tests!(
+    cat5_gf16_short_ot,
+    "PQCsignKAT_cat5_gf16_short_ot.rsp",
+    128,
+    192,
+    11716
+);
+tests!(
+    cat5_gf2_shorter_ct,
+    "PQCsignKAT_cat5_gf2_shorter_ct.rsp",
+    104,
+    144,
+    10836
+);
+tests!(
+    cat5_gf2_shorter_ot,
+    "PQCsignKAT_cat5_gf2_shorter_ot.rsp",
+    104,
+    144,
+    10804
+);

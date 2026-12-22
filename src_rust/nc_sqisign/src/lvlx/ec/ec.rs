@@ -4,12 +4,14 @@ use super::super::params::NWORDS_ORDER;
 use super::scalar::*;
 use super::*;
 
-pub fn ec_point_init(P: &mut EcPoint) { // Initialize point as identity element (1:0)
+pub fn ec_point_init(P: &mut EcPoint) {
+    // Initialize point as identity element (1:0)
     fp2_set_one(&mut P.x);
     fp2_set_zero(&mut P.z);
 }
 
-pub fn ec_curve_init(E: &mut EcCurve) { // Initialize the curve struct
+pub fn ec_curve_init(E: &mut EcCurve) {
+    // Initialize the curve struct
     // Initialize the constants
     fp2_set_zero(&mut E.A);
     fp2_set_one(&mut E.C);
@@ -21,8 +23,9 @@ pub fn ec_curve_init(E: &mut EcCurve) { // Initialize the curve struct
     E.is_A24_computed_and_normalized = false;
 }
 
-fn select_point(Q: &mut EcPoint, P1: &EcPoint, P2: &EcPoint, option: u64) { // Select points in constant time
-  // If option = 0 then Q <- P1, else if option = 0xFF...FF then Q <- P2
+fn select_point(Q: &mut EcPoint, P1: &EcPoint, P2: &EcPoint, option: u64) {
+    // Select points in constant time
+    // If option = 0 then Q <- P1, else if option = 0xFF...FF then Q <- P2
     fp2_select(&mut Q.x, &P1.x, &P2.x, option as u32);
     fp2_select(&mut Q.z, &P1.z, &P2.z, option as u32);
 }
@@ -34,8 +37,9 @@ fn swap_points(P: &mut EcPoint, Q: &mut EcPoint) {
     ec_copy_point(Q, &temp);
 }
 
-fn cswap_points(P: &mut EcPoint, Q: &mut EcPoint, option: u64) { // Swap points in constant time
-  // If option = 0 then P <- P and Q <- Q, else if option = 0xFF...FF then P <- Q and Q <- P
+fn cswap_points(P: &mut EcPoint, Q: &mut EcPoint, option: u64) {
+    // Swap points in constant time
+    // If option = 0 then P <- P and Q <- Q, else if option = 0xFF...FF then P <- Q and Q <- P
     fp2_cswap(&mut P.x, &mut Q.x, option as u32);
     fp2_cswap(&mut P.z, &mut Q.z, option as u32);
 }
@@ -68,8 +72,9 @@ pub fn ec_curve_normalize_A24(E: &mut EcCurve) {
     }
 }
 
-pub fn ec_normalize_curve_and_A24(E: &mut EcCurve) { // Neither the curve or A24 are guaranteed to be normalized.
-  // First we normalize (A/C : 1) and conditionally compute
+pub fn ec_normalize_curve_and_A24(E: &mut EcCurve) {
+    // Neither the curve or A24 are guaranteed to be normalized.
+    // First we normalize (A/C : 1) and conditionally compute
     if (fp2_is_one(&E.C) == 0) {
         ec_normalize_curve(E);
     }
@@ -99,8 +104,9 @@ pub fn ec_has_zero_coordinate(P: &EcPoint) -> u32 {
     return fp2_is_zero(&P.x) | fp2_is_zero(&P.z);
 }
 
-pub fn ec_is_equal(P: &EcPoint, Q: &EcPoint) -> u32 { // Evaluate if two points in Montgomery coordinates (X:Z) are equal
-  // Returns 0xFFFFFFFF (true) if P=Q, 0 (false) otherwise
+pub fn ec_is_equal(P: &EcPoint, Q: &EcPoint) -> u32 {
+    // Evaluate if two points in Montgomery coordinates (X:Z) are equal
+    // Returns 0xFFFFFFFF (true) if P=Q, 0 (false) otherwise
     let mut t0 = Fp2::default();
     let mut t1 = Fp2::default();
 
@@ -161,8 +167,9 @@ pub fn ec_is_four_torsion(P: &EcPoint, E: &EcCurve) -> u32 {
     return ec_is_two_torsion(&test, E);
 }
 
-pub fn ec_curve_verify_A(A: &Fp2) -> i32 { // Verify the Montgomery coefficient A is valid (A^2-4 \ne 0)
-  // Return 1 if curve is valid, 0 otherwise
+pub fn ec_curve_verify_A(A: &Fp2) -> i32 {
+    // Verify the Montgomery coefficient A is valid (A^2-4 \ne 0)
+    // Return 1 if curve is valid, 0 otherwise
     let mut t = Fp2::default();
     fp2_set_one(&mut t);
     let t1_ = t.re;
@@ -179,16 +186,18 @@ pub fn ec_curve_verify_A(A: &Fp2) -> i32 { // Verify the Montgomery coefficient 
     return 1;
 }
 
-pub fn ec_curve_init_from_A(E: &mut EcCurve, A: &Fp2) -> i32 { // Initialize the curve from the A coefficient and check it is valid
-  // Return 1 if curve is valid, 0 otherwise
+pub fn ec_curve_init_from_A(E: &mut EcCurve, A: &Fp2) -> i32 {
+    // Initialize the curve from the A coefficient and check it is valid
+    // Return 1 if curve is valid, 0 otherwise
     ec_curve_init(E);
     fp2_copy(&mut E.A, A); // Set A
     return ec_curve_verify_A(A);
 }
 
-pub fn ec_xDBL_E0(Q: &mut EcPoint, P: &EcPoint) { // Doubling of a Montgomery point in projective coordinates (X:Z) on the curve E0 with (A:C) = (0:1).
-  // Input: projective Montgomery x-coordinates P = (XP:ZP), where xP=XP/ZP, and Montgomery curve constants (A:C) =
-  // (0:1). Output: projective Montgomery x-coordinates Q <- 2*P = (XQ:ZQ) such that x(2P)=XQ/ZQ.
+pub fn ec_xDBL_E0(Q: &mut EcPoint, P: &EcPoint) {
+    // Doubling of a Montgomery point in projective coordinates (X:Z) on the curve E0 with (A:C) = (0:1).
+    // Input: projective Montgomery x-coordinates P = (XP:ZP), where xP=XP/ZP, and Montgomery curve constants (A:C) =
+    // (0:1). Output: projective Montgomery x-coordinates Q <- 2*P = (XQ:ZQ) such that x(2P)=XQ/ZQ.
     let mut t0 = Fp2::default();
     let mut t1 = Fp2::default();
     let mut t2 = Fp2::default();
@@ -209,10 +218,11 @@ pub fn ec_xDBL_E0(Q: &mut EcPoint, P: &EcPoint) { // Doubling of a Montgomery po
     fp2_mul(&mut Q.z, &t1_, &t2);
 }
 
-pub fn ec_xDBL(Q: &mut EcPoint, P: &EcPoint, AC: &EcPoint) { // Doubling of a Montgomery point in projective coordinates (X:Z). Computation of coefficient values A+2C and 4C
-  // on-the-fly.
-  // Input: projective Montgomery x-coordinates P = (XP:ZP), where xP=XP/ZP, and Montgomery curve constants (A:C).
-  // Output: projective Montgomery x-coordinates Q <- 2*P = (XQ:ZQ) such that x(2P)=XQ/ZQ.
+pub fn ec_xDBL(Q: &mut EcPoint, P: &EcPoint, AC: &EcPoint) {
+    // Doubling of a Montgomery point in projective coordinates (X:Z). Computation of coefficient values A+2C and 4C
+    // on-the-fly.
+    // Input: projective Montgomery x-coordinates P = (XP:ZP), where xP=XP/ZP, and Montgomery curve constants (A:C).
+    // Output: projective Montgomery x-coordinates Q <- 2*P = (XQ:ZQ) such that x(2P)=XQ/ZQ.
     let mut t0 = Fp2::default();
     let mut t1 = Fp2::default();
     let mut t2 = Fp2::default();
@@ -240,10 +250,11 @@ pub fn ec_xDBL(Q: &mut EcPoint, P: &EcPoint, AC: &EcPoint) { // Doubling of a Mo
     fp2_mul(&mut Q.z, &t0, &t2);
 }
 
-pub fn ec_xDBL_A24(Q: &mut EcPoint, P: &EcPoint, A24: &EcPoint, A24_normalized: bool) { // Doubling of a Montgomery point in projective coordinates (X:Z).
-  // Input: projective Montgomery x-coordinates P = (XP:ZP), where xP=XP/ZP, and
-  //        the Montgomery curve constants A24 = (A+2C:4C) (or A24 = (A+2C/4C:1) if normalized).
-  // Output: projective Montgomery x-coordinates Q <- 2*P = (XQ:ZQ) such that x(2P)=XQ/ZQ.
+pub fn ec_xDBL_A24(Q: &mut EcPoint, P: &EcPoint, A24: &EcPoint, A24_normalized: bool) {
+    // Doubling of a Montgomery point in projective coordinates (X:Z).
+    // Input: projective Montgomery x-coordinates P = (XP:ZP), where xP=XP/ZP, and
+    //        the Montgomery curve constants A24 = (A+2C:4C) (or A24 = (A+2C/4C:1) if normalized).
+    // Output: projective Montgomery x-coordinates Q <- 2*P = (XQ:ZQ) such that x(2P)=XQ/ZQ.
     let mut t0 = Fp2::default();
     let mut t1 = Fp2::default();
     let mut t2 = Fp2::default();
@@ -266,10 +277,11 @@ pub fn ec_xDBL_A24(Q: &mut EcPoint, P: &EcPoint, A24: &EcPoint, A24_normalized: 
     fp2_mul(&mut Q.z, &t0, &t2);
 }
 
-pub fn ec_xADD(R: &mut EcPoint, P: &EcPoint, Q: &EcPoint, PQ: &EcPoint) { // Differential addition of Montgomery points in projective coordinates (X:Z).
-  // Input: projective Montgomery points P=(XP:ZP) and Q=(XQ:ZQ) such that xP=XP/ZP and xQ=XQ/ZQ, and difference
-  //        PQ=P-Q=(XPQ:ZPQ).
-  // Output: projective Montgomery point R <- P+Q = (XR:ZR) such that x(P+Q)=XR/ZR.
+pub fn ec_xADD(R: &mut EcPoint, P: &EcPoint, Q: &EcPoint, PQ: &EcPoint) {
+    // Differential addition of Montgomery points in projective coordinates (X:Z).
+    // Input: projective Montgomery points P=(XP:ZP) and Q=(XQ:ZQ) such that xP=XP/ZP and xQ=XQ/ZQ, and difference
+    //        PQ=P-Q=(XPQ:ZPQ).
+    // Output: projective Montgomery point R <- P+Q = (XR:ZR) such that x(P+Q)=XR/ZR.
     let mut t0 = Fp2::default();
     let mut t1 = Fp2::default();
     let mut t2 = Fp2::default();
@@ -295,11 +307,19 @@ pub fn ec_xADD(R: &mut EcPoint, P: &EcPoint, Q: &EcPoint, PQ: &EcPoint) { // Dif
     fp2_copy(&mut R.x, &t2);
 }
 
-pub fn ec_xDBLADD(R: &mut EcPoint, S: &mut EcPoint, P: &EcPoint, Q: &EcPoint, PQ: &EcPoint, A24: &EcPoint) { // Simultaneous doubling and differential addition.
-  // Input:  projective Montgomery points P=(XP:ZP) and Q=(XQ:ZQ) such that xP=XP/ZP and xQ=XQ/ZQ, the difference
-  //         PQ=P-Q=(XPQ:ZPQ), and the normalised Montgomery curve constants A24 = (A+2C/4C:1).
-  // Output: projective Montgomery points R <- 2*P = (XR:ZR) such that x(2P)=XR/ZR, and S <- P+Q = (XS:ZS) such that =
-  //         x(Q+P)=XS/ZS.
+pub fn ec_xDBLADD(
+    R: &mut EcPoint,
+    S: &mut EcPoint,
+    P: &EcPoint,
+    Q: &EcPoint,
+    PQ: &EcPoint,
+    A24: &EcPoint,
+) {
+    // Simultaneous doubling and differential addition.
+    // Input:  projective Montgomery points P=(XP:ZP) and Q=(XQ:ZQ) such that xP=XP/ZP and xQ=XQ/ZQ, the difference
+    //         PQ=P-Q=(XPQ:ZPQ), and the normalised Montgomery curve constants A24 = (A+2C/4C:1).
+    // Output: projective Montgomery points R <- 2*P = (XR:ZR) such that x(2P)=XR/ZR, and S <- P+Q = (XS:ZS) such that =
+    //         x(Q+P)=XS/ZS.
     let mut t0 = Fp2::default();
     let mut t1 = Fp2::default();
     let mut t2 = Fp2::default();
@@ -334,10 +354,11 @@ pub fn ec_xDBLADD(R: &mut EcPoint, S: &mut EcPoint, P: &EcPoint, Q: &EcPoint, PQ
     fp2_mul(&mut S.x, &t1_, &PQ.z);
 }
 
-fn xMUL(Q: &mut EcPoint, P: &EcPoint, k: &[u64], kbits: i32, curve: &EcCurve) { // The Montgomery ladder
-  // Input: projective Montgomery point P=(XP:ZP) such that xP=XP/ZP, a scalar k of bitlength kbits, and
-  //        the Montgomery curve constants (A:C) (or A24 = (A+2C/4C:1) if normalized).
-  // Output: projective Montgomery points Q <- k*P = (XQ:ZQ) such that x(k*P)=XQ/ZQ.
+fn xMUL(Q: &mut EcPoint, P: &EcPoint, k: &[u64], kbits: i32, curve: &EcCurve) {
+    // The Montgomery ladder
+    // Input: projective Montgomery point P=(XP:ZP) such that xP=XP/ZP, a scalar k of bitlength kbits, and
+    //        the Montgomery curve constants (A:C) (or A24 = (A+2C/4C:1) if normalized).
+    // Output: projective Montgomery points Q <- k*P = (XQ:ZQ) such that x(k*P)=XQ/ZQ.
     let mut R0 = EcPoint::default();
     let mut R1 = EcPoint::default();
     let mut A24 = EcPoint::default();
@@ -383,23 +404,48 @@ fn xMUL(Q: &mut EcPoint, P: &EcPoint, k: &[u64], kbits: i32, curve: &EcCurve) { 
     fp2_copy(&mut Q.z, &R0.z);
 }
 
-fn xDBLMUL(S: &mut EcPoint, P: &EcPoint, k: &Scal, Q: &EcPoint, l: &Scal, PQ: &EcPoint, kbits: i32, curve: &EcCurve) -> i32 { // The Montgomery biladder
-  // Input:  projective Montgomery points P=(XP:ZP) and Q=(XQ:ZQ) such that xP=XP/ZP and xQ=XQ/ZQ, scalars k and l of
-  //         bitlength kbits, the difference PQ=P-Q=(XPQ:ZPQ), and the Montgomery curve constants (A:C).
-  // Output: projective Montgomery point S <- k*P + l*Q = (XS:ZS) such that x(k*P + l*Q)=XS/ZS.
-  // (C uses ibz_t for the scalars; the fixed-width `Scal` holds the same values.)
+fn xDBLMUL(
+    S: &mut EcPoint,
+    P: &EcPoint,
+    k: &Scal,
+    Q: &EcPoint,
+    l: &Scal,
+    PQ: &EcPoint,
+    kbits: i32,
+    curve: &EcCurve,
+) -> i32 {
+    // The Montgomery biladder
+    // Input:  projective Montgomery points P=(XP:ZP) and Q=(XQ:ZQ) such that xP=XP/ZP and xQ=XQ/ZQ, scalars k and l of
+    //         bitlength kbits, the difference PQ=P-Q=(XPQ:ZPQ), and the Montgomery curve constants (A:C).
+    // Output: projective Montgomery point S <- k*P + l*Q = (XS:ZS) such that x(k*P + l*Q)=XS/ZS.
+    // (C uses ibz_t for the scalars; the fixed-width `Scal` holds the same values.)
 
-    let (mut maskk, maskl, mut temp, mut bs1_ip1, mut bs2_ip1, mut bs1_i, mut bs2_i, mut h): (u64, u64, u64, u64, u64, u64, u64, u64);
+    let (mut maskk, maskl, mut temp, mut bs1_ip1, mut bs2_ip1, mut bs1_i, mut bs2_i, mut h): (
+        u64,
+        u64,
+        u64,
+        u64,
+        u64,
+        u64,
+        u64,
+        u64,
+    );
     let mut sigma = [0u64; 2];
     let mut pre_sigma = 0u64;
     let kb = kbits as usize;
     let mut r = vec![0u64; 2 * kb];
-    let (mut DIFF1a, mut DIFF1b, mut DIFF2a, mut DIFF2b) = (EcPoint::default(), EcPoint::default(), EcPoint::default(), EcPoint::default());
+    let (mut DIFF1a, mut DIFF1b, mut DIFF2a, mut DIFF2b) = (
+        EcPoint::default(),
+        EcPoint::default(),
+        EcPoint::default(),
+        EcPoint::default(),
+    );
     let mut R = [EcPoint::default(); 3];
     let mut T = [EcPoint::default(); 3];
 
     // differential additions formulas are invalid in this case
-    let invalid_input: u32 = ec_has_zero_coordinate(P) | ec_has_zero_coordinate(Q) | ec_has_zero_coordinate(PQ);
+    let invalid_input: u32 =
+        ec_has_zero_coordinate(P) | ec_has_zero_coordinate(Q) | ec_has_zero_coordinate(PQ);
     // public: validity bit of the input points (the bases fed to the biladder during signing are published in or
     // recomputable from the signature); the coordinates themselves stay secret
     if invalid_input != 0 {
@@ -524,10 +570,18 @@ fn xDBLMUL(S: &mut EcPoint, P: &EcPoint, k: &Scal, Q: &EcPoint, l: &Scal, PQ: &E
     return 1;
 }
 
-pub fn ec_ladder3pt(R: &mut EcPoint, m: &[u64], P: &EcPoint, Q: &EcPoint, PQ: &EcPoint, E: &EcCurve) -> i32 { // The 3-point Montgomery ladder
-  // Input:  projective Montgomery points P=(XP:ZP) and Q=(XQ:ZQ) such that xP=XP/ZP and xQ=XQ/ZQ, a scalar k of
-  //         bitlength kbits, the difference PQ=P-Q=(XPQ:ZPQ), and the Montgomery curve constants A24 = (A+2C/4C:1).
-  // Output: projective Montgomery point R <- P + m*Q = (XR:ZR) such that x(P + m*Q)=XR/ZR.
+pub fn ec_ladder3pt(
+    R: &mut EcPoint,
+    m: &[u64],
+    P: &EcPoint,
+    Q: &EcPoint,
+    PQ: &EcPoint,
+    E: &EcCurve,
+) -> i32 {
+    // The 3-point Montgomery ladder
+    // Input:  projective Montgomery points P=(XP:ZP) and Q=(XQ:ZQ) such that xP=XP/ZP and xQ=XQ/ZQ, a scalar k of
+    //         bitlength kbits, the difference PQ=P-Q=(XPQ:ZPQ), and the Montgomery curve constants A24 = (A+2C/4C:1).
+    // Output: projective Montgomery point R <- P + m*Q = (XR:ZR) such that x(P + m*Q)=XR/ZR.
     if (fp2_is_one(&E.A24.z) == 0) {
         return 0;
     }
@@ -547,11 +601,19 @@ pub fn ec_ladder3pt(R: &mut EcPoint, m: &[u64], P: &EcPoint, Q: &EcPoint, PQ: &E
     for i in 0..NWORDS_ORDER {
         t = 1;
         for _j in 0..64 {
-            cswap_points(&mut X1, &mut X2, 0u64.wrapping_sub(((t & m[i]) == 0) as u64));
+            cswap_points(
+                &mut X1,
+                &mut X2,
+                0u64.wrapping_sub(((t & m[i]) == 0) as u64),
+            );
             let t1_ = X0;
             let t2_ = X1;
             ec_xDBLADD(&mut X0, &mut X1, &t1_, &t2_, &X2, &E.A24);
-            cswap_points(&mut X1, &mut X2, 0u64.wrapping_sub(((t & m[i]) == 0) as u64));
+            cswap_points(
+                &mut X1,
+                &mut X2,
+                0u64.wrapping_sub(((t & m[i]) == 0) as u64),
+            );
             t <<= 1;
         }
     }
@@ -567,7 +629,14 @@ pub fn ec_dbl(res: &mut EcPoint, P: &EcPoint, curve: &EcCurve) {
         ec_xDBL_A24(res, P, &curve.A24, true);
     } else {
         // Otherwise we compute A24 on the fly for doubling
-        ec_xDBL(res, P, &EcPoint { x: curve.A, z: curve.C });
+        ec_xDBL(
+            res,
+            P,
+            &EcPoint {
+                x: curve.A,
+                z: curve.C,
+            },
+        );
     }
 }
 
@@ -591,10 +660,24 @@ pub fn ec_dbl_iter(res: &mut EcPoint, n: i32, P: &EcPoint, curve: &mut EcCurve) 
         }
     } else {
         // Otherwise we do normal doubling
-        ec_xDBL(res, P, &EcPoint { x: curve.A, z: curve.C });
+        ec_xDBL(
+            res,
+            P,
+            &EcPoint {
+                x: curve.A,
+                z: curve.C,
+            },
+        );
         for i in 0..n - 1 {
             let t1_ = *res;
-            ec_xDBL(res, &t1_, &EcPoint { x: curve.A, z: curve.C });
+            ec_xDBL(
+                res,
+                &t1_,
+                &EcPoint {
+                    x: curve.A,
+                    z: curve.C,
+                },
+            );
         }
     }
 }
@@ -615,7 +698,14 @@ pub fn ec_mul(res: &mut EcPoint, scalar: &[u64], kbits: i32, P: &EcPoint, curve:
     xMUL(res, P, scalar, kbits, curve);
 }
 
-pub fn ec_biscalar_mul(res: &mut EcPoint, scalarP: &[u64], scalarQ: &[u64], kbits: i32, PQ: &EcBasis, curve: &EcCurve) -> i32 {
+pub fn ec_biscalar_mul(
+    res: &mut EcPoint,
+    scalarP: &[u64],
+    scalarQ: &[u64],
+    kbits: i32,
+    PQ: &EcBasis,
+    curve: &EcCurve,
+) -> i32 {
     let pmq_invalid: u32 = fp2_is_zero(&PQ.PmQ.z);
     // public: validity bit of the basis (the bases used during signing are published in or recomputable from the
     // signature); the coordinates themselves stay secret
@@ -627,7 +717,10 @@ pub fn ec_biscalar_mul(res: &mut EcPoint, scalarP: &[u64], scalarQ: &[u64], kbit
      * P, Q are a basis, this can happen only if kbits==1 */
     if kbits == 1 {
         // Sanity check: our basis should be given by 2-torsion points
-        if ec_is_two_torsion(&PQ.P, curve) == 0 || ec_is_two_torsion(&PQ.Q, curve) == 0 || ec_is_two_torsion(&PQ.PmQ, curve) == 0 {
+        if ec_is_two_torsion(&PQ.P, curve) == 0
+            || ec_is_two_torsion(&PQ.Q, curve) == 0
+            || ec_is_two_torsion(&PQ.PmQ, curve) == 0
+        {
             return 0;
         }
         // res <- (1:0), P, Q or PmQ according to the scalar parity bits, selected in constant time
@@ -649,21 +742,42 @@ pub fn ec_biscalar_mul(res: &mut EcPoint, scalarP: &[u64], scalarQ: &[u64], kbit
 
         let a_is_zero: u32 = fp2_is_zero(&curve.A);
         // public: whether A == 0 is a public property of the curve
-        if a_is_zero == 0 { // If A is not zero normalize
+        if a_is_zero == 0 {
+            // If A is not zero normalize
             ec_curve_normalize_A24(&mut E);
         }
-        return xDBLMUL(res, &PQ.P, &ibz_scalarP, &PQ.Q, &ibz_scalarQ, &PQ.PmQ, kbits, &E);
+        return xDBLMUL(
+            res,
+            &PQ.P,
+            &ibz_scalarP,
+            &PQ.Q,
+            &ibz_scalarQ,
+            &PQ.PmQ,
+            kbits,
+            &E,
+        );
     }
 }
 
 /// Variable-time biscalar multiplication for public inputs (verification).
-pub fn ec_biscalar_mul_verif(res: &mut EcPoint, scalarP: &[u64], scalarQ: &[u64], kbits: i32, PQ: &EcBasis, curve: &mut EcCurve) -> i32 {
+pub fn ec_biscalar_mul_verif(
+    res: &mut EcPoint,
+    scalarP: &[u64],
+    scalarQ: &[u64],
+    kbits: i32,
+    PQ: &EcBasis,
+    curve: &mut EcCurve,
+) -> i32 {
     // Adapted from Algorithm 9 of https://eprint.iacr.org/2017/212.pdf
 
     let (mut x0, mut x1, mut xdiff, mut xtmp): (EcPoint, EcPoint, EcPoint, EcPoint);
 
     // Differential addition formulas are invalid when P, Q or P-Q have zero coordinates.
-    if (ec_has_zero_coordinate(&PQ.P) | ec_has_zero_coordinate(&PQ.Q) | ec_has_zero_coordinate(&PQ.PmQ)) != 0 {
+    if (ec_has_zero_coordinate(&PQ.P)
+        | ec_has_zero_coordinate(&PQ.Q)
+        | ec_has_zero_coordinate(&PQ.PmQ))
+        != 0
+    {
         return 0;
     }
 
@@ -678,7 +792,8 @@ pub fn ec_biscalar_mul_verif(res: &mut EcPoint, scalarP: &[u64], scalarQ: &[u64]
     x1 = PQ.Q;
     xdiff = PQ.PmQ;
 
-    if fp2_is_zero(&curve.A) == 0 { // If A is not zero normalize
+    if fp2_is_zero(&curve.A) == 0 {
+        // If A is not zero normalize
         ec_curve_normalize_A24(curve);
     }
 
@@ -694,7 +809,8 @@ pub fn ec_biscalar_mul_verif(res: &mut EcPoint, scalarP: &[u64], scalarQ: &[u64]
             let t1_ = x0;
             ec_xADD(&mut x0, &x1, &t1_, &xdiff);
             xdiff = xtmp;
-            if ec_has_zero_coordinate(&x0) != 0 { // non valid formulas
+            if ec_has_zero_coordinate(&x0) != 0 {
+                // non valid formulas
                 return 0;
             }
         } else if scal_is_odd(&s1) == scal_is_odd(&s0) {
@@ -703,8 +819,14 @@ pub fn ec_biscalar_mul_verif(res: &mut EcPoint, scalarP: &[u64], scalarQ: &[u64]
             let t1_ = x0;
             ec_xADD(&mut x0, &x1, &t1_, &xdiff);
             let t1_ = x1;
-            ec_xDBL_A24(&mut x1, &t1_, &curve.A24, curve.is_A24_computed_and_normalized);
-            if (ec_has_zero_coordinate(&x0) | ec_has_zero_coordinate(&x1)) != 0 { // non valid formulas
+            ec_xDBL_A24(
+                &mut x1,
+                &t1_,
+                &curve.A24,
+                curve.is_A24_computed_and_normalized,
+            );
+            if (ec_has_zero_coordinate(&x0) | ec_has_zero_coordinate(&x1)) != 0 {
+                // non valid formulas
                 return 0;
             }
         } else if !scal_is_odd(&s1) {
@@ -712,8 +834,14 @@ pub fn ec_biscalar_mul_verif(res: &mut EcPoint, scalarP: &[u64], scalarQ: &[u64]
             let t1_ = xdiff;
             ec_xADD(&mut xdiff, &x1, &t1_, &x0);
             let t1_ = x1;
-            ec_xDBL_A24(&mut x1, &t1_, &curve.A24, curve.is_A24_computed_and_normalized);
-            if (ec_has_zero_coordinate(&xdiff) | ec_has_zero_coordinate(&x1)) != 0 { // non valid formulas
+            ec_xDBL_A24(
+                &mut x1,
+                &t1_,
+                &curve.A24,
+                curve.is_A24_computed_and_normalized,
+            );
+            if (ec_has_zero_coordinate(&xdiff) | ec_has_zero_coordinate(&x1)) != 0 {
+                // non valid formulas
                 return 0;
             }
         } else {
@@ -721,8 +849,14 @@ pub fn ec_biscalar_mul_verif(res: &mut EcPoint, scalarP: &[u64], scalarQ: &[u64]
             let t1_ = xdiff;
             ec_xADD(&mut xdiff, &x0, &t1_, &x1);
             let t1_ = x0;
-            ec_xDBL_A24(&mut x0, &t1_, &curve.A24, curve.is_A24_computed_and_normalized);
-            if (ec_has_zero_coordinate(&xdiff) | ec_has_zero_coordinate(&x0)) != 0 { // non valid formulas
+            ec_xDBL_A24(
+                &mut x0,
+                &t1_,
+                &curve.A24,
+                curve.is_A24_computed_and_normalized,
+            );
+            if (ec_has_zero_coordinate(&xdiff) | ec_has_zero_coordinate(&x0)) != 0 {
+                // non valid formulas
                 return 0;
             }
         }
@@ -731,7 +865,12 @@ pub fn ec_biscalar_mul_verif(res: &mut EcPoint, scalarP: &[u64], scalarQ: &[u64]
     while !scal_is_odd(&s1) {
         scal_shr1(&mut s1);
         let t1_ = x1;
-        ec_xDBL_A24(&mut x1, &t1_, &curve.A24, curve.is_A24_computed_and_normalized);
+        ec_xDBL_A24(
+            &mut x1,
+            &t1_,
+            &curve.A24,
+            curve.is_A24_computed_and_normalized,
+        );
     }
 
     if !scal_is_one(&s1) {
@@ -739,7 +878,8 @@ pub fn ec_biscalar_mul_verif(res: &mut EcPoint, scalarP: &[u64], scalarQ: &[u64]
         ec_mul(&mut x1, &s1, kbits, &t1_, curve);
     }
 
-    if ec_has_zero_coordinate(&x1) != 0 { // non valid formulas
+    if ec_has_zero_coordinate(&x1) != 0 {
+        // non valid formulas
         return 0;
     }
 
@@ -748,7 +888,12 @@ pub fn ec_biscalar_mul_verif(res: &mut EcPoint, scalarP: &[u64], scalarQ: &[u64]
 }
 
 // Take P,Q and PmQ in xz-coordinates and outputs the barycentric coordinates.
-pub fn ec_points_to_bary_coordinates(uvw: &mut EcBaryCoordinates, P: &EcPoint, Q: &EcPoint, PmQ: &EcPoint) {
+pub fn ec_points_to_bary_coordinates(
+    uvw: &mut EcBaryCoordinates,
+    P: &EcPoint,
+    Q: &EcPoint,
+    PmQ: &EcPoint,
+) {
     let mut t0 = Fp2::default();
     let mut t1 = Fp2::default();
     let mut t2 = Fp2::default();

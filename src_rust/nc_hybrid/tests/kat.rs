@@ -9,8 +9,8 @@
 
 use nc_common::{hex, NcError};
 use nc_hybrid::{secp256r1mlkem768, secp384r1mlkem1024, x25519mlkem768, xwing};
-use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 const KAT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/kat/hybrid/");
 
@@ -147,7 +147,8 @@ impl Tls {
 
 /// Records of "key = value" lines; a record ends with the line whose key is `last`.
 fn records(name: &str, last: &str) -> Vec<HashMap<String, String>> {
-    let text = std::fs::read_to_string(format!("{KAT_DIR}{name}")).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let text = std::fs::read_to_string(format!("{KAT_DIR}{name}"))
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
     let mut out = Vec::new();
     let mut cur = HashMap::new();
     for line in text.lines() {
@@ -203,7 +204,11 @@ fn bytes(seed: u64, n: usize) -> Vec<u8> {
 
 /// Coins whose ECDH scalar is certainly below the group order.
 fn coins(set: &Set, seed: u64, keypair: bool) -> Vec<u8> {
-    let (n, at) = if keypair { (set.kcoins, 64) } else { (set.ecoins, 32) };
+    let (n, at) = if keypair {
+        (set.kcoins, 64)
+    } else {
+        (set.ecoins, 32)
+    };
     let mut c = bytes(seed, n);
     if matches!(&set.tls, Some(t) if !t.is_x25519) {
         c[at] &= 0x7f;
@@ -233,20 +238,70 @@ const X25519_LOW: [&str; 7] = [
 #[test]
 fn constants() {
     assert_eq!(
-        (xwing::PUBLICKEYBYTES, xwing::SECRETKEYBYTES, xwing::CIPHERTEXTBYTES, xwing::BYTES),
+        (
+            xwing::PUBLICKEYBYTES,
+            xwing::SECRETKEYBYTES,
+            xwing::CIPHERTEXTBYTES,
+            xwing::BYTES
+        ),
         (1216, 32, 1120, 32)
     );
     assert_eq!((xwing::HPKE_KEM_ID, xwing::TLS_GROUP), (25722, 25722));
     assert_eq!(xwing::LABEL, *b"\\.//^\\");
-    assert_eq!((x25519mlkem768::GROUP, secp256r1mlkem768::GROUP, secp384r1mlkem1024::GROUP), (4588, 4587, 4589));
+    assert_eq!(
+        (
+            x25519mlkem768::GROUP,
+            secp256r1mlkem768::GROUP,
+            secp384r1mlkem1024::GROUP
+        ),
+        (4588, 4587, 4589)
+    );
     use x25519mlkem768 as a;
-    assert_eq!((a::CLIENTSHAREBYTES, a::SERVERSHAREBYTES, a::BYTES, a::SECRETKEYBYTES), (1216, 1120, 64, 2432));
+    assert_eq!(
+        (
+            a::CLIENTSHAREBYTES,
+            a::SERVERSHAREBYTES,
+            a::BYTES,
+            a::SECRETKEYBYTES
+        ),
+        (1216, 1120, 64, 2432)
+    );
     use secp256r1mlkem768 as b;
-    assert_eq!((b::CLIENTSHAREBYTES, b::SERVERSHAREBYTES, b::BYTES, b::SECRETKEYBYTES), (1249, 1153, 64, 2432));
+    assert_eq!(
+        (
+            b::CLIENTSHAREBYTES,
+            b::SERVERSHAREBYTES,
+            b::BYTES,
+            b::SECRETKEYBYTES
+        ),
+        (1249, 1153, 64, 2432)
+    );
     use secp384r1mlkem1024 as c;
-    assert_eq!((c::CLIENTSHAREBYTES, c::SERVERSHAREBYTES, c::BYTES, c::SECRETKEYBYTES), (1665, 1665, 80, 3216));
-    assert_eq!((a::KEYPAIR_SEEDBYTES, b::KEYPAIR_SEEDBYTES, c::KEYPAIR_SEEDBYTES), (96, 96, 112));
-    assert_eq!((a::ENCAPS_SEEDBYTES, b::ENCAPS_SEEDBYTES, c::ENCAPS_SEEDBYTES), (64, 64, 80));
+    assert_eq!(
+        (
+            c::CLIENTSHAREBYTES,
+            c::SERVERSHAREBYTES,
+            c::BYTES,
+            c::SECRETKEYBYTES
+        ),
+        (1665, 1665, 80, 3216)
+    );
+    assert_eq!(
+        (
+            a::KEYPAIR_SEEDBYTES,
+            b::KEYPAIR_SEEDBYTES,
+            c::KEYPAIR_SEEDBYTES
+        ),
+        (96, 96, 112)
+    );
+    assert_eq!(
+        (
+            a::ENCAPS_SEEDBYTES,
+            b::ENCAPS_SEEDBYTES,
+            c::ENCAPS_SEEDBYTES
+        ),
+        (64, 64, 80)
+    );
 }
 
 #[test]
@@ -261,7 +316,11 @@ fn xwing_draft_vectors() {
         let (ct, ss) = xwing::encaps_derand(&pk, &g("eseed")).unwrap();
         assert_eq!(ct, g("ct"), "vector {i}: ct");
         assert_eq!(ss, g("ss"), "vector {i}: ss");
-        assert_eq!(xwing::decaps(&g("ct"), &g("sk")).unwrap(), g("ss"), "vector {i}: decaps");
+        assert_eq!(
+            xwing::decaps(&g("ct"), &g("sk")).unwrap(),
+            g("ss"),
+            "vector {i}: decaps"
+        );
     }
 }
 
@@ -273,18 +332,26 @@ fn openssl_interop() {
     let (mut n_enc, mut n_dec) = (0, 0);
     let mut per_group: HashMap<&str, usize> = HashMap::new();
     for (i, r) in recs.iter().enumerate() {
-        let set = sets.iter().find(|s| s.name == r["group"]).unwrap_or_else(|| panic!("group {}", r["group"]));
+        let set = sets
+            .iter()
+            .find(|s| s.name == r["group"])
+            .unwrap_or_else(|| panic!("group {}", r["group"]));
         let g = |k: &str| hex::decode(&r[k]);
         assert!(r["openssl"].starts_with("OpenSSL 3.5."));
         match r["kind"].as_str() {
             "openssl_encaps" => {
                 let (share, sk) = (set.keypair_derand)(&g("keypair_coins")).unwrap();
                 assert_eq!(share, g("client_share"), "record {i}: client share");
-                assert_eq!((set.decaps)(&g("server_share"), &sk).unwrap(), g("ss"), "record {i}: decaps");
+                assert_eq!(
+                    (set.decaps)(&g("server_share"), &sk).unwrap(),
+                    g("ss"),
+                    "record {i}: decaps"
+                );
                 n_enc += 1;
             }
             "openssl_decaps" => {
-                let (share, ss) = (set.encaps_derand)(&g("client_share"), &g("encaps_coins")).unwrap();
+                let (share, ss) =
+                    (set.encaps_derand)(&g("client_share"), &g("encaps_coins")).unwrap();
                 assert_eq!(share, g("server_share"), "record {i}: server share");
                 assert_eq!(ss, g("ss"), "record {i}: encaps secret");
                 n_dec += 1;
@@ -306,16 +373,20 @@ fn xwing_from_components() {
         assert_eq!(sk, seed);
         let mut exp = [0u8; 96];
         nc_hash::hash_shake256(&mut exp, &seed);
-        let (pk_m, sk_m) = nc_mlkem::mlkem_768::keypair_derand(exp[..64].try_into().unwrap()).unwrap();
+        let (pk_m, sk_m) =
+            nc_mlkem::mlkem_768::keypair_derand(exp[..64].try_into().unwrap()).unwrap();
         let pk_x = nc_x25519::public_from_private(&exp[64..]).unwrap();
         assert_eq!(pk, [&pk_m[..], &pk_x[..]].concat());
 
         let (ct, ss) = xwing::encaps_derand(&pk, &eseed).unwrap();
-        let (ct_m, ss_m) = nc_mlkem::mlkem_768::encaps_derand(&pk_m, eseed[..32].try_into().unwrap()).unwrap();
+        let (ct_m, ss_m) =
+            nc_mlkem::mlkem_768::encaps_derand(&pk_m, eseed[..32].try_into().unwrap()).unwrap();
         let ct_x = nc_x25519::public_from_private(&eseed[32..]).unwrap();
         let ss_x = nc_x25519::scalarmult(&eseed[32..], &pk_x).unwrap();
         assert_eq!(ct, [&ct_m[..], &ct_x[..]].concat());
-        let want = nc_hash::hash_sha3_256(&[&ss_m[..], &ss_x[..], &ct_x[..], &pk_x[..], b"\\.//^\\"].concat());
+        let want = nc_hash::hash_sha3_256(
+            &[&ss_m[..], &ss_x[..], &ct_x[..], &pk_x[..], b"\\.//^\\"].concat(),
+        );
         assert_eq!(ss, want);
 
         assert_eq!(xwing::decaps(&ct, &sk).unwrap(), ss);
@@ -327,14 +398,25 @@ fn xwing_from_components() {
     let ikm = b"input keying material of any length";
     let mut seed = [0u8; 32];
     nc_hash::hash_shake256(&mut seed, ikm);
-    assert_eq!(xwing::derive_keypair(ikm).unwrap(), xwing::keypair_derand(&seed).unwrap());
+    assert_eq!(
+        xwing::derive_keypair(ikm).unwrap(),
+        xwing::keypair_derand(&seed).unwrap()
+    );
     // ikm has at least 32 bytes: a hardening of this library, the draft states no length
     for n in [0, 1, 31] {
-        assert_eq!(xwing::derive_keypair(&ikm[..n]).err(), Some(NcError::InvalidLength), "{n} bytes");
+        assert_eq!(
+            xwing::derive_keypair(&ikm[..n]).err(),
+            Some(NcError::InvalidLength),
+            "{n} bytes"
+        );
     }
     for n in [32, 33] {
         nc_hash::hash_shake256(&mut seed, &ikm[..n]);
-        assert_eq!(xwing::derive_keypair(&ikm[..n]).unwrap().1, seed, "{n} bytes");
+        assert_eq!(
+            xwing::derive_keypair(&ikm[..n]).unwrap().1,
+            seed,
+            "{n} bytes"
+        );
     }
 }
 
@@ -344,7 +426,14 @@ fn tls_groups_from_components() {
         let t = set.tls.as_ref().unwrap();
         assert_eq!(
             (set.pk, set.sk, set.ct, set.ss, set.kcoins, set.ecoins),
-            (t.ec_pk + t.kem_pk, t.ec_sk + t.kem_sk, t.ec_pk + t.kem_ct, t.ec_ss + 32, 64 + t.ec_sk, 32 + t.ec_sk)
+            (
+                t.ec_pk + t.kem_pk,
+                t.ec_sk + t.kem_sk,
+                t.ec_pk + t.kem_ct,
+                t.ec_ss + 32,
+                64 + t.ec_sk,
+                32 + t.ec_sk
+            )
         );
         let (eo_pk, ko_pk) = t.off(t.ec_pk, t.kem_pk);
         let (eo_sk, ko_sk) = t.off(t.ec_sk, t.kem_sk);
@@ -356,22 +445,68 @@ fn tls_groups_from_components() {
             let (share, sk) = (set.keypair_derand)(&kc).unwrap();
             let (ek, dk) = (t.kem_keypair_derand)(kc[..64].try_into().unwrap()).unwrap();
             let client_pk = (t.ec_public)(&kc[64..]);
-            assert_eq!(&share[ko_pk..ko_pk + t.kem_pk], &ek[..], "{}: share, ML-KEM part", set.name);
-            assert_eq!(&share[eo_pk..eo_pk + t.ec_pk], &client_pk[..], "{}: share, ECDH part", set.name);
-            assert_eq!(&sk[ko_sk..ko_sk + t.kem_sk], &dk[..], "{}: state, ML-KEM part", set.name);
-            assert_eq!(&sk[eo_sk..eo_sk + t.ec_sk], &kc[64..], "{}: state, ECDH part", set.name);
+            assert_eq!(
+                &share[ko_pk..ko_pk + t.kem_pk],
+                &ek[..],
+                "{}: share, ML-KEM part",
+                set.name
+            );
+            assert_eq!(
+                &share[eo_pk..eo_pk + t.ec_pk],
+                &client_pk[..],
+                "{}: share, ECDH part",
+                set.name
+            );
+            assert_eq!(
+                &sk[ko_sk..ko_sk + t.kem_sk],
+                &dk[..],
+                "{}: state, ML-KEM part",
+                set.name
+            );
+            assert_eq!(
+                &sk[eo_sk..eo_sk + t.ec_sk],
+                &kc[64..],
+                "{}: state, ECDH part",
+                set.name
+            );
 
             let (ct, ss) = (set.encaps_derand)(&share, &ec).unwrap();
             let (kct, kss) = (t.kem_encaps_derand)(&ek, ec[..32].try_into().unwrap()).unwrap();
-            assert_eq!(&ct[ko_ct..ko_ct + t.kem_ct], &kct[..], "{}: server share, ML-KEM part", set.name);
-            assert_eq!(&ct[eo_ct..eo_ct + t.ec_pk], &(t.ec_public)(&ec[32..])[..], "{}: server share, ECDH part", set.name);
-            assert_eq!(&ss[ko_ss..ko_ss + 32], &kss[..], "{}: secret, ML-KEM part", set.name);
-            assert_eq!(&ss[eo_ss..eo_ss + t.ec_ss], &(t.ec_shared)(&ec[32..], &client_pk)[..], "{}: secret, ECDH part", set.name);
+            assert_eq!(
+                &ct[ko_ct..ko_ct + t.kem_ct],
+                &kct[..],
+                "{}: server share, ML-KEM part",
+                set.name
+            );
+            assert_eq!(
+                &ct[eo_ct..eo_ct + t.ec_pk],
+                &(t.ec_public)(&ec[32..])[..],
+                "{}: server share, ECDH part",
+                set.name
+            );
+            assert_eq!(
+                &ss[ko_ss..ko_ss + 32],
+                &kss[..],
+                "{}: secret, ML-KEM part",
+                set.name
+            );
+            assert_eq!(
+                &ss[eo_ss..eo_ss + t.ec_ss],
+                &(t.ec_shared)(&ec[32..], &client_pk)[..],
+                "{}: secret, ECDH part",
+                set.name
+            );
 
             let ss2 = (set.decaps)(&ct, &sk).unwrap();
             assert_eq!(ss2, ss, "{}: decaps", set.name);
-            assert_eq!(&ss2[ko_ss..ko_ss + 32], &(t.kem_decaps)(&kct, &dk).unwrap()[..]);
-            assert_eq!(&ss2[eo_ss..eo_ss + t.ec_ss], &(t.ec_shared)(&kc[64..], &ct[eo_ct..eo_ct + t.ec_pk])[..]);
+            assert_eq!(
+                &ss2[ko_ss..ko_ss + 32],
+                &(t.kem_decaps)(&kct, &dk).unwrap()[..]
+            );
+            assert_eq!(
+                &ss2[eo_ss..eo_ss + t.ec_ss],
+                &(t.ec_shared)(&kc[64..], &ct[eo_ct..eo_ct + t.ec_pk])[..]
+            );
         }
     }
 }
@@ -393,7 +528,12 @@ fn randomised_against_derandomised_and_rng_failure() {
             if p_curve {
                 be_increment(&mut c[64..]); // d = c + 1
             }
-            assert_eq!((set.keypair_derand)(&c).unwrap(), (pk.clone(), sk.clone()), "{}: keypair", set.name);
+            assert_eq!(
+                (set.keypair_derand)(&c).unwrap(),
+                (pk.clone(), sk.clone()),
+                "{}: keypair",
+                set.name
+            );
 
             log.lock().unwrap().clear();
             let (ct, ss) = (set.encaps)(&pk).unwrap();
@@ -406,9 +546,22 @@ fn randomised_against_derandomised_and_rng_failure() {
             if p_curve {
                 be_increment(&mut c[32..]);
             }
-            assert_eq!((set.encaps_derand)(&pk, &c).unwrap(), (ct.clone(), ss.clone()), "{}: encaps", set.name);
-            assert_eq!((set.decaps)(&ct, &sk).unwrap(), ss, "{}: round trip", set.name);
-            assert_eq!((pk.len(), sk.len(), ct.len(), ss.len()), (set.pk, set.sk, set.ct, set.ss));
+            assert_eq!(
+                (set.encaps_derand)(&pk, &c).unwrap(),
+                (ct.clone(), ss.clone()),
+                "{}: encaps",
+                set.name
+            );
+            assert_eq!(
+                (set.decaps)(&ct, &sk).unwrap(),
+                ss,
+                "{}: round trip",
+                set.name
+            );
+            assert_eq!(
+                (pk.len(), sk.len(), ct.len(), ss.len()),
+                (set.pk, set.sk, set.ct, set.ss)
+            );
             assert!(ss.iter().any(|&b| b != 0));
         }
         // RNG failure on every draw
@@ -417,9 +570,19 @@ fn randomised_against_derandomised_and_rng_failure() {
         let draws = if set.tls.is_some() { 2 } else { 1 };
         for d in 0..draws {
             logging_hook(7, Some(d));
-            assert_eq!((set.keypair)(), Err(NcError::Rng), "{}: keypair, draw {d}", set.name);
+            assert_eq!(
+                (set.keypair)(),
+                Err(NcError::Rng),
+                "{}: keypair, draw {d}",
+                set.name
+            );
             logging_hook(7, Some(d));
-            assert_eq!((set.encaps)(&pk), Err(NcError::Rng), "{}: encaps, draw {d}", set.name);
+            assert_eq!(
+                (set.encaps)(&pk),
+                Err(NcError::Rng),
+                "{}: encaps, draw {d}",
+                set.name
+            );
         }
         nc_common::set_randombytes_try_hook(None);
         // the system RNG works too
@@ -438,13 +601,47 @@ fn wrong_lengths() {
         let ec = coins(&set, 2, false);
         let shorter = |v: &[u8]| v[..v.len() - 1].to_vec();
         let longer = |v: &[u8]| [v, &[0u8][..]].concat();
-        for f in [&shorter as &dyn Fn(&[u8]) -> Vec<u8>, &longer, &|_: &[u8]| Vec::new()] {
-            assert_eq!((set.keypair_derand)(&f(&kc)), Err(NcError::InvalidLength), "{}", set.name);
-            assert_eq!((set.encaps)(&f(&pk)), Err(NcError::InvalidLength), "{}", set.name);
-            assert_eq!((set.encaps_derand)(&f(&pk), &ec), Err(NcError::InvalidLength), "{}", set.name);
-            assert_eq!((set.encaps_derand)(&pk, &f(&ec)), Err(NcError::InvalidLength), "{}", set.name);
-            assert_eq!((set.decaps)(&f(&ct), &sk), Err(NcError::InvalidLength), "{}", set.name);
-            assert_eq!((set.decaps)(&ct, &f(&sk)), Err(NcError::InvalidLength), "{}", set.name);
+        for f in [
+            &shorter as &dyn Fn(&[u8]) -> Vec<u8>,
+            &longer,
+            &|_: &[u8]| Vec::new(),
+        ] {
+            assert_eq!(
+                (set.keypair_derand)(&f(&kc)),
+                Err(NcError::InvalidLength),
+                "{}",
+                set.name
+            );
+            assert_eq!(
+                (set.encaps)(&f(&pk)),
+                Err(NcError::InvalidLength),
+                "{}",
+                set.name
+            );
+            assert_eq!(
+                (set.encaps_derand)(&f(&pk), &ec),
+                Err(NcError::InvalidLength),
+                "{}",
+                set.name
+            );
+            assert_eq!(
+                (set.encaps_derand)(&pk, &f(&ec)),
+                Err(NcError::InvalidLength),
+                "{}",
+                set.name
+            );
+            assert_eq!(
+                (set.decaps)(&f(&ct), &sk),
+                Err(NcError::InvalidLength),
+                "{}",
+                set.name
+            );
+            assert_eq!(
+                (set.decaps)(&ct, &f(&sk)),
+                Err(NcError::InvalidLength),
+                "{}",
+                set.name
+            );
         }
     }
 }
@@ -485,7 +682,10 @@ fn xwing_tamper() {
     assert_eq!(xwing::encaps_derand(&p, &eseed), Err(NcError::InvalidInput));
     let log = logging_hook(3, None);
     assert_eq!(xwing::encaps(&p), Err(NcError::InvalidInput));
-    assert!(log.lock().unwrap().is_empty(), "no randomness drawn for a rejected key");
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "no randomness drawn for a rejected key"
+    );
     nc_common::set_randombytes_try_hook(None);
 
     // low-order X25519 values are NOT rejected by X-Wing (the draft has no all-zero check)
@@ -534,20 +734,40 @@ fn tls_tamper() {
                 let low = hex::decode(low);
                 let mut c = ct.clone();
                 c[eo_ct..eo_ct + 32].copy_from_slice(&low);
-                assert_eq!((set.decaps)(&c, &sk), Err(NcError::InvalidInput), "{n}: decaps, low-order point");
+                assert_eq!(
+                    (set.decaps)(&c, &sk),
+                    Err(NcError::InvalidInput),
+                    "{n}: decaps, low-order point"
+                );
                 let mut p = share.clone();
                 p[eo_pk..eo_pk + 32].copy_from_slice(&low);
-                assert_eq!((set.encaps_derand)(&p, &ec), Err(NcError::InvalidInput), "{n}: encaps, low-order point");
-                assert_eq!((set.encaps)(&p), Err(NcError::InvalidInput), "{n}: encaps, low-order point");
+                assert_eq!(
+                    (set.encaps_derand)(&p, &ec),
+                    Err(NcError::InvalidInput),
+                    "{n}: encaps, low-order point"
+                );
+                assert_eq!(
+                    (set.encaps)(&p),
+                    Err(NcError::InvalidInput),
+                    "{n}: encaps, low-order point"
+                );
             }
         } else {
             for pos in [0, 1, 40, t.ec_pk - 1] {
                 let mut c = ct.clone();
                 c[eo_ct + pos] ^= 1;
-                assert_eq!((set.decaps)(&c, &sk), Err(NcError::InvalidInput), "{n}: decaps, invalid point");
+                assert_eq!(
+                    (set.decaps)(&c, &sk),
+                    Err(NcError::InvalidInput),
+                    "{n}: decaps, invalid point"
+                );
                 let mut p = share.clone();
                 p[eo_pk + pos] ^= 1;
-                assert_eq!((set.encaps_derand)(&p, &ec), Err(NcError::InvalidInput), "{n}: encaps, invalid point");
+                assert_eq!(
+                    (set.encaps_derand)(&p, &ec),
+                    Err(NcError::InvalidInput),
+                    "{n}: encaps, invalid point"
+                );
                 let log = logging_hook(9, None);
                 assert_eq!((set.encaps)(&p), Err(NcError::InvalidInput));
                 assert!(log.lock().unwrap().is_empty());
@@ -555,32 +775,57 @@ fn tls_tamper() {
             }
             let mut c = ct.clone();
             c[eo_ct] = 0x02;
-            assert_eq!((set.decaps)(&c, &sk), Err(NcError::InvalidInput), "{n}: compressed point");
+            assert_eq!(
+                (set.decaps)(&c, &sk),
+                Err(NcError::InvalidInput),
+                "{n}: compressed point"
+            );
             let mut c = ct.clone();
             c[eo_ct..eo_ct + t.ec_pk].fill(0);
-            assert_eq!((set.decaps)(&c, &sk), Err(NcError::InvalidInput), "{n}: zero point");
+            assert_eq!(
+                (set.decaps)(&c, &sk),
+                Err(NcError::InvalidInput),
+                "{n}: zero point"
+            );
             let mut c = ct.clone();
             c[eo_ct..eo_ct + t.ec_pk].copy_from_slice(&share[eo_pk..eo_pk + t.ec_pk]);
             let s = (set.decaps)(&c, &sk).unwrap();
-            assert!(ec_part(&s) != ec_part(&ss) && kem_part(&s) == kem_part(&ss), "{n}: other valid point");
+            assert!(
+                ec_part(&s) != ec_part(&ss) && kem_part(&s) == kem_part(&ss),
+                "{n}: other valid point"
+            );
         }
         // client share, ML-KEM half
         let mut p = share.clone();
         p[ko_pk] = 0xff;
         p[ko_pk + 1] |= 0x0f;
-        assert_eq!((set.encaps_derand)(&p, &ec), Err(NcError::InvalidInput), "{n}: invalid ML-KEM key");
+        assert_eq!(
+            (set.encaps_derand)(&p, &ec),
+            Err(NcError::InvalidInput),
+            "{n}: invalid ML-KEM key"
+        );
         let log = logging_hook(9, None);
         assert_eq!((set.encaps)(&p), Err(NcError::InvalidInput));
-        assert!(log.lock().unwrap().is_empty(), "{n}: nothing drawn for a rejected share");
+        assert!(
+            log.lock().unwrap().is_empty(),
+            "{n}: nothing drawn for a rejected share"
+        );
         nc_common::set_randombytes_try_hook(None);
         let mut p = share.clone();
         p[ko_pk + t.kem_pk - 1] ^= 1;
-        assert_ne!(kem_part(&(set.encaps_derand)(&p, &ec).unwrap().1), kem_part(&ss));
+        assert_ne!(
+            kem_part(&(set.encaps_derand)(&p, &ec).unwrap().1),
+            kem_part(&ss)
+        );
 
         // damaged private state
         let mut k = sk.clone();
         k[ko_sk + t.kem_sk - 65] ^= 1; // last byte of the embedded ek: hash check fails
-        assert_eq!((set.decaps)(&ct, &k), Err(NcError::Internal), "{n}: damaged dk");
+        assert_eq!(
+            (set.decaps)(&ct, &k),
+            Err(NcError::Internal),
+            "{n}: damaged dk"
+        );
         let mut k = sk.clone();
         k[ko_sk + 10] ^= 1;
         assert_ne!(kem_part(&(set.decaps)(&ct, &k).unwrap()), kem_part(&ss));
@@ -588,13 +833,25 @@ fn tls_tamper() {
             for fill in [0x00u8, 0xff] {
                 let mut k = sk.clone();
                 k[eo_sk..eo_sk + t.ec_sk].fill(fill);
-                assert_eq!((set.decaps)(&ct, &k), Err(NcError::Internal), "{n}: invalid scalar in state");
+                assert_eq!(
+                    (set.decaps)(&ct, &k),
+                    Err(NcError::Internal),
+                    "{n}: invalid scalar in state"
+                );
                 let mut c = kc.clone();
                 c[64..].fill(fill);
-                assert_eq!((set.keypair_derand)(&c), Err(NcError::Internal), "{n}: invalid scalar in coins");
+                assert_eq!(
+                    (set.keypair_derand)(&c),
+                    Err(NcError::Internal),
+                    "{n}: invalid scalar in coins"
+                );
                 let mut c = ec.clone();
                 c[32..].fill(fill);
-                assert_eq!((set.encaps_derand)(&share, &c), Err(NcError::Internal), "{n}: invalid scalar in coins");
+                assert_eq!(
+                    (set.encaps_derand)(&share, &c),
+                    Err(NcError::Internal),
+                    "{n}: invalid scalar in coins"
+                );
             }
         }
     }
@@ -611,7 +868,11 @@ fn small_stack() {
                 let (pk, sk) = (set.keypair)().unwrap();
                 let (mut ct, ss) = (set.encaps)(&pk).unwrap();
                 assert_eq!((set.decaps)(&ct, &sk).unwrap(), ss);
-                let i = if set.name == "X-Wing" || set.name == "X25519MLKEM768" { 5 } else { ct.len() - 5 };
+                let i = if set.name == "X-Wing" || set.name == "X25519MLKEM768" {
+                    5
+                } else {
+                    ct.len() - 5
+                };
                 ct[i] ^= 1; // inside the ML-KEM ciphertext
                 assert_ne!((set.decaps)(&ct, &sk).unwrap(), ss);
             }

@@ -119,7 +119,8 @@ fn run(tr: &mut Tr, idx: i32) {
     tr.int("k1.found", found);
     tr.ideal("k1.sk", &sk);
     let c = sk;
-    let found = quat_ideal_small_equivalent_coprime(None, &mut sk, &c, Some(&IBZ_CONST_ZERO), &mut dom);
+    let found =
+        quat_ideal_small_equivalent_coprime(None, &mut sk, &c, Some(&IBZ_CONST_ZERO), &mut dom);
     tr.int("k2.found", found);
     tr.ideal("k2.sk", &sk);
     dom.clear();
@@ -156,7 +157,13 @@ fn run(tr: &mut Tr, idx: i32) {
     tr.int("c1.found", found);
     tr.ideal("c1.com", &ideal_commit);
     let c = ideal_commit;
-    let found = quat_ideal_small_equivalent_coprime(None, &mut ideal_commit, &c, Some(&IBZ_CONST_TWO), &mut dom);
+    let found = quat_ideal_small_equivalent_coprime(
+        None,
+        &mut ideal_commit,
+        &c,
+        Some(&IBZ_CONST_TWO),
+        &mut dom,
+    );
     tr.int("c2.found", found);
     tr.ideal("c2.com", &ideal_commit);
     dom.clear();
@@ -164,7 +171,9 @@ fn run(tr: &mut Tr, idx: i32) {
 
     // ---- challenge ideal (tail of id2iso_kernel_dlogs_to_ideal_even) ----
     let f = CHALLENGE_BITS as i32;
-    let vec = IbzVec2 { v: [tr.input("in.vec0"), tr.input("in.vec1")] };
+    let vec = IbzVec2 {
+        v: [tr.input("in.vec0"), tr.input("in.vec1")],
+    };
     let mut ideal_chall_two = QuatIdeal::default();
     let mut chall_split = QuatAlgElem::default();
     {
@@ -249,7 +258,12 @@ fn run(tr: &mut Tr, idx: i32) {
     if found != 0 {
         tr.ideal("r2.aux", &aux_ideal);
         tr.elem("r2.split", &aux_split);
-        quat_ideal_intersect_O0(&mut ideal_skchall_aux, &aux_ideal, &ideal_skchall, Some(&aux_split));
+        quat_ideal_intersect_O0(
+            &mut ideal_skchall_aux,
+            &aux_ideal,
+            &ideal_skchall,
+            Some(&aux_split),
+        );
         tr.ideal("r3.int", &ideal_skchall_aux);
         qlap(tr, "r4", &ideal_skchall_aux);
     }
@@ -304,10 +318,22 @@ fn run(tr: &mut Tr, idx: i32) {
         tr.z("d1.li01", &li.m[0][1]);
         tr.z("d1.li10", &li.m[1][0]);
         tr.z("d1.li11", &li.m[1][1]);
-        ibz_mul_2exp(&mut twoe, &IBZ_CONST_ONE, QUAT_qlapoty_used_power_of_two as _);
+        ibz_mul_2exp(
+            &mut twoe,
+            &IBZ_CONST_ONE,
+            QUAT_qlapoty_used_power_of_two as _,
+        );
         let mut gen0 = QuatAlgElem::default();
         quat_alg_elem_copy(&mut gen0, &gen);
-        let mut fnd = quat_qlapoty_initialize_bounds(&mut ab, &mut omega, &mut gen, &mut fb, &small.norm, &li, &twoe);
+        let mut fnd = quat_qlapoty_initialize_bounds(
+            &mut ab,
+            &mut omega,
+            &mut gen,
+            &mut fb,
+            &small.norm,
+            &li,
+            &twoe,
+        );
         tr.int("d1.init", fnd);
         tr.z("d1.a", &ab.v[0]);
         tr.z("d1.b", &ab.v[1]);
@@ -324,7 +350,16 @@ fn run(tr: &mut Tr, idx: i32) {
                     ibz_mul_2exp(&mut absq.v[0], &IBZ_CONST_ONE, 2 * j);
                     ibz_set(&mut tmp, 5, 4);
                     ibz_mul_2exp(&mut absq.v[1], &tmp, 2 * j);
-                    quat_qlapoty_loop_one(&mut alpha0, &mut st0, &gen, &small.norm, &absq, &omega, f1, big);
+                    quat_qlapoty_loop_one(
+                        &mut alpha0,
+                        &mut st0,
+                        &gen,
+                        &small.norm,
+                        &absq,
+                        &omega,
+                        f1,
+                        big,
+                    );
                     tr.elem("d1.alpha0", &alpha0);
                     tr.z("d1.st0", &st0.v[0]);
                     tr.z("d1.st1", &st0.v[1]);
@@ -336,7 +371,16 @@ fn run(tr: &mut Tr, idx: i32) {
                         tr.z("d1.rem", &t);
                         if ibz_is_zero(&t) != 0 {
                             fnd = quat_qlapoty_loop_two(
-                                &mut l, &mut s, &mut t, &mut sc, &mut tc, &alpha0, &r, &st0, &small.norm, &twoe,
+                                &mut l,
+                                &mut s,
+                                &mut t,
+                                &mut sc,
+                                &mut tc,
+                                &alpha0,
+                                &r,
+                                &st0,
+                                &small.norm,
+                                &twoe,
                             );
                             tr.int("d1.l2", fnd);
                             if fnd != 0 {
@@ -363,7 +407,15 @@ fn run(tr: &mut Tr, idx: i32) {
             let mut ab2 = IbzVec2::default();
             let mut om2 = IbzVec2::default();
             fb = [7, 7];
-            fnd = quat_qlapoty_initialize_bounds(&mut ab2, &mut om2, &mut g2, &mut fb, &small.norm, &l2, &twoe);
+            fnd = quat_qlapoty_initialize_bounds(
+                &mut ab2,
+                &mut om2,
+                &mut g2,
+                &mut fb,
+                &small.norm,
+                &l2,
+                &twoe,
+            );
             tr.int("d2.init", fnd);
             if fnd != 0 {
                 tr.z("d2.a", &ab2.v[0]);
@@ -454,7 +506,8 @@ fn run(tr: &mut Tr, idx: i32) {
         ibz_set(&mut cp, 255255, 19);
         let c = cp;
         ibz_mul(&mut cp, &c, &ideal_commit.norm);
-        let r = quat_ideal_small_equivalent_coprime(Some(&mut gen), &mut eq, &sk, Some(&cp), &mut dom);
+        let r =
+            quat_ideal_small_equivalent_coprime(Some(&mut gen), &mut eq, &sk, Some(&cp), &mut dom);
         tr.int("d6.r", r);
         tr.elem("d6.gen", &gen);
         tr.ideal("d6.eq", &eq);
@@ -473,7 +526,13 @@ fn run(tr: &mut Tr, idx: i32) {
         tr.z("d5.norm", &nn);
         let mut eq = QuatIdeal::default();
         let mut gen = QuatAlgElem::default();
-        let r = quat_random_ideal_O0_given_arbitrary_odd_norm(&mut eq, &mut gen, &nn, &sk_chall_quat, &mut dom);
+        let r = quat_random_ideal_O0_given_arbitrary_odd_norm(
+            &mut eq,
+            &mut gen,
+            &nn,
+            &sk_chall_quat,
+            &mut dom,
+        );
         tr.int("d5.r", r);
         if r != 0 {
             tr.ideal("d5.id", &eq);
@@ -493,12 +552,28 @@ fn run(tr: &mut Tr, idx: i32) {
 #[test]
 fn qt_flow_matches_c() {
     let data: &str = match TORSION_EVEN_POWER {
-        324 => include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/qt_flow_lvl1.txt")),
-        500 => include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/qt_flow_lvl3.txt")),
-        664 => include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/qt_flow_lvl5.txt")),
+        324 => include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/qt_flow_lvl1.txt"
+        )),
+        500 => include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/qt_flow_lvl3.txt"
+        )),
+        664 => include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/qt_flow_lvl5.txt"
+        )),
         _ => panic!("unknown level"),
     };
-    let mut tr = Tr { lines: data.lines().map(|l| l.trim_end()).filter(|l| !l.is_empty()).collect(), pos: 0 };
+    let mut tr = Tr {
+        lines: data
+            .lines()
+            .map(|l| l.trim_end())
+            .filter(|l| !l.is_empty())
+            .collect(),
+        pos: 0,
+    };
 
     // typed constants
     tr.z("const.cofactor", &quat_prime_cofactor());

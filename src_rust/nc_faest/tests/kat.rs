@@ -9,9 +9,15 @@
 //! file and compare the SHA-256 of the text with the digest of the complete official file.
 
 use nc_common::sha2::Sha256;
-use nc_common::{hex, set_randombytes_hook, set_randombytes_nist_drbg, set_randombytes_try_hook, NcError, NistCtrDrbg};
+use nc_common::{
+    hex, set_randombytes_hook, set_randombytes_nist_drbg, set_randombytes_try_hook, NcError,
+    NistCtrDrbg,
+};
 
-const C_TEST: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/test_faest.c"));
+const C_TEST: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/test_faest.c"
+));
 
 type KeypairFn = fn() -> Result<(Vec<u8>, Vec<u8>), NcError>;
 type SignFn = fn(&[u8], &[u8]) -> Result<Vec<u8>, NcError>;
@@ -40,7 +46,13 @@ macro_rules! ps {
             pklen: nc_faest::$m::PUBLICKEYBYTES,
             sklen: nc_faest::$m::SECRETKEYBYTES,
             siglen: nc_faest::$m::BYTES,
-            lambda_bytes: if $name.contains("128") { 16 } else if $name.contains("192") { 24 } else { 32 },
+            lambda_bytes: if $name.contains("128") {
+                16
+            } else if $name.contains("192") {
+                24
+            } else {
+                32
+            },
             keypair: nc_faest::$m::keypair,
             sign: nc_faest::$m::sign,
             sign_rnd: nc_faest::$m::sign_with_randomness,
@@ -70,8 +82,14 @@ fn param_set(name: &str) -> Ps {
 
 /// `KAT_N` of the C test.
 fn kat_n() -> usize {
-    let line = C_TEST.lines().find(|l| l.starts_with("#define KAT_N ")).expect("KAT_N in test_faest.c");
-    line["#define KAT_N ".len()..].trim().parse().expect("KAT_N is a number")
+    let line = C_TEST
+        .lines()
+        .find(|l| l.starts_with("#define KAT_N "))
+        .expect("KAT_N in test_faest.c");
+    line["#define KAT_N ".len()..]
+        .trim()
+        .parse()
+        .expect("KAT_N is a number")
 }
 
 /// The reference digests of the C test for one parameter set,
@@ -79,12 +97,18 @@ fn kat_n() -> usize {
 /// returns `(prefix digest, full digest)`.
 fn reference_digests(name: &str) -> (String, String) {
     let needle = format!("PS({}, {}, ", name, name.to_uppercase());
-    let start = C_TEST.find(&needle).unwrap_or_else(|| panic!("no digest for {name} in test_faest.c")) + needle.len();
+    let start = C_TEST
+        .find(&needle)
+        .unwrap_or_else(|| panic!("no digest for {name} in test_faest.c"))
+        + needle.len();
     let entry = &C_TEST[start..C_TEST[start..].find("),").expect("end of PS entry") + start];
     let digests: Vec<&str> = entry.split('"').skip(1).step_by(2).collect();
     assert_eq!(digests.len(), 2, "malformed PS entry for {name}");
     for d in &digests {
-        assert!(d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()), "malformed digest for {name}");
+        assert!(
+            d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()),
+            "malformed digest for {name}"
+        );
     }
     (digests[0].to_string(), digests[1].to_string())
 }
@@ -144,12 +168,18 @@ struct Record {
 }
 
 fn read_rsp(name: &str) -> (Vec<u8>, Vec<Record>) {
-    let path = format!("{}/../../tests/kat/faest/PQCsignKAT_faest_{}.rsp", env!("CARGO_MANIFEST_DIR"), name);
+    let path = format!(
+        "{}/../../tests/kat/faest/PQCsignKAT_faest_{}.rsp",
+        env!("CARGO_MANIFEST_DIR"),
+        name
+    );
     let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
     let text = std::str::from_utf8(&raw).expect("ASCII");
     let mut records: Vec<Record> = Vec::new();
     for line in text.lines() {
-        let Some((key, value)) = line.split_once(" = ") else { continue };
+        let Some((key, value)) = line.split_once(" = ") else {
+            continue;
+        };
         if key == "count" {
             records.push(Record::default());
         }
@@ -176,30 +206,71 @@ fn run_kat(name: &str) {
     let n = kat_n();
     let (raw, records) = read_rsp(name);
     // the stored file is the first KAT_N records of the official file
-    assert_eq!(hex::encode(&nc_common::sha2::sha256(&raw)), reference_digests(name).0, "faest_{name}: stored KAT file altered");
+    assert_eq!(
+        hex::encode(&nc_common::sha2::sha256(&raw)),
+        reference_digests(name).0,
+        "faest_{name}: stored KAT file altered"
+    );
     assert_eq!(records.len(), n, "faest_{name}: number of stored records");
 
     let inputs = kat_inputs(n);
     for (i, (rec, (seed, msg))) in records.iter().zip(inputs.iter()).enumerate() {
         assert_eq!(rec.count, i.to_string());
-        assert_eq!(rec.seed, hex::encode_upper(seed), "faest_{name}: seed of record {i}");
-        assert_eq!(rec.mlen, msg.len().to_string(), "faest_{name}: mlen of record {i}");
-        assert_eq!(rec.msg, hex::encode_upper(msg), "faest_{name}: msg of record {i}");
+        assert_eq!(
+            rec.seed,
+            hex::encode_upper(seed),
+            "faest_{name}: seed of record {i}"
+        );
+        assert_eq!(
+            rec.mlen,
+            msg.len().to_string(),
+            "faest_{name}: mlen of record {i}"
+        );
+        assert_eq!(
+            rec.msg,
+            hex::encode_upper(msg),
+            "faest_{name}: msg of record {i}"
+        );
 
         let (pk, sk, sig) = kat_record(&p, seed, msg);
-        assert_eq!(hex::encode_upper(&pk), rec.pk, "faest_{name}: pk of record {i}");
-        assert_eq!(hex::encode_upper(&sk), rec.sk, "faest_{name}: sk of record {i}");
-        assert_eq!((msg.len() + sig.len()).to_string(), rec.smlen, "faest_{name}: smlen of record {i}");
+        assert_eq!(
+            hex::encode_upper(&pk),
+            rec.pk,
+            "faest_{name}: pk of record {i}"
+        );
+        assert_eq!(
+            hex::encode_upper(&sk),
+            rec.sk,
+            "faest_{name}: sk of record {i}"
+        );
+        assert_eq!(
+            (msg.len() + sig.len()).to_string(),
+            rec.smlen,
+            "faest_{name}: smlen of record {i}"
+        );
         // crypto_sign layout: sm = m || sig
         let mut sm = msg.clone();
         sm.extend_from_slice(&sig);
-        assert!(hex::encode_upper(&sm) == rec.sm, "faest_{name}: sm (signature) of record {i} differs");
+        assert!(
+            hex::encode_upper(&sm) == rec.sm,
+            "faest_{name}: sm (signature) of record {i} differs"
+        );
 
-        assert!((p.verify)(&sig, msg, &pk), "faest_{name}: KAT signature {i} does not verify");
-        assert!((p.validate)(&pk, &sk), "faest_{name}: KAT key pair {i} does not validate");
+        assert!(
+            (p.verify)(&sig, msg, &pk),
+            "faest_{name}: KAT signature {i} does not verify"
+        );
+        assert!(
+            (p.validate)(&pk, &sk),
+            "faest_{name}: KAT key pair {i} does not validate"
+        );
         // the official signature, taken from the file, verifies as well
         let official_sm = hex::decode(&rec.sm);
-        assert!((p.verify)(&official_sm[msg.len()..], msg, &hex::decode(&rec.pk)));
+        assert!((p.verify)(
+            &official_sm[msg.len()..],
+            msg,
+            &hex::decode(&rec.pk)
+        ));
 
         if i == 0 {
             // sign() is sign_with_randomness() with the next lambda/8 bytes of the RNG as rho
@@ -209,7 +280,10 @@ fn run_kat(name: &str) {
             nc_common::randombytes(&mut rho).expect("randombytes");
             set_randombytes_hook(None);
             assert_eq!(sk2, sk);
-            assert!((p.sign_rnd)(msg, &sk2, &rho).expect("sign_with_randomness") == sig, "faest_{name}: sign_with_randomness");
+            assert!(
+                (p.sign_rnd)(msg, &sk2, &rho).expect("sign_with_randomness") == sig,
+                "faest_{name}: sign_with_randomness"
+            );
         }
     }
 }
@@ -222,7 +296,12 @@ fn run_kat_full(name: &str) {
     h.update(format!("# faest_{}\n\n", p.name).as_bytes());
     for (i, (seed, msg)) in kat_inputs(100).iter().enumerate() {
         let (pk, sk, sig) = kat_record(&p, seed, msg);
-        assert!((p.verify)(&sig, msg, &pk), "faest_{}: KAT signature {} does not verify", p.name, i);
+        assert!(
+            (p.verify)(&sig, msg, &pk),
+            "faest_{}: KAT signature {} does not verify",
+            p.name,
+            i
+        );
         let mut sm = msg.clone();
         sm.extend_from_slice(&sig);
         h.update(format!("count = {}\n", i).as_bytes());
@@ -235,7 +314,11 @@ fn run_kat_full(name: &str) {
         hash_hex(&mut h, "sm = ", &sm);
         h.update(b"\n");
     }
-    assert_eq!(hex::encode(&h.finalize()), reference_digests(name).1, "faest_{name}: full KAT mismatch");
+    assert_eq!(
+        hex::encode(&h.finalize()),
+        reference_digests(name).1,
+        "faest_{name}: full KAT mismatch"
+    );
 }
 
 /// Round trip with fresh system randomness, plus the rejection cases of the C test.
@@ -248,39 +331,75 @@ fn run_roundtrip(name: &str, iterations: usize) {
         let (mut pk, sk) = (p.keypair)().expect("keypair");
         let mut sig = (p.sign)(&msg[..mlen], &sk).expect("sign");
         assert_eq!(sig.len(), p.siglen);
-        assert!((p.verify)(&sig, &msg[..mlen], &pk), "faest_{name}: valid signature rejected");
+        assert!(
+            (p.verify)(&sig, &msg[..mlen], &pk),
+            "faest_{name}: valid signature rejected"
+        );
 
         if mlen != 0 {
             msg[0] ^= 1;
-            assert!(!(p.verify)(&sig, &msg[..mlen], &pk), "faest_{name}: tampered message accepted");
+            assert!(
+                !(p.verify)(&sig, &msg[..mlen], &pk),
+                "faest_{name}: tampered message accepted"
+            );
             msg[0] ^= 1;
         }
         let mid = sig.len() / 2;
         sig[mid] ^= 0x10;
-        assert!(!(p.verify)(&sig, &msg[..mlen], &pk), "faest_{name}: tampered signature accepted");
+        assert!(
+            !(p.verify)(&sig, &msg[..mlen], &pk),
+            "faest_{name}: tampered signature accepted"
+        );
         sig[mid] ^= 0x10;
         // every field of the signature is covered
-        for pos in [0usize, sig.len() / 5, sig.len() - 40, sig.len() - 10, sig.len() - 1] {
+        for pos in [
+            0usize,
+            sig.len() / 5,
+            sig.len() - 40,
+            sig.len() - 10,
+            sig.len() - 1,
+        ] {
             sig[pos] ^= 0x01;
-            assert!(!(p.verify)(&sig, &msg[..mlen], &pk), "faest_{name}: tampered signature accepted (byte {pos})");
+            assert!(
+                !(p.verify)(&sig, &msg[..mlen], &pk),
+                "faest_{name}: tampered signature accepted (byte {pos})"
+            );
             sig[pos] ^= 0x01;
         }
-        assert!(!(p.verify)(&sig[..sig.len() - 1], &msg[..mlen], &pk), "faest_{name}: truncated signature accepted");
+        assert!(
+            !(p.verify)(&sig[..sig.len() - 1], &msg[..mlen], &pk),
+            "faest_{name}: truncated signature accepted"
+        );
         let mut longer = sig.clone();
         longer.push(0);
-        assert!(!(p.verify)(&longer, &msg[..mlen], &pk), "faest_{name}: extended signature accepted");
-        assert!(!(p.verify)(&sig, &msg[..mlen], &pk[..pk.len() - 1]), "faest_{name}: short public key accepted");
+        assert!(
+            !(p.verify)(&longer, &msg[..mlen], &pk),
+            "faest_{name}: extended signature accepted"
+        );
+        assert!(
+            !(p.verify)(&sig, &msg[..mlen], &pk[..pk.len() - 1]),
+            "faest_{name}: short public key accepted"
+        );
         let last = pk.len() - 1;
         pk[last] ^= 1;
-        assert!(!(p.verify)(&sig, &msg[..mlen], &pk), "faest_{name}: wrong public key accepted");
+        assert!(
+            !(p.verify)(&sig, &msg[..mlen], &pk),
+            "faest_{name}: wrong public key accepted"
+        );
         pk[last] ^= 1;
         assert!((p.verify)(&sig, &msg[..mlen], &pk));
 
         // wrong secret key length
-        assert_eq!((p.sign)(&msg[..mlen], &sk[..sk.len() - 1]).unwrap_err(), NcError::InvalidLength);
+        assert_eq!(
+            (p.sign)(&msg[..mlen], &sk[..sk.len() - 1]).unwrap_err(),
+            NcError::InvalidLength
+        );
         let mut long_sk = sk.clone();
         long_sk.push(0);
-        assert_eq!((p.sign)(&msg[..mlen], &long_sk).unwrap_err(), NcError::InvalidLength);
+        assert_eq!(
+            (p.sign)(&msg[..mlen], &long_sk).unwrap_err(),
+            NcError::InvalidLength
+        );
     }
 }
 
@@ -329,24 +448,45 @@ fn run_api(name: &str) {
     let empty = (p.sign_rnd)(b"faest", &sk, &[]).expect("sign_with_randomness, empty rho");
     // RNG failure: no key, no signature
     assert_eq!((p.keypair)().unwrap_err(), NcError::Rng, "faest_{name}");
-    assert_eq!((p.sign)(b"faest", &sk).unwrap_err(), NcError::Rng, "faest_{name}");
+    assert_eq!(
+        (p.sign)(b"faest", &sk).unwrap_err(),
+        NcError::Rng,
+        "faest_{name}"
+    );
     set_randombytes_hook(None);
-    assert!(a == b, "faest_{name}: sign_with_randomness is not deterministic");
+    assert!(
+        a == b,
+        "faest_{name}: sign_with_randomness is not deterministic"
+    );
     assert!(a != empty, "faest_{name}: sign_with_randomness ignores rho");
     assert!((p.verify)(&a, b"faest", &pk));
     assert!((p.verify)(&empty, b"faest", &pk));
-    assert_eq!((p.sign_rnd)(b"faest", &sk[1..], &rho).unwrap_err(), NcError::InvalidLength);
+    assert_eq!(
+        (p.sign_rnd)(b"faest", &sk[1..], &rho).unwrap_err(),
+        NcError::InvalidLength
+    );
 
     // RNG failure in each request of key generation (first OWF key, the key drawn after a
     // rejected one, OWF input): `Err(NcError::Rng)`, and nothing follows the failed request
     let (kp, calls) = keypair_with_failing_rng(&p, usize::MAX);
     let (pk2, sk2) = kp.expect("keypair with a working RNG");
-    assert_eq!(calls, 3, "faest_{name}: a rejected key costs one more request");
-    assert_eq!(sk2[p.sklen - p.lambda_bytes], 16, "faest_{name}: the key of request 1 is the one in use");
+    assert_eq!(
+        calls, 3,
+        "faest_{name}: a rejected key costs one more request"
+    );
+    assert_eq!(
+        sk2[p.sklen - p.lambda_bytes],
+        16,
+        "faest_{name}: the key of request 1 is the one in use"
+    );
     assert!((p.validate)(&pk2, &sk2), "faest_{name}");
     for good in 0..3usize {
         let (kp, calls) = keypair_with_failing_rng(&p, good);
-        assert_eq!((kp.err(), calls), (Some(NcError::Rng), good + 1), "faest_{name}: request {good} fails");
+        assert_eq!(
+            (kp.err(), calls),
+            (Some(NcError::Rng), good + 1),
+            "faest_{name}: request {good} fails"
+        );
     }
     // the hook is gone: the system RNG works again on this thread
     assert!((p.keypair)().unwrap() != (p.keypair)().unwrap());
@@ -355,16 +495,29 @@ fn run_api(name: &str) {
     assert!((p.validate)(&pk, &sk));
     let mut bad_pk = pk.clone();
     *bad_pk.last_mut().unwrap() ^= 1;
-    assert!(!(p.validate)(&bad_pk, &sk), "faest_{name}: wrong public key validates");
+    assert!(
+        !(p.validate)(&bad_pk, &sk),
+        "faest_{name}: wrong public key validates"
+    );
     let mut bad_sk = sk.clone();
     *bad_sk.last_mut().unwrap() ^= 0x40;
-    assert!(!(p.validate)(&pk, &bad_sk), "faest_{name}: wrong secret key validates");
+    assert!(
+        !(p.validate)(&pk, &bad_sk),
+        "faest_{name}: wrong secret key validates"
+    );
     // both low bits of the first OWF key byte set: breaks the key-generation rule
     let mut malformed = sk.clone();
     malformed[p.sklen - p.lambda_bytes] |= 3;
-    assert!(!(p.validate)(&pk, &malformed), "faest_{name}: malformed secret key validates");
+    assert!(
+        !(p.validate)(&pk, &malformed),
+        "faest_{name}: malformed secret key validates"
+    );
     // ... and signing refuses it (as the C library does since faest-ref 3.1.0)
-    assert_eq!((p.sign)(b"msg", &malformed), Err(NcError::InvalidInput), "faest_{name}: sign with a malformed key");
+    assert_eq!(
+        (p.sign)(b"msg", &malformed),
+        Err(NcError::InvalidInput),
+        "faest_{name}: sign with a malformed key"
+    );
     assert_eq!(
         (p.sign_rnd)(b"msg", &malformed, &[7u8; 16]),
         Err(NcError::InvalidInput),
@@ -389,7 +542,9 @@ fn small_stack() {
                 assert!((p.validate)(&pk, &sk));
             })
             .expect("spawn");
-        handle.join().unwrap_or_else(|_| panic!("faest_{name} failed on a 128 KiB stack"));
+        handle
+            .join()
+            .unwrap_or_else(|_| panic!("faest_{name} failed on a 128 KiB stack"));
     }
 }
 
@@ -443,7 +598,11 @@ fn key_structure() {
         for _ in 0..8 {
             let (pk, sk) = (p.keypair)().expect("keypair");
             // FAEST: 16-byte OWF input; FAEST-EM: input and key have the same size
-            let in_size = if name.starts_with("em_") { p.sklen / 2 } else { 16 };
+            let in_size = if name.starts_with("em_") {
+                p.sklen / 2
+            } else {
+                16
+            };
             assert_eq!(&pk[..in_size], &sk[..in_size], "faest_{name}");
             assert_ne!(sk[in_size] & 3, 3, "faest_{name}");
         }

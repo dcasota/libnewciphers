@@ -39,8 +39,20 @@ impl Layout {
         let ctr = p.sig_size - 4;
         let iv_pre = ctr - IV_SIZE;
         let chall_3 = iv_pre - lb;
-        debug_assert_eq!(decom_i + (if p.is_em() { 2 } else { 3 }) * p.tau * lb + p.t_open * lb, chall_3);
-        Layout { c_mult, u_tilde, d, a1toi, decom_i, chall_3, iv_pre, ctr }
+        debug_assert_eq!(
+            decom_i + (if p.is_em() { 2 } else { 3 }) * p.tau * lb + p.t_open * lb,
+            chall_3
+        );
+        Layout {
+            c_mult,
+            u_tilde,
+            d,
+            a1toi,
+            decom_i,
+            chall_3,
+            iv_pre,
+            ctr,
+        }
     }
 }
 
@@ -53,7 +65,15 @@ fn hash_mu(mu: &mut [u8], owf_input: &[u8], owf_output: &[u8], msg: &[u8], lambd
 }
 
 #[allow(clippy::too_many_arguments)]
-fn hash_challenge_1(chall_1: &mut [u8], mu: &[u8], hcom: &[u8], c: &[u8], c_mult: &[u8], iv_pre: &[u8], lambda: usize) {
+fn hash_challenge_1(
+    chall_1: &mut [u8],
+    mu: &[u8],
+    hcom: &[u8],
+    c: &[u8],
+    c_mult: &[u8],
+    iv_pre: &[u8],
+    lambda: usize,
+) {
     let mut ctx = Xof::new(lambda);
     ctx.update(mu);
     ctx.update(hcom);
@@ -66,7 +86,11 @@ fn hash_challenge_1(chall_1: &mut [u8], mu: &[u8], hcom: &[u8], c: &[u8], c_mult
 /// `true` if the bits `start..lambda` of `chall_3` are zero.
 fn check_challenge_3(chall_3: &[u8], start: usize, lambda: usize) -> bool {
     let lambda_bytes = lambda / 8;
-    let mut res: u8 = if start % 8 != 0 { chall_3[start / 8] >> (start % 8) } else { 0 };
+    let mut res: u8 = if start % 8 != 0 {
+        chall_3[start / 8] >> (start % 8)
+    } else {
+        0
+    };
     for b in chall_3[start.div_ceil(8)..lambda_bytes].iter() {
         res |= *b;
     }
@@ -131,7 +155,12 @@ pub(crate) fn validate_keypair(p: &Params, pk: &[u8], sk: &[u8]) -> bool {
 /// secret key: its length, and the key-generation rule on the OWF key. A key that breaks the
 /// rule is outside the domain of the scheme (signing with it gives a signature that does not
 /// verify); the C library refuses it since faest-ref 3.1.0, and so does this port.
-pub(crate) fn sign_with_randomness_checked(p: &Params, msg: &[u8], sk: &[u8], rho: &[u8]) -> Result<Vec<u8>, NcError> {
+pub(crate) fn sign_with_randomness_checked(
+    p: &Params,
+    msg: &[u8],
+    sk: &[u8],
+    rho: &[u8],
+) -> Result<Vec<u8>, NcError> {
     if sk.len() != p.sk_size() {
         return Err(NcError::InvalidLength);
     }
@@ -197,7 +226,14 @@ pub(crate) fn sign_with_randomness(p: &Params, msg: &[u8], sk: &[u8], rho: &[u8]
 
     let vc = {
         let (c, rest) = sig.split_at_mut(lo.c_mult);
-        vole_commit(&rootkey[..lb], &iv, ell_hat, p, c, &mut rest[..lo.u_tilde - lo.c_mult])
+        vole_commit(
+            &rootkey[..lb],
+            &iv,
+            ell_hat,
+            p,
+            c,
+            &mut rest[..lo.u_tilde - lo.c_mult],
+        )
     };
     memzero(&mut rootkey);
     let (v_part, bars) = vc.v_rows.split_at(ell * lb);

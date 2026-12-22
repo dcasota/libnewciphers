@@ -153,7 +153,9 @@ pub const RUSTLS_VERSION: &str = "0.23.49";
 /// The TLS 1.3 cipher suites. [`provider`] offers the two with 256-bit keys
 /// ([`crate::DEFAULT_CIPHER_SUITES`]); TLS13_AES_128_GCM_SHA256 is opt-in.
 pub mod cipher_suite {
-    pub use crate::aead::{TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256};
+    pub use crate::aead::{
+        TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
+    };
 }
 
 pub use aead::{ALL_CIPHER_SUITES, DEFAULT_CIPHER_SUITES};

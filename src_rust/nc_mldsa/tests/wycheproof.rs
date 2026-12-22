@@ -125,16 +125,26 @@ struct File {
 }
 
 fn put(map: &mut Fields, key: &str, value: &str, wh: &str) {
-    assert!(map.insert(key.to_string(), value.to_string()).is_none(), "{wh}: repeated key {key}");
+    assert!(
+        map.insert(key.to_string(), value.to_string()).is_none(),
+        "{wh}: repeated key {key}"
+    );
 }
 
 /// Reads a record file written by `tools/wycheproof/convert_mlkem_mldsa.py`. A key that has
 /// no line is absent from the map; an empty value is an empty string. Anything unexpected
 /// (unknown key, test outside a group, count that does not match) is a panic.
 fn read_file(name: &str, group_keys: &[&str], test_hex: &[&str]) -> File {
-    let path = format!("{}/../../tests/kat/mldsa/{}", env!("CARGO_MANIFEST_DIR"), name);
+    let path = format!(
+        "{}/../../tests/kat/mldsa/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        name
+    );
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
-    let mut file = File { head: Fields::new(), groups: Vec::new() };
+    let mut file = File {
+        head: Fields::new(),
+        groups: Vec::new(),
+    };
     let mut test: Option<Fields> = None;
     for (i, line) in text.split('\n').enumerate() {
         let wh = format!("{name} line {}", i + 1);
@@ -142,16 +152,29 @@ fn read_file(name: &str, group_keys: &[&str], test_hex: &[&str]) -> File {
             continue;
         }
         if line == "end" {
-            let t = test.take().unwrap_or_else(|| panic!("{wh}: 'end' outside a test"));
+            let t = test
+                .take()
+                .unwrap_or_else(|| panic!("{wh}: 'end' outside a test"));
             file.groups.last_mut().unwrap().tests.push(t);
             continue;
         }
-        let (key, value) = line.split_once(" = ").unwrap_or_else(|| panic!("{wh}: not a 'key = value' line"));
+        let (key, value) = line
+            .split_once(" = ")
+            .unwrap_or_else(|| panic!("{wh}: not a 'key = value' line"));
         if key == "group" {
-            assert!(test.is_none() && value == (file.groups.len() + 1).to_string(), "{wh}: unexpected group line");
-            file.groups.push(Group { fields: Fields::new(), tests: Vec::new() });
+            assert!(
+                test.is_none() && value == (file.groups.len() + 1).to_string(),
+                "{wh}: unexpected group line"
+            );
+            file.groups.push(Group {
+                fields: Fields::new(),
+                tests: Vec::new(),
+            });
         } else if key == "tcId" {
-            assert!(test.is_none() && !file.groups.is_empty(), "{wh}: unexpected tcId line");
+            assert!(
+                test.is_none() && !file.groups.is_empty(),
+                "{wh}: unexpected tcId line"
+            );
             let mut t = Fields::new();
             put(&mut t, key, value, &wh);
             test = Some(t);
@@ -160,20 +183,31 @@ fn read_file(name: &str, group_keys: &[&str], test_hex: &[&str]) -> File {
             assert!(known, "{wh}: unknown test key {key}");
             put(t, key, value, &wh);
         } else if let Some(g) = file.groups.last_mut() {
-            let known = ["type", "source", "parameterSet", "tests"].contains(&key) || group_keys.contains(&key);
+            let known = ["type", "source", "parameterSet", "tests"].contains(&key)
+                || group_keys.contains(&key);
             assert!(known, "{wh}: unknown group key {key}");
             put(&mut g.fields, key, value, &wh);
         } else if key == "note" {
             // one line per flag description; not used by the test
         } else {
-            assert!(["algorithm", "schema", "numberOfTests", "groups"].contains(&key), "{wh}: unknown file key {key}");
+            assert!(
+                ["algorithm", "schema", "numberOfTests", "groups"].contains(&key),
+                "{wh}: unknown file key {key}"
+            );
             put(&mut file.head, key, value, &wh);
         }
     }
     assert!(test.is_none(), "{name}: the last test has no 'end'");
-    assert_eq!(file.head["groups"], file.groups.len().to_string(), "{name}: 'groups'");
+    assert_eq!(
+        file.head["groups"],
+        file.groups.len().to_string(),
+        "{name}: 'groups'"
+    );
     for g in &file.groups {
-        assert!(!g.tests.is_empty() && g.fields["tests"] == g.tests.len().to_string(), "{name}: 'tests' of a group");
+        assert!(
+            !g.tests.is_empty() && g.fields["tests"] == g.tests.len().to_string(),
+            "{name}: 'tests' of a group"
+        );
     }
     file
 }
@@ -234,7 +268,13 @@ use Outcome::*;
 type RunGroup = fn(&Ps, &Fields, &[Fields], &str) -> Vec<Outcome>;
 
 /// Runs every test of one file and returns how many tests had which outcome.
-fn run_file(p: &Ps, part: &str, kind: &str, total: usize, run: RunGroup) -> BTreeMap<Outcome, usize> {
+fn run_file(
+    p: &Ps,
+    part: &str,
+    kind: &str,
+    total: usize,
+    run: RunGroup,
+) -> BTreeMap<Outcome, usize> {
     let name = format!("wycheproof_mldsa_{}_{}_test.txt", p.id, part);
     let file = read_file(&name, &GROUP_HEX, &TEST_HEX);
     assert_eq!(file.head["algorithm"], p.name, "{name}");
@@ -245,14 +285,24 @@ fn run_file(p: &Ps, part: &str, kind: &str, total: usize, run: RunGroup) -> BTre
         assert_eq!(g.fields["type"], kind, "{name}");
         for t in &g.tests {
             let wh = format!("{name} tcId {}", t["tcId"]);
-            assert!(seen.insert(t["tcId"].parse::<u32>().expect("tcId")), "{wh}: repeated tcId");
+            assert!(
+                seen.insert(t["tcId"].parse::<u32>().expect("tcId")),
+                "{wh}: repeated tcId"
+            );
             for flag in t["flags"].split(',').filter(|f| !f.is_empty()) {
                 assert!(FLAGS.contains(&flag), "{wh}: unknown flag {flag}");
             }
-            assert!(["valid", "invalid"].contains(&t["result"].as_str()), "{wh}: unknown result");
+            assert!(
+                ["valid", "invalid"].contains(&t["result"].as_str()),
+                "{wh}: unknown result"
+            );
         }
         let outcomes = run(p, &g.fields, &g.tests, &name);
-        assert_eq!(outcomes.len(), g.tests.len(), "{name}: a test of a group has no outcome");
+        assert_eq!(
+            outcomes.len(),
+            g.tests.len(),
+            "{name}: a test of a group has no outcome"
+        );
         for o in outcomes {
             *counts.entry(o).or_insert(0) += 1;
         }
@@ -261,7 +311,10 @@ fn run_file(p: &Ps, part: &str, kind: &str, total: usize, run: RunGroup) -> BTre
     let na = counts.get(&NaSeedLength).copied().unwrap_or(0);
     let all: usize = counts.values().sum();
     assert_eq!(all, total, "{name}: tests run + not applicable");
-    println!("Wycheproof {name}: {total} tests, {} run, {na} not applicable {counts:?}", all - na);
+    println!(
+        "Wycheproof {name}: {total} tests, {} run, {na} not applicable {counts:?}",
+        all - na
+    );
     counts
 }
 
@@ -279,21 +332,53 @@ fn sign_tests(p: &Ps, pk: &[u8], sk: &[u8], tests: &[Fields], name: &str) -> Vec
         if t["result"] == "invalid" {
             // the only invalid test of a group with a usable key: a context of 256 bytes
             let msg = need(t, "msg", &wh);
-            assert!(t["flags"] == "InvalidContext" && ctx.len() > 255 && sig.is_empty(), "{wh}: unexpected fields");
-            assert!(!t.contains_key("mu") && !t.contains_key("rnd"), "{wh}: unexpected fields");
-            assert_eq!(without_rng(|| (p.sign_ctx_det)(&msg, &ctx, sk)), Err(NcError::InvalidInput), "{wh}");
-            assert_eq!((p.sign_ctx)(&msg, &ctx, sk), Err(NcError::InvalidInput), "{wh}");
-            assert_eq!((p.compute_mu)(&msg, &ctx, pk), Err(NcError::InvalidInput), "{wh}");
-            assert!(!(p.verify_ctx)(&vec![0u8; p.siglen], &msg, &ctx, pk), "{wh}");
+            assert!(
+                t["flags"] == "InvalidContext" && ctx.len() > 255 && sig.is_empty(),
+                "{wh}: unexpected fields"
+            );
+            assert!(
+                !t.contains_key("mu") && !t.contains_key("rnd"),
+                "{wh}: unexpected fields"
+            );
+            assert_eq!(
+                without_rng(|| (p.sign_ctx_det)(&msg, &ctx, sk)),
+                Err(NcError::InvalidInput),
+                "{wh}"
+            );
+            assert_eq!(
+                (p.sign_ctx)(&msg, &ctx, sk),
+                Err(NcError::InvalidInput),
+                "{wh}"
+            );
+            assert_eq!(
+                (p.compute_mu)(&msg, &ctx, pk),
+                Err(NcError::InvalidInput),
+                "{wh}"
+            );
+            assert!(
+                !(p.verify_ctx)(&vec![0u8; p.siglen], &msg, &ctx, pk),
+                "{wh}"
+            );
             out.push(BadContext);
             continue;
         }
-        let mu: [u8; 64] = need(t, "mu", &wh).try_into().unwrap_or_else(|_| panic!("{wh}: mu length"));
-        let rnd: Option<[u8; 32]> = bytes(t, "rnd").map(|r| r.try_into().unwrap_or_else(|_| panic!("{wh}: rnd length")));
+        let mu: [u8; 64] = need(t, "mu", &wh)
+            .try_into()
+            .unwrap_or_else(|_| panic!("{wh}: mu length"));
+        let rnd: Option<[u8; 32]> =
+            bytes(t, "rnd").map(|r| r.try_into().unwrap_or_else(|_| panic!("{wh}: rnd length")));
         let msg = bytes(t, "msg");
         assert_eq!(sig.len(), p.siglen, "{wh}: sig length");
-        assert_eq!(has_flag(t, "Internal"), msg.is_none(), "{wh}: flag Internal");
-        assert_eq!(has_flag(t, "Randomized"), rnd.is_some(), "{wh}: flag Randomized");
+        assert_eq!(
+            has_flag(t, "Internal"),
+            msg.is_none(),
+            "{wh}: flag Internal"
+        );
+        assert_eq!(
+            has_flag(t, "Randomized"),
+            rnd.is_some(),
+            "{wh}: flag Randomized"
+        );
         if let Some(msg) = &msg {
             // M' = 0x00 || ctxlen || ctx || M
             let mprime = [&[0u8, ctx.len() as u8][..], &ctx, msg].concat();
@@ -303,9 +388,16 @@ fn sign_tests(p: &Ps, pk: &[u8], sk: &[u8], tests: &[Fields], name: &str) -> Vec
             };
             assert_eq!(got.as_ref(), Ok(&sig), "{wh}: signature mismatch");
             let got = without_rng(|| (p.sign_internal)(&mprime, &rnd.unwrap_or([0; 32]), sk));
-            assert_eq!(got.as_ref(), Ok(&sig), "{wh}: signature mismatch (sign_internal)");
+            assert_eq!(
+                got.as_ref(),
+                Ok(&sig),
+                "{wh}: signature mismatch (sign_internal)"
+            );
             assert!((p.verify_ctx)(&sig, msg, &ctx, pk), "{wh}: verify_ctx");
-            assert!((p.verify_internal)(&sig, &mprime, pk), "{wh}: verify_internal");
+            assert!(
+                (p.verify_internal)(&sig, &mprime, pk),
+                "{wh}: verify_internal"
+            );
             if ctx.is_empty() {
                 assert!((p.verify)(&sig, msg, pk), "{wh}: verify");
             }
@@ -318,7 +410,11 @@ fn sign_tests(p: &Ps, pk: &[u8], sk: &[u8], tests: &[Fields], name: &str) -> Vec
             Some(r) => with_rnd(r, || (p.sign_extmu)(&mu, sk)),
             None => without_rng(|| (p.sign_extmu_det)(&mu, sk)),
         };
-        assert_eq!(got.as_ref(), Ok(&sig), "{wh}: signature mismatch (external mu)");
+        assert_eq!(
+            got.as_ref(),
+            Ok(&sig),
+            "{wh}: signature mismatch (external mu)"
+        );
         assert!((p.verify_extmu)(&sig, &mu, pk), "{wh}: verify_extmu");
         out.push(match (msg.is_some(), rnd.is_some()) {
             (false, _) => SignedMuOnly,
@@ -336,12 +432,19 @@ fn sign_seed_group(p: &Ps, g: &Fields, tests: &[Fields], name: &str) -> Vec<Outc
     let Ok(seed) = <[u8; 32]>::try_from(need(g, "privateSeed", &wh)) else {
         assert!(!g.contains_key("publicKey"), "{wh}");
         for t in tests {
-            assert!(t["result"] == "invalid" && t["flags"] == "IncorrectPrivateKeyLength", "{wh}: seed length");
+            assert!(
+                t["result"] == "invalid" && t["flags"] == "IncorrectPrivateKeyLength",
+                "{wh}: seed length"
+            );
         }
         return vec![NaSeedLength; tests.len()];
     };
     let (pk, sk) = (p.keypair_internal)(&seed).unwrap();
-    assert_eq!(pk, need(g, "publicKey", &wh), "{wh}: public key of the seed");
+    assert_eq!(
+        pk,
+        need(g, "publicKey", &wh),
+        "{wh}: public key of the seed"
+    );
     assert_eq!((p.pk_from_sk)(&sk).as_ref(), Ok(&pk), "{wh}: pk_from_sk");
     sign_tests(p, &pk, &sk, tests, name)
 }
@@ -354,10 +457,21 @@ fn sign_noseed_group(p: &Ps, g: &Fields, tests: &[Fields], name: &str) -> Vec<Ou
     if sk.len() != p.sklen {
         assert!(!g.contains_key("publicKey"), "{wh}");
         for t in tests {
-            assert!(t["result"] == "invalid" && t["flags"] == "IncorrectPrivateKeyLength", "{wh}: sk length");
+            assert!(
+                t["result"] == "invalid" && t["flags"] == "IncorrectPrivateKeyLength",
+                "{wh}: sk length"
+            );
             let (msg, ctx) = (need(t, "msg", &wh), bytes(t, "ctx").unwrap_or_default());
-            assert_eq!(without_rng(|| (p.sign_ctx_det)(&msg, &ctx, &sk)), Err(NcError::InvalidLength), "{wh}");
-            assert_eq!(without_rng(|| (p.sign_ctx)(&msg, &ctx, &sk)), Err(NcError::InvalidLength), "{wh}");
+            assert_eq!(
+                without_rng(|| (p.sign_ctx_det)(&msg, &ctx, &sk)),
+                Err(NcError::InvalidLength),
+                "{wh}"
+            );
+            assert_eq!(
+                without_rng(|| (p.sign_ctx)(&msg, &ctx, &sk)),
+                Err(NcError::InvalidLength),
+                "{wh}"
+            );
             assert_eq!((p.pk_from_sk)(&sk), Err(NcError::InvalidLength), "{wh}");
         }
         return vec![BadSkLength; tests.len()];
@@ -365,8 +479,15 @@ fn sign_noseed_group(p: &Ps, g: &Fields, tests: &[Fields], name: &str) -> Vec<Ou
     if tests.iter().all(|t| has_flag(t, "InvalidPrivateKey")) {
         // s1 or s2 out of range
         for t in tests {
-            assert!(t["result"] == "invalid" && t["sig"].is_empty(), "{wh}: unexpected fields");
-            assert_eq!((p.pk_from_sk)(&sk), Err(NcError::InvalidInput), "{wh}: pk_from_sk accepted an invalid key");
+            assert!(
+                t["result"] == "invalid" && t["sig"].is_empty(),
+                "{wh}: unexpected fields"
+            );
+            assert_eq!(
+                (p.pk_from_sk)(&sk),
+                Err(NcError::InvalidInput),
+                "{wh}: pk_from_sk accepted an invalid key"
+            );
             let (msg, ctx) = (need(t, "msg", &wh), bytes(t, "ctx").unwrap_or_default());
             // every signing function refuses the key, and does so before it asks for
             // random bytes (the hook of without_rng panics if it is called)
@@ -384,7 +505,11 @@ fn sign_noseed_group(p: &Ps, g: &Fields, tests: &[Fields], name: &str) -> Vec<Ou
                 ]
             });
             for (i, r) in results.iter().enumerate() {
-                assert_eq!(r, &Err(NcError::InvalidInput), "{wh}: signing function {i} accepted the key");
+                assert_eq!(
+                    r,
+                    &Err(NcError::InvalidInput),
+                    "{wh}: signing function {i} accepted the key"
+                );
             }
         }
         return vec![BadSk; tests.len()];
@@ -400,19 +525,32 @@ fn verify_group(p: &Ps, g: &Fields, tests: &[Fields], name: &str) -> Vec<Outcome
     for t in tests {
         let wh = format!("{name} tcId {}", t["tcId"]);
         let pk = need(g, "publicKey", &wh);
-        let (msg, sig, ctx) = (need(t, "msg", &wh), need(t, "sig", &wh), bytes(t, "ctx").unwrap_or_default());
-        assert!(!t.contains_key("mu") && !t.contains_key("rnd"), "{wh}: unexpected fields");
+        let (msg, sig, ctx) = (
+            need(t, "msg", &wh),
+            need(t, "sig", &wh),
+            bytes(t, "ctx").unwrap_or_default(),
+        );
+        assert!(
+            !t.contains_key("mu") && !t.contains_key("rnd"),
+            "{wh}: unexpected fields"
+        );
         let ok = (p.verify_ctx)(&sig, &msg, &ctx, &pk);
         let ok_empty = (p.verify)(&sig, &msg, &pk);
         if t["result"] == "valid" {
-            assert!(ok && pk.len() == p.pklen, "{wh}: a valid signature was rejected");
+            assert!(
+                ok && pk.len() == p.pklen,
+                "{wh}: a valid signature was rejected"
+            );
             assert_eq!(ok_empty, ctx.is_empty(), "{wh}: verify (empty context)");
             out.push(Valid);
             continue;
         }
         assert!(!ok, "{wh}: an invalid signature was accepted");
         if ctx.is_empty() {
-            assert!(!ok_empty, "{wh}: an invalid signature was accepted by verify");
+            assert!(
+                !ok_empty,
+                "{wh}: an invalid signature was accepted by verify"
+            );
         }
         out.push(if pk.len() != p.pklen {
             assert_eq!(t["flags"], "IncorrectPublicKeyLength", "{wh}");
@@ -432,10 +570,19 @@ fn verify_group(p: &Ps, g: &Fields, tests: &[Fields], name: &str) -> Vec<Outcome
 
 #[test]
 fn wycheproof_sign_seed() {
-    for (p, (total, msg, mu)) in sets().iter().zip([(86, 73, 8), (105, 83, 17), (96, 74, 17)]) {
+    for (p, (total, msg, mu)) in sets()
+        .iter()
+        .zip([(86, 73, 8), (105, 83, 17), (96, 74, 17)])
+    {
         expect(
             run_file(p, "sign_seed", "MlDsaSign", total, sign_seed_group),
-            &[(SignedMsg, msg), (SignedMuOnly, mu), (SignedMsgRnd, 1), (BadContext, 1), (NaSeedLength, 3)],
+            &[
+                (SignedMsg, msg),
+                (SignedMuOnly, mu),
+                (SignedMsgRnd, 1),
+                (BadContext, 1),
+                (NaSeedLength, 3),
+            ],
         );
     }
 }
@@ -445,17 +592,34 @@ fn wycheproof_sign_noseed() {
     for (p, (total, msg, mu)) in sets().iter().zip([(73, 60, 7), (78, 62, 10), (69, 53, 10)]) {
         expect(
             run_file(p, "sign_noseed", "MlDsaSign", total, sign_noseed_group),
-            &[(SignedMsg, msg), (SignedMuOnly, mu), (SignedMsgRnd, 1), (BadContext, 1), (BadSk, 2), (BadSkLength, 2)],
+            &[
+                (SignedMsg, msg),
+                (SignedMuOnly, mu),
+                (SignedMsgRnd, 1),
+                (BadContext, 1),
+                (BadSk, 2),
+                (BadSkLength, 2),
+            ],
         );
     }
 }
 
 #[test]
 fn wycheproof_verify() {
-    for (p, (total, valid, bad)) in sets().iter().zip([(180, 77, 91), (210, 79, 119), (241, 71, 158)]) {
+    for (p, (total, valid, bad)) in
+        sets()
+            .iter()
+            .zip([(180, 77, 91), (210, 79, 119), (241, 71, 158)])
+    {
         expect(
             run_file(p, "verify", "MlDsaVerify", total, verify_group),
-            &[(Valid, valid), (BadSig, bad), (BadSigLength, 3), (BadContext, 5), (BadPkLength, 4)],
+            &[
+                (Valid, valid),
+                (BadSig, bad),
+                (BadSigLength, 3),
+                (BadContext, 5),
+                (BadPkLength, 4),
+            ],
         );
     }
 }

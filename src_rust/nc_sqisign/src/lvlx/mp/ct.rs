@@ -245,7 +245,9 @@ pub fn ct_sqr_high_halves(a: i64) -> u64 {
     let p01 = (ah as u64) * (al as u64);
     let p11 = (ah as u64) * (ah as u64);
     let mid_sum = (p00 >> 32).wrapping_add((p01 as u32 as u64) << 1);
-    let mut res_high = p11.wrapping_add((p01 >> 32) << 1).wrapping_add(mid_sum >> 32);
+    let mut res_high = p11
+        .wrapping_add((p01 >> 32) << 1)
+        .wrapping_add(mid_sum >> 32);
     let mask_a = 0u64.wrapping_sub(ua >> 63);
     res_high = res_high.wrapping_sub(mask_a & (ua << 1));
 

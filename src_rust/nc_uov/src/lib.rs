@@ -85,49 +85,109 @@ macro_rules! uov_set {
 
 uov_set!(
     /// uov-Ip (n = 119, m = 45, GF(256)), expanded keys.
-    ip, Gf256, 119, 45, Classic, "OV(256,119,45)-classic"
+    ip,
+    Gf256,
+    119,
+    45,
+    Classic,
+    "OV(256,119,45)-classic"
 );
 uov_set!(
     /// uov-Ip-pkc: compressed public key.
-    ip_pkc, Gf256, 119, 45, Pkc, "OV(256,119,45)-pkc"
+    ip_pkc,
+    Gf256,
+    119,
+    45,
+    Pkc,
+    "OV(256,119,45)-pkc"
 );
 uov_set!(
     /// uov-Ip-pkc-skc: compressed public key, 32-byte secret key.
-    ip_pkc_skc, Gf256, 119, 45, PkcSkc, "OV(256,119,45)-pkc-skc"
+    ip_pkc_skc,
+    Gf256,
+    119,
+    45,
+    PkcSkc,
+    "OV(256,119,45)-pkc-skc"
 );
 uov_set!(
     /// uov-Is (n = 160, m = 64, GF(16)), expanded keys.
-    is, Gf16, 160, 64, Classic, "OV(16,160,64)-classic"
+    is,
+    Gf16,
+    160,
+    64,
+    Classic,
+    "OV(16,160,64)-classic"
 );
 uov_set!(
     /// uov-Is-pkc: compressed public key.
-    is_pkc, Gf16, 160, 64, Pkc, "OV(16,160,64)-pkc"
+    is_pkc,
+    Gf16,
+    160,
+    64,
+    Pkc,
+    "OV(16,160,64)-pkc"
 );
 uov_set!(
     /// uov-Is-pkc-skc: compressed public key, 32-byte secret key.
-    is_pkc_skc, Gf16, 160, 64, PkcSkc, "OV(16,160,64)-pkc-skc"
+    is_pkc_skc,
+    Gf16,
+    160,
+    64,
+    PkcSkc,
+    "OV(16,160,64)-pkc-skc"
 );
 uov_set!(
     /// uov-III (n = 193, m = 72, GF(256)), NIST level 3, expanded keys.
-    iii, Gf256, 193, 72, Classic, "OV(256,193,72)-classic"
+    iii,
+    Gf256,
+    193,
+    72,
+    Classic,
+    "OV(256,193,72)-classic"
 );
 uov_set!(
     /// uov-III-pkc: compressed public key.
-    iii_pkc, Gf256, 193, 72, Pkc, "OV(256,193,72)-pkc"
+    iii_pkc,
+    Gf256,
+    193,
+    72,
+    Pkc,
+    "OV(256,193,72)-pkc"
 );
 uov_set!(
     /// uov-III-pkc-skc: compressed public key, 32-byte secret key.
-    iii_pkc_skc, Gf256, 193, 72, PkcSkc, "OV(256,193,72)-pkc-skc"
+    iii_pkc_skc,
+    Gf256,
+    193,
+    72,
+    PkcSkc,
+    "OV(256,193,72)-pkc-skc"
 );
 uov_set!(
     /// uov-V (n = 259, m = 96, GF(256)), NIST level 5, expanded keys.
-    v, Gf256, 259, 96, Classic, "OV(256,259,96)-classic"
+    v,
+    Gf256,
+    259,
+    96,
+    Classic,
+    "OV(256,259,96)-classic"
 );
 uov_set!(
     /// uov-V-pkc: compressed public key.
-    v_pkc, Gf256, 259, 96, Pkc, "OV(256,259,96)-pkc"
+    v_pkc,
+    Gf256,
+    259,
+    96,
+    Pkc,
+    "OV(256,259,96)-pkc"
 );
 uov_set!(
     /// uov-V-pkc-skc: compressed public key, 32-byte secret key.
-    v_pkc_skc, Gf256, 259, 96, PkcSkc, "OV(256,259,96)-pkc-skc"
+    v_pkc_skc,
+    Gf256,
+    259,
+    96,
+    PkcSkc,
+    "OV(256,259,96)-pkc-skc"
 );

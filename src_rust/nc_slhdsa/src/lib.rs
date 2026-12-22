@@ -51,7 +51,16 @@ macro_rules! slhdsa_module {
             use crate::slh::{self, Mode};
             use nc_common::NcError;
 
-            const P: Params = Params { n: $n, h: $h, d: $d, hp: $hp, a: $a, k: $k, m: $m, sha2: $sha2 };
+            const P: Params = Params {
+                n: $n,
+                h: $h,
+                d: $d,
+                hp: $hp,
+                a: $a,
+                k: $k,
+                m: $m,
+                sha2: $sha2,
+            };
 
             /// Security parameter `n` in bytes (length of the seeds and of `addrnd`).
             pub const N: usize = P.n;
@@ -89,12 +98,21 @@ macro_rules! slhdsa_module {
             }
 
             /// Deterministic variant of [`sign_ctx`] (`opt_rand = PK.seed`).
-            pub fn sign_ctx_deterministic(msg: &[u8], ctx: &[u8], sk: &[u8]) -> Result<Vec<u8>, NcError> {
+            pub fn sign_ctx_deterministic(
+                msg: &[u8],
+                ctx: &[u8],
+                sk: &[u8],
+            ) -> Result<Vec<u8>, NcError> {
                 slh::sign(&P, Mode::Pure, false, msg, ctx, sk)
             }
 
             /// HashSLH-DSA signature (hedged): the message is hashed with `ph` first.
-            pub fn hash_sign(msg: &[u8], ctx: &[u8], ph: Prehash, sk: &[u8]) -> Result<Vec<u8>, NcError> {
+            pub fn hash_sign(
+                msg: &[u8],
+                ctx: &[u8],
+                ph: Prehash,
+                sk: &[u8],
+            ) -> Result<Vec<u8>, NcError> {
                 slh::sign(&P, Mode::Prehash(ph), true, msg, ctx, sk)
             }
 
@@ -110,7 +128,11 @@ macro_rules! slhdsa_module {
 
             /// slh_sign_internal on the formatted message. `addrnd` is `N` bytes of
             /// randomness, or `None` for the deterministic variant. For testing only.
-            pub fn sign_internal(msg: &[u8], sk: &[u8], addrnd: Option<&[u8]>) -> Result<Vec<u8>, NcError> {
+            pub fn sign_internal(
+                msg: &[u8],
+                sk: &[u8],
+                addrnd: Option<&[u8]>,
+            ) -> Result<Vec<u8>, NcError> {
                 slh::sign_internal(&P, &[msg], sk, addrnd)
             }
 
@@ -139,15 +161,147 @@ macro_rules! slhdsa_module {
 }
 
 //                                                             sha2   n   h   d  h'  a   k   m
-slhdsa_module!(sha2_128s, "SLH-DSA-SHA2-128s (category 1).", true, 16, 63, 7, 9, 12, 14, 30);
-slhdsa_module!(sha2_128f, "SLH-DSA-SHA2-128f (category 1).", true, 16, 66, 22, 3, 6, 33, 34);
-slhdsa_module!(sha2_192s, "SLH-DSA-SHA2-192s (category 3).", true, 24, 63, 7, 9, 14, 17, 39);
-slhdsa_module!(sha2_192f, "SLH-DSA-SHA2-192f (category 3).", true, 24, 66, 22, 3, 8, 33, 42);
-slhdsa_module!(sha2_256s, "SLH-DSA-SHA2-256s (category 5).", true, 32, 64, 8, 8, 14, 22, 47);
-slhdsa_module!(sha2_256f, "SLH-DSA-SHA2-256f (category 5).", true, 32, 68, 17, 4, 9, 35, 49);
-slhdsa_module!(shake_128s, "SLH-DSA-SHAKE-128s (category 1).", false, 16, 63, 7, 9, 12, 14, 30);
-slhdsa_module!(shake_128f, "SLH-DSA-SHAKE-128f (category 1).", false, 16, 66, 22, 3, 6, 33, 34);
-slhdsa_module!(shake_192s, "SLH-DSA-SHAKE-192s (category 3).", false, 24, 63, 7, 9, 14, 17, 39);
-slhdsa_module!(shake_192f, "SLH-DSA-SHAKE-192f (category 3).", false, 24, 66, 22, 3, 8, 33, 42);
-slhdsa_module!(shake_256s, "SLH-DSA-SHAKE-256s (category 5).", false, 32, 64, 8, 8, 14, 22, 47);
-slhdsa_module!(shake_256f, "SLH-DSA-SHAKE-256f (category 5).", false, 32, 68, 17, 4, 9, 35, 49);
+slhdsa_module!(
+    sha2_128s,
+    "SLH-DSA-SHA2-128s (category 1).",
+    true,
+    16,
+    63,
+    7,
+    9,
+    12,
+    14,
+    30
+);
+slhdsa_module!(
+    sha2_128f,
+    "SLH-DSA-SHA2-128f (category 1).",
+    true,
+    16,
+    66,
+    22,
+    3,
+    6,
+    33,
+    34
+);
+slhdsa_module!(
+    sha2_192s,
+    "SLH-DSA-SHA2-192s (category 3).",
+    true,
+    24,
+    63,
+    7,
+    9,
+    14,
+    17,
+    39
+);
+slhdsa_module!(
+    sha2_192f,
+    "SLH-DSA-SHA2-192f (category 3).",
+    true,
+    24,
+    66,
+    22,
+    3,
+    8,
+    33,
+    42
+);
+slhdsa_module!(
+    sha2_256s,
+    "SLH-DSA-SHA2-256s (category 5).",
+    true,
+    32,
+    64,
+    8,
+    8,
+    14,
+    22,
+    47
+);
+slhdsa_module!(
+    sha2_256f,
+    "SLH-DSA-SHA2-256f (category 5).",
+    true,
+    32,
+    68,
+    17,
+    4,
+    9,
+    35,
+    49
+);
+slhdsa_module!(
+    shake_128s,
+    "SLH-DSA-SHAKE-128s (category 1).",
+    false,
+    16,
+    63,
+    7,
+    9,
+    12,
+    14,
+    30
+);
+slhdsa_module!(
+    shake_128f,
+    "SLH-DSA-SHAKE-128f (category 1).",
+    false,
+    16,
+    66,
+    22,
+    3,
+    6,
+    33,
+    34
+);
+slhdsa_module!(
+    shake_192s,
+    "SLH-DSA-SHAKE-192s (category 3).",
+    false,
+    24,
+    63,
+    7,
+    9,
+    14,
+    17,
+    39
+);
+slhdsa_module!(
+    shake_192f,
+    "SLH-DSA-SHAKE-192f (category 3).",
+    false,
+    24,
+    66,
+    22,
+    3,
+    8,
+    33,
+    42
+);
+slhdsa_module!(
+    shake_256s,
+    "SLH-DSA-SHAKE-256s (category 5).",
+    false,
+    32,
+    64,
+    8,
+    8,
+    14,
+    22,
+    47
+);
+slhdsa_module!(
+    shake_256f,
+    "SLH-DSA-SHAKE-256f (category 5).",
+    false,
+    32,
+    68,
+    17,
+    4,
+    9,
+    35,
+    49
+);

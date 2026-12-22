@@ -32,17 +32,24 @@ impl<'a> Tok<'a> {
     fn ibz(&mut self) -> Ibz {
         let w = self.word();
         let (bl, limbs) = w.split_once(':').expect("bad ibz token");
-        let mut x = Ibz { bitlen: bl.parse::<i32>().expect("bad bitlen"), limbs: [0; IBZ_NLIMBS] };
+        let mut x = Ibz {
+            bitlen: bl.parse::<i32>().expect("bad bitlen"),
+            limbs: [0; IBZ_NLIMBS],
+        };
         for (i, l) in limbs.split(',').enumerate() {
             x.limbs[i] = u64::from_str_radix(l, 16).expect("bad limb");
         }
         x
     }
     fn vec2(&mut self) -> IbzVec2 {
-        IbzVec2 { v: [self.ibz(), self.ibz()] }
+        IbzVec2 {
+            v: [self.ibz(), self.ibz()],
+        }
     }
     fn vec4(&mut self) -> IbzVec4 {
-        IbzVec4 { v: [self.ibz(), self.ibz(), self.ibz(), self.ibz()] }
+        IbzVec4 {
+            v: [self.ibz(), self.ibz(), self.ibz(), self.ibz()],
+        }
     }
     fn mat2(&mut self) -> IbzMat2x2 {
         let mut m = IbzMat2x2::default();
@@ -89,7 +96,10 @@ struct Hs {
 
 impl Hs {
     fn new() -> Self {
-        Hs { h: 0xcbf29ce484222325, marks: Vec::new() }
+        Hs {
+            h: 0xcbf29ce484222325,
+            marks: Vec::new(),
+        }
     }
     fn u64(&mut self, v: u64) {
         for i in 0..8 {
@@ -149,19 +159,41 @@ fn seed_prng(seed: &[u8; 48]) {
 
 /// The initial states of finit.c (`Default` impls and `*_init` functions).
 fn t_init(h: &mut Hs) {
-    let mut e = QuatAlgElem { denom: QB_IBZ_ZEROED, coord: IbzVec4 { v: [QB_IBZ_ZEROED; 4] } };
+    let mut e = QuatAlgElem {
+        denom: QB_IBZ_ZEROED,
+        coord: IbzVec4 {
+            v: [QB_IBZ_ZEROED; 4],
+        },
+    };
     quat_alg_elem_init(&mut e);
-    let mut l = QuatLattice { denom: QB_IBZ_ZEROED, basis: IbzMat4x4 { m: [[QB_IBZ_ZEROED; 4]; 4] } };
+    let mut l = QuatLattice {
+        denom: QB_IBZ_ZEROED,
+        basis: IbzMat4x4 {
+            m: [[QB_IBZ_ZEROED; 4]; 4],
+        },
+    };
     quat_lattice_init(&mut l);
-    let mut id = QuatIdeal { x: QB_IBZ_ZEROED, y: QB_IBZ_ZEROED, norm: QB_IBZ_ZEROED };
+    let mut id = QuatIdeal {
+        x: QB_IBZ_ZEROED,
+        y: QB_IBZ_ZEROED,
+        norm: QB_IBZ_ZEROED,
+    };
     quat_ideal_init(&mut id);
-    let mut v2 = IbzVec2 { v: [QB_IBZ_ZEROED; 2] };
+    let mut v2 = IbzVec2 {
+        v: [QB_IBZ_ZEROED; 2],
+    };
     ibz_vec_2_init(&mut v2);
-    let mut v4 = IbzVec4 { v: [QB_IBZ_ZEROED; 4] };
+    let mut v4 = IbzVec4 {
+        v: [QB_IBZ_ZEROED; 4],
+    };
     ibz_vec_4_init(&mut v4);
-    let mut m2 = IbzMat2x2 { m: [[QB_IBZ_ZEROED; 2]; 2] };
+    let mut m2 = IbzMat2x2 {
+        m: [[QB_IBZ_ZEROED; 2]; 2],
+    };
     ibz_mat_2x2_init(&mut m2);
-    let mut m4 = IbzMat4x4 { m: [[QB_IBZ_ZEROED; 4]; 4] };
+    let mut m4 = IbzMat4x4 {
+        m: [[QB_IBZ_ZEROED; 4]; 4],
+    };
     ibz_mat_4x4_init(&mut m4);
     let mut x = QB_IBZ_ZEROED;
     ibz_init(&mut x);
@@ -244,7 +276,14 @@ fn t_alg(t: &mut Tok, h: &mut Hs) {
     h.mark();
     quat_alg_elem_copy(&mut r, &b);
     h.elem(&r);
-    quat_alg_elem_copy_ibz(&mut r, &a.denom, &b.coord.v[3], &b.coord.v[2], &a.coord.v[1], &a.coord.v[0]);
+    quat_alg_elem_copy_ibz(
+        &mut r,
+        &a.denom,
+        &b.coord.v[3],
+        &b.coord.v[2],
+        &a.coord.v[1],
+        &a.coord.v[0],
+    );
     h.elem(&r);
     h.mark();
     quat_alg_elem_set(&mut r, s[0], s[1], s[2], s[3], s[4]);
@@ -321,7 +360,11 @@ fn t_dim2(t: &mut Tok, h: &mut Hs) {
     h.mark();
     let mut inv = IbzMat2x2::default();
     let mut det = Ibz::default();
-    h.int(ibz_mat_2x2_inv_with_det_as_denom(Some(&mut inv), Some(&mut det), &a));
+    h.int(ibz_mat_2x2_inv_with_det_as_denom(
+        Some(&mut inv),
+        Some(&mut det),
+        &a,
+    ));
     h.mat2(&inv);
     h.ibz(&det);
     h.int(ibz_mat_2x2_inv_with_det_as_denom(None, None, &b));
@@ -426,7 +469,11 @@ fn t_dim4(t: &mut Tok, h: &mut Hs) {
     h.mark();
     let mut inv = IbzMat4x4::default();
     let mut det = Ibz::default();
-    h.int(ibz_mat_4x4_inv_with_det_as_denom(Some(&mut inv), Some(&mut det), &a));
+    h.int(ibz_mat_4x4_inv_with_det_as_denom(
+        Some(&mut inv),
+        Some(&mut det),
+        &a,
+    ));
     h.mat4(&inv);
     h.ibz(&det);
     h.int(ibz_mat_4x4_inv_with_det_as_denom(None, Some(&mut det), &b));
@@ -516,7 +563,11 @@ fn t_sb(t: &mut Tok, h: &mut Hs) {
 }
 
 fn t_o0(t: &mut Tok, h: &mut Hs) {
-    let ideal = QuatIdeal { x: t.ibz(), y: t.ibz(), norm: t.ibz() };
+    let ideal = QuatIdeal {
+        x: t.ibz(),
+        y: t.ibz(),
+        norm: t.ibz(),
+    };
     let hnf = t.lat();
     let bound = t.int() as i32;
     let alg = qb_quatalg_pinfty();
@@ -555,7 +606,9 @@ fn t_dual(t: &mut Tok, h: &mut Hs) {
     ibz_mul_2exp(&mut rad, &radius, 1);
     let mut box_ = IbzVec4::default();
     let mut u = IbzMat4x4::default();
-    h.int(quat_lattice_bound_parallelogram(&mut box_, &mut u, &prod, &rad));
+    h.int(quat_lattice_bound_parallelogram(
+        &mut box_, &mut u, &prod, &rad,
+    ));
     h.vec4(&box_);
     h.mat4(&u);
     h.mark();
@@ -620,7 +673,8 @@ fn t_lg2(t: &mut Tok, h: &mut Hs) {
 /// Runs all lines of a vector file; returns the number of lines per test name.
 fn run_file(kind: &str) -> std::collections::BTreeMap<String, usize> {
     // QB_VECTOR_DIR may point to a directory with (larger) vector files of the same format.
-    let dir = std::env::var("QB_VECTOR_DIR").unwrap_or_else(|_| format!("{}/tests/data", env!("CARGO_MANIFEST_DIR")));
+    let dir = std::env::var("QB_VECTOR_DIR")
+        .unwrap_or_else(|_| format!("{}/tests/data", env!("CARGO_MANIFEST_DIR")));
     let path = format!("{}/qb_{}_{}.txt", dir, kind, super::super::params::VARIANT);
     // The file must really be inside that directory (links and ".." resolved).
     let base = std::fs::canonicalize(&dir).unwrap_or_else(|e| panic!("cannot resolve {dir}: {e}"));
@@ -634,10 +688,16 @@ fn run_file(kind: &str) -> std::collections::BTreeMap<String, usize> {
         if line.starts_with('#') || line.trim().is_empty() {
             continue;
         }
-        let (lhs, rhs) = line.split_once(" = ").unwrap_or_else(|| panic!("{path}:{}: no marks", ln + 1));
-        let expected: Vec<u64> =
-            rhs.split_whitespace().map(|w| u64::from_str_radix(w, 16).expect("bad mark")).collect();
-        let mut t = Tok { it: lhs.split_whitespace() };
+        let (lhs, rhs) = line
+            .split_once(" = ")
+            .unwrap_or_else(|| panic!("{path}:{}: no marks", ln + 1));
+        let expected: Vec<u64> = rhs
+            .split_whitespace()
+            .map(|w| u64::from_str_radix(w, 16).expect("bad mark"))
+            .collect();
+        let mut t = Tok {
+            it: lhs.split_whitespace(),
+        };
         let name = t.word();
         let mut h = Hs::new();
         // number of trailing marks that need the quat-top layer (feature `quat2`)
@@ -666,13 +726,27 @@ fn run_file(kind: &str) -> std::collections::BTreeMap<String, usize> {
             "lg2" => t_lg2(&mut t, &mut h),
             other => panic!("{path}:{}: unknown test {other}", ln + 1),
         }
-        assert!(t.it.next().is_none(), "{path}:{}: {name}: unconsumed input tokens", ln + 1);
+        assert!(
+            t.it.next().is_none(),
+            "{path}:{}: {name}: unconsumed input tokens",
+            ln + 1
+        );
         if cfg!(feature = "quat2") {
             top_marks = 0;
         }
-        assert_eq!(h.marks.len() + top_marks, expected.len(), "{path}:{}: {name}: number of marks", ln + 1);
+        assert_eq!(
+            h.marks.len() + top_marks,
+            expected.len(),
+            "{path}:{}: {name}: number of marks",
+            ln + 1
+        );
         for (i, m) in h.marks.iter().enumerate() {
-            assert_eq!(*m, expected[i], "{path}:{}: {name}: mark {i} differs from the C reference", ln + 1);
+            assert_eq!(
+                *m,
+                expected[i],
+                "{path}:{}: {name}: mark {i} differs from the C reference",
+                ln + 1
+            );
         }
         *counts.entry(name.to_string()).or_insert(0) += 1;
     }
@@ -682,8 +756,13 @@ fn run_file(kind: &str) -> std::collections::BTreeMap<String, usize> {
 #[test]
 fn qb_base_vectors_match_c() {
     let counts = run_file("base");
-    for name in ["init", "alg", "lat", "hnf", "dim2", "norm2", "dim4", "int", "corn", "sos", "prime", "sb"] {
-        assert!(counts.get(name).copied().unwrap_or(0) > 0, "no {name} vectors");
+    for name in [
+        "init", "alg", "lat", "hnf", "dim2", "norm2", "dim4", "int", "corn", "sos", "prime", "sb",
+    ] {
+        assert!(
+            counts.get(name).copied().unwrap_or(0) > 0,
+            "no {name} vectors"
+        );
     }
 }
 
@@ -693,6 +772,9 @@ fn qb_lll_vectors_match_c() {
     // "sb" and "corn" lines of this file, and part of the "o0" and "dual" lines, are inputs captured
     // from real key generation + signing runs of the C library.
     for name in ["o0", "dual", "lg2", "sb", "corn"] {
-        assert!(counts.get(name).copied().unwrap_or(0) > 0, "no {name} vectors");
+        assert!(
+            counts.get(name).copied().unwrap_or(0) > 0,
+            "no {name} vectors"
+        );
     }
 }

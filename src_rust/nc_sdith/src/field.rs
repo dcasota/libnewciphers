@@ -57,9 +57,18 @@ pub(crate) struct Field {
 impl Field {
     pub fn new(lambda: usize) -> Self {
         match lambda {
-            128 => Field { n: 2, exps: [0, 1, 2, 7] },
-            192 => Field { n: 3, exps: [0, 1, 2, 7] },
-            256 => Field { n: 4, exps: [0, 2, 5, 10] },
+            128 => Field {
+                n: 2,
+                exps: [0, 1, 2, 7],
+            },
+            192 => Field {
+                n: 3,
+                exps: [0, 1, 2, 7],
+            },
+            256 => Field {
+                n: 4,
+                exps: [0, 2, 5, 10],
+            },
             _ => panic!("unsupported lambda"),
         }
     }

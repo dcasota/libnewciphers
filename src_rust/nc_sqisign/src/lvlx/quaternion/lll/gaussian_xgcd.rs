@@ -12,7 +12,10 @@ struct CtComplex {
 }
 
 /// C `ct_complex_t x = { 0 };`
-const CT_COMPLEX_ZEROED: CtComplex = CtComplex { re: QB_IBZ_ZEROED, im: QB_IBZ_ZEROED };
+const CT_COMPLEX_ZEROED: CtComplex = CtComplex {
+    re: QB_IBZ_ZEROED,
+    im: QB_IBZ_ZEROED,
+};
 
 /// Complex 32-bit integer.
 #[derive(Clone, Copy)]
@@ -51,7 +54,13 @@ fn ct_complex_mul_si_inplace(a: &mut CtComplex, scalar: I32Complex, wbits: i32) 
 }
 
 #[inline]
-fn ct_complex_shift_left(res: &mut CtComplex, a: &CtComplex, extra_shift: i32, max_shift: i32, wbits: i32) {
+fn ct_complex_shift_left(
+    res: &mut CtComplex,
+    a: &CtComplex,
+    extra_shift: i32,
+    max_shift: i32,
+    wbits: i32,
+) {
     ibz_ct_shl(&mut res.re, &a.re, extra_shift, max_shift, wbits);
     ibz_ct_shl(&mut res.im, &a.im, extra_shift, max_shift, wbits);
 }
@@ -97,8 +106,14 @@ fn ct_swap_i64_complex(mask: u64, a: &mut I64Complex, b: &mut I64Complex) {
 #[inline]
 fn ct_mul_i32_complex(a: I32Complex, b: I32Complex) -> I32Complex {
     I32Complex {
-        re: a.re.wrapping_mul(b.re).wrapping_sub(a.im.wrapping_mul(b.im)),
-        im: a.re.wrapping_mul(b.im).wrapping_add(a.im.wrapping_mul(b.re)),
+        re: a
+            .re
+            .wrapping_mul(b.re)
+            .wrapping_sub(a.im.wrapping_mul(b.im)),
+        im: a
+            .re
+            .wrapping_mul(b.im)
+            .wrapping_add(a.im.wrapping_mul(b.re)),
     }
 }
 
@@ -106,12 +121,18 @@ fn ct_mul_i32_complex(a: I32Complex, b: I32Complex) -> I32Complex {
 // operand width); out-of-range counts only occur on steps that are masked out.
 #[inline]
 fn ct_shift_i64_complex(a: I64Complex, k: i32) -> I64Complex {
-    I64Complex { re: (a.re as u64).wrapping_shl(k as u32) as i64, im: (a.im as u64).wrapping_shl(k as u32) as i64 }
+    I64Complex {
+        re: (a.re as u64).wrapping_shl(k as u32) as i64,
+        im: (a.im as u64).wrapping_shl(k as u32) as i64,
+    }
 }
 
 #[inline]
 fn ct_shift_i32_complex(a: I32Complex, k: i32) -> I32Complex {
-    I32Complex { re: (a.re as u32).wrapping_shl(k as u32) as i32, im: (a.im as u32).wrapping_shl(k as u32) as i32 }
+    I32Complex {
+        re: (a.re as u32).wrapping_shl(k as u32) as i32,
+        im: (a.im as u32).wrapping_shl(k as u32) as i32,
+    }
 }
 
 fn ct_apply_matrix_gaussian(
@@ -213,7 +234,9 @@ fn LG_gaussian_inner(
         let v1_right: u32 = ct_select32((base_shift_rel < 0) as i32, -2 * base_shift_rel, 0) as u32;
         let v2_right: u32 = ct_select32((base_shift_rel > 0) as i32, 2 * base_shift_rel, 0) as u32;
         // na < nb
-        let lt_mask: u64 = (ct_shr_sat64(na, v1_right).wrapping_sub(ct_shr_sat64(nb, v2_right)) >> 63).wrapping_neg();
+        let lt_mask: u64 = (ct_shr_sat64(na, v1_right).wrapping_sub(ct_shr_sat64(nb, v2_right))
+            >> 63)
+            .wrapping_neg();
         let swap_mask = ct_barrier_u64(lt_mask & valid_mask);
         valid_mask = ct_barrier_u64(valid_mask & (!swap_mask | global_swap_mask));
         let actual_swap = ct_barrier_u64(swap_mask & global_swap_mask);
@@ -243,7 +266,11 @@ fn LG_gaussian_inner(
 
         // 5. Normalize such that (X+Y*i)/norm(v2_shifted) in [-2,2]x[-2,2]*i
         let s: i32 = ceil_log2_diff_u64(ct_max_u64(x_abs, y_abs), nb) - 1;
-        let k: u32 = ct_select_u32((base_shift_rel + s < 0) as u32, 0, (base_shift_rel + s) as u32);
+        let k: u32 = ct_select_u32(
+            (base_shift_rel + s < 0) as u32,
+            0,
+            (base_shift_rel + s) as u32,
+        );
         let b_shifted = ct_shift_i64_complex(b, k as i32);
         let d_shifted = ct_shift_i64_complex(d, k as i32);
         let shift_diff: i32 = base_shift_rel - (k as i32);
@@ -265,12 +292,20 @@ fn LG_gaussian_inner(
         let xr = xround as i64;
         let yr = yround as i64;
         let b_final = I64Complex {
-            re: xr.wrapping_mul(b_shifted.re).wrapping_sub(yr.wrapping_mul(b_shifted.im)),
-            im: xr.wrapping_mul(b_shifted.im).wrapping_add(yr.wrapping_mul(b_shifted.re)),
+            re: xr
+                .wrapping_mul(b_shifted.re)
+                .wrapping_sub(yr.wrapping_mul(b_shifted.im)),
+            im: xr
+                .wrapping_mul(b_shifted.im)
+                .wrapping_add(yr.wrapping_mul(b_shifted.re)),
         };
         let d_final = I64Complex {
-            re: xr.wrapping_mul(d_shifted.re).wrapping_sub(yr.wrapping_mul(d_shifted.im)),
-            im: xr.wrapping_mul(d_shifted.im).wrapping_add(yr.wrapping_mul(d_shifted.re)),
+            re: xr
+                .wrapping_mul(d_shifted.re)
+                .wrapping_sub(yr.wrapping_mul(d_shifted.im)),
+            im: xr
+                .wrapping_mul(d_shifted.im)
+                .wrapping_add(yr.wrapping_mul(d_shifted.re)),
         };
         a.re = (a.re as u64).wrapping_sub((b_final.re as u64) & valid_mask) as i64;
         a.im = (a.im as u64).wrapping_sub((b_final.im as u64) & valid_mask) as i64;
@@ -278,8 +313,20 @@ fn LG_gaussian_inner(
         c.im = (c.im as u64).wrapping_sub((d_final.im as u64) & valid_mask) as i64;
         let mut u10_shift = ct_shift_i32_complex(u10, k as i32);
         let mut u11_shift = ct_shift_i32_complex(u11, k as i32);
-        u10_shift = ct_mul_i32_complex(I32Complex { re: xround, im: yround }, u10_shift);
-        u11_shift = ct_mul_i32_complex(I32Complex { re: xround, im: yround }, u11_shift);
+        u10_shift = ct_mul_i32_complex(
+            I32Complex {
+                re: xround,
+                im: yround,
+            },
+            u10_shift,
+        );
+        u11_shift = ct_mul_i32_complex(
+            I32Complex {
+                re: xround,
+                im: yround,
+            },
+            u11_shift,
+        );
         let vm32 = valid_mask as u32;
         u00.re = (u00.re as u32).wrapping_sub((u10_shift.re as u32) & vm32) as i32;
         u00.im = (u00.im as u32).wrapping_sub((u10_shift.im as u32) & vm32) as i32;
@@ -374,13 +421,34 @@ fn lehmer_gaussian(
         let bits_from_v2 = ct_select32(large_diff, bfv2_ideal, bits_from_v1);
         let extra_shift = ct_select32(large_diff, rho - DIM2I_THRESHOLD, 0);
 
-        let pa = I64Complex { re: ibz_extract_i64(&aa.re, bits_from_v1), im: ibz_extract_i64(&aa.im, bits_from_v1) };
-        let pb = I64Complex { re: ibz_extract_i64(&bb.re, bits_from_v2), im: ibz_extract_i64(&bb.im, bits_from_v2) };
-        let pc = I64Complex { re: ibz_extract_i64(&cc.re, bits_from_v1), im: ibz_extract_i64(&cc.im, bits_from_v1) };
-        let pd = I64Complex { re: ibz_extract_i64(&dd.re, bits_from_v2), im: ibz_extract_i64(&dd.im, bits_from_v2) };
+        let pa = I64Complex {
+            re: ibz_extract_i64(&aa.re, bits_from_v1),
+            im: ibz_extract_i64(&aa.im, bits_from_v1),
+        };
+        let pb = I64Complex {
+            re: ibz_extract_i64(&bb.re, bits_from_v2),
+            im: ibz_extract_i64(&bb.im, bits_from_v2),
+        };
+        let pc = I64Complex {
+            re: ibz_extract_i64(&cc.re, bits_from_v1),
+            im: ibz_extract_i64(&cc.im, bits_from_v1),
+        };
+        let pd = I64Complex {
+            re: ibz_extract_i64(&dd.re, bits_from_v2),
+            im: ibz_extract_i64(&dd.im, bits_from_v2),
+        };
 
         // 3. Run inner LG reduction.
-        let _ = LG_gaussian_inner(pa, pb, pc, pd, &mut m, (large_diff == 0) as u64, bits_from_v1, bits_from_v2);
+        let _ = LG_gaussian_inner(
+            pa,
+            pb,
+            pc,
+            pd,
+            &mut m,
+            (large_diff == 0) as u64,
+            bits_from_v1,
+            bits_from_v2,
+        );
 
         ct_apply_matrix_gaussian(aa, bb, &m, extra_shift, &mut tt1, &mut tt2, in_bits);
         ct_apply_matrix_gaussian(cc, dd, &m, extra_shift, &mut tt1, &mut tt2, in_bits);
@@ -461,7 +529,13 @@ fn ct_complex_set_bound(a: &mut CtComplex, wbits: i32) {
 }
 
 /// Write the Z[i] vector (z1, z2) into column c, and i*(z1, z2) into column c+1.
-fn quat_write_zi_column_pair(basis: &mut IbzMat4x4, c: usize, z1: &CtComplex, z2: &CtComplex, wbits: i32) {
+fn quat_write_zi_column_pair(
+    basis: &mut IbzMat4x4,
+    c: usize,
+    z1: &CtComplex,
+    z2: &CtComplex,
+    wbits: i32,
+) {
     ibz_copy(&mut basis.m[0][c], &z1.re);
     ibz_copy(&mut basis.m[1][c], &z1.im);
     ibz_copy(&mut basis.m[2][c], &z2.re);
@@ -485,7 +559,12 @@ fn quat_write_zi_column_pair(basis: &mut IbzMat4x4, c: usize, z1: &CtComplex, z2
 /// coordinate is scaled by isqrt(p) for the reduction while the unscaled one rides along.
 /// The output is normalized such that, as a rank-2 Z[i] lattice v1, v2, Re and Im are >= 0 for
 /// v1[0] and for the Hermitian inner product <v1, v2>.
-pub fn quat_lll_reduce_O0_ideal(reduced: &mut QuatLattice, hnf: &QuatLattice, alg: &QuatAlg, bound: i32) {
+pub fn quat_lll_reduce_O0_ideal(
+    reduced: &mut QuatLattice,
+    hnf: &QuatLattice,
+    alg: &QuatAlg,
+    bound: i32,
+) {
     // 1. the sqrt(p) weight
     let mut s = QB_IBZ_ZEROED;
     ibz_set_from_str(&mut s, QUAT_SQRT_P_HEX, 16);
@@ -534,7 +613,16 @@ pub fn quat_lll_reduce_O0_ideal(reduced: &mut QuatLattice, hnf: &QuatLattice, al
     ibz_set_bound_ct(&mut dd.im, wbits);
 
     // 4. reduce
-    lehmer_gaussian(&mut aa, &mut bb, &mut cc, &mut dd, &mut ee, &mut ff, DIM2I_OUTER_ITS(in_bits), in_bits);
+    lehmer_gaussian(
+        &mut aa,
+        &mut bb,
+        &mut cc,
+        &mut dd,
+        &mut ee,
+        &mut ff,
+        DIM2I_OUTER_ITS(in_bits),
+        in_bits,
+    );
 
     // 4b. Canonize v2 based on the Hermitian inner product.
     let mut h = CT_COMPLEX_ZEROED;

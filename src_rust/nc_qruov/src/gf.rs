@@ -140,6 +140,11 @@ pub(crate) fn fql_dot<P: Params>(z: &mut [u8], a: &[u8], b: &[u8], len: usize) {
 pub(crate) fn fql_mat_vec<P: Params>(dst: &mut [u8], a: &[u8], x: &[u8], rows: usize, cols: usize) {
     let l = P::L;
     for i in 0..rows {
-        fql_dot::<P>(&mut dst[i * l..(i + 1) * l], &a[i * cols * l..(i + 1) * cols * l], x, cols);
+        fql_dot::<P>(
+            &mut dst[i * l..(i + 1) * l],
+            &a[i * cols * l..(i + 1) * cols * l],
+            x,
+            cols,
+        );
     }
 }

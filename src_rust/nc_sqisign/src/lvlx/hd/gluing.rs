@@ -5,7 +5,11 @@ use super::*;
 // Returns 1 if the basis is as expected and 0 otherwise
 // We only expect this to fail for malformed signatures, so
 // do not require this to run in constant time.
-fn verify_two_torsion(K1_2: &ThetaCouplePoint, K2_2: &ThetaCouplePoint, E12: &ThetaCoupleCurve) -> i32 {
+fn verify_two_torsion(
+    K1_2: &ThetaCouplePoint,
+    K2_2: &ThetaCouplePoint,
+    E12: &ThetaCoupleCurve,
+) -> i32 {
     // First check if all points in K1_2 or K2_2 are exactly two torsion
     // if they are not then the points did not have order 8 when we started gluing
     if ec_is_two_torsion(&K1_2.P1, &E12.E1) == 0
@@ -29,7 +33,14 @@ fn verify_two_torsion(K1_2: &ThetaCouplePoint, K2_2: &ThetaCouplePoint, E12: &Th
 //         PQ=P-Q=(XPQ:1), and the Montgomery curve constants A24 = (A+2C/4C:1).
 // Output: projective Montgomery points R <- 2*P = (XR:ZR) such that x(2P)=XR/ZR, and S <- P+Q = (XS:ZS) such that =
 //         x(Q+P)=XS/ZS.
-fn gluing_special_xDBLADD(R: &mut EcPoint, S: &mut EcPoint, P: &EcPoint, Q: &EcPoint, PQ: &EcPoint, A24: &EcPoint) {
+fn gluing_special_xDBLADD(
+    R: &mut EcPoint,
+    S: &mut EcPoint,
+    P: &EcPoint,
+    Q: &EcPoint,
+    PQ: &EcPoint,
+    A24: &EcPoint,
+) {
     let mut t0 = Fp2::default();
     let mut t1 = Fp2::default();
     let mut t2 = Fp2::default();
@@ -77,10 +88,19 @@ fn batch_ec_normalise_points(Pts: &mut [EcPoint], len: u8) {
     }
 }
 
-pub fn gluing_ladder(Reven: &mut EcPoint, Rodd: &mut EcPoint, P: &EcPoint, Q: &EcPoint, PmQ: &EcPoint, pow2: i32, curve: &EcCurve) { // Montgomery ladder adapted to compute a ladder used during gluing.
-  // Input: projective Montgomery point P, Q, PmQ, pow2 a power of 2, and
-  //        the Montgomery curve constants (A:C) (or A24 = (A+2C/4C:1) if normalized).
-  // Output: projective Montgomery points Rodd <- [2^pow2-1]*P  and Reven <- [2^pow2]*P.
+pub fn gluing_ladder(
+    Reven: &mut EcPoint,
+    Rodd: &mut EcPoint,
+    P: &EcPoint,
+    Q: &EcPoint,
+    PmQ: &EcPoint,
+    pow2: i32,
+    curve: &EcCurve,
+) {
+    // Montgomery ladder adapted to compute a ladder used during gluing.
+    // Input: projective Montgomery point P, Q, PmQ, pow2 a power of 2, and
+    //        the Montgomery curve constants (A:C) (or A24 = (A+2C/4C:1) if normalized).
+    // Output: projective Montgomery points Rodd <- [2^pow2-1]*P  and Reven <- [2^pow2]*P.
     let mut R0 = EcPoint::default();
     let mut R1 = EcPoint::default();
 
@@ -115,12 +135,23 @@ pub fn gluing_ladder(Reven: &mut EcPoint, Rodd: &mut EcPoint, P: &EcPoint, Q: &E
  * @param pow2 the desired power of 2
  * @param E an elliptic curve. We assume that A24 is computed and normalised.
  */
-fn gluing_double_kernel_couple_points(out: &mut ThetaCouplePoint, in_: &ThetaCouplePoint, diff: &EcPoint, pow2: i32, E: &EcCurve) {
+fn gluing_double_kernel_couple_points(
+    out: &mut ThetaCouplePoint,
+    in_: &ThetaCouplePoint,
+    diff: &EcPoint,
+    pow2: i32,
+    E: &EcCurve,
+) {
     gluing_ladder(&mut out.P1, &mut out.P2, &in_.P1, &in_.P2, diff, pow2, E);
 }
 
 // Apply the change of theta coordinates to a point P.
-fn gluing_apply_change_coord(res: &mut ThetaPoint, M: &GluingChangeCoordMatrix, P: &ThetaPoint, Pt_not_zero: bool) {
+fn gluing_apply_change_coord(
+    res: &mut ThetaPoint,
+    M: &GluingChangeCoordMatrix,
+    P: &ThetaPoint,
+    Pt_not_zero: bool,
+) {
     let mut x1 = Fp2::default();
     let mut temp = ThetaPoint::default();
 
@@ -181,7 +212,11 @@ fn gluing_apply_change_coord(res: &mut ThetaPoint, M: &GluingChangeCoordMatrix, 
 }
 
 // compute the theta_point corresponding to the couple of point T on an elliptic product
-pub fn gluing_couple_point_to_theta(out: &mut ThetaPoint, M: &GluingChangeCoordMatrix, T: &ThetaCouplePoint) {
+pub fn gluing_couple_point_to_theta(
+    out: &mut ThetaPoint,
+    M: &GluingChangeCoordMatrix,
+    T: &ThetaCouplePoint,
+) {
     let mut null_point = ThetaPoint::default();
 
     // null_point = (a : b : c : d)
@@ -212,7 +247,11 @@ fn ct_eq_mask(a: u32, b: u32) -> u32 {
  * @param T2_4 a point in E[4]
  *
  */
-fn compute_symmetric_element(basis: &mut GluingSymmetricElementBasis, T1_4: &EcPoint, T2_4: &EcPoint) {
+fn compute_symmetric_element(
+    basis: &mut GluingSymmetricElementBasis,
+    T1_4: &EcPoint,
+    T2_4: &EcPoint,
+) {
     let mut r1 = Fp2::default();
     let mut r2 = Fp2::default();
     let mut s1 = Fp2::default();
@@ -269,13 +308,30 @@ fn compute_symmetric_element(basis: &mut GluingSymmetricElementBasis, T1_4: &EcP
     fp2_neg(&mut basis.g2.s01, &basis.delta);
     // g2 = (0,d),(d,0)
     let t1_ = basis.g2.s01;
-    fp2_select(&mut basis.g2.s01, &t1_, &basis.delta, (pos & 1).wrapping_neg());
+    fp2_select(
+        &mut basis.g2.s01,
+        &t1_,
+        &basis.delta,
+        (pos & 1).wrapping_neg(),
+    );
     fp2_copy(&mut basis.g2.s10, &basis.g2.s01);
 
     // g1 = (-r1,-r2), (r2,r1); g2 = (0,-d),(-d,0)
-    fp2_cswap(&mut basis.g1.s00, &mut basis.g2.s00, ct_eq_mask(pos >> 1, 0)); // pos == 0 or 1
-    fp2_cswap(&mut basis.g1.s01, &mut basis.g2.s01, ct_eq_mask(pos >> 1, 0));
-    fp2_cswap(&mut basis.g1.s10, &mut basis.g2.s10, ct_eq_mask(pos >> 1, 0));
+    fp2_cswap(
+        &mut basis.g1.s00,
+        &mut basis.g2.s00,
+        ct_eq_mask(pos >> 1, 0),
+    ); // pos == 0 or 1
+    fp2_cswap(
+        &mut basis.g1.s01,
+        &mut basis.g2.s01,
+        ct_eq_mask(pos >> 1, 0),
+    );
+    fp2_cswap(
+        &mut basis.g1.s10,
+        &mut basis.g2.s10,
+        ct_eq_mask(pos >> 1, 0),
+    );
 
     // g3 = (ir2,ir1),(-ir1,-ir2)
     let flg1: u32 = (ct_eq_mask(pos, 0) | ct_eq_mask(pos, 3) | ct_eq_mask(pos, 4)) & 1;
@@ -286,13 +342,29 @@ fn compute_symmetric_element(basis: &mut GluingSymmetricElementBasis, T1_4: &EcP
     fp2_mul_by_i(&mut basis.g3.s10, &r1, flg1);
 
     // g2 = (-ir2,-ir1),(ir1,ir2); g3 = (0,-d),(-d,0)
-    fp2_cswap(&mut basis.g2.s00, &mut basis.g3.s00, ct_eq_mask(pos >> 1, 2)); // pos == 4 or 5
-    fp2_cswap(&mut basis.g2.s01, &mut basis.g3.s01, ct_eq_mask(pos >> 1, 2));
-    fp2_cswap(&mut basis.g2.s10, &mut basis.g3.s10, ct_eq_mask(pos >> 1, 2));
+    fp2_cswap(
+        &mut basis.g2.s00,
+        &mut basis.g3.s00,
+        ct_eq_mask(pos >> 1, 2),
+    ); // pos == 4 or 5
+    fp2_cswap(
+        &mut basis.g2.s01,
+        &mut basis.g3.s01,
+        ct_eq_mask(pos >> 1, 2),
+    );
+    fp2_cswap(
+        &mut basis.g2.s10,
+        &mut basis.g3.s10,
+        ct_eq_mask(pos >> 1, 2),
+    );
 }
 
 // Given the appropriate four torsion, computes the change of basis to compute the correct theta null point.
-pub fn gluing_basis_compute(M: &mut GluingChangeCoordMatrix, K1_4: &ThetaCouplePoint, K2_4: &ThetaCouplePoint) {
+pub fn gluing_basis_compute(
+    M: &mut GluingChangeCoordMatrix,
+    K1_4: &ThetaCouplePoint,
+    K2_4: &ThetaCouplePoint,
+) {
     // Compute the four 2x2 matrices for the action by translation on the four points:
     let mut Basis_1 = GluingSymmetricElementBasis::default();
     let mut Basis_2 = GluingSymmetricElementBasis::default();
@@ -437,7 +509,14 @@ pub fn gluing_basis_compute(M: &mut GluingChangeCoordMatrix, K1_4: &ThetaCoupleP
  * out : E1xE2 . A of kernel [4](K1_8,K2_8)
  * if the kernel supplied has the incorrect order, or gluing seems malformed, returns 0, otherwise returns 1.
  */
-pub fn gluing_compute(out: &mut ThetaGluing, E12: &ThetaCoupleCurve, K1_8: &ThetaCouplePoint, K2_8: &ThetaCouplePoint, dual_codomain_bool: bool, verify: bool) -> i32 {
+pub fn gluing_compute(
+    out: &mut ThetaGluing,
+    E12: &ThetaCoupleCurve,
+    K1_8: &ThetaCouplePoint,
+    K2_8: &ThetaCouplePoint,
+    dual_codomain_bool: bool,
+    verify: bool,
+) -> i32 {
     // Ensure that we have been given the eight torsion
 
     // Given points in E[8] x E[8] we need the four torsion below
@@ -481,8 +560,11 @@ pub fn gluing_compute(out: &mut ThetaGluing, E12: &ThetaCoupleCurve, K1_8: &Thet
         return 0;
     }
     // Test our projective factors are non zero
-    let proj_factor_zero: u32 =
-        fp2_is_zero(&TT1.x) | fp2_is_zero(&TT2.x) | fp2_is_zero(&TT1.y) | fp2_is_zero(&TT2.z) | fp2_is_zero(&TT1.z);
+    let proj_factor_zero: u32 = fp2_is_zero(&TT1.x)
+        | fp2_is_zero(&TT2.x)
+        | fp2_is_zero(&TT1.y)
+        | fp2_is_zero(&TT2.z)
+        | fp2_is_zero(&TT1.z);
     // Same rationale as above
     // public: declassified in the C code (CT_TESTING_MAKE_PUBLIC)
     if proj_factor_zero != 0 {
@@ -530,7 +612,14 @@ pub fn gluing_compute(out: &mut ThetaGluing, E12: &ThetaCoupleCurve, K1_8: &Thet
  * @param phi : a gluing isogeny E1 x E2 . A
  *
  **/
-pub fn gluing_eval_point_bary(image: &mut ThetaPoint, add_comp1: &EcBaryCoordinates, add_comp2: &EcBaryCoordinates, phi: &ThetaGluing, aux_point_inv: &ThetaPoint, dual_codomain_bool: bool) {
+pub fn gluing_eval_point_bary(
+    image: &mut ThetaPoint,
+    add_comp1: &EcBaryCoordinates,
+    add_comp2: &EcBaryCoordinates,
+    phi: &ThetaGluing,
+    aux_point_inv: &ThetaPoint,
+    dual_codomain_bool: bool,
+) {
     let mut T1 = ThetaPoint::default();
     let mut T2 = ThetaPoint::default();
 
@@ -592,7 +681,12 @@ pub fn gluing_eval_point_bary(image: &mut ThetaPoint, add_comp1: &EcBaryCoordina
 // Same as gluing_eval_point but in the very special case where we already know that the point will have a zero
 // coordinate at the place where the zero coordinate of the dual_theta_nullpoint would have made the computation
 // difficult
-pub fn gluing_eval_point_special_case(image: &mut ThetaPoint, P: &ThetaCouplePoint, phi: &ThetaGluing, dual_codomain_bool: bool) -> i32 {
+pub fn gluing_eval_point_special_case(
+    image: &mut ThetaPoint,
+    P: &ThetaCouplePoint,
+    phi: &ThetaGluing,
+    dual_codomain_bool: bool,
+) -> i32 {
     let mut T = ThetaPoint::default();
 
     // Apply the basis change
@@ -628,7 +722,19 @@ pub fn gluing_eval_point_special_case(image: &mut ThetaPoint, P: &ThetaCouplePoi
 /// every valid strategy index (which is >= -1). (C: `GLUING_START_CHAIN_FAILED`.)
 pub const GLUING_START_CHAIN_FAILED: i32 = -2;
 
-pub fn gluing_start_chain(first_step: &mut ThetaGluing, thetaQ1: &mut [ThetaPoint], thetaQ2: &mut [ThetaPoint], pts: &mut [ThetaPoint], todo: &mut [u16], space: u8, numP: u8, E12: &ThetaCoupleCurve, P12: &[ThetaCouplePoint], ker: &ThetaKernelCouplePoints, mode: i8) -> i32 {
+pub fn gluing_start_chain(
+    first_step: &mut ThetaGluing,
+    thetaQ1: &mut [ThetaPoint],
+    thetaQ2: &mut [ThetaPoint],
+    pts: &mut [ThetaPoint],
+    todo: &mut [u16],
+    space: u8,
+    numP: u8,
+    E12: &ThetaCoupleCurve,
+    P12: &[ThetaCouplePoint],
+    ker: &ThetaKernelCouplePoints,
+    mode: i8,
+) -> i32 {
     let mut current: usize = 0;
 
     // T_11, T_21 are both over E1, T_12, T_22 are over E2
@@ -662,26 +768,53 @@ pub fn gluing_start_chain(first_step: &mut ThetaGluing, thetaQ1: &mut [ThetaPoin
         // the gluing isogeny is quite a bit more expensive than the others, so we adjust the usual splitting rule here
         // a little bit: towards the end of the doubling chain it will be cheaper to recompute the doublings after
         // evaluation than to push the intermediate points.
-        let num_dbls: u16 = if todo[current - 1] >= 16 { todo[current - 1] / 2 } else { todo[current - 1] - 1 };
+        let num_dbls: u16 = if todo[current - 1] >= 16 {
+            todo[current - 1] / 2
+        } else {
+            todo[current - 1] - 1
+        };
         let t1_ = T_11[current - 1];
         let t2_ = T_11[0].P1;
-        gluing_double_kernel_couple_points(&mut T_11[current], &t1_, &t2_, num_dbls as i32, &E12.E1);
+        gluing_double_kernel_couple_points(
+            &mut T_11[current],
+            &t1_,
+            &t2_,
+            num_dbls as i32,
+            &E12.E1,
+        );
         let t1_ = T_12[current - 1];
         let t2_ = T_12[0].P1;
-        gluing_double_kernel_couple_points(&mut T_12[current], &t1_, &t2_, num_dbls as i32, &E12.E2);
+        gluing_double_kernel_couple_points(
+            &mut T_12[current],
+            &t1_,
+            &t2_,
+            num_dbls as i32,
+            &E12.E2,
+        );
         let t1_ = T_21[current - 1];
         let t2_ = T_21[0].P1;
-        gluing_double_kernel_couple_points(&mut T_21[current], &t1_, &t2_, num_dbls as i32, &E12.E1);
+        gluing_double_kernel_couple_points(
+            &mut T_21[current],
+            &t1_,
+            &t2_,
+            num_dbls as i32,
+            &E12.E1,
+        );
         let t1_ = T_22[current - 1];
         let t2_ = T_22[0].P1;
-        gluing_double_kernel_couple_points(&mut T_22[current], &t1_, &t2_, num_dbls as i32, &E12.E2);
+        gluing_double_kernel_couple_points(
+            &mut T_22[current],
+            &t1_,
+            &t2_,
+            num_dbls as i32,
+            &E12.E2,
+        );
 
         todo[current] = todo[current - 1] - num_dbls;
     }
 
     // kernel points for the remaining isogeny steps
     {
-
         // compute the gluing isogeny
         let mut K1_8 = ThetaCouplePoint::default();
         let mut K2_8 = ThetaCouplePoint::default();
@@ -710,10 +843,24 @@ pub fn gluing_start_chain(first_step: &mut ThetaGluing, thetaQ1: &mut [ThetaPoin
         // compute the first point
         ec_points_to_bary_coordinates(&mut add_comp1, &K1_8.P1, &T_11[0].P1, &T_11[current].P2); // [2^{f-3}]P, P, [2^{f-3}-1]P
         ec_points_to_bary_coordinates(&mut add_comp2, &K1_8.P2, &T_12[0].P1, &T_12[current].P2); // [2^{f-3}]Q, Q, [2^{f-3}-1]Q
-        gluing_eval_point_bary(&mut thetaQ1[0], &add_comp1, &add_comp2, first_step, &first_step.inv_imageK1_8, true);
+        gluing_eval_point_bary(
+            &mut thetaQ1[0],
+            &add_comp1,
+            &add_comp2,
+            first_step,
+            &first_step.inv_imageK1_8,
+            true,
+        );
         ec_points_to_bary_coordinates(&mut add_comp1, &K2_8.P1, &T_21[0].P1, &T_21[current].P2); // [2^{f-3}]P, P, [2^{f-3}-1]P
         ec_points_to_bary_coordinates(&mut add_comp2, &K2_8.P2, &T_22[0].P1, &T_22[current].P2); // [2^{f-3}]Q, Q, [2^{f-3}-1]Q
-        gluing_eval_point_bary(&mut thetaQ2[0], &add_comp1, &add_comp2, first_step, &first_step.inv_imageK2_8, true);
+        gluing_eval_point_bary(
+            &mut thetaQ2[0],
+            &add_comp1,
+            &add_comp2,
+            first_step,
+            &first_step.inv_imageK2_8,
+            true,
+        );
         todo[0] -= 1;
         // compute the inverse of both points
 
@@ -729,10 +876,24 @@ pub fn gluing_start_chain(first_step: &mut ThetaGluing, thetaQ1: &mut [ThetaPoin
         for j in 1..current {
             ec_points_to_bary_coordinates(&mut add_comp1, &T_11[j].P1, &T_11[0].P1, &T_11[j].P2); //[2^x]P, P, [2^x-1]P
             ec_points_to_bary_coordinates(&mut add_comp2, &T_12[j].P1, &T_12[0].P1, &T_12[j].P2); //[2^x]Q, Q, [2^x-1]Q
-            gluing_eval_point_bary(&mut thetaQ1[j], &add_comp1, &add_comp2, first_step, &inv_phiK1, false);
+            gluing_eval_point_bary(
+                &mut thetaQ1[j],
+                &add_comp1,
+                &add_comp2,
+                first_step,
+                &inv_phiK1,
+                false,
+            );
             ec_points_to_bary_coordinates(&mut add_comp1, &T_21[j].P1, &T_21[0].P1, &T_21[j].P2); //[2^x]P, P, [2^x-1]P
             ec_points_to_bary_coordinates(&mut add_comp2, &T_22[j].P1, &T_22[0].P1, &T_22[j].P2); //[2^x]Q, Q, [2^x-1]Q
-            gluing_eval_point_bary(&mut thetaQ2[j], &add_comp1, &add_comp2, first_step, &inv_phiK2, false);
+            gluing_eval_point_bary(
+                &mut thetaQ2[j],
+                &add_comp1,
+                &add_comp2,
+                first_step,
+                &inv_phiK2,
+                false,
+            );
             todo[j] -= 1;
         }
 

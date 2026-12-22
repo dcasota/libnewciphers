@@ -116,7 +116,11 @@ impl<P: Params> Echelon<P> {
             }
 
             for k in 0..m {
-                e.index[k] = ct_sel8(ct_eq_mask(k as u32, rank) & found, c as u32, e.index[k] as u32);
+                e.index[k] = ct_sel8(
+                    ct_eq_mask(k as u32, rank) & found,
+                    c as u32,
+                    e.index[k] as u32,
+                );
             }
             rank += found & 1;
         }

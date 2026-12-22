@@ -23,7 +23,10 @@ fn splitting_change_coord_to_product_theta_struct(P: &mut ThetaPoint) {
     fp2_copy(&mut P.t, &t4);
 }
 
-pub fn splitting_tensor_product_to_couple_point(res: &mut ThetaCouplePoint, P: &ThetaPoint) -> bool {
+pub fn splitting_tensor_product_to_couple_point(
+    res: &mut ThetaCouplePoint,
+    P: &ThetaPoint,
+) -> bool {
     // Sanity check
     let is_product: u32 = theta_is_product_theta_point(P);
     // Validity check on secret-derived theta coordinates that never fails for honest inputs; only the pass/fail bit is
@@ -57,12 +60,21 @@ pub fn splitting_check_valid_theta_null_point(th: &EcPoint) -> bool {
     return fp2_is_zero(&th.x) == 0 && fp2_is_zero(&th.z) == 0 && fp2_is_equal(&xx, &zz) == 0;
 }
 
-pub fn splitting_to_elliptic_product(E12: &mut ThetaCoupleCurve, P12: &mut [ThetaCouplePoint], dual_null_point: &mut ThetaPoint, pts: &mut [ThetaPoint], numP: usize, index: i32) -> bool {
+pub fn splitting_to_elliptic_product(
+    E12: &mut ThetaCoupleCurve,
+    P12: &mut [ThetaCouplePoint],
+    dual_null_point: &mut ThetaPoint,
+    pts: &mut [ThetaPoint],
+    numP: usize,
+    index: i32,
+) -> bool {
     splitting_change_coord_to_product_theta_struct(dual_null_point);
 
     // A valid elliptic theta null point has no zero coordinate
-    let coord_is_zero: u32 = fp2_is_zero(&dual_null_point.x) | fp2_is_zero(&dual_null_point.y) |
-                             fp2_is_zero(&dual_null_point.z) | fp2_is_zero(&dual_null_point.t);
+    let coord_is_zero: u32 = fp2_is_zero(&dual_null_point.x)
+        | fp2_is_zero(&dual_null_point.y)
+        | fp2_is_zero(&dual_null_point.z)
+        | fp2_is_zero(&dual_null_point.t);
     // Validity check on secret-derived theta coordinates that never fails for honest inputs; only the pass/fail bit is
     // declassified, the coordinates stay tainted
     // public: declassified in the C code (CT_TESTING_MAKE_PUBLIC)

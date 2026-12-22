@@ -31,7 +31,12 @@ pub fn expand_equations(p: &Params, mseed_eq: &[u8]) -> Equations {
     for i in 0..p.m_mu() {
         let mut seed_eq = [0u8; MAX_SEED];
         let seed_eq = &mut seed_eq[..p.seed()];
-        xof(p, DS_SEEDEQ, &[mseed_eq, &(i as u16).to_le_bytes()], seed_eq);
+        xof(
+            p,
+            DS_SEEDEQ,
+            &[mseed_eq, &(i as u16).to_le_bytes()],
+            seed_eq,
+        );
         prg(p, seed_eq, &mut stream);
         let mut k = 0;
         for j in 0..n {

@@ -45,9 +45,30 @@ fn groups() -> Vec<Info> {
             secret: 80,
             component: Some((0, 97, kx::SECP384R1)),
         },
-        Info { group: kx::X25519, code: 0x001d, client_share: 32, server_share: 32, secret: 32, component: None },
-        Info { group: kx::SECP256R1, code: 0x0017, client_share: 65, server_share: 65, secret: 32, component: None },
-        Info { group: kx::SECP384R1, code: 0x0018, client_share: 97, server_share: 97, secret: 48, component: None },
+        Info {
+            group: kx::X25519,
+            code: 0x001d,
+            client_share: 32,
+            server_share: 32,
+            secret: 32,
+            component: None,
+        },
+        Info {
+            group: kx::SECP256R1,
+            code: 0x0017,
+            client_share: 65,
+            server_share: 65,
+            secret: 32,
+            component: None,
+        },
+        Info {
+            group: kx::SECP384R1,
+            code: 0x0018,
+            client_share: 97,
+            server_share: 97,
+            secret: 48,
+            component: None,
+        },
     ]
 }
 
@@ -76,16 +97,27 @@ fn code_points_and_names() {
         assert!(!g.group.fips());
         assert!(g.group.usable_for_version(ProtocolVersion::TLSv1_3));
         // hybrids are TLS 1.3 only
-        assert_eq!(g.group.usable_for_version(ProtocolVersion::TLSv1_2), g.component.is_none());
+        assert_eq!(
+            g.group.usable_for_version(ProtocolVersion::TLSv1_2),
+            g.component.is_none()
+        );
         assert!(format!("{:?}", g.group).contains("nc_rustls::kx::"));
     }
     // The lists: the default is the three hybrids, strongest first, and nothing else; the
     // opt-in list adds the classical groups behind them, strongest first.
-    let codes = |list: &[&'static dyn SupportedKxGroup]| list.iter().map(|g| u16::from(g.name())).collect::<Vec<_>>();
+    let codes = |list: &[&'static dyn SupportedKxGroup]| {
+        list.iter().map(|g| u16::from(g.name())).collect::<Vec<_>>()
+    };
     assert_eq!(codes(kx::DEFAULT_KX_GROUPS), [0x11ed, 0x11ec, 0x11eb]);
     assert_eq!(codes(kx::HYBRID_KX_GROUPS), [0x11ed, 0x11ec, 0x11eb]);
-    assert_eq!(codes(kx::ALL_KX_GROUPS), [0x11ed, 0x11ec, 0x11eb, 0x0018, 0x001d, 0x0017]);
-    assert_eq!(codes(&nc_rustls::provider().kx_groups), codes(kx::DEFAULT_KX_GROUPS));
+    assert_eq!(
+        codes(kx::ALL_KX_GROUPS),
+        [0x11ed, 0x11ec, 0x11eb, 0x0018, 0x001d, 0x0017]
+    );
+    assert_eq!(
+        codes(&nc_rustls::provider().kx_groups),
+        codes(kx::DEFAULT_KX_GROUPS)
+    );
     // every group of the table above is in the opt-in list, and the default list holds
     // exactly the groups with an ML-KEM part
     let mut all = codes(kx::ALL_KX_GROUPS);
@@ -93,7 +125,11 @@ fn code_points_and_names() {
     let mut table: Vec<u16> = groups().iter().map(|g| g.code).collect();
     table.sort();
     assert_eq!(all, table);
-    let mut hybrids: Vec<u16> = groups().iter().filter(|g| g.component.is_some()).map(|g| g.code).collect();
+    let mut hybrids: Vec<u16> = groups()
+        .iter()
+        .filter(|g| g.component.is_some())
+        .map(|g| g.code)
+        .collect();
     hybrids.sort();
     let mut default = codes(kx::DEFAULT_KX_GROUPS);
     default.sort();
@@ -130,14 +166,29 @@ fn hybrids_match_the_library() {
     type Two = fn(&[u8], &[u8]) -> Result<Vec<u8>, NcError>;
     type Encaps = fn(&[u8]) -> Result<(Vec<u8>, Vec<u8>), NcError>;
     let lib: [(Keypair, Encaps, Two); 3] = [
-        (nc_hybrid::x25519mlkem768::keypair, nc_hybrid::x25519mlkem768::encaps, nc_hybrid::x25519mlkem768::decaps),
-        (nc_hybrid::secp256r1mlkem768::keypair, nc_hybrid::secp256r1mlkem768::encaps, nc_hybrid::secp256r1mlkem768::decaps),
-        (nc_hybrid::secp384r1mlkem1024::keypair, nc_hybrid::secp384r1mlkem1024::encaps, nc_hybrid::secp384r1mlkem1024::decaps),
+        (
+            nc_hybrid::x25519mlkem768::keypair,
+            nc_hybrid::x25519mlkem768::encaps,
+            nc_hybrid::x25519mlkem768::decaps,
+        ),
+        (
+            nc_hybrid::secp256r1mlkem768::keypair,
+            nc_hybrid::secp256r1mlkem768::encaps,
+            nc_hybrid::secp256r1mlkem768::decaps,
+        ),
+        (
+            nc_hybrid::secp384r1mlkem1024::keypair,
+            nc_hybrid::secp384r1mlkem1024::encaps,
+            nc_hybrid::secp384r1mlkem1024::decaps,
+        ),
     ];
     for (g, (keypair, encaps, decaps)) in groups().iter().zip(lib) {
         let (share, state) = keypair().unwrap();
         let server = g.group.start_and_complete(&share).unwrap();
-        assert_eq!(decaps(&server.pub_key, &state).unwrap(), server.secret.secret_bytes());
+        assert_eq!(
+            decaps(&server.pub_key, &state).unwrap(),
+            server.secret.secret_bytes()
+        );
 
         let client = g.group.start().unwrap();
         let (server_share, ss) = encaps(client.pub_key()).unwrap();
@@ -167,9 +218,16 @@ fn hybrid_component() {
 
         // wrong length and invalid value of the classical server share
         let client = g.group.start().unwrap();
-        assert_eq!(err(client.complete_hybrid_component(&server.pub_key[1..])), INVALID);
+        assert_eq!(
+            err(client.complete_hybrid_component(&server.pub_key[1..])),
+            INVALID
+        );
         let client = g.group.start().unwrap();
-        let bad = if len == 32 { vec![0u8; 32] } else { off_curve(&server.pub_key) };
+        let bad = if len == 32 {
+            vec![0u8; 32]
+        } else {
+            off_curve(&server.pub_key)
+        };
         assert_eq!(err(client.complete_hybrid_component(&bad)), INVALID);
     }
 }
@@ -190,13 +248,30 @@ fn wrong_share_lengths() {
         let good_server = g.group.start_and_complete(&good_client).unwrap().pub_key;
         drop(client);
 
-        for bad in [vec![], good_client[1..].to_vec(), [&good_client[..], &[0u8]].concat(), vec![0u8; 31], vec![4u8; 66]] {
+        for bad in [
+            vec![],
+            good_client[1..].to_vec(),
+            [&good_client[..], &[0u8]].concat(),
+            vec![0u8; 31],
+            vec![4u8; 66],
+        ] {
             if bad.len() == g.client_share {
                 continue;
             }
-            assert_eq!(err(g.group.start_and_complete(&bad)), INVALID, "{:?}", g.group.name());
+            assert_eq!(
+                err(g.group.start_and_complete(&bad)),
+                INVALID,
+                "{:?}",
+                g.group.name()
+            );
         }
-        for bad in [vec![], good_server[1..].to_vec(), [&good_server[..], &[0u8]].concat(), vec![0u8; 33], vec![4u8; 64]] {
+        for bad in [
+            vec![],
+            good_server[1..].to_vec(),
+            [&good_server[..], &[0u8]].concat(),
+            vec![0u8; 33],
+            vec![4u8; 64],
+        ] {
             if bad.len() == g.server_share {
                 continue;
             }
@@ -207,7 +282,10 @@ fn wrong_share_lengths() {
         // lengths differ
         if g.client_share != g.server_share {
             assert_eq!(err(g.group.start_and_complete(&good_server)), INVALID);
-            assert_eq!(err(g.group.start().unwrap().complete(&good_client)), INVALID);
+            assert_eq!(
+                err(g.group.start().unwrap().complete(&good_client)),
+                INVALID
+            );
         }
     }
 }
@@ -228,7 +306,12 @@ fn rejected_classical_values() {
         compressed[0] = 0x02;
         let mut infinity = vec![0u8; good.len()];
         infinity[0] = 0x04;
-        for bad in [off_curve(&good), compressed, infinity, vec![0xffu8; good.len()]] {
+        for bad in [
+            off_curve(&good),
+            compressed,
+            infinity,
+            vec![0xffu8; good.len()],
+        ] {
             assert_eq!(err(g.start_and_complete(&bad)), INVALID);
             assert_eq!(err(g.start().unwrap().complete(&bad)), INVALID);
         }
@@ -238,7 +321,9 @@ fn rejected_classical_values() {
 #[test]
 fn rejected_hybrid_values() {
     for g in groups() {
-        let Some((offset, len, _)) = g.component else { continue };
+        let Some((offset, len, _)) = g.component else {
+            continue;
+        };
         let client = g.group.start().unwrap();
         let share = client.pub_key().to_vec();
         let server_share = g.group.start_and_complete(&share).unwrap().pub_key;
@@ -250,24 +335,43 @@ fn rejected_hybrid_values() {
         } else {
             bad[offset + len - 1] ^= 1; // not on the curve
         }
-        assert_eq!(err(g.group.start_and_complete(&bad)), INVALID, "{:?}", g.group.name());
+        assert_eq!(
+            err(g.group.start_and_complete(&bad)),
+            INVALID,
+            "{:?}",
+            g.group.name()
+        );
 
         // --- client share, ML-KEM encapsulation key: a coefficient >= q fails the modulus
         // check of FIPS 203 section 7.2
         let kem_start = if offset == 0 { len } else { 0 };
         let mut bad = share.clone();
         bad[kem_start..kem_start + 3].fill(0xff);
-        assert_eq!(err(g.group.start_and_complete(&bad)), INVALID, "{:?}", g.group.name());
+        assert_eq!(
+            err(g.group.start_and_complete(&bad)),
+            INVALID,
+            "{:?}",
+            g.group.name()
+        );
 
         // --- server share, classical part
-        let ec_start = if offset == 0 { 0 } else { server_share.len() - len };
+        let ec_start = if offset == 0 {
+            0
+        } else {
+            server_share.len() - len
+        };
         let mut bad = server_share.clone();
         if len == 32 {
             bad[ec_start..ec_start + len].fill(0);
         } else {
             bad[ec_start + len - 1] ^= 1;
         }
-        assert_eq!(err(g.group.start().unwrap().complete(&bad)), INVALID, "{:?}", g.group.name());
+        assert_eq!(
+            err(g.group.start().unwrap().complete(&bad)),
+            INVALID,
+            "{:?}",
+            g.group.name()
+        );
 
         // --- server share, ML-KEM ciphertext: implicit rejection, i.e. no error but a
         // different secret (the handshake then fails at the first protected record)
@@ -309,7 +413,11 @@ fn rng_failure() {
                 }
             }
         }
-        assert!(failures >= 1, "{:?}: the first request must fail", g.group.name());
+        assert!(
+            failures >= 1,
+            "{:?}: the first request must fail",
+            g.group.name()
+        );
 
         // server side
         set_randombytes_try_hook(None);

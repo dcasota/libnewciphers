@@ -32,12 +32,20 @@ pub struct NonceGen {
 impl NonceGen {
     /// `nc_aead_noncegen_init_deterministic`.
     pub fn init_deterministic(fixed: &[u8; NONCE_FIXEDBYTES]) -> NonceGen {
-        NonceGen { fixed: *fixed, count: 0, random: false }
+        NonceGen {
+            fixed: *fixed,
+            count: 0,
+            random: false,
+        }
     }
 
     /// `nc_aead_noncegen_init_random`.
     pub fn init_random() -> NonceGen {
-        NonceGen { fixed: [0; NONCE_FIXEDBYTES], count: 0, random: true }
+        NonceGen {
+            fixed: [0; NONCE_FIXEDBYTES],
+            count: 0,
+            random: true,
+        }
     }
 
     /// `nc_aead_noncegen_next`: the next nonce. Fails with [`NcError::InvalidInput`] once the
@@ -45,7 +53,11 @@ impl NonceGen {
     /// counted); no nonce is returned in either case.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<[u8; NONCEBYTES], NcError> {
-        let limit = if self.random { NONCE_MAX_RANDOM } else { NONCE_MAX_DETERMINISTIC };
+        let limit = if self.random {
+            NONCE_MAX_RANDOM
+        } else {
+            NONCE_MAX_DETERMINISTIC
+        };
         if self.count >= limit {
             return Err(NcError::InvalidInput); // per-key limit: refuse, never wrap
         }

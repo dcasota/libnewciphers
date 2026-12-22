@@ -313,7 +313,11 @@ impl Hash {
             HashId::Shake128 => State::Shake128(Shake128::new()),
             HashId::Shake256 => State::Shake256(Shake256::new()),
         };
-        Hash { id, state, squeezing: false }
+        Hash {
+            id,
+            state,
+            squeezing: false,
+        }
     }
 
     /// The identifier this state was created with.

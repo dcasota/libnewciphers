@@ -299,7 +299,8 @@ pub(crate) fn poly_getnoise(r: &mut Poly, seed: &[u8], nonce: u8, eta: usize) {
     // public: eta is a parameter of the scheme
     if eta == 2 {
         for i in 0..N / 8 {
-            let t = u32::from_le_bytes([buf[4 * i], buf[4 * i + 1], buf[4 * i + 2], buf[4 * i + 3]]);
+            let t =
+                u32::from_le_bytes([buf[4 * i], buf[4 * i + 1], buf[4 * i + 2], buf[4 * i + 3]]);
             let d = (t & 0x5555_5555) + ((t >> 1) & 0x5555_5555);
             for j in 0..8 {
                 let a = ((d >> (4 * j)) & 3) as i16;
@@ -309,7 +310,9 @@ pub(crate) fn poly_getnoise(r: &mut Poly, seed: &[u8], nonce: u8, eta: usize) {
         }
     } else {
         for i in 0..N / 4 {
-            let t = (buf[3 * i] as u32) | ((buf[3 * i + 1] as u32) << 8) | ((buf[3 * i + 2] as u32) << 16);
+            let t = (buf[3 * i] as u32)
+                | ((buf[3 * i + 1] as u32) << 8)
+                | ((buf[3 * i + 2] as u32) << 16);
             let d = (t & 0x0024_9249) + ((t >> 1) & 0x0024_9249) + ((t >> 2) & 0x0024_9249);
             for j in 0..4 {
                 let a = ((d >> (6 * j)) & 7) as i16;

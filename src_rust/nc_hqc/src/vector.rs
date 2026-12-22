@@ -54,10 +54,18 @@ const SUPPORT1_EXTRA_DRAWS: usize = 64;
 /// over all supports) and `*base` (first slot of the support being filled) are secret; every
 /// slot is touched with masks. Once `*i == support.len()` the draw changes nothing.
 #[inline(always)]
-fn support1_draw(p: &Params, ctx: &mut Shake256, support: &mut [u32], weight: u32, i: &mut u32, base: &mut u32) {
+fn support1_draw(
+    p: &Params,
+    ctx: &mut Shake256,
+    support: &mut [u32],
+    weight: u32,
+    i: &mut u32,
+    base: &mut u32,
+) {
     let mut rand_bytes = [0u8; 3];
     ctx.squeeze(&mut rand_bytes);
-    let mut candidate = (rand_bytes[0] as u32) | ((rand_bytes[1] as u32) << 8) | ((rand_bytes[2] as u32) << 16);
+    let mut candidate =
+        (rand_bytes[0] as u32) | ((rand_bytes[1] as u32) << 8) | ((rand_bytes[2] as u32) << 16);
 
     let mut accept = is_less(candidate, p.rejection_threshold);
     candidate = barrett_reduce(p, candidate);
@@ -100,7 +108,13 @@ fn support1_draw(p: &Params, ctx: &mut Shake256, support: &mut [u32], weight: u3
 /// its exit flag is the only declassified value, and for an honestly generated seed it is
 /// taken with probability < 2^-256. It keeps the function bit-identical to upstream for every
 /// possible seed.
-pub(crate) fn vect_generate_random_supports1(p: &Params, ctx: &mut Shake256, support: &mut [u32], weight: usize, count: usize) {
+pub(crate) fn vect_generate_random_supports1(
+    p: &Params,
+    ctx: &mut Shake256,
+    support: &mut [u32],
+    weight: usize,
+    count: usize,
+) {
     let total = weight * count;
     debug_assert_eq!(support.len(), total);
     let weight32 = weight as u32;
@@ -118,12 +132,18 @@ pub(crate) fn vect_generate_random_supports1(p: &Params, ctx: &mut Shake256, sup
 
 /// `GenerateRandomSupport` of the specification: `weight` distinct indices with a fixed number
 /// of iterations (used for the message-derived vectors `r1`, `r2`, `e`).
-pub(crate) fn vect_generate_random_support2(p: &Params, ctx: &mut Shake256, support: &mut [u32], weight: usize) {
+pub(crate) fn vect_generate_random_support2(
+    p: &Params,
+    ctx: &mut Shake256,
+    support: &mut [u32],
+    weight: usize,
+) {
     let mut rand_bytes = vec![0u8; 4 * weight];
     ctx.squeeze(&mut rand_bytes);
 
     for i in 0..weight {
-        let buff = u32::from_le_bytes(rand_bytes[4 * i..4 * i + 4].try_into().expect("4 bytes")) as u64;
+        let buff =
+            u32::from_le_bytes(rand_bytes[4 * i..4 * i + 4].try_into().expect("4 bytes")) as u64;
         support[i] = (i as u32).wrapping_add(((buff * (p.n - i) as u64) >> 32) as u32);
     }
 
@@ -142,7 +162,12 @@ pub(crate) fn vect_generate_random_support2(p: &Params, ctx: &mut Shake256, supp
 /// Sets the bits listed in `support` in the vector `v` (VEC_N_SIZE_64 words), in constant
 /// time: for every word of `v` all support elements are visited and their bit is ORed in under
 /// a mask that says whether the element belongs to this word.
-pub(crate) fn vect_write_support_to_vector(p: &Params, v: &mut [u64], support: &[u32], weight: usize) {
+pub(crate) fn vect_write_support_to_vector(
+    p: &Params,
+    v: &mut [u64],
+    support: &[u32],
+    weight: usize,
+) {
     let mut index_tab = vec![0u32; weight];
     let mut bit_tab = vec![0u64; weight];
 
@@ -170,7 +195,12 @@ pub(crate) fn vect_write_support_to_vector(p: &Params, v: &mut [u64], support: &
 
 /// Uniform vector of weight `weight` by rejection sampling (expansion of the decryption key
 /// seed into `y`). The XOF must not be used afterwards.
-pub(crate) fn vect_sample_fixed_weight1(p: &Params, ctx: &mut Shake256, v: &mut [u64], weight: usize) {
+pub(crate) fn vect_sample_fixed_weight1(
+    p: &Params,
+    ctx: &mut Shake256,
+    v: &mut [u64],
+    weight: usize,
+) {
     let mut support = vec![0u32; weight];
     vect_generate_random_supports1(p, ctx, &mut support, weight, 1);
     vect_write_support_to_vector(p, v, &support, weight);
@@ -180,7 +210,13 @@ pub(crate) fn vect_sample_fixed_weight1(p: &Params, ctx: &mut Shake256, v: &mut 
 /// Two uniform vectors of weight `weight` from one XOF stream (key generation: `y` = `v1`,
 /// then `x` = `v2`). Same result as two consecutive runs of the upstream sampler, with a fixed
 /// number of XOF reads for both together. The XOF must not be used afterwards.
-pub(crate) fn vect_sample_fixed_weight1_pair(p: &Params, ctx: &mut Shake256, v1: &mut [u64], v2: &mut [u64], weight: usize) {
+pub(crate) fn vect_sample_fixed_weight1_pair(
+    p: &Params,
+    ctx: &mut Shake256,
+    v1: &mut [u64],
+    v2: &mut [u64],
+    weight: usize,
+) {
     let mut support = vec![0u32; 2 * weight];
     vect_generate_random_supports1(p, ctx, &mut support, weight, 2);
     vect_write_support_to_vector(p, v1, &support[..weight], weight);
@@ -189,7 +225,12 @@ pub(crate) fn vect_sample_fixed_weight1_pair(p: &Params, ctx: &mut Shake256, v1:
 }
 
 /// Vector of weight `weight` with the fixed-iteration sampler (encryption: `r1`, `r2`, `e`).
-pub(crate) fn vect_sample_fixed_weight2(p: &Params, ctx: &mut Shake256, v: &mut [u64], weight: usize) {
+pub(crate) fn vect_sample_fixed_weight2(
+    p: &Params,
+    ctx: &mut Shake256,
+    v: &mut [u64],
+    weight: usize,
+) {
     let mut support = vec![0u32; p.omega_r];
     vect_generate_random_support2(p, ctx, &mut support, weight);
     vect_write_support_to_vector(p, v, &support, weight);

@@ -76,16 +76,43 @@ impl Params {
 }
 
 pub(crate) static HQC1: Params = Params {
-    level: 1, n: 17669, n1: 46, n2: 384, omega: 67, omega_e: 76, omega_r: 76, t: 15, k: 16,
-    n_mu: 243079, rejection_threshold: 16767881,
+    level: 1,
+    n: 17669,
+    n1: 46,
+    n2: 384,
+    omega: 67,
+    omega_e: 76,
+    omega_r: 76,
+    t: 15,
+    k: 16,
+    n_mu: 243079,
+    rejection_threshold: 16767881,
 };
 
 pub(crate) static HQC3: Params = Params {
-    level: 3, n: 35851, n1: 56, n2: 640, omega: 101, omega_e: 114, omega_r: 114, t: 16, k: 24,
-    n_mu: 119800, rejection_threshold: 16742417,
+    level: 3,
+    n: 35851,
+    n1: 56,
+    n2: 640,
+    omega: 101,
+    omega_e: 114,
+    omega_r: 114,
+    t: 16,
+    k: 24,
+    n_mu: 119800,
+    rejection_threshold: 16742417,
 };
 
 pub(crate) static HQC5: Params = Params {
-    level: 5, n: 57637, n1: 90, n2: 640, omega: 132, omega_e: 150, omega_r: 150, t: 29, k: 32,
-    n_mu: 74517, rejection_threshold: 16772367,
+    level: 5,
+    n: 57637,
+    n1: 90,
+    n2: 640,
+    omega: 132,
+    omega_e: 150,
+    omega_r: 150,
+    t: 29,
+    k: 32,
+    n_mu: 74517,
+    rejection_threshold: 16772367,
 };

@@ -13,7 +13,9 @@ use super::mp::*;
 use super::params::*;
 use super::quaternion::*;
 use super::verification::*;
-use crate::prng::{prng_clear, prng_seed, PrngDomain, DS_COMMITMENT_DOMAIN, DS_KEYGEN_DOMAIN, DS_RESPONSE_DOMAIN};
+use crate::prng::{
+    prng_clear, prng_seed, PrngDomain, DS_COMMITMENT_DOMAIN, DS_KEYGEN_DOMAIN, DS_RESPONSE_DOMAIN,
+};
 
 /// C: `secret_key_t`
 #[derive(Clone, Copy, Default)]
@@ -69,8 +71,11 @@ pub fn protocols_keygen(pk: &mut PublicKey, sk: &mut SecretKey) -> i32 {
     let mut attempt = 0;
     while found == 0 && attempt < KEYGEN_MAX_ATTEMPTS {
         attempt += 1;
-        found = (quat_random_ideal_O0_given_prime_norm(&mut sk.secret_ideal, &sec_degree(), &mut prng_keygen_domain)
-            != 0) as i32;
+        found = (quat_random_ideal_O0_given_prime_norm(
+            &mut sk.secret_ideal,
+            &sec_degree(),
+            &mut prng_keygen_domain,
+        ) != 0) as i32;
 
         // replacing the secret key ideal by a shorter equivalent one for efficiency
         found = (found != 0 && {
@@ -84,8 +89,11 @@ pub fn protocols_keygen(pk: &mut PublicKey, sk: &mut SecretKey) -> i32 {
             ) != 0
         }) as i32;
         found = (found != 0
-            && dim2id2iso_arbitrary_isogeny_evaluation(&mut B_0_two, &mut sk.curve, &sk.secret_ideal) != 0)
-            as i32;
+            && dim2id2iso_arbitrary_isogeny_evaluation(
+                &mut B_0_two,
+                &mut sk.curve,
+                &sk.secret_ideal,
+            ) != 0) as i32;
     }
     prng_keygen_domain.clear();
 
@@ -103,7 +111,13 @@ pub fn protocols_keygen(pk: &mut PublicKey, sk: &mut SecretKey) -> i32 {
     // Compute the 2x2 matrix basis change from the canonical basis to the evaluation of our
     // secret isogeny
     let canonical_basis = sk.canonical_basis;
-    id2iso_change_of_basis_matrix_tate(&mut sk.mat_BAcan_to_BA0_two, &canonical_basis, &B_0_two, &mut sk.curve, f);
+    id2iso_change_of_basis_matrix_tate(
+        &mut sk.mat_BAcan_to_BA0_two,
+        &canonical_basis,
+        &B_0_two,
+        &mut sk.curve,
+        f,
+    );
 
     // adjusting the size
     for i in 0..2 {
@@ -132,7 +146,10 @@ pub fn protocols_keygen(pk: &mut PublicKey, sk: &mut SecretKey) -> i32 {
     ibz_set_bound(&mut sk.secret_ideal.y, (8 * FP_ENCODED_BYTES + 1) as i32);
     for i in 0..2 {
         for j in 0..2 {
-            ibz_set_bound(&mut sk.mat_BAcan_to_BA0_two.m[i][j], (8 * CHALLENGE_BYTES + 1) as i32);
+            ibz_set_bound(
+                &mut sk.mat_BAcan_to_BA0_two.m[i][j],
+                (8 * CHALLENGE_BYTES + 1) as i32,
+            );
         }
     }
 
@@ -174,7 +191,11 @@ pub fn secret_key_to_bytes(enc: &mut [u8], sk: &SecretKey, pk: &PublicKey) {
     let mut off = 0;
     public_key_to_bytes(&mut enc[off..off + PUBLICKEY_BYTES], pk);
     off += PUBLICKEY_BYTES;
-    for x in [&sk.secret_ideal.norm, &sk.secret_ideal.x, &sk.secret_ideal.y] {
+    for x in [
+        &sk.secret_ideal.norm,
+        &sk.secret_ideal.x,
+        &sk.secret_ideal.y,
+    ] {
         sig_ibz_to_bytes(&mut enc[off..off + FP_ENCODED_BYTES], x, FP_ENCODED_BYTES);
         off += FP_ENCODED_BYTES;
     }
@@ -201,7 +222,11 @@ pub fn secret_key_from_bytes(sk: &mut SecretKey, pk: &mut PublicKey, enc: &[u8])
     sig_ibz_from_bytes(&mut sk.secret_ideal.y, &enc[off..], FP_ENCODED_BYTES);
     off += FP_ENCODED_BYTES;
     for (i, j) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-        sig_ibz_from_bytes(&mut sk.mat_BAcan_to_BA0_two.m[i][j], &enc[off..], CHALLENGE_BYTES);
+        sig_ibz_from_bytes(
+            &mut sk.mat_BAcan_to_BA0_two.m[i][j],
+            &enc[off..],
+            CHALLENGE_BYTES,
+        );
         off += CHALLENGE_BYTES;
     }
     debug_assert_eq!(off, SECRETKEY_BYTES);
@@ -259,7 +284,8 @@ pub fn secret_key_from_bytes_checked(sk: &mut SecretKey, pk: &mut PublicKey, enc
     // odd determinant of the basis-change matrix
     if ok {
         let m = &sk.mat_BAcan_to_BA0_two;
-        let det = (ibz_get(&m.m[0][0]) & ibz_get(&m.m[1][1])) ^ (ibz_get(&m.m[0][1]) & ibz_get(&m.m[1][0]));
+        let det = (ibz_get(&m.m[0][0]) & ibz_get(&m.m[1][1]))
+            ^ (ibz_get(&m.m[0][1]) & ibz_get(&m.m[1][0]));
         ok = (det & 1) != 0;
     }
     ok
@@ -289,11 +315,18 @@ fn commit(
     ideal_com: &mut QuatIdeal,
     prng_commit_domain: &mut PrngDomain,
 ) -> bool {
-    let mut found = quat_random_ideal_O0_given_prime_norm(ideal_com, &com_degree(), prng_commit_domain) != 0;
+    let mut found =
+        quat_random_ideal_O0_given_prime_norm(ideal_com, &com_degree(), prng_commit_domain) != 0;
     // replacing it with a shorter prime norm equivalent ideal
     found = found && {
         let ideal = *ideal_com;
-        quat_ideal_small_equivalent_coprime(None, ideal_com, &ideal, Some(&ibz_const_two()), prng_commit_domain) != 0
+        quat_ideal_small_equivalent_coprime(
+            None,
+            ideal_com,
+            &ideal,
+            Some(&ibz_const_two()),
+            prng_commit_domain,
+        ) != 0
     };
     found = found && dim2id2iso_arbitrary_isogeny_evaluation(basis_even_com, E_com, ideal_com) != 0;
     found
@@ -343,9 +376,21 @@ fn compute_dim2_isogeny_challenge(
     let mut scalar = [0u64; NWORDS_ORDER];
     ibz_to_digits_n(&mut scalar, NWORDS_ORDER as i32, degree_resp_inv);
     let p = dim_two_ker.T1.P2;
-    ec_mul(&mut dim_two_ker.T1.P2, &scalar, reduced_order, &p, &mut EcomXEaux.E2);
+    ec_mul(
+        &mut dim_two_ker.T1.P2,
+        &scalar,
+        reduced_order,
+        &p,
+        &mut EcomXEaux.E2,
+    );
     let p = dim_two_ker.T2.P2;
-    ec_mul(&mut dim_two_ker.T2.P2, &scalar, reduced_order, &p, &mut EcomXEaux.E2);
+    ec_mul(
+        &mut dim_two_ker.T2.P2,
+        &scalar,
+        reduced_order,
+        &p,
+        &mut EcomXEaux.E2,
+    );
 
     let mut pushed_points = [ThetaCouplePoint::default(); 3];
 
@@ -411,17 +456,31 @@ fn compute_and_set_basis_change_matrix(
     // Compute canonical bases
     let mut B_can_chall = EcBasis::default();
     let mut B_aux_2_can = EcBasis::default();
-    sig.hint_chall = ec_curve_to_basis_2f_to_hint(&mut B_can_chall, E_chall, TORSION_EVEN_POWER as i32, f);
-    sig.hint_aux = ec_curve_to_basis_2f_to_hint(&mut B_aux_2_can, E_aux_2, TORSION_EVEN_POWER as i32, f);
+    sig.hint_chall =
+        ec_curve_to_basis_2f_to_hint(&mut B_can_chall, E_chall, TORSION_EVEN_POWER as i32, f);
+    sig.hint_aux =
+        ec_curve_to_basis_2f_to_hint(&mut B_aux_2_can, E_aux_2, TORSION_EVEN_POWER as i32, f);
 
     // compute the matrix to go from B_aux_2 to B_aux_2_can
-    id2iso_change_of_basis_matrix_tate_invert(&mut mat_Baux2_to_Baux2_can, &B_aux_2_can, B_aux_2, E_aux_2, f);
+    id2iso_change_of_basis_matrix_tate_invert(
+        &mut mat_Baux2_to_Baux2_can,
+        &B_aux_2_can,
+        B_aux_2,
+        E_aux_2,
+        f,
+    );
 
     // apply the change of basis to B_chall_2
     id2iso_matrix_application_even_basis(B_chall_2, E_chall, &mut mat_Baux2_to_Baux2_can, f, true);
 
     // compute the matrix to go from B_chall_can to B_chall_2
-    id2iso_change_of_basis_matrix_tate(&mut mat_Bchall_can_to_Bchall, B_chall_2, &B_can_chall, E_chall, f);
+    id2iso_change_of_basis_matrix_tate(
+        &mut mat_Bchall_can_to_Bchall,
+        B_chall_2,
+        &B_can_chall,
+        E_chall,
+        f,
+    );
 
     // normalize the matrix (modulo sign)
     ibz_mat_2x2_normalize(&mut mat_Bchall_can_to_Bchall, f);
@@ -481,7 +540,12 @@ fn protocols_sign_inner(sig: &mut Signature, pk: &PublicKey, sk: &mut SecretKey,
     prng_commit_domain.seed(DS_COMMITMENT_DOMAIN);
 
     // computing the commitment
-    ret = commit(&mut Ecom_Eaux.E1, &mut Ecom_Eaux.B1, &mut ideal_commit, &mut prng_commit_domain) as i32;
+    ret = commit(
+        &mut Ecom_Eaux.E1,
+        &mut Ecom_Eaux.B1,
+        &mut ideal_commit,
+        &mut prng_commit_domain,
+    ) as i32;
     prng_commit_domain.clear();
     // Fail closed. Upstream only asserted ("should never fail") and, in a release build, went on to sign
     // with an uninitialised commitment.
@@ -555,7 +619,12 @@ fn protocols_sign_inner(sig: &mut Signature, pk: &PublicKey, sk: &mut SecretKey,
             return 0;
         }
 
-        quat_ideal_intersect_O0(&mut ideal_skchall_aux, &aux_ideal, &ideal_skchall, Some(&aux_split));
+        quat_ideal_intersect_O0(
+            &mut ideal_skchall_aux,
+            &aux_ideal,
+            &ideal_skchall,
+            Some(&aux_split),
+        );
     }
 
     {
@@ -587,7 +656,12 @@ fn protocols_sign_inner(sig: &mut Signature, pk: &PublicKey, sk: &mut SecretKey,
         nc_mod_remain(&mut aux_split.coord.v[1], &t, &remain);
         ibz_set_bound(&mut aux_split.coord.v[2], ibz_get_bound(&remain));
         ibz_set_bound(&mut aux_split.coord.v[3], ibz_get_bound(&remain));
-        quat_alg_mul(&mut resp_aux_quat, &aux_split, &resp_quat, &quatalg_pinfty());
+        quat_alg_mul(
+            &mut resp_aux_quat,
+            &aux_split,
+            &resp_quat,
+            &quatalg_pinfty(),
+        );
         id2iso_endomorphism_application_even_basis(
             &mut Ecom_Eaux.B2,
             &Ecom_Eaux.E2,
@@ -598,9 +672,19 @@ fn protocols_sign_inner(sig: &mut Signature, pk: &PublicKey, sk: &mut SecretKey,
 
         // applying the matrix to compute Baux; first, we reduce to the relevant order
         let b = Ecom_Eaux.B1;
-        ec_dbl_iter_basis(&mut Ecom_Eaux.B1, TORSION_EVEN_POWER as i32 - reduced_order, &b, &mut Ecom_Eaux.E1);
+        ec_dbl_iter_basis(
+            &mut Ecom_Eaux.B1,
+            TORSION_EVEN_POWER as i32 - reduced_order,
+            &b,
+            &mut Ecom_Eaux.E1,
+        );
         let b = Ecom_Eaux.B2;
-        ec_dbl_iter_basis(&mut Ecom_Eaux.B2, TORSION_EVEN_POWER as i32 - reduced_order, &b, &mut Ecom_Eaux.E2);
+        ec_dbl_iter_basis(
+            &mut Ecom_Eaux.B2,
+            TORSION_EVEN_POWER as i32 - reduced_order,
+            &b,
+            &mut Ecom_Eaux.E2,
+        );
 
         // Given all the above data, compute a dim two isogeny with domain E_com x E_aux and
         // codomain E_aux_2 x E_chall_2 (note: E_chall_2 is isomorphic to E_chall) and evaluated
@@ -638,7 +722,11 @@ pub fn sqisign_keypair() -> Result<(Vec<u8>, Vec<u8>), nc_common::NcError> {
     let ok = protocols_keygen(&mut pkt, &mut skt);
     if ok != 1 || ibz_fault_get() {
         secret_key_wipe(&mut skt);
-        return Err(if ok < 0 { nc_common::NcError::Rng } else { nc_common::NcError::Internal });
+        return Err(if ok < 0 {
+            nc_common::NcError::Rng
+        } else {
+            nc_common::NcError::Internal
+        });
     }
     let mut sk = vec![0u8; SECRETKEY_BYTES];
     let mut pk = vec![0u8; PUBLICKEY_BYTES];

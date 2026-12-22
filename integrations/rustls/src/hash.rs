@@ -54,8 +54,20 @@ macro_rules! hash_impl {
     };
 }
 
-hash_impl!(Sha256, Sha256Context, nc_hash::Sha256, HashAlgorithm::SHA256, 32);
-hash_impl!(Sha384, Sha384Context, nc_hash::Sha384, HashAlgorithm::SHA384, 48);
+hash_impl!(
+    Sha256,
+    Sha256Context,
+    nc_hash::Sha256,
+    HashAlgorithm::SHA256,
+    32
+);
+hash_impl!(
+    Sha384,
+    Sha384Context,
+    nc_hash::Sha384,
+    HashAlgorithm::SHA384,
+    48
+);
 
 pub(crate) static SHA256: Sha256 = Sha256;
 pub(crate) static SHA384: Sha384 = Sha384;
@@ -79,9 +91,14 @@ impl Drop for Expander {
 
 impl NcHkdf {
     fn extract(&self, salt: Option<&[u8]>, ikm: &[u8]) -> Box<dyn HkdfExpander> {
-        let mut e = Expander { id: self.0, prk: [0u8; MAX], len: self.0.digest_len() };
+        let mut e = Expander {
+            id: self.0,
+            prk: [0u8; MAX],
+            len: self.0.digest_len(),
+        };
         // "no salt" and an empty salt both mean HashLen zero bytes (RFC 5869 section 2.2).
-        nc_kdf::kdf_hkdf_extract_into(self.0, &mut e.prk, salt.unwrap_or(&[]), ikm).expect("HKDF-Extract over SHA-2");
+        nc_kdf::kdf_hkdf_extract_into(self.0, &mut e.prk, salt.unwrap_or(&[]), ikm)
+            .expect("HKDF-Extract over SHA-2");
         Box::new(e)
     }
 }
@@ -98,14 +115,19 @@ impl Hkdf for NcHkdf {
 
     fn expander_for_okm(&self, okm: &OkmBlock) -> Box<dyn HkdfExpander> {
         let okm = okm.as_ref();
-        let mut e = Expander { id: self.0, prk: [0u8; MAX], len: okm.len() };
+        let mut e = Expander {
+            id: self.0,
+            prk: [0u8; MAX],
+            len: okm.len(),
+        };
         e.prk[..okm.len()].copy_from_slice(okm);
         Box::new(e)
     }
 
     fn hmac_sign(&self, key: &OkmBlock, message: &[u8]) -> Tag {
         let mut out = [0u8; MAX];
-        let n = nc_kdf::kdf_hmac_into(self.0, &mut out, key.as_ref(), message).expect("HMAC over SHA-2");
+        let n = nc_kdf::kdf_hmac_into(self.0, &mut out, key.as_ref(), message)
+            .expect("HMAC over SHA-2");
         let tag = Tag::new(&out[..n]);
         memzero(&mut out);
         tag
@@ -116,13 +138,15 @@ impl HkdfExpander for Expander {
     fn expand_slice(&self, info: &[&[u8]], output: &mut [u8]) -> Result<(), OutputLengthError> {
         // The info pieces of TLS 1.3 (HkdfLabel) are public and short.
         let info = info.concat();
-        nc_kdf::kdf_hkdf_expand_into(self.id, output, &self.prk[..self.len], &info).map_err(|_| OutputLengthError)
+        nc_kdf::kdf_hkdf_expand_into(self.id, output, &self.prk[..self.len], &info)
+            .map_err(|_| OutputLengthError)
     }
 
     fn expand_block(&self, info: &[&[u8]]) -> OkmBlock {
         let mut out = [0u8; MAX];
         let n = self.id.digest_len();
-        self.expand_slice(info, &mut out[..n]).expect("HKDF-Expand of one block");
+        self.expand_slice(info, &mut out[..n])
+            .expect("HKDF-Expand of one block");
         let block = OkmBlock::new(&out[..n]);
         memzero(&mut out);
         block

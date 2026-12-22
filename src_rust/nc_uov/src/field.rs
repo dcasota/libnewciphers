@@ -256,7 +256,9 @@ mod tests {
 
     #[test]
     fn madd_matches_scalar() {
-        let a: Vec<u8> = (0..45u8).map(|i| i.wrapping_mul(37).wrapping_add(11)).collect();
+        let a: Vec<u8> = (0..45u8)
+            .map(|i| i.wrapping_mul(37).wrapping_add(11))
+            .collect();
         for b in [0u8, 1, 2, 0x53, 0xff] {
             let mut acc = vec![0u8; 45];
             Gf256::madd(&mut acc, &a, b);

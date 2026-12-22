@@ -14,20 +14,21 @@ fn num_limbs(bits: i32) -> i32 {
 
 // Every small odd prime up to 1021.
 static QLAPOTY_AGGRESSIVE_PRIMES: [u32; 171] = [
-    3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109,
-    113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197, 199, 211, 223, 227, 229, 233, 239,
-    241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307, 311, 313, 317, 331, 337, 347, 349, 353, 359, 367, 373, 379,
-    383, 389, 397, 401, 409, 419, 421, 431, 433, 439, 443, 449, 457, 461, 463, 467, 479, 487, 491, 499, 503, 509, 521,
-    523, 541, 547, 557, 563, 569, 571, 577, 587, 593, 599, 601, 607, 613, 617, 619, 631, 641, 643, 647, 653, 659, 661,
-    673, 677, 683, 691, 701, 709, 719, 727, 733, 739, 743, 751, 757, 761, 769, 773, 787, 797, 809, 811, 821, 823, 827,
-    829, 839, 853, 857, 859, 863, 877, 881, 883, 887, 907, 911, 919, 929, 937, 941, 947, 953, 967, 971, 977, 983, 991,
-    997, 1009, 1013, 1019, 1021,
+    3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
+    101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193,
+    197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307,
+    311, 313, 317, 331, 337, 347, 349, 353, 359, 367, 373, 379, 383, 389, 397, 401, 409, 419, 421,
+    431, 433, 439, 443, 449, 457, 461, 463, 467, 479, 487, 491, 499, 503, 509, 521, 523, 541, 547,
+    557, 563, 569, 571, 577, 587, 593, 599, 601, 607, 613, 617, 619, 631, 641, 643, 647, 653, 659,
+    661, 673, 677, 683, 691, 701, 709, 719, 727, 733, 739, 743, 751, 757, 761, 769, 773, 787, 797,
+    809, 811, 821, 823, 827, 829, 839, 853, 857, 859, 863, 877, 881, 883, 887, 907, 911, 919, 929,
+    937, 941, 947, 953, 967, 971, 977, 983, 991, 997, 1009, 1013, 1019, 1021,
 ];
 
 // These primes are used to find (a/n) = -1
 static QLAPOTY_JACOBI_BASES: [u32; 34] = [
-    2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107,
-    109, 113, 127, 131, 137, 139,
+    2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
+    101, 103, 107, 109, 113, 127, 131, 137, 139,
 ];
 
 struct ProbprimeCtx {
@@ -67,7 +68,13 @@ struct SieveBatch {
 }
 
 const fn sb(d: u64, di: u64, shift: u32, first: u32, last: u32) -> SieveBatch {
-    SieveBatch { d, di, shift, first, last }
+    SieveBatch {
+        d,
+        di,
+        shift,
+        first,
+        last,
+    }
 }
 
 // Covers primes 59..487.
@@ -87,8 +94,8 @@ static PROBPRIME_SIEVE_BATCHES_509: [SieveBatch; 1] = [
     sb(0x0000000e9aef58cb, 0x1872a19b47be8fb4, 28, 92, 96), // 491..509
 ];
 static PROBPRIME_SIEVE_BATCHES_1021: [SieveBatch; 13] = [
-    sb(0x805437b38eada69d, 0xfeaffe452003a47e, 0, 92, 99),   // 491..541
-    sb(0x00723e97bddcd2af, 0x1ed2cc34bc0c181d, 9, 99, 105),  // 547..577
+    sb(0x805437b38eada69d, 0xfeaffe452003a47e, 0, 92, 99), // 491..541
+    sb(0x00723e97bddcd2af, 0x1ed2cc34bc0c181d, 9, 99, 105), // 547..577
     sb(0x00a5a792ee239667, 0x8b9e4e9bcd5b9458, 8, 105, 111), // 587..613
     sb(0x00e451352ebca269, 0x1f0a0b7149843601, 8, 111, 117), // 617..647
     sb(0x013a7955f14b7805, 0xa0cc308fcfbd3e0d, 7, 117, 123), // 653..683
@@ -222,12 +229,16 @@ fn probprime_sieve_fast_internal(n: &Ibz, sieve_bound: u32) -> i32 {
 
     let rb = probprime_mod_split_internal(n, PROBPRIME_SPLIT_B);
 
-    if rb % 29 == 0 || rb % 31 == 0 || rb % 41 == 0 || rb % 43 == 0 || rb % 47 == 0 || rb % 53 == 0 {
+    if rb % 29 == 0 || rb % 31 == 0 || rb % 41 == 0 || rb % 43 == 0 || rb % 47 == 0 || rb % 53 == 0
+    {
         return 0;
     }
 
-    let second: &[SieveBatch] =
-        if sieve_bound == 509 { &PROBPRIME_SIEVE_BATCHES_509 } else { &PROBPRIME_SIEVE_BATCHES_1021 };
+    let second: &[SieveBatch] = if sieve_bound == 509 {
+        &PROBPRIME_SIEVE_BATCHES_509
+    } else {
+        &PROBPRIME_SIEVE_BATCHES_1021
+    };
     let tables: [&[SieveBatch]; 2] = [&PROBPRIME_SIEVE_BATCHES_COMMON, second];
 
     for table in tables.iter() {
@@ -299,7 +310,10 @@ fn probprime_ctx_init_internal(ctx: &mut ProbprimeCtx, n: &Ibz) -> i32 {
         one: [0; MODQLIMBS],
         minus_one: [0; MODQLIMBS],
         ndash: 0,
-        d: Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] },
+        d: Ibz {
+            bitlen: 0,
+            limbs: [0; IBZ_NLIMBS],
+        },
         s: 0,
     };
 
@@ -318,9 +332,18 @@ fn probprime_ctx_init_internal(ctx: &mut ProbprimeCtx, n: &Ibz) -> i32 {
 
     let mut zero = [0u64; MODQLIMBS];
     modqx_modzer(&mut zero, ctx.numwords);
-    modqx_modsub(&zero, &ctx.one, &mut ctx.minus_one, &ctx.two_n, ctx.numwords);
+    modqx_modsub(
+        &zero,
+        &ctx.one,
+        &mut ctx.minus_one,
+        &ctx.two_n,
+        ctx.numwords,
+    );
 
-    let mut nm1 = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
+    let mut nm1 = Ibz {
+        bitlen: 0,
+        limbs: [0; IBZ_NLIMBS],
+    };
     ibz_sub(&mut nm1, n, &IBZ_CONST_ONE);
 
     ctx.s = ibz_two_adic(&nm1);
@@ -341,7 +364,9 @@ fn probprime_mont_equal_internal(a: &Spint, b: &Spint, ctx: &ProbprimeCtx) -> i3
         let mut diff = [0u64; MODQLIMBS];
         let mut borrow: u64 = 0;
         for i in 0..nw {
-            let t = (v[i] & MODQLIMBMASK).wrapping_sub(ctx.n[i] & MODQLIMBMASK).wrapping_sub(borrow);
+            let t = (v[i] & MODQLIMBMASK)
+                .wrapping_sub(ctx.n[i] & MODQLIMBMASK)
+                .wrapping_sub(borrow);
             borrow = t >> 63;
             diff[i] = t & MODQLIMBMASK;
         }
@@ -361,9 +386,19 @@ fn probprime_mont_equal_internal(a: &Spint, b: &Spint, ctx: &ProbprimeCtx) -> i3
 // Perform one strong Miller-Rabin round using an encoded witness.
 fn probprime_mr_round_internal(ctx: &ProbprimeCtx, x: &mut Spint, window: i32) -> i32 {
     let t = *x;
-    modxpowe_non_ct(x, &t, &ctx.d, &ctx.n, &ctx.two_n, ctx.ndash, ctx.numwords, window);
+    modxpowe_non_ct(
+        x,
+        &t,
+        &ctx.d,
+        &ctx.n,
+        &ctx.two_n,
+        ctx.ndash,
+        ctx.numwords,
+        window,
+    );
 
-    if probprime_mont_equal_internal(x, &ctx.one, ctx) != 0 || probprime_mont_equal_internal(x, &ctx.minus_one, ctx) != 0
+    if probprime_mont_equal_internal(x, &ctx.one, ctx) != 0
+        || probprime_mont_equal_internal(x, &ctx.minus_one, ctx) != 0
     {
         return 1;
     }
@@ -440,8 +475,14 @@ fn probprime_perfect_square_internal(n: &Ibz) -> i32 {
         }
     }
 
-    let mut root = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
-    let mut sq = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
+    let mut root = Ibz {
+        bitlen: 0,
+        limbs: [0; IBZ_NLIMBS],
+    };
+    let mut sq = Ibz {
+        bitlen: 0,
+        limbs: [0; IBZ_NLIMBS],
+    };
     ibz_sqrt_floor(&mut root, n);
 
     ibz_mul(&mut sq, &root, &root);
@@ -491,7 +532,9 @@ fn probprime_half_mod_internal(a: &mut Spint, ctx: &ProbprimeCtx) {
         let mut carry: u64 = 0;
 
         for i in 0..nw {
-            let z = ((a[i] & MODQLIMBMASK) as u128) + ((ctx.n[i] & MODQLIMBMASK) as u128) + (carry as u128);
+            let z = ((a[i] & MODQLIMBMASK) as u128)
+                + ((ctx.n[i] & MODQLIMBMASK) as u128)
+                + (carry as u128);
 
             a[i] = (z as u64) & MODQLIMBMASK;
             carry = (z >> MODQRADIX) as u64;
@@ -518,7 +561,11 @@ fn probprime_scale_small_internal(a: &Spint, k: i64, out: &mut Spint, ctx: &Prob
     modqx_modzer(&mut acc, ctx.numwords);
     modqx_modcpy(a, &mut base, ctx.numwords);
 
-    let mut mag: u64 = if k < 0 { ((-(k + 1)) as u64).wrapping_add(1) } else { k as u64 };
+    let mut mag: u64 = if k < 0 {
+        ((-(k + 1)) as u64).wrapping_add(1)
+    } else {
+        k as u64
+    };
 
     while mag != 0 {
         if mag & 1 != 0 {
@@ -581,7 +628,11 @@ fn probprime_strong_lucas_internal(n: &Ibz, ctx: &ProbprimeCtx) -> i32 {
         }
 
         if j == -1 {
-            q = if dabs & 2 != 0 { ((dabs >> 2) as i64) + 1 } else { -((dabs >> 2) as i64) };
+            q = if dabs & 2 != 0 {
+                ((dabs >> 2) as i64) + 1
+            } else {
+                -((dabs >> 2) as i64)
+            };
             break;
         }
 
@@ -593,8 +644,14 @@ fn probprime_strong_lucas_internal(n: &Ibz, ctx: &ProbprimeCtx) -> i32 {
     }
 
     // Step 2. n + 1 = d * 2^s.
-    let mut np1 = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
-    let mut d = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
+    let mut np1 = Ibz {
+        bitlen: 0,
+        limbs: [0; IBZ_NLIMBS],
+    };
+    let mut d = Ibz {
+        bitlen: 0,
+        limbs: [0; IBZ_NLIMBS],
+    };
     ibz_add(&mut np1, n, &IBZ_CONST_ONE);
     let s = ibz_two_adic(&np1);
     ibz_div_2exp(&mut d, &np1, s as u32);
@@ -717,7 +774,10 @@ pub(super) fn probprime_bpsw_internal(n: &Ibz, reps: i32) -> i32 {
         one: [0; MODQLIMBS],
         minus_one: [0; MODQLIMBS],
         ndash: 0,
-        d: Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] },
+        d: Ibz {
+            bitlen: 0,
+            limbs: [0; IBZ_NLIMBS],
+        },
         s: 0,
     };
 
@@ -749,11 +809,17 @@ pub(super) fn probprime_bpsw_internal(n: &Ibz, reps: i32) -> i32 {
     let mut r2 = [0u64; MODQLIMBS];
     modqx_nresx(&ctx.one, &mut r2, &ctx.two_n, ctx.numwords);
 
-    let mut n_m2 = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
+    let mut n_m2 = Ibz {
+        bitlen: 0,
+        limbs: [0; IBZ_NLIMBS],
+    };
     ibz_sub(&mut n_m2, n, &IBZ_CONST_TWO);
 
     for _ in 0..extra {
-        let mut a = Ibz { bitlen: 0, limbs: [0; IBZ_NLIMBS] };
+        let mut a = Ibz {
+            bitlen: 0,
+            limbs: [0; IBZ_NLIMBS],
+        };
 
         // Step 9. Random witness in [2, n - 2].
         if ibz_rand_interval(&mut a, &IBZ_CONST_TWO, &n_m2) == 0 {

@@ -228,7 +228,11 @@ impl Prg {
     fn new<P: Params>(seed_pk: &[u8]) -> Self {
         let mut seed = [0u8; SEED_PK_LEN];
         seed.copy_from_slice(&seed_pk[..SEED_PK_LEN]);
-        let aes = if P::AES { Some(Aes::new(&seed).expect("16-byte key")) } else { None };
+        let aes = if P::AES {
+            Some(Aes::new(&seed).expect("16-byte key"))
+        } else {
+            None
+        };
         Prg { aes, seed }
     }
 
@@ -336,7 +340,10 @@ fn compute_hash<P: Params>(t: &mut [u8], mu: &[u8; 64], sig_r: &[u8]) {
 /// `seed_pk = SHAKE256(seed_sk || 0x0001)`; public (first bytes of the public key).
 fn seed_pk_from_seed(seed_sk: &[u8]) -> [u8; SEED_PK_LEN] {
     let mut seed_pk = [0u8; SEED_PK_LEN];
-    shake256_parts(&[&seed_sk[..SEED_SK_LEN], &1u16.to_be_bytes()], &mut seed_pk);
+    shake256_parts(
+        &[&seed_sk[..SEED_SK_LEN], &1u16.to_be_bytes()],
+        &mut seed_pk,
+    );
     seed_pk
 }
 
@@ -428,7 +435,12 @@ fn keygen<P: Params>(seed_pk: &[u8], seed_sk: &[u8], pk_p3: &mut [u8]) {
         for i in 0..m {
             for j in 0..v {
                 let d = (i * v + j) * l;
-                fql_dot::<P>(&mut sdt_pi1[d..d + l], &sdt[i * v * l..], &pi1[j * v * l..], v);
+                fql_dot::<P>(
+                    &mut sdt_pi1[d..d + l],
+                    &sdt[i * v * l..],
+                    &pi1[j * v * l..],
+                    v,
+                );
             }
         }
         // pi3 (upper triangle only) = -(S'^t P1 S') + (S'^t P2) + (S'^t P2)^t
@@ -442,7 +454,12 @@ fn keygen<P: Params>(seed_pk: &[u8], seed_sk: &[u8], pk_p3: &mut [u8]) {
         for i in 0..m {
             for j in 0..m {
                 let d = (i * m + j) * l;
-                fql_dot::<P>(&mut sdt_pi2[d..d + l], &sdt[i * v * l..], &pi2t[j * v * l..], v);
+                fql_dot::<P>(
+                    &mut sdt_pi2[d..d + l],
+                    &sdt[i * v * l..],
+                    &pi2t[j * v * l..],
+                    v,
+                );
             }
         }
         let mut off = eq * P::P3_EQ_COEFF_LEN;
@@ -501,7 +518,11 @@ fn sign_build_system<P: Params>(sdt: &[u8], y: &[u8], seed_pk: &[u8]) -> (Vec<u8
         let row = &mut eqn[eq * mq..(eq + 1) * mq];
         for i in 0..m {
             let r = i * l..(i + 1) * l;
-            fql_sub::<P>(&mut y_fi2[r.clone()], &y_pi2[r.clone()], &y_pi1_sd[r.clone()]);
+            fql_sub::<P>(
+                &mut y_fi2[r.clone()],
+                &y_pi2[r.clone()],
+                &y_pi1_sd[r.clone()],
+            );
             for t in 0..l {
                 let d = add::<P>(y_fi2[i * l + t], y_fi2[i * l + t]);
                 row[i * l + perm::<P>(t)] = d;
@@ -576,7 +597,9 @@ fn sign_once<P: Params>(
             // public: the per-salt consistency verdict of a rank-deficient system (spec-exact
             // mode only). Each salt is accepted with probability exactly q^-(m - rank),
             // independently of the secret; rejected salts are never output.
-            if rank == mq || black_box(echelon.check_prepared_consistency(&consistency_rhs, &t)) == 1 {
+            if rank == mq
+                || black_box(echelon.check_prepared_consistency(&consistency_rhs, &t)) == 1
+            {
                 for i in 0..mq {
                     rhs[i] = sub::<P>(t[i], u[i]);
                 }
@@ -709,11 +732,18 @@ pub fn verify<P: Params>(sig: &[u8], msg: &[u8], pk: &[u8]) -> bool {
         let pi2 = exp.pi2_coeffs(eq);
         fql_mat_vec::<P>(&mut pi2_o, pi2, oil, v, m);
         fql_dot::<P>(&mut v_pi2_o, vinegar, &pi2_o, v);
-        unpack_upper_to_symm::<P>(&mut pi3, &p3[eq * P::P3_EQ_COEFF_LEN..(eq + 1) * P::P3_EQ_COEFF_LEN], m);
+        unpack_upper_to_symm::<P>(
+            &mut pi3,
+            &p3[eq * P::P3_EQ_COEFF_LEN..(eq + 1) * P::P3_EQ_COEFF_LEN],
+            m,
+        );
         fql_mat_vec::<P>(&mut pi3_o, &pi3, oil, m, m);
         fql_dot::<P>(&mut o_pi3_o, oil, &pi3_o, m);
         let p0 = P::PERM0;
-        let lhs = add::<P>(add::<P>(add::<P>(v_pi1_v[p0], v_pi2_o[p0]), v_pi2_o[p0]), o_pi3_o[p0]);
+        let lhs = add::<P>(
+            add::<P>(add::<P>(v_pi1_v[p0], v_pi2_o[p0]), v_pi2_o[p0]),
+            o_pi3_o[p0],
+        );
         ok &= lhs == t[eq];
     }
     ok
@@ -740,8 +770,15 @@ mod tests {
         let mut rng = Rng(0x9e3779b97f4a7c15);
         let sizes: Vec<usize> = (0..100).chain([127, 128, 129, 1000, 2916, 4097]).collect();
         for (k, &n) in sizes.iter().enumerate() {
-            let mut a: Vec<u32> =
-                (0..n).map(|_| if k & 1 == 1 { rng.next() & 0x7fff_ffff } else { rng.next() % 7 }).collect();
+            let mut a: Vec<u32> = (0..n)
+                .map(|_| {
+                    if k & 1 == 1 {
+                        rng.next() & 0x7fff_ffff
+                    } else {
+                        rng.next() % 7
+                    }
+                })
+                .collect();
             let mut b = a.clone();
             ct_sort(&mut a);
             b.sort_unstable();
@@ -785,7 +822,15 @@ mod tests {
                 let mut b = a.clone();
                 rejection_sample::<P>(&mut a, tau, length);
                 rejection_sample_ct::<P>(&mut b, tau, length);
-                assert_eq!(a, b, "q = {}, tau = {}, length = {}, rate = {}/256", P::Q, tau, length, rate);
+                assert_eq!(
+                    a,
+                    b,
+                    "q = {}, tau = {}, length = {}, rate = {}/256",
+                    P::Q,
+                    tau,
+                    length,
+                    rate
+                );
             }
         }
     }

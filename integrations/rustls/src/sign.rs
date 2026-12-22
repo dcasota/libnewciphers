@@ -75,16 +75,23 @@ impl MlDsaSigningKey {
     /// material.
     pub fn from_pkcs8_der(der: &[u8]) -> Result<Self, Error> {
         let key = nc_keys::pkcs8_decode(der).map_err(|e| match e {
-            nc_common::NcError::Unsupported => general("unsupported private-key algorithm (only ML-DSA keys can sign)"),
+            nc_common::NcError::Unsupported => {
+                general("unsupported private-key algorithm (only ML-DSA keys can sign)")
+            }
             _ => general("malformed PKCS#8 private key"),
         })?;
         let kind = match key.alg {
             nc_keys::Alg::Mldsa44 => Kind::MlDsa44,
             nc_keys::Alg::Mldsa65 => Kind::MlDsa65,
             nc_keys::Alg::Mldsa87 => Kind::MlDsa87,
-            _ => return Err(general("unsupported private-key algorithm (only ML-DSA keys can sign)")),
+            _ => {
+                return Err(general(
+                    "unsupported private-key algorithm (only ML-DSA keys can sign)",
+                ))
+            }
         };
-        let (pk, sk) = nc_keys::check::mldsa_import(&key).map_err(|_| general("inconsistent or invalid ML-DSA private key"))?;
+        let (pk, sk) = nc_keys::check::mldsa_import(&key)
+            .map_err(|_| general("inconsistent or invalid ML-DSA private key"))?;
         Ok(MlDsaSigningKey(Arc::new(Inner { kind, pk, sk })))
     }
 
@@ -101,7 +108,9 @@ fn general(what: &str) -> Error {
 impl fmt::Debug for MlDsaSigningKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // never prints key material
-        f.debug_struct("MlDsaSigningKey").field("scheme", &self.0.kind.scheme()).finish_non_exhaustive()
+        f.debug_struct("MlDsaSigningKey")
+            .field("scheme", &self.0.kind.scheme())
+            .finish_non_exhaustive()
     }
 }
 
@@ -114,7 +123,10 @@ impl SigningKey for MlDsaSigningKey {
     }
 
     fn public_key(&self) -> Option<SubjectPublicKeyInfoDer<'_>> {
-        Some(rustls::sign::public_key_to_spki(&self.0.kind.alg_id(), &self.0.pk))
+        Some(rustls::sign::public_key_to_spki(
+            &self.0.kind.alg_id(),
+            &self.0.pk,
+        ))
     }
 
     fn algorithm(&self) -> SignatureAlgorithm {
@@ -128,7 +140,9 @@ struct MlDsaSigner(Arc<Inner>);
 
 impl fmt::Debug for MlDsaSigner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MlDsaSigner").field("scheme", &self.0.kind.scheme()).finish_non_exhaustive()
+        f.debug_struct("MlDsaSigner")
+            .field("scheme", &self.0.kind.scheme())
+            .finish_non_exhaustive()
     }
 }
 
@@ -152,7 +166,10 @@ impl Signer for MlDsaSigner {
 pub struct KeyProvider;
 
 impl rustls::crypto::KeyProvider for KeyProvider {
-    fn load_private_key(&self, key_der: PrivateKeyDer<'static>) -> Result<Arc<dyn SigningKey>, Error> {
+    fn load_private_key(
+        &self,
+        key_der: PrivateKeyDer<'static>,
+    ) -> Result<Arc<dyn SigningKey>, Error> {
         any_supported_type(&key_der)
     }
 }
@@ -160,7 +177,11 @@ impl rustls::crypto::KeyProvider for KeyProvider {
 /// Loads a private key of any type this crate can sign with (ML-DSA in PKCS#8).
 pub fn any_supported_type(der: &PrivateKeyDer<'_>) -> Result<Arc<dyn SigningKey>, Error> {
     match der {
-        PrivateKeyDer::Pkcs8(pkcs8) => Ok(Arc::new(MlDsaSigningKey::from_pkcs8_der(pkcs8.secret_pkcs8_der())?)),
-        _ => Err(general("unsupported private-key format (only PKCS#8 ML-DSA keys can sign)")),
+        PrivateKeyDer::Pkcs8(pkcs8) => Ok(Arc::new(MlDsaSigningKey::from_pkcs8_der(
+            pkcs8.secret_pkcs8_der(),
+        )?)),
+        _ => Err(general(
+            "unsupported private-key format (only PKCS#8 ML-DSA keys can sign)",
+        )),
     }
 }

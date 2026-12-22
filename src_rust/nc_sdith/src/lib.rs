@@ -38,7 +38,12 @@ use nc_common::ct::memzero;
 use nc_common::{randombytes, NcError};
 use params::{Ext, Params};
 
-fn do_keypair(p: &Params, pkb: usize, skb: usize, sigb: usize) -> Result<(Vec<u8>, Vec<u8>), NcError> {
+fn do_keypair(
+    p: &Params,
+    pkb: usize,
+    skb: usize,
+    sigb: usize,
+) -> Result<(Vec<u8>, Vec<u8>), NcError> {
     let e = Ext::new(p);
     if e.pk_bytes != pkb || e.sk_bytes != skb || e.sig_bytes != sigb {
         return Err(NcError::Internal);
@@ -120,37 +125,97 @@ macro_rules! sdith_param_set {
 
 sdith_param_set!(
     /// SDitH category 1, short signatures, SHAKE proof of work.
-    cat1_short, CAT1_SHORT, 70, 147, 3721);
+    cat1_short,
+    CAT1_SHORT,
+    70,
+    147,
+    3721
+);
 sdith_param_set!(
     /// SDitH category 1, fast, SHAKE proof of work.
-    cat1_fast, CAT1_FAST, 70, 147, 4914);
+    cat1_fast,
+    CAT1_FAST,
+    70,
+    147,
+    4914
+);
 sdith_param_set!(
     /// SDitH category 1, short signatures, block-cipher proof of work.
-    cat1_short_cipherpow, CAT1_SHORT_CIPHERPOW, 70, 147, 3721);
+    cat1_short_cipherpow,
+    CAT1_SHORT_CIPHERPOW,
+    70,
+    147,
+    3721
+);
 sdith_param_set!(
     /// SDitH category 1, fast, block-cipher proof of work.
-    cat1_fast_cipherpow, CAT1_FAST_CIPHERPOW, 70, 147, 4643);
+    cat1_fast_cipherpow,
+    CAT1_FAST_CIPHERPOW,
+    70,
+    147,
+    4643
+);
 sdith_param_set!(
     /// SDitH category 3, short signatures, SHAKE proof of work.
-    cat3_short, CAT3_SHORT, 98, 208, 8484);
+    cat3_short,
+    CAT3_SHORT,
+    98,
+    208,
+    8484
+);
 sdith_param_set!(
     /// SDitH category 3, fast, SHAKE proof of work.
-    cat3_fast, CAT3_FAST, 98, 208, 10852);
+    cat3_fast,
+    CAT3_FAST,
+    98,
+    208,
+    10852
+);
 sdith_param_set!(
     /// SDitH category 3, short signatures, block-cipher proof of work.
-    cat3_short_cipherpow, CAT3_SHORT_CIPHERPOW, 98, 208, 8484);
+    cat3_short_cipherpow,
+    CAT3_SHORT_CIPHERPOW,
+    98,
+    208,
+    8484
+);
 sdith_param_set!(
     /// SDitH category 3, fast, block-cipher proof of work.
-    cat3_fast_cipherpow, CAT3_FAST_CIPHERPOW, 98, 208, 10452);
+    cat3_fast_cipherpow,
+    CAT3_FAST_CIPHERPOW,
+    98,
+    208,
+    10452
+);
 sdith_param_set!(
     /// SDitH category 5, short signatures, SHAKE proof of work.
-    cat5_short, CAT5_SHORT, 132, 275, 15147);
+    cat5_short,
+    CAT5_SHORT,
+    132,
+    275,
+    15147
+);
 sdith_param_set!(
     /// SDitH category 5, fast, SHAKE proof of work.
-    cat5_fast, CAT5_FAST, 132, 275, 19144);
+    cat5_fast,
+    CAT5_FAST,
+    132,
+    275,
+    19144
+);
 sdith_param_set!(
     /// SDitH category 5, short signatures, block-cipher proof of work.
-    cat5_short_cipherpow, CAT5_SHORT_CIPHERPOW, 132, 275, 15147);
+    cat5_short_cipherpow,
+    CAT5_SHORT_CIPHERPOW,
+    132,
+    275,
+    15147
+);
 sdith_param_set!(
     /// SDitH category 5, fast, block-cipher proof of work.
-    cat5_fast_cipherpow, CAT5_FAST_CIPHERPOW, 132, 275, 19144);
+    cat5_fast_cipherpow,
+    CAT5_FAST_CIPHERPOW,
+    132,
+    275,
+    19144
+);

@@ -8,9 +8,9 @@ pub(crate) use super::params;
 pub mod mp;
 
 #[cfg(feature = "ec")]
-pub mod gf;
-#[cfg(feature = "ec")]
 pub mod ec;
+#[cfg(feature = "ec")]
+pub mod gf;
 #[cfg(feature = "ec")]
 pub mod hd;
 #[cfg(feature = "ec")]
