@@ -261,14 +261,14 @@ upstreams:
     default_branch: main
     pins:
       - commit: bd284d2dc7af0482c398fb29dd7dc4eb821e107c
-        date: 2026-11-06
+        date: 2026-11-05
         source: src/qruov/README.md
         local_paths:
           - src/qruov/upstream
         verified:
           result: verified
           on: 2026-12-22
-          how: "collect.py verify: GitHub API, commit exists, ancestor of main; dated 2026-11-05 (UTC) upstream, 2026-11-06 in the README"
+          how: "collect.py verify: GitHub API, commit exists, ancestor of main; README date corrected to the upstream UTC date 2026-11-05"
     message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|leak"
 
   - name: sdith
@@ -339,16 +339,16 @@ upstreams:
           result: verified
           on: 2026-12-22
           how: "collect.py verify: GitHub API, commit exists, ancestor of main"
-      # src/qruov/portable/aes128_4r_ffs.* come from pqov as well; src/qruov/README.md names no
-      # pqov commit for them, so the pin is the version, recorded as not verifiable.
-      - version: "aes128_4r_ffs"
+      # src/qruov/portable/aes128_4r_ffs.* come from pqov as well; the commit is established by
+      # content and written in src/qruov/README.md.
+      - commit: 7409e038d2bee2e92fed54f2566a0feb93a2cb25
         source: src/qruov/README.md
         local_paths:
           - src/qruov/portable
         verified:
-          result: not verified
+          result: verified
           on: 2026-12-22
-          how: "src/qruov/README.md names pqov as the origin but no commit. By content (2026-12-22): both files are byte-identical to src/uov/pqov/utils/aes128_4r_ffs.*, which differ from pqov utils/ at 7409e038 only by the libnewciphers constant-time S-box; upstream last changed utils/aes128_4r_ffs.c in a427e152 (2023-03-01)"
+          how: "by content: aes128_4r_ffs.c equals pqov utils/ at this commit except the documented constant-time S-box, aes128_4r_ffs.h except CRLF line endings; upstream unchanged since a427e152 (2023-03-01)"
     ignore_paths:
       - .github/
     message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|barrier|leak"

@@ -48,7 +48,7 @@ until both agree.
 
 ## Ledger
 
-Two tables, each recognised by its heading; the header rows must be exactly as in the file.
+Three tables, each recognised by its heading; the header rows must be exactly as in the file.
 
 - **Review state**: `Upstream | Last reviewed commit | Reviewed on | Range | Findings`. The
   commit is written in full in backticks. One row per upstream that has been reviewed; an
@@ -58,6 +58,11 @@ Two tables, each recognised by its heading; the header rows must be exactly as i
   when one of these is a prefix of it. The verdict is one of those of `triage-rubric.md`.
   IDs: `OSSL-<item>` for the 42 items of the hand review, `<PREFIX>-<n>` or
   `<PREFIX>-<YYYYMMDD>-<n>` for later runs.
+- **Watch items**: `ID | Upstream | Kind | Trigger | Condition or action | Source | State`.
+  Kind `standing condition` (holds at every import of the upstream, e.g. an option that must
+  stay undefined) or `tracking` (an event to wait for, e.g. a release tag). `collect` lists
+  the items of the upstream in its output and at the top of the candidate list, so a run
+  checks them against the range. IDs are unique across Verdicts and Watch items.
 
 ## Findings file
 

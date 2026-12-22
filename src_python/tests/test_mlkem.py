@@ -20,6 +20,7 @@ The whole file runs in a few seconds, so no vector is left out (NC_FULL_KAT chan
 """
 
 import os
+import re
 import unittest
 
 from newciphers.common import NcError, set_randombytes_hook
@@ -212,9 +213,39 @@ def read_wycheproof(path, group_hex, test_hex):
     return head, groups
 
 
+# The C error codes of include/nc_mlkem.h; the native backend puts them into NcError.code.
+NC_MLKEM_ERR_INVALID_PK = -4
+NC_MLKEM_ERR_INVALID_SK = -5
+_LENGTH_ERROR = re.compile(r"must be \d+ bytes, got \d+")
+
+
 class TestWycheproof(unittest.TestCase):
     """Every test of the twelve Wycheproof files. Nothing is excluded in Python: keys, seeds
-    and ciphertexts of a wrong length are passed to the functions, which must raise NcError."""
+    and ciphertexts of a wrong length are passed to the functions, which must raise NcError
+    for exactly the reason the test names (as the C and Rust tests compare the error code)."""
+
+    def _raises(self, reason, where, fn, *args):
+        """fn(*args) must raise NcError for `reason`: "length" (a wrong input length, refused
+        before any computation in both backends), "pk" (FIPS 203 7.2 modulus check) or "sk"
+        (FIPS 203 7.3 hash check). The native backend reports the C code in NcError.code, the
+        pure-Python one only a message; any other failure, also a crash, fails the test."""
+        with self.assertRaises(NcError, msg=where) as cm:
+            fn(*args)
+        err = cm.exception
+        code = getattr(err, "code", None)
+        text = str(err)
+        if reason == "length":
+            ok = code is None and _LENGTH_ERROR.search(text) is not None
+        elif reason == "pk":
+            ok = (code == NC_MLKEM_ERR_INVALID_PK if code is not None
+                  else "invalid public key (modulus check failed)" in text)
+        elif reason == "sk":
+            ok = (code == NC_MLKEM_ERR_INVALID_SK if code is not None
+                  else "invalid secret key (hash check failed)" in text)
+        else:
+            raise AssertionError("unknown reason %r" % reason)
+        self.assertTrue(ok, "%s: refused for another reason than %s: %r (code %r)"
+                        % (where, reason, text, code))
 
     def _file(self, part, tag, kind, run):
         index = ("512", "768", "1024").index(tag)
@@ -266,19 +297,14 @@ class TestWycheproof(unittest.TestCase):
         self.assertEqual((t["c"], t["K"]), (b"", b""), where)
         if len(t["ek"]) != ps.PUBLICKEYBYTES:
             # encapsulation key of a wrong length: the FIPS 203 7.2 type check
-            with self.assertRaises(NcError, msg=where):
-                ps.check_pk(t["ek"])
-            with self.assertRaises(NcError, msg=where):
-                ps.encaps_derand(t["ek"], t["m"])
-            with self.assertRaises(NcError, msg=where):
-                ps.encaps(t["ek"])
+            self._raises("length", where, ps.check_pk, t["ek"])
+            self._raises("length", where, ps.encaps_derand, t["ek"], t["m"])
+            self._raises("length", where, ps.encaps, t["ek"])
             return "invalid: ek length"
         # a coefficient is not reduced: the FIPS 203 7.2 modulus check
         self.assertFalse(ps.check_pk(t["ek"]), where)
-        with self.assertRaises(NcError, msg=where):
-            ps.encaps_derand(t["ek"], t["m"])
-        with self.assertRaises(NcError, msg=where):
-            ps.encaps(t["ek"])
+        self._raises("pk", where, ps.encaps_derand, t["ek"], t["m"])
+        self._raises("pk", where, ps.encaps, t["ek"])
         return "invalid: ek modulus check"
 
     # --- mlkem_*_test: key generation from the seed, then ML-KEM.Decaps ---
@@ -293,14 +319,12 @@ class TestWycheproof(unittest.TestCase):
         self.assertEqual(t["K"], b"", where)
         if len(t["seed"]) != 64:
             self.assertEqual(len(t["c"]), ps.CIPHERTEXTBYTES, where)
-            with self.assertRaises(NcError, msg=where):
-                ps.keypair_derand(t["seed"])
+            self._raises("length", where, ps.keypair_derand, t["seed"])
             return "invalid: seed length"
         self.assertNotEqual(len(t["c"]), ps.CIPHERTEXTBYTES, where + ": invalid for an unknown reason")
         pk, sk = ps.keypair_derand(t["seed"])
         self.assertEqual(pk, t["ek"], where + ": ek mismatch")
-        with self.assertRaises(NcError, msg=where):
-            ps.decaps(t["c"], sk)
+        self._raises("length", where, ps.decaps, t["c"], sk)
         return "invalid: c length"
 
     # --- mlkem_*_semi_expanded_decaps_test: ML-KEM.Decaps with a given dk and its checks ---
@@ -316,22 +340,18 @@ class TestWycheproof(unittest.TestCase):
         self.assertNotIn("K", t, where)
         if len(t["dk"]) != ps.SECRETKEYBYTES:
             self.assertIn("IncorrectDecapsulationKeyLength", t["flags"], where)
-            with self.assertRaises(NcError, msg=where):
-                ps.check_sk(t["dk"])
-            with self.assertRaises(NcError, msg=where):
-                ps.decaps(t["c"], t["dk"])
+            self._raises("length", where, ps.check_sk, t["dk"])
+            self._raises("length", where, ps.decaps, t["c"], t["dk"])
             return "invalid: dk length"
         if len(t["c"]) != ps.CIPHERTEXTBYTES:
             self.assertIn("IncorrectCiphertextLength", t["flags"], where)
             self.assertTrue(ps.check_sk(t["dk"]), where)
-            with self.assertRaises(NcError, msg=where):
-                ps.decaps(t["c"], t["dk"])
+            self._raises("length", where, ps.decaps, t["c"], t["dk"])
             return "invalid: c length"
         # the hash of the encapsulation key does not match: the FIPS 203 7.3 hash check
         self.assertIn("InvalidDecapsulationKey", t["flags"], where)
         self.assertFalse(ps.check_sk(t["dk"]), where)
-        with self.assertRaises(NcError, msg=where):
-            ps.decaps(t["c"], t["dk"])
+        self._raises("sk", where, ps.decaps, t["c"], t["dk"])
         return "invalid: dk hash check"
 
     def test_keygen_seed(self):

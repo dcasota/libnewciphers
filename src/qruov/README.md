@@ -3,11 +3,17 @@
 - **Upstream:** https://info.isl.ntt.co.jp/crypt/qruov/ -> reference code https://github.com/qruov/round3
   ("QR-UOV Round 3 Reference Implementation (Frozen)", linked from https://github.com/qruov/qruov).
 - **Version:** NIST **round 3** reference implementation, commit `bd284d2dc7af0482c398fb29dd7dc4eb821e107c`
-  (2026-11-06; code identical to the 2026-09-07 round-3 release, later commits only touch README.md).
+  (2026-11-05 UTC; code identical to the 2026-09-07 round-3 release, later commits only touch README.md).
   Specification v3.0 (2026-10-08).
 - **License:** Zero-Clause BSD for all QR-UOV sources (`LICENSE`, copied from upstream); `api.h`, `rng.h`
   are based on NIST code (NIST notice kept in the files). `portable/aes128_4r_ffs.*` comes from pqov
-  (CC0-1.0 OR Apache-2.0, `portable/LICENSE-pqov`).
+  (CC0-1.0 OR Apache-2.0, `portable/LICENSE-pqov`), https://github.com/pqov/pqov `utils/`, commit
+  `7409e038d2bee2e92fed54f2566a0feb93a2cb25` (the pqov commit of `src/uov`). No commit was written
+  down at the import; this one is established by content (checked 2026-12-22): `aes128_4r_ffs.c`
+  equals pqov's file at that commit except for the S-box change listed below, and
+  `aes128_4r_ffs.h` equals it except for its CRLF line endings. Upstream has not changed either
+  file since `a427e152027bc01b17596b45fea6cdc6285d5edd` (2023-03-01), so every pqov commit from
+  then to `7409e038` holds the same content.
 - **Implementation:** upstream `ref` (straightforward C). Upstream `opt`/`avx2` are not included.
 
 ## Parameter sets (all fifteen of the round-3 specification x two PRGs; secret key = 32-byte seed)

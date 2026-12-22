@@ -79,7 +79,7 @@ python -I "${CLAUDE_SKILL_DIR}/scripts/collect.py" collect <name> [--from <commi
 Range: from `--from`, else the ledger's last reviewed commit, else the first pinned commit; to
 `--to`, else the head of the default branch. The script prints the counts (total, merges,
 candidates, dropped by path, only ignored paths, already judged in the ledger), the tags in the
-range, and writes the candidate list (Markdown) and a JSON file with every commit of the range
+range, the ledger's watch items of the upstream, and writes the candidate list (Markdown) and a JSON file with every commit of the range
 into the work directory. A start that is not an ancestor of the head (a pin on a release branch)
 is reported; the range is then "commits of the head the start lacks".
 
@@ -129,7 +129,9 @@ Read every candidate subject and file list, and the subjects of the dropped comm
    were not read, which ports were not opened).
 2. Ledger: set the upstream's row in "Review state" to the head that was reviewed (full commit)
    and the date; add one row per judged item to "Verdicts". Keep earlier rows; change the
-   "State" column of a row when a later commit of this repository settles it.
+   "State" column of a row when a later commit of this repository settles it. A condition for
+   the next import, or an event to wait for, goes to "Watch items"; check those of the
+   upstream at every run and close them in "State" when the trigger has happened.
 3. `python -I "${CLAUDE_SKILL_DIR}/scripts/collect.py" check` must pass.
 
 ## 7. Report
