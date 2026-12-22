@@ -111,7 +111,10 @@ is listed in the line `Findings outside the table: F<n>, ...`.
 ### Anchors
 
 The comment `<!-- anchors v1 ... -->` at the end holds, for every cited range, the first 16
-hex digits of the SHA-256 of its lines (joined with `\n`, trailing white space removed). The
-check fails when a cited line changes or disappears. `--relocate` follows lines that only
-moved; `--update-anchors` accepts the current text and is run only after the rows that cite
-the changed lines were read again.
+hex digits of the SHA-256 of its lines (joined with `\n`, trailing white space removed), and
+the same for the range with two lines before and after it (its surroundings). The check fails
+when a cited line changes or disappears; the surroundings are not checked. `--relocate`
+follows lines that only moved: it needs the cited text and its surroundings to be found
+together at exactly one place, so that a changed check line is never replaced by an identical
+line elsewhere (the same check for another case). `--update-anchors` accepts the current text
+and is run only after the rows that cite the changed lines were read again.

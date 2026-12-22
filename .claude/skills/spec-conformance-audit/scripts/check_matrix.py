@@ -30,10 +30,12 @@ of the requirements table or of the table of candidates that are not requirement
 else may be there, and the Requirement column must quote the candidate text exactly.
 
 --relocate moves a reference whose fingerprint no longer matches to the only place in the same
-file where the fingerprinted text now is (lines inserted or removed above it); a reference
-whose text changed, or that is not unique, is reported and left alone. --update-anchors
-rewrites the fingerprints of all references; run it only after every row that cites a changed
-place was read again.
+file where both the cited text and its surroundings (CONTEXT lines before and after) are now
+(lines inserted or removed above it). The surroundings matter: when a check line is changed,
+an identical line elsewhere (the same check for another case) must not take its place. A
+reference whose text changed, whose surroundings changed, or whose text is not unique is
+reported and left alone. --update-anchors rewrites the fingerprints of all references; run it
+only after every row that cites a changed place was read again.
 
 Exit status: 0 all checks hold, 1 a check failed, 2 the configuration is broken.
 Python 3.8 or newer, standard library only.
@@ -160,6 +162,14 @@ def parse_cell(text):
 def fingerprint(lines, a, b):
     text = "\n".join(l.rstrip() for l in lines[a - 1:b])
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+CONTEXT = 2
+
+
+def context_fingerprint(lines, a, b):
+    """Fingerprint of the cited lines with CONTEXT lines before and after (clipped at the ends)."""
+    return fingerprint(lines, max(1, a - CONTEXT), min(len(lines), b + CONTEXT))
 
 
 class Checker:
@@ -387,12 +397,14 @@ class Checker:
 
     def check_anchors(self, rel, text, relocate, update):
         m = ANCHORS_RE.search(text)
-        stored = {}
+        stored, around = {}, {}
         if m:
             for line in m.group(1).strip().split("\n"):
                 parts = line.split()
-                if len(parts) == 2:
+                if len(parts) in (2, 3):
                     stored[parts[0]] = parts[1]
+                    if len(parts) == 3:
+                        around[parts[0]] = parts[2]
                 elif line.strip():
                     self.bad(rel, "anchors comment: bad line %r" % line)
         body = text[:m.start()] if m else text
@@ -411,6 +423,7 @@ class Checker:
             fp = fingerprint(flines, a, b)
             if update:
                 stored[key] = fp
+                around[key] = context_fingerprint(flines, a, b)
                 continue
             if key not in stored:
                 self.bad(rel, "%s: no fingerprint in the anchors comment (run --update-anchors "
@@ -422,13 +435,21 @@ class Checker:
                 n = b - a + 1
                 hits = [s for s in range(1, len(flines) - n + 2)
                         if fingerprint(flines, s, s + n - 1) == stored[key]]
-                if len(hits) == 1:
-                    s = hits[0]
+                same = [s for s in hits
+                        if around.get(key) == context_fingerprint(flines, s, s + n - 1)]
+                if len(same) == 1:
+                    s = same[0]
                     new = "%s:%d" % (path, s) + ("-%d" % (s + n - 1) if n > 1 else "")
                     moves[key] = new
                     continue
-                self.bad(rel, "%s: text changed (%s); read the row again" % (
-                    key, "found %d times" % len(hits) if hits else "not found elsewhere"))
+                if same:
+                    why = "found %d times with the same surroundings" % len(same)
+                elif hits:
+                    why = "the same text is at line %s, but its surroundings differ" % (
+                        ", ".join(str(h) for h in hits))
+                else:
+                    why = "not found elsewhere"
+                self.bad(rel, "%s: text changed (%s); read the row again" % (key, why))
                 continue
             if key not in moves:
                 self.bad(rel, "%s: the cited text changed or moved (run --relocate, then read "
@@ -442,17 +463,20 @@ class Checker:
                 return "`%s`" % moves[key] if key in moves else m.group(0)
             body = REF_RE.sub(move, body)
             moved = {k: v for k, v in stored.items() if k not in moves}
+            moved_around = {k: v for k, v in around.items() if k not in moves}
             for old, new in sorted(moves.items()):
                 moved[new] = stored[old]
+                moved_around[new] = around[old]
                 print("moved %s -> %s" % (old, new))
-            stored = moved
+            stored, around = moved, moved_around
             changed = True
         if update or moves:
             used = set()
             for token, path, a, b in self.repo_refs(body):
                 used.add("%s:%d" % (path, a) + ("-%d" % b if b != a else ""))
             block = "<!-- anchors v1\n" + "".join(
-                "%s %s\n" % (k, stored[k]) for k in sorted(used) if k in stored) + "-->\n"
+                "%s %s%s\n" % (k, stored[k], " " + around[k] if k in around else "")
+                for k in sorted(used) if k in stored) + "-->\n"
             new_text = body.rstrip("\n") + "\n\n" + block
             changed = changed or new_text != text
             return new_text, changed

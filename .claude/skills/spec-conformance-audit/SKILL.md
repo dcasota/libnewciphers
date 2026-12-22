@@ -32,7 +32,10 @@ Exit status 1 lists the problems, one per line; 2 means `reference/spec-map.json
 When cited lines changed (`fingerprint changed` or `line ... beyond the end`):
 
 1. `--relocate` follows lines that only moved (lines inserted or removed above them) and
-   rewrites the references; it leaves alone a reference whose text changed or is not unique.
+   rewrites the references; it leaves alone a reference whose text changed, whose surrounding
+   lines changed, or whose text is not unique. Lines it leaves alone may still only have moved:
+   find the new line in the diff (`git diff` of the file), not by searching for the text,
+   which can find the same check made for another case.
 2. For every reference still reported, read the row again against the new code. Correct the
    reference, the status, the verdict and the finding section if needed.
 3. Only then `--update-anchors`, and run the check once more without options.
