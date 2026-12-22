@@ -111,9 +111,12 @@ Read every candidate subject and file list, and the subjects of the dropped comm
   (`gh api repos/<owner>/<repo>/security-advisories`, or the REST endpoint), and for OpenSSL
   the vulnerabilities page `https://openssl-library.org/news/vulnerabilities/`: every
   advisory published since the previous review gets a verdict, also one whose fix is not on the
-  default branch (fixes on release branches only are otherwise invisible to `collect`).
+  default branch (fixes on release branches only are otherwise invisible to `collect`). Find
+  the fix commit with `git --git-dir <clone> log --all --format='%h %cs %s' --grep=<term>`
+  (the clone holds every branch); it may lie inside an earlier, already reviewed range, because
+  advisories are often published after the fix is merged.
 - For a reference upstream with an integration (OpenSSL, rustls): new releases against the
-  tested versions in `tested_source` (an untested new release is an interoperability item).
+  tested versions in `tested_sources` (an untested new release is an interoperability item).
 - Drafts: a newer revision than `rev` is a finding; read the diff between the revisions
   (`https://author-tools.ietf.org/iddiff?url1=<draft>-<rev>&url2=<draft>-<new>`) for changes
   to wire formats, labels, test vectors and normative statements on inputs.
