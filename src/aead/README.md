@@ -147,8 +147,10 @@ of a few vector operations per backend (`aead_hw.h`, section "common to both bac
   blocks are multiplied by H^8 .. H^1, the eight unreduced 255-bit products are added, and
   there is one reduction per eight blocks (`Y' = (Y ^ X_1) H^8 ^ X_2 H^7 ^ ... ^ X_8 H`); a last
   group of 1 .. 7 blocks uses H^n .. H^1 the same way. An input (IV, AAD or ciphertext) of fewer
-  than eight blocks is multiplied by H one block at a time, so that short messages do not pay
-  for the table. Byte reversal with SSE2 shuffles (no SSSE3 `PSHUFB`) and `REV64` on AArch64.
+  than eight blocks goes through the previous scalar code, one block at a time
+  (`aead_hw_ghash_blocks`), so that short messages do not pay for the table (a first version
+  with a vector multiplication per block made 64-byte messages 5 to 22 % slower on the release
+  runners). Byte reversal with SSE2 shuffles (no SSSE3 `PSHUFB`) and `REV64` on AArch64.
 - **Precomputed table**: H^1 .. H^8 and, for each, the XOR of its two halves (the second
   Karatsuba operand): 16 x 16 bytes = **256 bytes** (`AEAD_HW_HTAB_BYTES`) in the GCM state of
   one call, on the stack. It is computed from H (7 multiplications) the first time an input of
@@ -172,9 +174,9 @@ of a few vector operations per backend (`aead_hw.h`, section "common to both bac
   written, as on the portable path.
 
 The previous hardware code stays in the source as a test reference: the one-block GHASH
-(`NC_AEAD_GHASH_HW` of `nc_aead_internal_ghash`) and the GCTR that built counter blocks in
-memory (`nc_aead_internal_gcm_hw_ref`, AES-GCM encryption). Neither is on the path of a public
-function.
+(`NC_AEAD_GHASH_HW` of `nc_aead_internal_ghash`; it also still hashes the inputs shorter than
+eight blocks) and the GCTR that built counter blocks in memory (`nc_aead_internal_gcm_hw_ref`,
+AES-GCM encryption, used by no public function).
 
 Test-only selector (private header `nc_aead_internal.h`, not installed):
 `nc_aead_internal_set_backend(NC_AEAD_BACKEND_PORTABLE | _HW | _AUTO)`. It can only choose
@@ -277,6 +279,38 @@ Verification status:
 
 ## Speed
 
+### Hardware AES-GCM after the aggregated GHASH (2026-12-22)
+
+`test_aead speed` (ctest `aead_speed`) in the release dry run 50998932951 on GitHub's runners,
+release compiler (zig 0.17.1 = clang 22.1), each line 0.25 s, the new code and the previous
+hardware code (`nc_aead_internal_gcm_hw_ref`, raw one-block GHASH) one after the other in the
+same process. MB/s now / before, and the ratio:
+
+| Runner | AES-128-GCM enc 64 KiB | AES-256-GCM enc 64 KiB | AES-256-GCM dec 64 KiB | AAD only 64 KiB | raw GHASH 64 KiB |
+|---|---|---|---|---|---|
+| linux-x86_64 | 3816 / 1069 (3.6x) | 3273 / 1005 (3.3x) | 3020 / 1324 (2.3x) | 7262 / 2028 (3.6x) | 8082 / 2088 (3.9x) |
+| windows-x86_64 | 3695 / 790 (4.7x) | 2481 / 835 (3.0x) | 3546 / 1276 (2.8x) | 5395 / 1954 (2.8x) | 6498 / 1744 (3.7x) |
+| macos-x86_64 | 2868 / 722 (4.0x) | 2372 / 662 (3.6x) | 2271 / 977 (2.3x) | 5960 / 1668 (3.6x) | 6887 / 1625 (4.2x) |
+| linux-arm64 | 3274 / 782 (4.2x) | 2904 / 746 (3.9x) | 3020 / 1142 (2.6x) | 6846 / 2010 (3.4x) | 7522 / 2060 (3.7x) |
+| windows-arm64 | 3208 / 778 (4.1x) | 2844 / 744 (3.8x) | 2962 / 1135 (2.6x) | 6502 / 1984 (3.3x) | 7695 / 2082 (3.7x) |
+| macos-arm64 | 3599 / 452 (8.0x) | 3089 / 425 (7.3x) | 2399 / 591 (4.1x) | 6013 / 1206 (5.0x) | 6429 / 1172 (5.5x) |
+
+- The previous code had no decryption of its own; the "before" figure of the decryption column
+  is its encryption, which runs the same two passes (GHASH, then counter mode). Decryption gains
+  less than encryption because it keeps two passes over the data (verify before decrypt).
+- Short messages gain little or nothing: every call expands the AES key with the portable
+  schedule (see below), and inputs of fewer than eight blocks are hashed by the previous code.
+  1 KiB messages: 1.35x to 1.58x. 64-byte messages: in this run, with a vector multiplication
+  per block for short inputs, 0.78x to 1.05x; that path was then replaced by the previous
+  scalar code (local measurement after the change: 0.98x; the release runners' numbers for the
+  final code are in the `aead_speed` log of the final dry run, see the pull request).
+- Shared runners, one run each: the numbers move by 10 - 20 % between runs; the ratios are more
+  stable than the absolute values because both versions run back to back.
+- Portable code for scale (same log, AES-256-GCM encryption, 64 KiB): 65 - 101 MB/s, so the
+  hardware backend is now 29x to 38x faster than the portable code there.
+
+### First version (2026-12-19)
+
 `test_aead bench`, GCC 13.2 `-O2`, x86-64, one core of a shared development machine that was
 under load from other builds during the measurement (ChaCha20-Poly1305, whose code did not
 change, measured between 156 and 267 MB/s in different runs, which shows how much the load moves
@@ -298,11 +332,9 @@ AES-256-GCM at 1.2 - 2.2 MB/s and wrapped a key in 250 - 450 us.
 
 Honest remarks:
 
-- The hardware backend is simple, not tuned: GHASH multiplies one block at a time through
-  general-purpose registers and counter blocks are built in memory. Tuned AES-NI GCM code
-  (aggregated reduction over several blocks, vector byte swaps) reaches several GB/s; this one
-  reaches about half a GB/s on the loaded machine. The ARM backend's speed was not measured
-  (emulation only).
+- (Remark of 2026-12-19, superseded by the section above.) The hardware backend was simple,
+  not tuned: GHASH multiplied one block at a time through general-purpose registers and counter
+  blocks were built in memory; it reached about half a GB/s on the loaded machine.
 - Every call expands the AES key with the portable schedule, which the hardware backends also
   use (roughly 2 - 3 us, estimated from the key-wrap figures). That dominates key wrapping with AES-NI and costs more than half of the
   throughput on 1 KiB messages. A key-context API would remove it.
