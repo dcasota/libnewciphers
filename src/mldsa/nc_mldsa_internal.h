@@ -43,6 +43,16 @@
 #include <stdint.h>
 #include "nc_cpu.h"
 
+/* Everything declared below is shared between the files of libnc_mldsa.a and the test programs,
+ * not part of the API.  It is kept out of the dynamic symbol table of a shared library built
+ * from the static one (NC_BUILD_SHARED, the Python native library) where the object format
+ * allows it (ELF, Mach-O); COFF has no such attribute.  The assembly routines are hidden in
+ * nc_mldsa_native_asm.S. */
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__ELF__) || defined(__APPLE__))
+#define NC_MLDSA_HIDE_INTERNAL 1
+#pragma GCC visibility push(hidden)
+#endif
+
 /* ---- what the native build needs from the processor ---------------------------------------
  * Every instruction-set extension the imported assembly uses (counted in the .S files):
  *   x86-64   AVX2 (all arithmetic and the 4-way Keccak; AVX2 implies the AVX state check of
@@ -113,5 +123,9 @@ NC_MLDSA_NATIVE_DECL(44)
 NC_MLDSA_NATIVE_DECL(65)
 NC_MLDSA_NATIVE_DECL(87)
 #endif /* NC_MLDSA_HAVE_NATIVE */
+
+#if defined(NC_MLDSA_HIDE_INTERNAL)
+#pragma GCC visibility pop
+#endif
 #endif /* !__ASSEMBLER__ */
 #endif /* NC_MLDSA_INTERNAL_H */
