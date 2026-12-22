@@ -47,34 +47,11 @@ static int secp384r1mlkem1024_check_pk(const uint8_t *pk)
     return nc_mlkem_1024_check_pk(pk + NC_ECDH_P384_PUBLICKEYBYTES);
 }
 
-/* ---- the table (order = NCPROV_ALL_LIST) -------------------------------------------------
- *
- * "cat" is the NIST post-quantum security category (1 .. 5) that the key parameter
- * "security-category" reports (OpenSSL >= 3.6). Where each value is from:
- *   ML-KEM-512 / -768 / -1024: 1 / 3 / 5. FIPS 203, Section 8 ("ML-KEM-512 is claimed to be in
- *     security category 1, ML-KEM-768 ... 3, and ML-KEM-1024 ... 5").
- *   ML-DSA-44 / -65 / -87: 2 / 3 / 5. FIPS 204, Section 4, Table 1, "Claimed security
- *     strength".
- *   SLH-DSA: 1 for the 128s / 128f sets, 3 for 192s / 192f, 5 for 256s / 256f. FIPS 205,
- *     Section 11, Table 2, column "security category".
- *   HQC-1 / -3 / -5: 1 / 3 / 5. HQC specification, version 5.1 (2026/11/09,
- *     hqc_specifications_v5.1.pdf on pqc-hqc.org), Section 4.1, Table 8 "Parameter sets for
- *     HQC", column "Security": NIST-1 / NIST-3 / NIST-5. Not a final standard: FIPS 207 is not
- *     published.
- *   X-Wing: 1. draft-connolly-cfrg-xwing-kem-11, Section 1.2: "We aim for "128 bits" security
- *     (NIST PQC level 1)". Where the governing document claims a category, that claim is
- *     reported and not a higher value derived from a component. This is why X-Wing reports 1
- *     while X25519MLKEM768, built from the same two primitives, reports 3 (next entry).
- *   X25519MLKEM768, SecP256r1MLKEM768: 3; SecP384r1MLKEM1024: 5. RFC 10024 defines no
- *     category for the hybrid groups. OpenSSL reports the category of the ML-KEM part for its
- *     own implementation of these groups (providers/implementations/keymgmt/mlx_kmgmt.c);
- *     the same is done here, and the tests compare the two.
- * OpenSSL's convention for keys that are not post-quantum (RSA, EC, X25519, ...) is 0; the
- * provider has no such key type. */
+/* ---- the table (order = NCPROV_ALL_LIST) ------------------------------------------------- */
 
-#define MLKEM(ps, names, sec, cat, k)                                                        \
+#define MLKEM(ps, names, sec, k)                                                             \
     { names, "ML-KEM-" #ps, "libnewciphers ML-KEM-" #ps " (FIPS 203)", NCPROV_KIND_KEM,      \
-      NC_KEYS_ALG_MLKEM_##ps, sec, cat,                                                      \
+      NC_KEYS_ALG_MLKEM_##ps, sec,                                                           \
       NC_MLKEM_##ps##_PUBLICKEYBYTES, NC_MLKEM_##ps##_SECRETKEYBYTES,                        \
       NC_MLKEM_KEYPAIR_SEEDBYTES, NC_MLKEM_##ps##_CIPHERTEXTBYTES, NC_MLKEM_##ps##_BYTES,    \
       1, 384 * (k),                                                                          \
@@ -84,23 +61,23 @@ static int secp384r1mlkem1024_check_pk(const uint8_t *pk)
 
 #define HQC(ps, sec)                                                                         \
     { "HQC-" #ps, "HQC-" #ps, "libnewciphers HQC-" #ps " (round-4 submission, draft FIPS 207)", \
-      NCPROV_KIND_KEM, NC_KEYS_ALG_NONE, sec, ps,                                            \
+      NCPROV_KIND_KEM, NC_KEYS_ALG_NONE, sec,                                                \
       NC_HQC_##ps##_PUBLICKEYBYTES, NC_HQC_##ps##_SECRETKEYBYTES, 0,                         \
       NC_HQC_##ps##_CIPHERTEXTBYTES, NC_HQC_##ps##_BYTES, 0, 0,                              \
       nc_hqc_##ps##_keypair, NULL, NULL, NULL, NULL,                                         \
       nc_hqc_##ps##_encaps, nc_hqc_##ps##_decaps, NULL, NULL, NULL }
 
-#define TLSGROUP(NAME, lname, text, sec, cat)                                                \
+#define TLSGROUP(NAME, lname, text, sec)                                                     \
     { text, text, "libnewciphers " text " (RFC 10024 TLS 1.3 hybrid group)",                 \
-      NCPROV_KIND_KEM, NC_KEYS_ALG_NONE, sec, cat,                                           \
+      NCPROV_KIND_KEM, NC_KEYS_ALG_NONE, sec,                                                \
       NC_HYBRID_##NAME##_PUBLICKEYBYTES, NC_HYBRID_##NAME##_SECRETKEYBYTES, 0,               \
       NC_HYBRID_##NAME##_CIPHERTEXTBYTES, NC_HYBRID_##NAME##_BYTES, 0, 0,                    \
       nc_hybrid_##lname##_keypair, NULL, NULL, lname##_check_pk, NULL,                       \
       nc_hybrid_##lname##_encaps, nc_hybrid_##lname##_decaps, NULL, NULL, NULL }
 
-#define MLDSA(ps, names, sec, cat)                                                           \
+#define MLDSA(ps, names, sec)                                                                \
     { names, "ML-DSA-" #ps, "libnewciphers ML-DSA-" #ps " (FIPS 204)", NCPROV_KIND_SIG,      \
-      NC_KEYS_ALG_MLDSA_##ps, sec, cat,                                                      \
+      NC_KEYS_ALG_MLDSA_##ps, sec,                                                           \
       NC_MLDSA_##ps##_PUBLICKEYBYTES, NC_MLDSA_##ps##_SECRETKEYBYTES, NC_MLDSA_SEEDBYTES,    \
       NC_MLDSA_##ps##_BYTES, 0, 0, 0,                                                        \
       nc_mldsa_##ps##_keypair, nc_mldsa_##ps##_keypair_internal, nc_mldsa_##ps##_pk_from_sk, \
@@ -108,10 +85,9 @@ static int secp384r1mlkem1024_check_pk(const uint8_t *pk)
       nc_mldsa_##ps##_sign_ctx, nc_mldsa_##ps##_sign_ctx_deterministic,                      \
       nc_mldsa_##ps##_verify_ctx }
 
-/* SLH-DSA: security bits 128 / 192 / 256 <-> category 1 / 3 / 5 */
 #define SLHDSA(PS, ps, text, names, sec)                                                     \
     { names, text, "libnewciphers " text " (FIPS 205)", NCPROV_KIND_SIG,                     \
-      NC_KEYS_ALG_SLHDSA_##PS, sec, (sec) == 128 ? 1 : (sec) == 192 ? 3 : 5,                 \
+      NC_KEYS_ALG_SLHDSA_##PS, sec,                                                          \
       NC_SLHDSA_##PS##_PUBLICKEYBYTES, NC_SLHDSA_##PS##_SECRETKEYBYTES, 0,                   \
       NC_SLHDSA_##PS##_BYTES, 0, 1, 2 * NC_SLHDSA_##PS##_N,                                  \
       nc_slhdsa_##ps##_keypair, NULL, NULL, NULL, NULL, NULL, NULL,                          \
@@ -119,25 +95,25 @@ static int secp384r1mlkem1024_check_pk(const uint8_t *pk)
       nc_slhdsa_##ps##_verify_ctx }
 
 const NCPROV_ALG ncprov_algs[NCPROV_ALG_COUNT] = {
-    /* 0 */ MLKEM(512, "ML-KEM-512:MLKEM512:id-alg-ml-kem-512:2.16.840.1.101.3.4.4.1", 128, 1, 2),
-    /* 1 */ MLKEM(768, "ML-KEM-768:MLKEM768:id-alg-ml-kem-768:2.16.840.1.101.3.4.4.2", 192, 3, 3),
-    /* 2 */ MLKEM(1024, "ML-KEM-1024:MLKEM1024:id-alg-ml-kem-1024:2.16.840.1.101.3.4.4.3", 256, 5, 4),
+    /* 0 */ MLKEM(512, "ML-KEM-512:MLKEM512:id-alg-ml-kem-512:2.16.840.1.101.3.4.4.1", 128, 2),
+    /* 1 */ MLKEM(768, "ML-KEM-768:MLKEM768:id-alg-ml-kem-768:2.16.840.1.101.3.4.4.2", 192, 3),
+    /* 2 */ MLKEM(1024, "ML-KEM-1024:MLKEM1024:id-alg-ml-kem-1024:2.16.840.1.101.3.4.4.3", 256, 4),
     /* 3 */ HQC(1, 128),
     /* 4 */ HQC(3, 192),
     /* 5 */ HQC(5, 256),
     /* 6 */ { "X-Wing", "X-Wing",
               "libnewciphers X-Wing (PROVISIONAL: draft-connolly-cfrg-xwing-kem-11)",
-              NCPROV_KIND_KEM, NC_KEYS_ALG_NONE, 128, 1,
+              NCPROV_KIND_KEM, NC_KEYS_ALG_NONE, 128,
               NC_HYBRID_XWING_PUBLICKEYBYTES, NC_HYBRID_XWING_SECRETKEYBYTES, 0,
               NC_HYBRID_XWING_CIPHERTEXTBYTES, NC_HYBRID_XWING_BYTES, 0, 0,
               nc_hybrid_xwing_keypair, NULL, xwing_pk_from_sk, xwing_check_pk, NULL,
               nc_hybrid_xwing_encaps, nc_hybrid_xwing_decaps, NULL, NULL, NULL },
-    /* 7 */ TLSGROUP(X25519MLKEM768, x25519mlkem768, "X25519MLKEM768", 192, 3),
-    /* 8 */ TLSGROUP(SECP256R1MLKEM768, secp256r1mlkem768, "SecP256r1MLKEM768", 192, 3),
-    /* 9 */ TLSGROUP(SECP384R1MLKEM1024, secp384r1mlkem1024, "SecP384r1MLKEM1024", 256, 5),
-    /* 10 */ MLDSA(44, "ML-DSA-44:MLDSA44:2.16.840.1.101.3.4.3.17:id-ml-dsa-44", 128, 2),
-    /* 11 */ MLDSA(65, "ML-DSA-65:MLDSA65:2.16.840.1.101.3.4.3.18:id-ml-dsa-65", 192, 3),
-    /* 12 */ MLDSA(87, "ML-DSA-87:MLDSA87:2.16.840.1.101.3.4.3.19:id-ml-dsa-87", 256, 5),
+    /* 7 */ TLSGROUP(X25519MLKEM768, x25519mlkem768, "X25519MLKEM768", 192),
+    /* 8 */ TLSGROUP(SECP256R1MLKEM768, secp256r1mlkem768, "SecP256r1MLKEM768", 192),
+    /* 9 */ TLSGROUP(SECP384R1MLKEM1024, secp384r1mlkem1024, "SecP384r1MLKEM1024", 256),
+    /* 10 */ MLDSA(44, "ML-DSA-44:MLDSA44:2.16.840.1.101.3.4.3.17:id-ml-dsa-44", 128),
+    /* 11 */ MLDSA(65, "ML-DSA-65:MLDSA65:2.16.840.1.101.3.4.3.18:id-ml-dsa-65", 192),
+    /* 12 */ MLDSA(87, "ML-DSA-87:MLDSA87:2.16.840.1.101.3.4.3.19:id-ml-dsa-87", 256),
     /* 13 */ SLHDSA(SHA2_128S, sha2_128s, "SLH-DSA-SHA2-128s",
                     "SLH-DSA-SHA2-128s:id-slh-dsa-sha2-128s:2.16.840.1.101.3.4.3.20", 128),
     /* 14 */ SLHDSA(SHA2_128F, sha2_128f, "SLH-DSA-SHA2-128f",
@@ -233,33 +209,12 @@ void ncprov_key_free(NCPROV_KEY *key)
     OPENSSL_free(key);
 }
 
-/* ---- immutability ----
- * A key object is written once. As soon as it holds a public or a private key, nothing in it
- * is replaced, freed or added any more: operation contexts and other threads hold references
- * to the same object and read key->pk / key->sk without a lock. A later call that brings
- * exactly the material that is already there succeeds and writes nothing; every other call
- * fails. (An empty key that is still being filled must not be shared between threads; libssl
- * and the EVP layer do not do that.) */
-static int key_is_set(const NCPROV_KEY *key)
-{
-    return key->pk != NULL || key->sk != NULL;
-}
-
-static int key_immutable(void)
-{
-    ERR_raise_data(ERR_LIB_PROV, NCPROV_R_KEY_IMMUTABLE,
-                   "ncprovider: keys are immutable once key material has been set");
-    return 0;
-}
-
 int ncprov_key_generate(NCPROV_KEY *key, const uint8_t *seed_in)
 {
     const NCPROV_ALG *alg = key->alg;
     uint8_t *pk = NULL, *sk = NULL, *seed = NULL;
     int rc;
 
-    if (key_is_set(key))
-        return key_immutable();
     pk = OPENSSL_malloc(alg->pk_len);
     sk = OPENSSL_secure_malloc(alg->sk_len);
     if (pk == NULL || sk == NULL)
@@ -283,6 +238,7 @@ int ncprov_key_generate(NCPROV_KEY *key, const uint8_t *seed_in)
         ERR_raise(ERR_LIB_PROV, PROV_R_FAILED_TO_GENERATE_KEY);
         goto err;
     }
+    key_clear(key);
     key->pk = pk;
     key->sk = sk;
     key->seed = seed;
@@ -304,21 +260,22 @@ int ncprov_key_set_public(NCPROV_KEY *key, const uint8_t *pk, size_t pklen)
         ERR_raise(ERR_LIB_PROV, PROV_R_INVALID_KEY_LENGTH);
         return 0;
     }
-    if (key_is_set(key)) {
-        /* Only the value that is already there is accepted; it is compared in place and
-         * nothing is written, freed or allocated. A private key without a public key does
-         * not get one afterwards either. */
-        if (key->pk != NULL && CRYPTO_memcmp(key->pk, pk, pklen) == 0)
-            return 1;
-        return key_immutable();
-    }
     if (alg->check_pk != NULL && alg->check_pk(pk) != 0) {
         ERR_raise(ERR_LIB_PROV, PROV_R_INVALID_KEY);
         return 0;
     }
+    if (key->sk != NULL) {
+        /* a key pair is immutable: the public key must be the one that is already there */
+        if (key->pk == NULL || CRYPTO_memcmp(key->pk, pk, pklen) != 0) {
+            ERR_raise(ERR_LIB_PROV, PROV_R_INVALID_KEY);
+            return 0;
+        }
+        return 1;
+    }
     copy = OPENSSL_memdup(pk, pklen);
     if (copy == NULL)
         return 0;
+    OPENSSL_free(key->pk);
     key->pk = copy;
     return 1;
 }
@@ -341,9 +298,6 @@ int ncprov_key_set_private(NCPROV_KEY *key, const uint8_t *seed, size_t seedlen,
         ERR_raise(ERR_LIB_PROV, PROV_R_INVALID_KEY_LENGTH);
         return 0;
     }
-    /* A public key does not get a private key afterwards. */
-    if (key->sk == NULL && key->pk != NULL)
-        return key_immutable();
     pk = OPENSSL_zalloc(alg->pk_len);
     sk = OPENSSL_secure_malloc(alg->sk_len);
     if (pk == NULL || sk == NULL)
@@ -384,22 +338,7 @@ int ncprov_key_set_private(NCPROV_KEY *key, const uint8_t *seed, size_t seedlen,
             have_pk = 1;
         }
     }
-    if (key->sk != NULL) {
-        /* The key already has a private key: the call succeeds only if every part it brings
-         * (private key, public key, seed) is present in the key with the same value. The
-         * comparisons are constant-time, their verdict is public. The key is only read. */
-        int same = CRYPTO_memcmp(key->sk, sk, alg->sk_len) == 0;
-
-        if (have_pk)
-            same = same && key->pk != NULL && CRYPTO_memcmp(key->pk, pk, alg->pk_len) == 0;
-        if (sd != NULL)
-            same = same && key->seed != NULL
-                   && CRYPTO_memcmp(key->seed, sd, alg->seed_len) == 0;
-        OPENSSL_free(pk);
-        OPENSSL_secure_clear_free(sk, alg->sk_len);
-        OPENSSL_secure_clear_free(sd, alg->seed_len);
-        return same ? 1 : key_immutable();
-    }
+    key_clear(key);
     if (have_pk) {
         key->pk = pk;
     } else {
