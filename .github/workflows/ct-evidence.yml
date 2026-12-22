@@ -220,10 +220,10 @@ jobs:
             size b/ct_check | tail -n 1
             echo '```'
             echo
-            echo "What ct_check printed about the implementation a target ran (FAEST, ML-KEM, ML-DSA):"
+            echo "What ct_check printed about the implementation a target ran (FAEST, ML-KEM, ML-DSA, SHA-256 compression):"
             echo
             echo '```'
-            grep -HE '^\[ct\] (FAEST implementation|nc_mlkem build|ML-DSA build):' ctlogs/*.log | sed 's|^ctlogs/||; s|\.log:\[ct\] |: |' || true
+            grep -HE '^\[ct\] (FAEST implementation|nc_mlkem build|ML-DSA build|nc_hash SHA-256 compression):' ctlogs/*.log | sed 's|^ctlogs/||; s|\.log:\[ct\] |: |' || true
             echo '```'
             echo
             python3 tools/ct/ct_results.py
@@ -292,8 +292,9 @@ jobs:
       # their null controls; the SHA-256 targets of the hardware compression and their portable
       # counterparts (hash_sha256 and kdf_hmac_sha256_hw were flagged in the unprimed pass on
       # windows-x86_64 in run 51061544721; kdf_hkdf_sha256_null is the null control of the
-      # nc_kdf ones). Their sample divisors are small, so a high level costs seconds
-      # to a few minutes each.
+      # nc_kdf ones); and SLH-DSA-SHA2-128f signing on the portable and on the hardware SHA-256
+      # compression (slhdsa_sha2_128f_sign, slhdsa_sha2_128f_sign_hw). Their sample divisors are
+      # small (200 for the SLH-DSA ones), so a high level costs seconds to a few minutes each.
       FOCUS: >-
         mlkem_768_decaps_null mlkem_1024_decaps_null uov_ip_sign_null
         mlkem_768_decaps mlkem_768_decaps_valid mlkem_768_decaps_reject mlkem_768_decaps_secret
@@ -315,6 +316,7 @@ jobs:
         aead_aes_gcm_encrypt aead_aes_gcm_decrypt aead_aes_gcm_reject
         aead_chacha20_poly1305_encrypt aead_aes_kw_wrap kdf_hkdf_sha256
         hash_sha256 hash_sha256_hw kdf_hmac_sha256 kdf_hmac_sha256_hw kdf_hkdf_sha256_hw
+        slhdsa_sha2_128f_sign slhdsa_sha2_128f_sign_hw
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
