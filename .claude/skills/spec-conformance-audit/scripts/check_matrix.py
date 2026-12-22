@@ -434,10 +434,18 @@ class Checker:
                 self.bad(rel, "%s: the cited text changed or moved (run --relocate, then read "
                               "the row again)" % key)
         if moves:
-            for old, new in moves.items():
-                body = body.replace("`%s`" % old, "`%s`" % new)
-                stored[new] = stored.pop(old)
+            # One pass over the text: a reference that moved to the old place of another one
+            # must not be moved again (611 -> 614 while 614 -> 617).
+            def move(m):
+                a, b = int(m.group(2)), int(m.group(3) or m.group(2))
+                key = "%s:%d" % (m.group(1), a) + ("-%d" % b if b != a else "")
+                return "`%s`" % moves[key] if key in moves else m.group(0)
+            body = REF_RE.sub(move, body)
+            moved = {k: v for k, v in stored.items() if k not in moves}
+            for old, new in sorted(moves.items()):
+                moved[new] = stored[old]
                 print("moved %s -> %s" % (old, new))
+            stored = moved
             changed = True
         if update or moves:
             used = set()
