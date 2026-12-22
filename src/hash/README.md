@@ -192,7 +192,8 @@ trimming rule):
   wrong result).
 - `hash_hw_disasm`: machine-code audit of the hardware compression in `libnc_hash.a`
   (`tools/ct/disasm_audit.py`, see "Constant time"). Registered for GCC and clang builds for
-  x86-64 and AArch64 when Python 3 and llvm-objdump or objdump are found;
+  x86-64 and AArch64 when Python 3 and llvm-objdump or objdump are found, not in sanitizer
+  builds (their instrumentation is not the code of a normal build);
   `-DNC_HASH_REQUIRE_DISASM_AUDIT=ON` (set by CI and the release build) makes their absence an
   error.
 
