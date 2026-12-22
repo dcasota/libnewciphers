@@ -290,7 +290,12 @@ impl Group {
         }
     }
 
-    fn keypair_from(&self, kem_coins: &[u8; 64], ec_pk: &[u8], ec_sk: &[u8]) -> Result<(Vec<u8>, Vec<u8>), NcError> {
+    fn keypair_from(
+        &self,
+        kem_coins: &[u8; 64],
+        ec_pk: &[u8],
+        ec_sk: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), NcError> {
         let (ek, mut dk) = (self.kem_keypair_derand)(kem_coins).map_err(|_| NcError::Internal)?;
         let out = (self.join(ec_pk, &ek), self.join(ec_sk, &dk));
         memzero(&mut dk);
@@ -398,7 +403,11 @@ impl Group {
         }
     }
 
-    fn encaps_derand(&self, client_share: &[u8], coins: &[u8]) -> Result<(Vec<u8>, Vec<u8>), NcError> {
+    fn encaps_derand(
+        &self,
+        client_share: &[u8],
+        coins: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), NcError> {
         if coins.len() != 32 + self.ec_sk {
             return Err(NcError::InvalidLength);
         }
@@ -555,7 +564,10 @@ macro_rules! tls_group_module {
             }
 
             /// Server, from caller-supplied coins (see [`ENCAPS_SEEDBYTES`]).
-            pub fn encaps_derand(client_share: &[u8], coins: &[u8]) -> Result<(Vec<u8>, Vec<u8>), NcError> {
+            pub fn encaps_derand(
+                client_share: &[u8],
+                coins: &[u8],
+            ) -> Result<(Vec<u8>, Vec<u8>), NcError> {
                 G.encaps_derand(client_share, coins)
             }
 

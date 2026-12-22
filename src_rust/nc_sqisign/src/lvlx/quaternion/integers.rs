@@ -1,7 +1,7 @@
 //! Higher-level integer helpers (C: `integers.c`).
 
-use super::*;
 use super::super::params::QUAT_primality_num_iter;
+use super::*;
 
 /// C `ibz_sum_two_squares`.
 pub fn ibz_sum_two_squares(sum: &mut Ibz, a: &Ibz, b: &Ibz) {
@@ -28,7 +28,8 @@ pub fn ibz_rounded_div(q: &mut Ibz, a: &Ibz, b: &Ibz) {
     ibz_abs(&mut r, &t);
     let t = r;
     ibz_add(&mut r, &t, &t);
-    let s = (1 - 2 * ((ibz_cmp(&sign_q, &IBZ_CONST_ZERO) < 0) as i64)) * ((ibz_cmp(&r, &abs_b) > 0) as i64);
+    let s = (1 - 2 * ((ibz_cmp(&sign_q, &IBZ_CONST_ZERO) < 0) as i64))
+        * ((ibz_cmp(&r, &abs_b) > 0) as i64);
     ibz_set(&mut sign_q, s, 2);
     qb_add_to(q, &sign_q);
 }

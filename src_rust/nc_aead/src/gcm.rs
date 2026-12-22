@@ -47,7 +47,11 @@ impl Gcm {
     /// Y <- (Y ^ X) * H.
     fn ghash_block(&mut self, blk: &[u8]) {
         let x = [self.y[0] ^ be64(&blk[..8]), self.y[1] ^ be64(&blk[8..16])];
-        self.y = if cfg!(feature = "ghash-bitwise") { gf_mul_bitwise(&x, &self.h) } else { gf_mul_ctmul(&x, &self.h) };
+        self.y = if cfg!(feature = "ghash-bitwise") {
+            gf_mul_bitwise(&x, &self.h)
+        } else {
+            gf_mul_ctmul(&x, &self.h)
+        };
     }
 
     /// GHASH over `d`, the last block zero-padded.
@@ -158,7 +162,12 @@ fn bmul64(x: u64, y: u64) -> u64 {
 /// x^128 .. x^255, folded with x^128 = x^7 + x^2 + x + 1 (see `src/aead/aead_ghash.h`).
 fn gf_mul_ctmul(x: &[u64; 2], h: &[u64; 2]) -> [u64; 2] {
     let (a1, a0, b1, b0) = (x[0], x[1], h[0], h[1]);
-    let (a1r, a0r, b1r, b0r) = (a1.reverse_bits(), a0.reverse_bits(), b1.reverse_bits(), b0.reverse_bits());
+    let (a1r, a0r, b1r, b0r) = (
+        a1.reverse_bits(),
+        a0.reverse_bits(),
+        b1.reverse_bits(),
+        b0.reverse_bits(),
+    );
     let l0 = bmul64(a0, b0);
     let l1 = bmul64(a0r, b0r).reverse_bits() >> 1;
     let h0 = bmul64(a1, b1);
@@ -185,7 +194,9 @@ fn be64(b: &[u8]) -> u64 {
 
 /// The length rules of SP 800-38D for one message (public values only).
 fn lengths_ok(ivlen: u64, aadlen: u64, len: u64) -> bool {
-    (1..=AES_GCM_MAX_IV_BYTES).contains(&ivlen) && aadlen <= AES_GCM_MAX_AAD_BYTES && len <= AES_GCM_MAX_PT_BYTES
+    (1..=AES_GCM_MAX_IV_BYTES).contains(&ivlen)
+        && aadlen <= AES_GCM_MAX_AAD_BYTES
+        && len <= AES_GCM_MAX_PT_BYTES
 }
 
 fn taglen_ok(t: usize) -> bool {
@@ -195,7 +206,13 @@ fn taglen_ok(t: usize) -> bool {
 /// Common core, in place. `expect = None`: encrypt `data` and return the full 16-byte tag.
 /// `expect = Some(tag)`: `data` is ciphertext; the tag is verified BEFORE any keystream is
 /// applied, and on a mismatch `data` is left untouched and `VerificationFailed` is returned.
-fn core(key: &[u8], iv: &[u8], aad: &[u8], data: &mut [u8], expect: Option<&[u8]>) -> Result<[u8; 16], NcError> {
+fn core(
+    key: &[u8],
+    iv: &[u8],
+    aad: &[u8],
+    data: &mut [u8],
+    expect: Option<&[u8]>,
+) -> Result<[u8; 16], NcError> {
     if !lengths_ok(iv.len() as u64, aad.len() as u64, data.len() as u64) {
         return Err(NcError::InvalidLength);
     }
@@ -241,7 +258,13 @@ fn core(key: &[u8], iv: &[u8], aad: &[u8], data: &mut [u8], expect: Option<&[u8]
 /// `nc_aead_aes_gcm_encrypt_iv`, in place: encrypts `data` under an IV of any length from
 /// 1 byte and writes `tag.len()` (12..=16) tag bytes. For `iv.len() != 12` the pre-counter block
 /// is derived with GHASH (SP 800-38D section 7.1); use that only for interoperability.
-pub fn aead_aes_gcm_encrypt_iv_in_place(key: &[u8], iv: &[u8], aad: &[u8], data: &mut [u8], tag: &mut [u8]) -> Result<(), NcError> {
+pub fn aead_aes_gcm_encrypt_iv_in_place(
+    key: &[u8],
+    iv: &[u8],
+    aad: &[u8],
+    data: &mut [u8],
+    tag: &mut [u8],
+) -> Result<(), NcError> {
     if !taglen_ok(tag.len()) {
         return Err(NcError::InvalidLength);
     }
@@ -253,8 +276,18 @@ pub fn aead_aes_gcm_encrypt_iv_in_place(key: &[u8], iv: &[u8], aad: &[u8], data:
 
 /// `nc_aead_aes_gcm_decrypt_iv`, in place: verifies `tag` (12..=16 bytes), then decrypts `data`.
 /// On any failure `data` is zeroed.
-pub fn aead_aes_gcm_decrypt_iv_in_place(key: &[u8], iv: &[u8], aad: &[u8], data: &mut [u8], tag: &[u8]) -> Result<(), NcError> {
-    let r = if taglen_ok(tag.len()) { core(key, iv, aad, data, Some(tag)).map(|_| ()) } else { Err(NcError::InvalidLength) };
+pub fn aead_aes_gcm_decrypt_iv_in_place(
+    key: &[u8],
+    iv: &[u8],
+    aad: &[u8],
+    data: &mut [u8],
+    tag: &[u8],
+) -> Result<(), NcError> {
+    let r = if taglen_ok(tag.len()) {
+        core(key, iv, aad, data, Some(tag)).map(|_| ())
+    } else {
+        Err(NcError::InvalidLength)
+    };
     if r.is_err() {
         memzero(data);
     }
@@ -262,7 +295,14 @@ pub fn aead_aes_gcm_decrypt_iv_in_place(key: &[u8], iv: &[u8], aad: &[u8], data:
 }
 
 /// `nc_aead_aes_gcm_encrypt_iv`: `pt` -> `ct` (same length) with an IV of any length.
-pub fn aead_aes_gcm_encrypt_iv(key: &[u8], iv: &[u8], aad: &[u8], pt: &[u8], ct: &mut [u8], tag: &mut [u8]) -> Result<(), NcError> {
+pub fn aead_aes_gcm_encrypt_iv(
+    key: &[u8],
+    iv: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+    ct: &mut [u8],
+    tag: &mut [u8],
+) -> Result<(), NcError> {
     if ct.len() != pt.len() {
         return Err(NcError::InvalidLength);
     }
@@ -275,7 +315,14 @@ pub fn aead_aes_gcm_encrypt_iv(key: &[u8], iv: &[u8], aad: &[u8], pt: &[u8], ct:
 }
 
 /// `nc_aead_aes_gcm_decrypt_iv`: `ct` -> `pt` (same length); `pt` is zeroed on failure.
-pub fn aead_aes_gcm_decrypt_iv(key: &[u8], iv: &[u8], aad: &[u8], ct: &[u8], pt: &mut [u8], tag: &[u8]) -> Result<(), NcError> {
+pub fn aead_aes_gcm_decrypt_iv(
+    key: &[u8],
+    iv: &[u8],
+    aad: &[u8],
+    ct: &[u8],
+    pt: &mut [u8],
+    tag: &[u8],
+) -> Result<(), NcError> {
     if pt.len() != ct.len() {
         memzero(pt);
         return Err(NcError::InvalidLength);
@@ -294,13 +341,27 @@ fn nonce_ok(nonce: &[u8]) -> Result<(), NcError> {
 
 /// `nc_aead_aes_gcm_encrypt`: AES-GCM with a 96-bit nonce. `key.len()` = 16, 24 or 32 selects
 /// AES-128/192/256 (32 is the default); `tag.len()` = 12..=16. The nonce MUST be unique per key.
-pub fn aead_aes_gcm_encrypt(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8], ct: &mut [u8], tag: &mut [u8]) -> Result<(), NcError> {
+pub fn aead_aes_gcm_encrypt(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+    ct: &mut [u8],
+    tag: &mut [u8],
+) -> Result<(), NcError> {
     nonce_ok(nonce)?;
     aead_aes_gcm_encrypt_iv(key, nonce, aad, pt, ct, tag)
 }
 
 /// `nc_aead_aes_gcm_decrypt`: verifies the tag, then decrypts; `pt` is zeroed on failure.
-pub fn aead_aes_gcm_decrypt(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8], pt: &mut [u8], tag: &[u8]) -> Result<(), NcError> {
+pub fn aead_aes_gcm_decrypt(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    ct: &[u8],
+    pt: &mut [u8],
+    tag: &[u8],
+) -> Result<(), NcError> {
     if let Err(e) = nonce_ok(nonce) {
         memzero(pt);
         return Err(e);
@@ -309,13 +370,25 @@ pub fn aead_aes_gcm_decrypt(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8], pt:
 }
 
 /// [`aead_aes_gcm_encrypt`] in place.
-pub fn aead_aes_gcm_encrypt_in_place(key: &[u8], nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &mut [u8]) -> Result<(), NcError> {
+pub fn aead_aes_gcm_encrypt_in_place(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    data: &mut [u8],
+    tag: &mut [u8],
+) -> Result<(), NcError> {
     nonce_ok(nonce)?;
     aead_aes_gcm_encrypt_iv_in_place(key, nonce, aad, data, tag)
 }
 
 /// [`aead_aes_gcm_decrypt`] in place; `data` is zeroed on failure.
-pub fn aead_aes_gcm_decrypt_in_place(key: &[u8], nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &[u8]) -> Result<(), NcError> {
+pub fn aead_aes_gcm_decrypt_in_place(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    data: &mut [u8],
+    tag: &[u8],
+) -> Result<(), NcError> {
     if let Err(e) = nonce_ok(nonce) {
         memzero(data);
         return Err(e);
@@ -324,7 +397,12 @@ pub fn aead_aes_gcm_decrypt_in_place(key: &[u8], nonce: &[u8], aad: &[u8], data:
 }
 
 /// `nc_aead_aes_gcm_seal`: returns `ciphertext || tag` (16-byte tag, 96-bit nonce).
-pub fn aead_aes_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> Result<Vec<u8>, NcError> {
+pub fn aead_aes_gcm_seal(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+) -> Result<Vec<u8>, NcError> {
     nonce_ok(nonce)?;
     let mut out = vec![0u8; pt.len() + AES_GCM_TAGBYTES];
     let (ct, tag) = out.split_at_mut(pt.len());
@@ -338,7 +416,12 @@ pub fn aead_aes_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> Res
 
 /// `nc_aead_aes_gcm_open`: verifies and decrypts `ciphertext || tag`; no plaintext is returned
 /// on failure.
-pub fn aead_aes_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], input: &[u8]) -> Result<Vec<u8>, NcError> {
+pub fn aead_aes_gcm_open(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    input: &[u8],
+) -> Result<Vec<u8>, NcError> {
     nonce_ok(nonce)?;
     if input.len() < AES_GCM_TAGBYTES {
         return Err(NcError::InvalidLength);
@@ -377,7 +460,14 @@ mod tests {
             s ^= s << 17;
             s
         };
-        let special = [0u64, u64::MAX, 1, 1 << 63, 0x8000_0000_0000_0001, 0x5555_5555_5555_5555];
+        let special = [
+            0u64,
+            u64::MAX,
+            1,
+            1 << 63,
+            0x8000_0000_0000_0001,
+            0x5555_5555_5555_5555,
+        ];
         for i in 0..20000usize {
             let mut x = [next(), next()];
             let mut h = [next(), next()];
@@ -385,7 +475,11 @@ mod tests {
                 x = [special[i % 6], special[(i / 6) % 6]];
                 h = [special[(i / 36) % 6], special[(i / 216) % 6]];
             }
-            assert_eq!(gf_mul_ctmul(&x, &h), gf_mul_bitwise(&x, &h), "x = {x:x?}, h = {h:x?}");
+            assert_eq!(
+                gf_mul_ctmul(&x, &h),
+                gf_mul_bitwise(&x, &h),
+                "x = {x:x?}, h = {h:x?}"
+            );
         }
         // H = 1 (the block 80 00 .. 00) is the identity
         let x = [next(), next()];

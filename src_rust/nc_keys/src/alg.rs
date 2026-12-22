@@ -62,18 +62,24 @@ impl Alg {
     /// The table row of this algorithm.
     pub fn info(self) -> &'static AlgInfo {
         // The table is ordered by identifier and contains every variant.
-        let i = ALGS.binary_search_by_key(&self.id(), |a| a.alg.id()).unwrap_or(0);
+        let i = ALGS
+            .binary_search_by_key(&self.id(), |a| a.alg.id())
+            .unwrap_or(0);
         &ALGS[i]
     }
 
     /// Looks an identifier up.
     pub fn from_id(id: u16) -> Option<Alg> {
-        ALGS.binary_search_by_key(&id, |a| a.alg.id()).ok().map(|i| ALGS[i].alg)
+        ALGS.binary_search_by_key(&id, |a| a.alg.id())
+            .ok()
+            .map(|i| ALGS[i].alg)
     }
 
     /// By library name (`"mlkem_768"`) or standard name (`"ML-KEM-768"`), exact match.
     pub fn from_name(name: &str) -> Option<Alg> {
-        ALGS.iter().find(|a| a.name == name || a.std_name == Some(name)).map(|a| a.alg)
+        ALGS.iter()
+            .find(|a| a.name == name || a.std_name == Some(name))
+            .map(|a| a.alg)
     }
 
     /// By the DER content octets of an object identifier (public data).

@@ -45,7 +45,11 @@ pub fn quat_mod_O0(red: &mut QuatAlgElem, x: &QuatAlgElem, r#mod: &Ibz) {
 }
 
 /// C: `quat_represent_integer`.
-pub fn quat_represent_integer(gamma: &mut QuatAlgElem, n_gamma: &Ibz, prng_domain: &mut PrngDomain) -> i32 {
+pub fn quat_represent_integer(
+    gamma: &mut QuatAlgElem,
+    n_gamma: &Ibz,
+    prng_domain: &mut PrngDomain,
+) -> i32 {
     let alg = quatalg_pinfty();
     let mut found: i32 = 0;
     let mut cornacchia_target = QT_IBZ_INIT;
@@ -81,7 +85,8 @@ pub fn quat_represent_integer(gamma: &mut QuatAlgElem, n_gamma: &Ibz, prng_domai
         ibz_set_bound(&mut counter, bit_bound);
 
         // we start by sampling the first coordinate
-        if ibz_rand_interval_with_domain(&mut coeffs.v[2], &IBZ_CONST_ONE, &bound, prng_domain) == 0 {
+        if ibz_rand_interval_with_domain(&mut coeffs.v[2], &IBZ_CONST_ONE, &bound, prng_domain) == 0
+        {
             return found;
         }
         // then, we sample the second coordinate
@@ -100,7 +105,8 @@ pub fn quat_represent_integer(gamma: &mut QuatAlgElem, n_gamma: &Ibz, prng_domai
             continue;
         }
         // sampling the second value
-        if ibz_rand_interval_with_domain(&mut coeffs.v[3], &IBZ_CONST_ONE, &temp, prng_domain) == 0 {
+        if ibz_rand_interval_with_domain(&mut coeffs.v[3], &IBZ_CONST_ONE, &temp, prng_domain) == 0
+        {
             return found;
         }
         // compute cornacchia_target = n_gamma - p * (z^2 + t^2)
@@ -124,7 +130,10 @@ pub fn quat_represent_integer(gamma: &mut QuatAlgElem, n_gamma: &Ibz, prng_domai
 
         if found != 0 {
             for i in 0..2 {
-                ibz_set_bound(&mut coeffs.v[i], (ibz_get_bound(&cornacchia_target) / 2) + 2);
+                ibz_set_bound(
+                    &mut coeffs.v[i],
+                    (ibz_get_bound(&cornacchia_target) / 2) + 2,
+                );
             }
         }
     }

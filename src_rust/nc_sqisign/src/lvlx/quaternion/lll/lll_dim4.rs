@@ -41,7 +41,16 @@ fn set_neg_ratio(out: &mut Ibz, x: &Ibz, r: &Ibz, s2n: i32, max_shift: i32) {
 ///   L[2][0] = -E/(2N), L[2][1] = -Dq/(2N), L[3][0] = -C/(2N), L[3][1] = -B/(2N).
 /// Ainv is initialised to the identity.
 #[allow(clippy::too_many_arguments)]
-fn fp_ldl_init_dual(st: &mut FpLdl, two_n: &Ibz, b: &Ibz, c: &Ibz, dq: &Ibz, e: &Ibz, p: &Ibz, pp: i32) {
+fn fp_ldl_init_dual(
+    st: &mut FpLdl,
+    two_n: &Ibz,
+    b: &Ibz,
+    c: &Ibz,
+    dq: &Ibz,
+    e: &Ibz,
+    p: &Ibz,
+    pp: i32,
+) {
     for i in 0..4 {
         for j in 0..4 {
             ibz_set(&mut st.L[i][j], 0, 2);
@@ -199,7 +208,14 @@ fn fp_update_block(st: &mut FpLdl, k: usize, u: &[[Ibz; 2]; 2], pp: i32) {
 
     // D[k+1] = (old_Dk * old_Dkp1) / g00
     let mut temp_inv = QB_IBZ_ZEROED;
-    ibz_ct_highmul_s(&mut temp_inv, &st.D[k + 1], &inv_g00, -s_g00, FP_E_BITS, FP_E_BITS);
+    ibz_ct_highmul_s(
+        &mut temp_inv,
+        &st.D[k + 1],
+        &inv_g00,
+        -s_g00,
+        FP_E_BITS,
+        FP_E_BITS,
+    );
     let dk = st.D[k];
     ibz_ct_highmul_p(&mut st.D[kp1], &temp_inv, &dk, pp, FP_E_BITS);
 
@@ -590,7 +606,13 @@ fn gen_candidates(
 }
 
 /// Compare-exchange of the bitonic sort (`i < l`).
-fn cex(key: &mut [Ibz; MK_N_TOTAL], tv: &mut [[i8; 4]; MK_N_TOTAL], i: usize, l: usize, ascending: bool) {
+fn cex(
+    key: &mut [Ibz; MK_N_TOTAL],
+    tv: &mut [[i8; 4]; MK_N_TOTAL],
+    i: usize,
+    l: usize,
+    ascending: bool,
+) {
     let lt: u64 = ibz_ct_lt_mask(&key[l], &key[i]); // key[l] < key[i]
     let swap_mask = if ascending { lt } else { !lt };
     debug_assert!(ibz_get_bound(&key[i]) == ibz_get_bound(&key[l]));
@@ -641,7 +663,12 @@ fn select_basis(tout: &mut [[i8; 4]; 4], sorted_t: &[[i8; 4]; MK_N_TOTAL]) {
         let v3 = sorted_t[idx][3] as i32;
 
         // 2x2 minors candidate + row 0
-        let (m1_0, m1_1, m1_2, m1_3) = (tout[0][0] as i32, tout[0][1] as i32, tout[0][2] as i32, tout[0][3] as i32);
+        let (m1_0, m1_1, m1_2, m1_3) = (
+            tout[0][0] as i32,
+            tout[0][1] as i32,
+            tout[0][2] as i32,
+            tout[0][3] as i32,
+        );
         let t01 = m1_0 * v1 - m1_1 * v0;
         let t02 = m1_0 * v2 - m1_2 * v0;
         let t03 = m1_0 * v3 - m1_3 * v0;
@@ -651,7 +678,12 @@ fn select_basis(tout: &mut [[i8; 4]; 4], sorted_t: &[[i8; 4]; MK_N_TOTAL]) {
         let test1 = ((t01 | t02 | t03 | t12 | t13 | t23) != 0) as i32;
 
         // 3x3 minors candidate + rows 0-1
-        let (m2_0, m2_1, m2_2, m2_3) = (tout[1][0] as i32, tout[1][1] as i32, tout[1][2] as i32, tout[1][3] as i32);
+        let (m2_0, m2_1, m2_2, m2_3) = (
+            tout[1][0] as i32,
+            tout[1][1] as i32,
+            tout[1][2] as i32,
+            tout[1][3] as i32,
+        );
         let m01 = m1_0 * m2_1 - m1_1 * m2_0;
         let m02 = m1_0 * m2_2 - m1_2 * m2_0;
         let m03 = m1_0 * m2_3 - m1_3 * m2_0;
@@ -665,7 +697,12 @@ fn select_basis(tout: &mut [[i8; 4]; 4], sorted_t: &[[i8; 4]; MK_N_TOTAL]) {
         let test2 = ((s012 | s013 | s023 | s123) != 0) as i32;
 
         // 4x4 minor = det candidate + rows 0-2
-        let (m3_0, m3_1, m3_2, m3_3) = (tout[2][0] as i32, tout[2][1] as i32, tout[2][2] as i32, tout[2][3] as i32);
+        let (m3_0, m3_1, m3_2, m3_3) = (
+            tout[2][0] as i32,
+            tout[2][1] as i32,
+            tout[2][2] as i32,
+            tout[2][3] as i32,
+        );
         let c012 = m3_0 * m12 - m3_1 * m02 + m3_2 * m01;
         let c013 = m3_0 * m13 - m3_1 * m03 + m3_3 * m01;
         let c023 = m3_0 * m23 - m3_2 * m03 + m3_3 * m02;
@@ -677,8 +714,15 @@ fn select_basis(tout: &mut [[i8; 4]; 4], sorted_t: &[[i8; 4]; MK_N_TOTAL]) {
         let c_eq1 = ct_barrier_i32((slot_count == 1) as i32);
         let c_eq2 = ct_barrier_i32((slot_count == 2) as i32);
         let c_eq3 = ct_barrier_i32((slot_count == 3) as i32);
-        let cur_test =
-            ct_select32(c_eq0, 1, ct_select32(c_eq1, test1, ct_select32(c_eq2, test2, ct_select32(c_eq3, test3, 0))));
+        let cur_test = ct_select32(
+            c_eq0,
+            1,
+            ct_select32(
+                c_eq1,
+                test1,
+                ct_select32(c_eq2, test2, ct_select32(c_eq3, test3, 0)),
+            ),
+        );
         let room = ct_barrier_i32((slot_count < 4) as i32);
         let accept = room & cur_test;
 
@@ -787,7 +831,12 @@ fn ct_minkowski_reduce(out: &mut CtMkResult, st: &FpLdl, pp: i32) {
             for c in 0..4 {
                 let mut term = QB_IBZ_ZEROED;
                 debug_assert!(v[j][c] >= i32::MIN as i64 && v[j][c] <= i32::MAX as i64);
-                ibz_mul_by_int_and_set_bound(&mut term, &st.Ainv[i][c], v[j][c] as i32, MK_ATOTAL_BITS);
+                ibz_mul_by_int_and_set_bound(
+                    &mut term,
+                    &st.Ainv[i][c],
+                    v[j][c] as i32,
+                    MK_ATOTAL_BITS,
+                );
                 qb_add_to(&mut acc, &term);
                 ibz_set_bound_ct(&mut acc, MK_ATOTAL_BITS);
             }
@@ -859,9 +908,16 @@ pub fn quat_lll_dual_reduce_ideal(
     // The transform that will be returned: P * Ainv_total, with the column order reversed.
     let mut aout = [[QB_IBZ_ZEROED; 4]; 4];
 
-    let mut st = FpLdl { D: [QB_IBZ_ZEROED; 4], L: [[QB_IBZ_ZEROED; 4]; 4], Ainv: [[QB_IBZ_ZEROED; 4]; 4] };
-    let mut res =
-        CtMkResult { T: [[0i8; 4]; 4], Ainv_total: [[QB_IBZ_ZEROED; 4]; 4], G: [[QB_IBZ_ZEROED; 4]; 4] };
+    let mut st = FpLdl {
+        D: [QB_IBZ_ZEROED; 4],
+        L: [[QB_IBZ_ZEROED; 4]; 4],
+        Ainv: [[QB_IBZ_ZEROED; 4]; 4],
+    };
+    let mut res = CtMkResult {
+        T: [[0i8; 4]; 4],
+        Ainv_total: [[QB_IBZ_ZEROED; 4]; 4],
+        G: [[QB_IBZ_ZEROED; 4]; 4],
+    };
 
     {
         ibz_copy(&mut e, &hnf.basis.m[0][2]);

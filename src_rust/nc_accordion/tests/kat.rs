@@ -29,19 +29,89 @@ struct Variant {
 
 macro_rules! variant {
     ($name:literal, $keylen:expr, $blk:expr, $enc:ident, $dec:ident, $enc_ip:ident, $dec_ip:ident, $mode:expr, $cap:expr) => {
-        Variant { name: $name, kat: concat!($name, ".txt"), keylen: $keylen, blk: $blk, enc: $enc, dec: $dec,
-                  enc_ip: $enc_ip, dec_ip: $dec_ip, mode: $mode, cap: $cap }
+        Variant {
+            name: $name,
+            kat: concat!($name, ".txt"),
+            keylen: $keylen,
+            blk: $blk,
+            enc: $enc,
+            dec: $dec,
+            enc_ip: $enc_ip,
+            dec_ip: $dec_ip,
+            mode: $mode,
+            cap: $cap,
+        }
     };
 }
 
 fn variants() -> Vec<Variant> {
     vec![
-        variant!("hctr2_aes128", 16, 16, accordion_hctr2_aes128_encrypt, accordion_hctr2_aes128_decrypt, accordion_hctr2_aes128_encrypt_in_place, accordion_hctr2_aes128_decrypt_in_place, Mode::Hctr2Aes128, HCTR2_MAXBYTES),
-        variant!("hctr2_aes192", 24, 16, accordion_hctr2_aes192_encrypt, accordion_hctr2_aes192_decrypt, accordion_hctr2_aes192_encrypt_in_place, accordion_hctr2_aes192_decrypt_in_place, Mode::Hctr2Aes192, HCTR2_MAXBYTES),
-        variant!("hctr2_aes256", 32, 16, accordion_hctr2_aes256_encrypt, accordion_hctr2_aes256_decrypt, accordion_hctr2_aes256_encrypt_in_place, accordion_hctr2_aes256_decrypt_in_place, Mode::Hctr2Aes256, HCTR2_MAXBYTES),
-        variant!("chctr2_aes128", 32, 16, accordion_chctr2_aes128_encrypt, accordion_chctr2_aes128_decrypt, accordion_chctr2_aes128_encrypt_in_place, accordion_chctr2_aes128_decrypt_in_place, Mode::Chctr2Aes128, CHCTR2_MAXBYTES),
-        variant!("chctr2_aes256", 64, 16, accordion_chctr2_aes256_encrypt, accordion_chctr2_aes256_decrypt, accordion_chctr2_aes256_encrypt_in_place, accordion_chctr2_aes256_decrypt_in_place, Mode::Chctr2Aes256, CHCTR2_MAXBYTES),
-        variant!("hctr2_r256", 32, 32, accordion_hctr2_r256_encrypt, accordion_hctr2_r256_decrypt, accordion_hctr2_r256_encrypt_in_place, accordion_hctr2_r256_decrypt_in_place, Mode::Hctr2R256, HCTR2_R256_MAXBYTES),
+        variant!(
+            "hctr2_aes128",
+            16,
+            16,
+            accordion_hctr2_aes128_encrypt,
+            accordion_hctr2_aes128_decrypt,
+            accordion_hctr2_aes128_encrypt_in_place,
+            accordion_hctr2_aes128_decrypt_in_place,
+            Mode::Hctr2Aes128,
+            HCTR2_MAXBYTES
+        ),
+        variant!(
+            "hctr2_aes192",
+            24,
+            16,
+            accordion_hctr2_aes192_encrypt,
+            accordion_hctr2_aes192_decrypt,
+            accordion_hctr2_aes192_encrypt_in_place,
+            accordion_hctr2_aes192_decrypt_in_place,
+            Mode::Hctr2Aes192,
+            HCTR2_MAXBYTES
+        ),
+        variant!(
+            "hctr2_aes256",
+            32,
+            16,
+            accordion_hctr2_aes256_encrypt,
+            accordion_hctr2_aes256_decrypt,
+            accordion_hctr2_aes256_encrypt_in_place,
+            accordion_hctr2_aes256_decrypt_in_place,
+            Mode::Hctr2Aes256,
+            HCTR2_MAXBYTES
+        ),
+        variant!(
+            "chctr2_aes128",
+            32,
+            16,
+            accordion_chctr2_aes128_encrypt,
+            accordion_chctr2_aes128_decrypt,
+            accordion_chctr2_aes128_encrypt_in_place,
+            accordion_chctr2_aes128_decrypt_in_place,
+            Mode::Chctr2Aes128,
+            CHCTR2_MAXBYTES
+        ),
+        variant!(
+            "chctr2_aes256",
+            64,
+            16,
+            accordion_chctr2_aes256_encrypt,
+            accordion_chctr2_aes256_decrypt,
+            accordion_chctr2_aes256_encrypt_in_place,
+            accordion_chctr2_aes256_decrypt_in_place,
+            Mode::Chctr2Aes256,
+            CHCTR2_MAXBYTES
+        ),
+        variant!(
+            "hctr2_r256",
+            32,
+            32,
+            accordion_hctr2_r256_encrypt,
+            accordion_hctr2_r256_decrypt,
+            accordion_hctr2_r256_encrypt_in_place,
+            accordion_hctr2_r256_decrypt_in_place,
+            Mode::Hctr2R256,
+            HCTR2_R256_MAXBYTES
+        ),
     ]
 }
 
@@ -50,12 +120,20 @@ fn variant(name: &str) -> Variant {
 }
 
 fn field(s: &str) -> Vec<u8> {
-    if s == "-" { Vec::new() } else { hex::decode(s) }
+    if s == "-" {
+        Vec::new()
+    } else {
+        hex::decode(s)
+    }
 }
 
 /// Runs every vector of the variant's KAT file; returns the number of vectors.
 fn run_kat(v: &Variant) -> usize {
-    let path = format!("{}/../../tests/kat/accordion/{}", env!("CARGO_MANIFEST_DIR"), v.kat);
+    let path = format!(
+        "{}/../../tests/kat/accordion/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        v.kat
+    );
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot open {path}: {e}"));
     let mut n = 0;
     for line in text.lines() {
@@ -86,8 +164,16 @@ fn run_kat(v: &Variant) -> usize {
 }
 
 fn count_lines(v: &Variant) -> usize {
-    let path = format!("{}/../../tests/kat/accordion/{}", env!("CARGO_MANIFEST_DIR"), v.kat);
-    std::fs::read_to_string(path).unwrap().lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).count()
+    let path = format!(
+        "{}/../../tests/kat/accordion/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        v.kat
+    );
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .count()
 }
 
 struct Rng(u64);
@@ -105,7 +191,9 @@ impl Rng {
 
 /// Every 16-byte chunk of a and b differs; a trailing partial chunk of >= 4 bytes too.
 fn all_blocks_differ(a: &[u8], b: &[u8]) -> bool {
-    a.chunks(16).zip(b.chunks(16)).all(|(x, y)| x.len() < 4 || x != y)
+    a.chunks(16)
+        .zip(b.chunks(16))
+        .all(|(x, y)| x.len() < 4 || x != y)
 }
 
 fn run_props(v: &Variant) {
@@ -113,7 +201,11 @@ fn run_props(v: &Variant) {
     let b = v.blk;
     for it in 0..60 {
         let fixed = [b, b + 1, 2 * b - 1, 2 * b, 2 * b + 1, 4096];
-        let len = if it < 6 { fixed[it] } else { b + rng.next() as usize % (4096 - b + 1) };
+        let len = if it < 6 {
+            fixed[it]
+        } else {
+            b + rng.next() as usize % (4096 - b + 1)
+        };
         let tl = rng.next() as usize % 65;
         let key = rng.buf(v.keylen);
         let mut tw = rng.buf(tl);
@@ -131,14 +223,22 @@ fn run_props(v: &Variant) {
             };
             pt[bit / 8] ^= 1 << (bit % 8);
             (v.enc)(&key, &tw, &pt, &mut ct2).unwrap();
-            assert!(all_blocks_differ(&ct, &ct2), "{} diffusion (plaintext bit {bit}, len {len})", v.name);
+            assert!(
+                all_blocks_differ(&ct, &ct2),
+                "{} diffusion (plaintext bit {bit}, len {len})",
+                v.name
+            );
             pt[bit / 8] ^= 1 << (bit % 8);
         }
         // flip one tweak bit
         if tl > 0 {
             tw[0] ^= 1;
             (v.enc)(&key, &tw, &pt, &mut ct2).unwrap();
-            assert!(all_blocks_differ(&ct, &ct2), "{} diffusion (tweak, len {len})", v.name);
+            assert!(
+                all_blocks_differ(&ct, &ct2),
+                "{} diffusion (tweak, len {len})",
+                v.name
+            );
         }
     }
     // argument checks
@@ -146,16 +246,56 @@ fn run_props(v: &Variant) {
     let pt = rng.buf(64);
     let mut ct = vec![0u8; 64];
     let e = Err(NcError::InvalidLength);
-    assert_eq!((v.enc)(&key, &[], &pt[..b - 1], &mut ct[..b - 1]), e, "{} len B-1 must fail", v.name);
-    assert_eq!((v.dec)(&key, &[], &pt[..b - 1], &mut ct[..b - 1]), e, "{} dec len B-1 must fail", v.name);
-    assert_eq!((v.dec)(&key, &[], &[], &mut []), e, "{} len 0 must fail", v.name);
-    assert_eq!((v.enc_ip)(&key, &[], &mut ct[..b - 1]), e, "{} in-place len B-1 must fail", v.name);
-    assert_eq!((v.enc)(&key, &[], &pt[..b], &mut ct[..b]), Ok(()), "{} len B must succeed", v.name);
-    assert_eq!((v.enc)(&key, &[], &pt, &mut ct[..63]), e, "{} output length mismatch must fail", v.name);
+    assert_eq!(
+        (v.enc)(&key, &[], &pt[..b - 1], &mut ct[..b - 1]),
+        e,
+        "{} len B-1 must fail",
+        v.name
+    );
+    assert_eq!(
+        (v.dec)(&key, &[], &pt[..b - 1], &mut ct[..b - 1]),
+        e,
+        "{} dec len B-1 must fail",
+        v.name
+    );
+    assert_eq!(
+        (v.dec)(&key, &[], &[], &mut []),
+        e,
+        "{} len 0 must fail",
+        v.name
+    );
+    assert_eq!(
+        (v.enc_ip)(&key, &[], &mut ct[..b - 1]),
+        e,
+        "{} in-place len B-1 must fail",
+        v.name
+    );
+    assert_eq!(
+        (v.enc)(&key, &[], &pt[..b], &mut ct[..b]),
+        Ok(()),
+        "{} len B must succeed",
+        v.name
+    );
+    assert_eq!(
+        (v.enc)(&key, &[], &pt, &mut ct[..63]),
+        e,
+        "{} output length mismatch must fail",
+        v.name
+    );
     for bad in [0, v.keylen - 1, v.keylen + 1, 2 * v.keylen] {
         let k = vec![0u8; bad];
-        assert_eq!((v.enc)(&k, &[], &pt, &mut ct), e, "{} keylen {bad} must fail", v.name);
-        assert_eq!((v.dec_ip)(&k, &[], &mut ct), e, "{} dec keylen {bad} must fail", v.name);
+        assert_eq!(
+            (v.enc)(&k, &[], &pt, &mut ct),
+            e,
+            "{} keylen {bad} must fail",
+            v.name
+        );
+        assert_eq!(
+            (v.dec_ip)(&k, &[], &mut ct),
+            e,
+            "{} dec keylen {bad} must fail",
+            v.name
+        );
     }
     // a rejected in-place call leaves the data untouched
     let mut d = pt.clone();
@@ -163,13 +303,33 @@ fn run_props(v: &Variant) {
     assert_eq!(d, pt);
     // caps (public length check that every call runs before it touches a buffer)
     assert_eq!(v.mode.block_and_cap(), (b, v.cap));
-    assert_eq!(check_lengths(v.mode, v.cap, v.cap), Ok(()), "{} len == cap must pass", v.name);
+    assert_eq!(
+        check_lengths(v.mode, v.cap, v.cap),
+        Ok(()),
+        "{} len == cap must pass",
+        v.name
+    );
     assert_eq!(check_lengths(v.mode, b as u64, 0), Ok(()));
     assert_eq!(check_lengths(v.mode, b as u64 - 1, 0), e);
     if v.cap < u64::MAX {
-        assert_eq!(check_lengths(v.mode, v.cap + 1, 0), e, "{} len > cap must fail", v.name);
-        assert_eq!(check_lengths(v.mode, 64, v.cap + 1), e, "{} tweaklen > cap must fail", v.name);
-        assert_eq!(check_lengths(v.mode, u64::MAX, 0), e, "{} len SIZE_MAX must fail", v.name);
+        assert_eq!(
+            check_lengths(v.mode, v.cap + 1, 0),
+            e,
+            "{} len > cap must fail",
+            v.name
+        );
+        assert_eq!(
+            check_lengths(v.mode, 64, v.cap + 1),
+            e,
+            "{} tweaklen > cap must fail",
+            v.name
+        );
+        assert_eq!(
+            check_lengths(v.mode, u64::MAX, 0),
+            e,
+            "{} len SIZE_MAX must fail",
+            v.name
+        );
     }
 }
 
@@ -180,7 +340,11 @@ macro_rules! mode_tests {
             let v = variant($name);
             let n = run_kat(&v);
             assert!(n > 0);
-            assert_eq!(n, count_lines(&v), "every non-comment line must be a vector");
+            assert_eq!(
+                n,
+                count_lines(&v),
+                "every non-comment line must be a vector"
+            );
         }
         #[test]
         fn $props() {
@@ -230,41 +394,83 @@ fn chctr2_cascade_structure() {
 #[test]
 fn lowered_cap_boundaries() {
     let e = Err(NcError::InvalidLength);
-    for (name, cap) in [("hctr2_aes128", 512usize), ("hctr2_aes256", 512), ("chctr2_aes128", 1024), ("chctr2_aes256", 1024), ("hctr2_r256", 1024)] {
+    for (name, cap) in [
+        ("hctr2_aes128", 512usize),
+        ("hctr2_aes256", 512),
+        ("chctr2_aes128", 1024),
+        ("chctr2_aes256", 1024),
+        ("hctr2_r256", 1024),
+    ] {
         let v = variant(name);
         let pt: Vec<u8> = (0..1100usize).map(|i| (i * 7 + 1) as u8).collect();
         let tw: Vec<u8> = (0..1100usize).map(|i| i as u8).collect();
         let key: Vec<u8> = (0..v.keylen).map(|i| (i + 3) as u8).collect();
         let c = cap as u64;
         let mut d = pt[..cap].to_vec();
-        assert_eq!(crypt_with_cap(v.mode, c, &key, &tw[..16], &mut d, false), Ok(()), "{name} len == cap must succeed");
+        assert_eq!(
+            crypt_with_cap(v.mode, c, &key, &tw[..16], &mut d, false),
+            Ok(()),
+            "{name} len == cap must succeed"
+        );
         // the lowered cap changes nothing but the check: same ciphertext as the public function
         let mut reference = vec![0u8; cap];
         (v.enc)(&key, &tw[..16], &pt[..cap], &mut reference).unwrap();
         assert_eq!(d, reference);
-        assert_eq!(crypt_with_cap(v.mode, c, &key, &tw[..16], &mut d, true), Ok(()));
+        assert_eq!(
+            crypt_with_cap(v.mode, c, &key, &tw[..16], &mut d, true),
+            Ok(())
+        );
         assert_eq!(d, &pt[..cap], "{name} len == cap must round-trip");
         let mut d = pt[..cap + 1].to_vec();
-        assert_eq!(crypt_with_cap(v.mode, c, &key, &tw[..16], &mut d, false), e, "{name} len == cap+1 must fail");
-        assert_eq!(crypt_with_cap(v.mode, c, &key, &tw[..16], &mut d, true), e, "{name} dec len == cap+1 must fail");
-        assert_eq!(d, &pt[..cap + 1], "{name}: a rejected call must not modify the data");
+        assert_eq!(
+            crypt_with_cap(v.mode, c, &key, &tw[..16], &mut d, false),
+            e,
+            "{name} len == cap+1 must fail"
+        );
+        assert_eq!(
+            crypt_with_cap(v.mode, c, &key, &tw[..16], &mut d, true),
+            e,
+            "{name} dec len == cap+1 must fail"
+        );
+        assert_eq!(
+            d,
+            &pt[..cap + 1],
+            "{name}: a rejected call must not modify the data"
+        );
         let mut d = pt[..64].to_vec();
-        assert_eq!(crypt_with_cap(v.mode, c, &key, &tw[..cap], &mut d, false), Ok(()), "{name} tweaklen == cap must succeed");
-        assert_eq!(crypt_with_cap(v.mode, c, &key, &tw[..cap + 1], &mut d, false), e, "{name} tweaklen == cap+1 must fail");
+        assert_eq!(
+            crypt_with_cap(v.mode, c, &key, &tw[..cap], &mut d, false),
+            Ok(()),
+            "{name} tweaklen == cap must succeed"
+        );
+        assert_eq!(
+            crypt_with_cap(v.mode, c, &key, &tw[..cap + 1], &mut d, false),
+            e,
+            "{name} tweaklen == cap+1 must fail"
+        );
     }
     // 1000 bytes: above a 512-byte HCTR2 cap, below the 1024-byte CHCTR2 cap -> both inner
     // HCTR2 layers must run under the CHCTR2 cap
     let v = variant("chctr2_aes128");
     let mut d = vec![5u8; 1000];
-    assert_eq!(crypt_with_cap(v.mode, 1024, &[9u8; 32], &[], &mut d, false), Ok(()));
-    assert_eq!(crypt_with_cap(Mode::Hctr2Aes128, 512, &[9u8; 16], &[], &mut d, false), e);
+    assert_eq!(
+        crypt_with_cap(v.mode, 1024, &[9u8; 32], &[], &mut d, false),
+        Ok(())
+    );
+    assert_eq!(
+        crypt_with_cap(Mode::Hctr2Aes128, 512, &[9u8; 16], &[], &mut d, false),
+        e
+    );
 }
 
 /// CHCTR2 known answers published by a third party: jedisct1/rust-hctr2 (crate hctr2-rs),
 /// `src/chctr2.rs`, test `test_chctr2_known_answers` (see the header of the KAT files).
 #[test]
 fn kat_chctr2_third_party() {
-    for (name, file, count) in [("chctr2_aes128", "chctr2_aes128_hctr2rs.txt", 2), ("chctr2_aes256", "chctr2_aes256_hctr2rs.txt", 1)] {
+    for (name, file, count) in [
+        ("chctr2_aes128", "chctr2_aes128_hctr2rs.txt", 2),
+        ("chctr2_aes256", "chctr2_aes256_hctr2rs.txt", 1),
+    ] {
         let mut v = variant(name);
         v.kat = file;
         assert_eq!(run_kat(&v), count, "{file}");

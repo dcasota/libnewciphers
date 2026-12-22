@@ -90,7 +90,12 @@ fn chacha20_stream(key: &[u8], nonce: &[u8], counter: u32, data: &mut [u8]) {
 /// **Misuse risks:** this is encryption WITHOUT authentication (an attacker can flip any
 /// plaintext bit); a (key, nonce, counter) triple used twice reveals the XOR of the two
 /// plaintexts. Use [`aead_chacha20_poly1305_encrypt`] unless a protocol requires the bare stream.
-pub fn aead_chacha20_xor(key: &[u8], nonce: &[u8], counter: u32, data: &mut [u8]) -> Result<(), NcError> {
+pub fn aead_chacha20_xor(
+    key: &[u8],
+    nonce: &[u8],
+    counter: u32,
+    data: &mut [u8],
+) -> Result<(), NcError> {
     if key.len() != 32 || nonce.len() != 12 || !chacha20_len_ok(counter, data.len() as u64) {
         return Err(NcError::InvalidLength);
     }
@@ -119,7 +124,12 @@ impl Poly1305 {
                 (le32(&key[12..]) >> 8) & 0x00f_ffff,
             ],
             h: [0; 5],
-            pad: [le32(&key[16..]), le32(&key[20..]), le32(&key[24..]), le32(&key[28..])],
+            pad: [
+                le32(&key[16..]),
+                le32(&key[20..]),
+                le32(&key[24..]),
+                le32(&key[28..]),
+            ],
         }
     }
 
@@ -219,7 +229,12 @@ impl Poly1305 {
         h3 = (h3 & !mask) | (g3 & mask);
         h4 = (h4 & !mask) | (g4 & mask);
 
-        let mut w = [h0 | (h1 << 26), (h1 >> 6) | (h2 << 20), (h2 >> 12) | (h3 << 14), (h3 >> 18) | (h4 << 8)];
+        let mut w = [
+            h0 | (h1 << 26),
+            (h1 >> 6) | (h2 << 20),
+            (h2 >> 12) | (h3 << 14),
+            (h3 >> 18) | (h4 << 8),
+        ];
         let mut tag = [0u8; 16];
         let mut f = 0u64;
         for i in 0..4 {
@@ -285,7 +300,13 @@ fn chapoly_args_ok(key: &[u8], nonce: &[u8], len: usize, taglen: usize) -> bool 
 
 /// `nc_aead_chacha20_poly1305_encrypt`, in place. `key` 32 bytes, `nonce` 12 bytes, `tag`
 /// 16 bytes. The nonce MUST be unique per key.
-pub fn aead_chacha20_poly1305_encrypt_in_place(key: &[u8], nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &mut [u8]) -> Result<(), NcError> {
+pub fn aead_chacha20_poly1305_encrypt_in_place(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    data: &mut [u8],
+    tag: &mut [u8],
+) -> Result<(), NcError> {
     if !chapoly_args_ok(key, nonce, data.len(), tag.len()) {
         return Err(NcError::InvalidLength);
     }
@@ -296,7 +317,13 @@ pub fn aead_chacha20_poly1305_encrypt_in_place(key: &[u8], nonce: &[u8], aad: &[
 
 /// `nc_aead_chacha20_poly1305_decrypt`, in place: verifies the tag in constant time, then
 /// decrypts. On any failure `data` is zeroed.
-pub fn aead_chacha20_poly1305_decrypt_in_place(key: &[u8], nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &[u8]) -> Result<(), NcError> {
+pub fn aead_chacha20_poly1305_decrypt_in_place(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    data: &mut [u8],
+    tag: &[u8],
+) -> Result<(), NcError> {
     if !chapoly_args_ok(key, nonce, data.len(), tag.len()) {
         memzero(data);
         return Err(NcError::InvalidLength);
@@ -314,7 +341,14 @@ pub fn aead_chacha20_poly1305_decrypt_in_place(key: &[u8], nonce: &[u8], aad: &[
 }
 
 /// `nc_aead_chacha20_poly1305_encrypt`: `pt` -> `ct` (same length) and a 16-byte tag.
-pub fn aead_chacha20_poly1305_encrypt(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8], ct: &mut [u8], tag: &mut [u8]) -> Result<(), NcError> {
+pub fn aead_chacha20_poly1305_encrypt(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+    ct: &mut [u8],
+    tag: &mut [u8],
+) -> Result<(), NcError> {
     if ct.len() != pt.len() || !chapoly_args_ok(key, nonce, pt.len(), tag.len()) {
         return Err(NcError::InvalidLength);
     }
@@ -323,7 +357,14 @@ pub fn aead_chacha20_poly1305_encrypt(key: &[u8], nonce: &[u8], aad: &[u8], pt: 
 }
 
 /// `nc_aead_chacha20_poly1305_decrypt`: `ct` -> `pt` (same length); `pt` is zeroed on failure.
-pub fn aead_chacha20_poly1305_decrypt(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8], pt: &mut [u8], tag: &[u8]) -> Result<(), NcError> {
+pub fn aead_chacha20_poly1305_decrypt(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    ct: &[u8],
+    pt: &mut [u8],
+    tag: &[u8],
+) -> Result<(), NcError> {
     if pt.len() != ct.len() {
         memzero(pt);
         return Err(NcError::InvalidLength);
@@ -333,7 +374,12 @@ pub fn aead_chacha20_poly1305_decrypt(key: &[u8], nonce: &[u8], aad: &[u8], ct: 
 }
 
 /// `nc_aead_chacha20_poly1305_seal`: returns `ciphertext || tag`.
-pub fn aead_chacha20_poly1305_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> Result<Vec<u8>, NcError> {
+pub fn aead_chacha20_poly1305_seal(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+) -> Result<Vec<u8>, NcError> {
     if !chapoly_args_ok(key, nonce, pt.len(), CHACHA20_POLY1305_TAGBYTES) {
         return Err(NcError::InvalidLength);
     }
@@ -346,7 +392,12 @@ pub fn aead_chacha20_poly1305_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u
 
 /// `nc_aead_chacha20_poly1305_open`: verifies and decrypts `ciphertext || tag`; no plaintext is
 /// returned on failure.
-pub fn aead_chacha20_poly1305_open(key: &[u8], nonce: &[u8], aad: &[u8], input: &[u8]) -> Result<Vec<u8>, NcError> {
+pub fn aead_chacha20_poly1305_open(
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    input: &[u8],
+) -> Result<Vec<u8>, NcError> {
     if input.len() < CHACHA20_POLY1305_TAGBYTES {
         return Err(NcError::InvalidLength);
     }

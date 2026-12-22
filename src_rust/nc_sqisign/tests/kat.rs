@@ -26,10 +26,19 @@ pub struct KatVector {
 pub fn parse_rsp(text: &str) -> Vec<KatVector> {
     let mut out: Vec<KatVector> = Vec::new();
     for line in text.lines() {
-        let Some((key, val)) = line.trim().split_once(" = ") else { continue };
+        let Some((key, val)) = line.trim().split_once(" = ") else {
+            continue;
+        };
         let val = val.trim();
         if key == "count" {
-            out.push(KatVector { count: val.parse().expect("count"), seed: vec![], msg: vec![], pk: vec![], sk: vec![], sm: vec![] });
+            out.push(KatVector {
+                count: val.parse().expect("count"),
+                seed: vec![],
+                msg: vec![],
+                pk: vec![],
+                sk: vec![],
+                sm: vec![],
+            });
             continue;
         }
         let cur = out.last_mut().expect("field before the first count line");
@@ -47,7 +56,11 @@ pub fn parse_rsp(text: &str) -> Vec<KatVector> {
 }
 
 pub fn load_kats(file: &str) -> Vec<KatVector> {
-    let path = format!("{}/../../tests/kat/sqisign/{}", env!("CARGO_MANIFEST_DIR"), file);
+    let path = format!(
+        "{}/../../tests/kat/sqisign/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        file
+    );
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
     let v = parse_rsp(&text);
     assert!(!v.is_empty(), "no vectors in {path}");
@@ -56,7 +69,10 @@ pub fn load_kats(file: &str) -> Vec<KatVector> {
 
 /// Number of vectors for the (slow) keygen + sign reproduction: `default`, or all with `NC_FULL_KAT=1`.
 pub fn sign_kat_count(default: usize, available: usize) -> usize {
-    if std::env::var("NC_FULL_KAT").map(|v| v == "1").unwrap_or(false) {
+    if std::env::var("NC_FULL_KAT")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+    {
         available
     } else {
         default.min(available)
@@ -87,7 +103,12 @@ macro_rules! verify_tests {
                     assert_eq!(v.sm.len(), ps::BYTES + v.msg.len());
                     let (sig, msg) = v.sm.split_at(ps::BYTES);
                     assert_eq!(msg, &v.msg[..]);
-                    assert!(ps::verify(sig, msg, &v.pk), "{} count {}: KAT signature rejected", $file, v.count);
+                    assert!(
+                        ps::verify(sig, msg, &v.pk),
+                        "{} count {}: KAT signature rejected",
+                        $file,
+                        v.count
+                    );
                 }
             }
 
@@ -95,7 +116,12 @@ macro_rules! verify_tests {
             #[test]
             fn kat_keygen_sign() {
                 let kats = load_kats($file);
-                assert_eq!(kats.len(), 100, "{}: the upstream file has 100 vectors", $file);
+                assert_eq!(
+                    kats.len(),
+                    100,
+                    "{}: the upstream file has 100 vectors",
+                    $file
+                );
                 let n = sign_kat_count($kats, kats.len());
                 for v in &kats[..n] {
                     let seed: [u8; 48] = v.seed.as_slice().try_into().expect("48-byte seed");
@@ -108,7 +134,13 @@ macro_rules! verify_tests {
                     assert_eq!(sk, v.sk, "{} count {}: secret key differs", $file, v.count);
                     let sig = sig.unwrap().expect("sign");
                     assert_eq!(sig.len(), ps::BYTES);
-                    assert_eq!(&sig[..], &v.sm[..ps::BYTES], "{} count {}: signature differs", $file, v.count);
+                    assert_eq!(
+                        &sig[..],
+                        &v.sm[..ps::BYTES],
+                        "{} count {}: signature differs",
+                        $file,
+                        v.count
+                    );
                     assert!(ps::verify(&sig, &v.msg, &pk));
                 }
             }
@@ -131,7 +163,10 @@ macro_rules! verify_tests {
                     sig[ps::BYTES / 2] ^= 0x10;
                     assert!(!ps::verify(&sig, &msg, &pk), "tampered signature accepted");
                     sig[ps::BYTES / 2] ^= 0x10;
-                    assert!(!ps::verify(&sig[..ps::BYTES - 1], &msg, &pk), "short signature accepted");
+                    assert!(
+                        !ps::verify(&sig[..ps::BYTES - 1], &msg, &pk),
+                        "short signature accepted"
+                    );
                     // empty message
                     let sig = ps::sign(&[], &sk).expect("sign empty");
                     assert!(ps::verify(&sig, &[], &pk));
@@ -142,9 +177,18 @@ macro_rules! verify_tests {
                         assert!(!ps::verify(&sig, &[], &pk2));
                     }
                     // wrong secret key lengths are errors
-                    assert_eq!(ps::sign(&msg, &sk[..ps::SECRETKEYBYTES - 1]).unwrap_err(), nc_common::NcError::InvalidLength);
-                    assert_eq!(ps::sign(&msg, &[]).unwrap_err(), nc_common::NcError::InvalidLength);
-                    assert_eq!(ps::sign(&msg, &pk).unwrap_err(), nc_common::NcError::InvalidLength);
+                    assert_eq!(
+                        ps::sign(&msg, &sk[..ps::SECRETKEYBYTES - 1]).unwrap_err(),
+                        nc_common::NcError::InvalidLength
+                    );
+                    assert_eq!(
+                        ps::sign(&msg, &[]).unwrap_err(),
+                        nc_common::NcError::InvalidLength
+                    );
+                    assert_eq!(
+                        ps::sign(&msg, &pk).unwrap_err(),
+                        nc_common::NcError::InvalidLength
+                    );
                 }
             }
 
@@ -157,10 +201,22 @@ macro_rules! verify_tests {
                 // signature: one flipped bit in the curve coefficient, the challenge and each hint byte
                 // (flips inside the response matrix are compared bit for bit against the C verifier in the
                 // unit tests of the verification layer)
-                for (i, bit) in [(0usize, 0u8), (7, 3), (ps::BYTES - 3, 6), (ps::BYTES - 10, 1), (ps::BYTES - 2, 0), (ps::BYTES - 1, 2)] {
+                for (i, bit) in [
+                    (0usize, 0u8),
+                    (7, 3),
+                    (ps::BYTES - 3, 6),
+                    (ps::BYTES - 10, 1),
+                    (ps::BYTES - 2, 0),
+                    (ps::BYTES - 1, 2),
+                ] {
                     let mut s = sig.to_vec();
                     s[i] ^= 1 << bit;
-                    assert!(!ps::verify(&s, msg, &v.pk), "{}: modified signature byte {} accepted", $file, i);
+                    assert!(
+                        !ps::verify(&s, msg, &v.pk),
+                        "{}: modified signature byte {} accepted",
+                        $file,
+                        i
+                    );
                 }
                 // message
                 let mut m = msg.to_vec();
@@ -175,7 +231,12 @@ macro_rules! verify_tests {
                 for i in [0usize, ps::PUBLICKEYBYTES / 2, ps::PUBLICKEYBYTES - 1] {
                     let mut p = v.pk.clone();
                     p[i] ^= 0x02;
-                    assert!(!ps::verify(sig, msg, &p), "{}: modified public key byte {} accepted", $file, i);
+                    assert!(
+                        !ps::verify(sig, msg, &p),
+                        "{}: modified public key byte {} accepted",
+                        $file,
+                        i
+                    );
                 }
                 // signature and key of different vectors
                 assert!(!ps::verify(sig, msg, &kats[1].pk));
@@ -213,13 +274,27 @@ macro_rules! verify_tests {
                     }
                     let mut s = sig.to_vec();
                     s[i] ^= 1 << bit;
-                    assert!(!ps::verify(&s, msg, &v.pk), "{}: signature byte {} bit {} flip accepted", $file, i, bit);
+                    assert!(
+                        !ps::verify(&s, msg, &v.pk),
+                        "{}: signature byte {} bit {} flip accepted",
+                        $file,
+                        i,
+                        bit
+                    );
                 }
                 // one flipped bit in every $step-th byte of the public key, and in the hint
-                for i in (0..ps::PUBLICKEYBYTES).step_by($step).chain([ps::PUBLICKEYBYTES - 1]) {
+                for i in (0..ps::PUBLICKEYBYTES)
+                    .step_by($step)
+                    .chain([ps::PUBLICKEYBYTES - 1])
+                {
                     let mut p = v.pk.clone();
                     p[i] ^= 1 << (i % 8);
-                    assert!(!ps::verify(sig, msg, &p), "{}: public key byte {} flip accepted", $file, i);
+                    assert!(
+                        !ps::verify(sig, msg, &p),
+                        "{}: public key byte {} flip accepted",
+                        $file,
+                        i
+                    );
                 }
                 // every 7th value of the three hint bytes: only the original value verifies
                 for h in 0..3 {
@@ -231,7 +306,14 @@ macro_rules! verify_tests {
                             1 => std::mem::replace(&mut s[ps::BYTES - 1], val),
                             _ => std::mem::replace(&mut p[ps::PUBLICKEYBYTES - 1], val),
                         };
-                        assert_eq!(ps::verify(&s, msg, &p), val == orig, "{}: hint {} value {}", $file, h, val);
+                        assert_eq!(
+                            ps::verify(&s, msg, &p),
+                            val == orig,
+                            "{}: hint {} value {}",
+                            $file,
+                            h,
+                            val
+                        );
                     }
                 }
                 // constant fillings
@@ -248,7 +330,12 @@ macro_rules! verify_tests {
                     let mut p = v.pk.clone();
                     let dst = if part < 2 { &mut p } else { &mut s };
                     dst[(part & 1) * FP..(part & 1) * FP + FP].fill(0xff);
-                    assert!(!ps::verify(&s, msg, &p), "{}: non-canonical coordinate {} accepted", $file, part);
+                    assert!(
+                        !ps::verify(&s, msg, &p),
+                        "{}: non-canonical coordinate {} accepted",
+                        $file,
+                        part
+                    );
                 }
                 // curve coefficients A = 0 and A = 2 (singular) in the public key and in the signature
                 for case in 0..4 {
@@ -257,7 +344,12 @@ macro_rules! verify_tests {
                     let dst = if case < 2 { &mut p } else { &mut s };
                     dst[..2 * FP].fill(0);
                     dst[0] = if case % 2 == 1 { 2 } else { 0 };
-                    assert!(!ps::verify(&s, msg, &p), "{}: special coefficient case {} accepted", $file, case);
+                    assert!(
+                        !ps::verify(&s, msg, &p),
+                        "{}: special coefficient case {} accepted",
+                        $file,
+                        case
+                    );
                 }
             }
 
@@ -270,7 +362,12 @@ macro_rules! verify_tests {
                 let v = &kats[1];
                 let msg = b"malformed secret key test";
                 for fill in [0x00u8, 0xff, 0x55] {
-                    assert!(ps::sign(msg, &vec![fill; ps::SECRETKEYBYTES]).is_err(), "{}: sk filled {:02x}", $file, fill);
+                    assert!(
+                        ps::sign(msg, &vec![fill; ps::SECRETKEYBYTES]).is_err(),
+                        "{}: sk filled {:02x}",
+                        $file,
+                        fill
+                    );
                 }
                 // One corrupted byte in each field: pk.A, pk hint, norm, x, y, and the low byte of each matrix
                 // entry (the matrix acts on (1, challenge) modulo 2^CHALLENGE_BITS, so a flipped top bit can be
@@ -279,15 +376,37 @@ macro_rules! verify_tests {
                 let o_n = ps::PUBLICKEYBYTES;
                 let (o_x, o_y, o_m) = (o_n + FP, o_n + 2 * FP, o_n + 3 * FP);
                 let mb = (ps::SECRETKEYBYTES - o_m) / 4;
-                let offs = [3, FP + 3, ps::PUBLICKEYBYTES - 1, o_n, o_n + 7, o_x + 1, o_x + 9, o_y, o_y + 11, o_m, o_m + mb, o_m + 2 * mb + 1, o_m + 3 * mb];
+                let offs = [
+                    3,
+                    FP + 3,
+                    ps::PUBLICKEYBYTES - 1,
+                    o_n,
+                    o_n + 7,
+                    o_x + 1,
+                    o_x + 9,
+                    o_y,
+                    o_y + 11,
+                    o_m,
+                    o_m + mb,
+                    o_m + 2 * mb + 1,
+                    o_m + 3 * mb,
+                ];
                 for (k, &off) in offs.iter().enumerate() {
                     let mut sk = v.sk.clone();
                     sk[off] ^= 1 << (k % 8);
                     let r = ps::sign(msg, &sk);
-                    assert!(r.is_err(), "{}: signing with secret key byte {} corrupted succeeded", $file, off);
+                    assert!(
+                        r.is_err(),
+                        "{}: signing with secret key byte {} corrupted succeeded",
+                        $file,
+                        off
+                    );
                 }
                 // structurally invalid keys are reported as invalid input
-                assert_eq!(ps::sign(msg, &vec![0u8; ps::SECRETKEYBYTES]).unwrap_err(), nc_common::NcError::InvalidInput);
+                assert_eq!(
+                    ps::sign(msg, &vec![0u8; ps::SECRETKEYBYTES]).unwrap_err(),
+                    nc_common::NcError::InvalidInput
+                );
                 // the untouched key still signs
                 let sig = ps::sign(msg, &v.sk).expect("sign");
                 assert!(ps::verify(&sig, msg, &v.pk));
@@ -297,7 +416,9 @@ macro_rules! verify_tests {
             #[test]
             fn rng_failure_is_reported() {
                 let kats = load_kats($file);
-                nc_common::set_randombytes_try_hook(Some(Box::new(|_buf: &mut [u8]| Err(nc_common::NcError::Rng))));
+                nc_common::set_randombytes_try_hook(Some(Box::new(|_buf: &mut [u8]| {
+                    Err(nc_common::NcError::Rng)
+                })));
                 let k = ps::keypair();
                 let s = ps::sign(b"x", &kats[0].sk);
                 nc_common::set_randombytes_try_hook(None);
@@ -319,7 +440,8 @@ macro_rules! verify_tests {
                         .spawn(move || {
                             // deterministic thread: reproduces KAT vector t
                             let v = &kats[t];
-                            let seed: [u8; 48] = v.seed.as_slice().try_into().expect("48-byte seed");
+                            let seed: [u8; 48] =
+                                v.seed.as_slice().try_into().expect("48-byte seed");
                             nc_common::set_randombytes_nist_drbg(&seed);
                             let (pk, sk) = ps::keypair().expect("keypair");
                             let sig = ps::sign(&v.msg, &sk).expect("sign");
@@ -345,6 +467,42 @@ macro_rules! verify_tests {
 }
 
 // name, module, file, pk, sk, sig, round trips, FP_ENCODED_BYTES, RESPONSE_BYTES, default sign KATs, byte step
-verify_tests!(lvl1, lvl1, "PQCsignKAT_270_SQIsign_p324_3.rsp", 83, 270, 200, 3, 41, 25, 100, 1);
-verify_tests!(lvl3, lvl3, "PQCsignKAT_417_SQIsign_p500_27.rsp", 129, 417, 306, 1, 64, 38, 50, 2);
-verify_tests!(lvl5, lvl5, "PQCsignKAT_549_SQIsign_p664_17.rsp", 169, 549, 406, 1, 84, 51, 30, 3);
+verify_tests!(
+    lvl1,
+    lvl1,
+    "PQCsignKAT_270_SQIsign_p324_3.rsp",
+    83,
+    270,
+    200,
+    3,
+    41,
+    25,
+    100,
+    1
+);
+verify_tests!(
+    lvl3,
+    lvl3,
+    "PQCsignKAT_417_SQIsign_p500_27.rsp",
+    129,
+    417,
+    306,
+    1,
+    64,
+    38,
+    50,
+    2
+);
+verify_tests!(
+    lvl5,
+    lvl5,
+    "PQCsignKAT_549_SQIsign_p664_17.rsp",
+    169,
+    549,
+    406,
+    1,
+    84,
+    51,
+    30,
+    3
+);

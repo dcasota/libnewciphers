@@ -28,7 +28,15 @@ fn prover_prepare_ctrl(f: &Field, arity: usize, c: &[u8], ctrl0: &mut [Fe], ctrl
 
 /// q-ary mux on prepared controls: `res` (degree `in_degree + 1`) from `arity` inputs of
 /// degree `in_degree`. The constant terms of the controls are bits (mask products).
-fn prover_mux_gate(f: &Field, arity: usize, in_degree: usize, res: &mut [u8], ctrl0: &[Fe], ctrl1: &[Fe], a: &[u8]) {
+fn prover_mux_gate(
+    f: &Field,
+    arity: usize,
+    in_degree: usize,
+    res: &mut [u8],
+    ctrl0: &[Fe],
+    ctrl1: &[Fe],
+    a: &[u8],
+) {
     let lb = f.bytes();
     let a_poly = (in_degree + 1) * lb;
     let mut out = [FE_ZERO; MUX_DEPTH + 2];
@@ -54,13 +62,26 @@ fn prover_mux_gate(f: &Field, arity: usize, in_degree: usize, res: &mut [u8], ct
 fn prover_check_unitary(f: &Field, arity: usize, a: &[u8], coeff: &Fe) -> [Fe; 3] {
     let lb = f.bytes();
     let st = 2 * lb;
-    let t1 = [f.echelon_pow2(1, a, arity, st), f.echelon_pow2(1, &a[lb..], arity, st)];
-    let t2 = [f.echelon_pow2(arity, a, arity - 1, st), f.echelon_pow2(arity, &a[lb..], arity - 1, st)];
+    let t1 = [
+        f.echelon_pow2(1, a, arity, st),
+        f.echelon_pow2(1, &a[lb..], arity, st),
+    ];
+    let t2 = [
+        f.echelon_pow2(arity, a, arity - 1, st),
+        f.echelon_pow2(arity, &a[lb..], arity - 1, st),
+    ];
     let r0 = f.mul(&t1[0], &t2[0]);
     let r1 = Field::add(&f.mul(&t1[0], &t2[1]), &f.mul(&t1[1], &t2[0]));
     let r2 = f.mul(&t1[1], &t2[1]);
-    let t3 = [f.echelon_pow2(arity + 1, a, arity - 1, st), f.echelon_pow2(arity + 1, &a[lb..], arity - 1, st)];
-    [f.mul(&Field::add(&r0, &t3[0]), coeff), f.mul(&Field::add(&r1, &t3[1]), coeff), f.mul(&r2, coeff)]
+    let t3 = [
+        f.echelon_pow2(arity + 1, a, arity - 1, st),
+        f.echelon_pow2(arity + 1, &a[lb..], arity - 1, st),
+    ];
+    [
+        f.mul(&Field::add(&r0, &t3[0]), coeff),
+        f.mul(&Field::add(&r1, &t3[1]), coeff),
+        f.mul(&r2, coeff),
+    ]
 }
 
 /// Prover mux circuit for one block of the solution.
@@ -88,7 +109,11 @@ pub(crate) fn prover_mux_circuit(e: &Ext, res: &mut [u8], c: &[u8], a: &[u8], ch
     for d in 0..depth {
         let ar = arities[d];
         if ar > 2 {
-            cur_chall = if next_chall_power == 0 { f.load(chall_c) } else { f.mul(&cur_chall, &FE_2P32) };
+            cur_chall = if next_chall_power == 0 {
+                f.load(chall_c)
+            } else {
+                f.mul(&cur_chall, &FE_2P32)
+            };
             next_chall_power += 32;
             let un = prover_check_unitary(f, ar - 1, &c[c_pos * c_bytes..], &cur_chall);
             for k in 0..3 {
@@ -105,12 +130,26 @@ pub(crate) fn prover_mux_circuit(e: &Ext, res: &mut [u8], c: &[u8], a: &[u8], ch
         };
         prover_prepare_ctrl(f, ar, &c[c_pos * c_bytes..], &mut ctrl0, &mut ctrl1);
         for j in 0..num_out - 1 {
-            prover_mux_gate(f, ar, d, &mut out[j * out_size..(j + 1) * out_size], &ctrl0, &ctrl1, &a_in[j * ar * in_size..]);
+            prover_mux_gate(
+                f,
+                ar,
+                d,
+                &mut out[j * out_size..(j + 1) * out_size],
+                &ctrl0,
+                &ctrl1,
+                &a_in[j * ar * in_size..],
+            );
         }
         {
             let j = num_out - 1;
             let last_arity = n_at_depth - j * ar;
-            prover_prepare_ctrl(f, last_arity, &c[c_pos * c_bytes..], &mut ctrl0_last, &mut ctrl1_last);
+            prover_prepare_ctrl(
+                f,
+                last_arity,
+                &c[c_pos * c_bytes..],
+                &mut ctrl0_last,
+                &mut ctrl1_last,
+            );
             prover_mux_gate(
                 f,
                 last_arity,
@@ -189,7 +228,11 @@ pub(crate) fn verifier_mux_circuit(e: &Ext, c: &[u8], a: &[u8], chall_c: &[u8]) 
     for d in 0..depth {
         let ar = arities[d];
         if ar > 2 {
-            cur_chall = if next_chall_power == 0 { f.load(chall_c) } else { f.mul(&cur_chall, &FE_2P32) };
+            cur_chall = if next_chall_power == 0 {
+                f.load(chall_c)
+            } else {
+                f.mul(&cur_chall, &FE_2P32)
+            };
             next_chall_power += 32;
             let un = verifier_check_unitary(f, ar - 1, &c[c_pos * lb..], &cur_chall);
             res = Field::add(&res, &un);

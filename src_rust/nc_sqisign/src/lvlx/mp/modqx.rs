@@ -277,7 +277,15 @@ fn modcsw(b: i32, g: &mut Spint, f: &mut Spint, numwords: i32) {
 }
 
 // Squares an F_p^2 element z=x+sqrt(w)*y (with w a non-square over F_p)
-fn modp2sqr(x: &mut Spint, y: &mut Spint, w: &Spint, p: &Spint, two_p: &Spint, ndash: u64, numwords: i32) {
+fn modp2sqr(
+    x: &mut Spint,
+    y: &mut Spint,
+    w: &Spint,
+    p: &Spint,
+    two_p: &Spint,
+    ndash: u64,
+    numwords: i32,
+) {
     let mut t0 = [0u64; MODQLIMBS];
     let mut t1 = [0u64; MODQLIMBS];
     let mut t2 = [0u64; MODQLIMBS];
@@ -412,7 +420,15 @@ pub fn modqx_getndash(p0: u64) -> u64 {
 }
 
 /// C: `modqx_modxpowe`. Montgomery ladder s = x^e mod p.
-pub fn modqx_modxpowe(p: &Spint, one: &Spint, ndash: u64, x: &Spint, e: &Spint, s: &mut Spint, numwords: i32) {
+pub fn modqx_modxpowe(
+    p: &Spint,
+    one: &Spint,
+    ndash: u64,
+    x: &Spint,
+    e: &Spint,
+    s: &mut Spint,
+    numwords: i32,
+) {
     let nw = numwords as usize;
     let mut r0 = [0u64; MODQLIMBS];
     let mut r1 = [0u64; MODQLIMBS];
@@ -432,7 +448,13 @@ pub fn modqx_modxpowe(p: &Spint, one: &Spint, ndash: u64, x: &Spint, e: &Spint, 
 }
 
 // Precomputed table for x^e. Assumes montgomery 1 is already stored to table[0]
-fn modxpowe_precomp_table(table: &mut [Spint; TABLE_SIZE], x: &Spint, p: &Spint, ndash: u64, numwords: i32) {
+fn modxpowe_precomp_table(
+    table: &mut [Spint; TABLE_SIZE],
+    x: &Spint,
+    p: &Spint,
+    ndash: u64,
+    numwords: i32,
+) {
     for i in 1..TABLE_SIZE {
         let prev = table[i - 1];
         modqx_modmul(&prev, x, &mut table[i], p, ndash, numwords);

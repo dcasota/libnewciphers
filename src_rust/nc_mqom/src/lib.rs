@@ -68,73 +68,91 @@ macro_rules! paramset {
 
 paramset!(
     /// MQOM3-L1-gf16-fast-ct: NIST category 1, GF(16), "fast", correlated trees.
-    cat1_gf16_fast_ct, CAT1_GF16_FAST_CT
+    cat1_gf16_fast_ct,
+    CAT1_GF16_FAST_CT
 );
 paramset!(
     /// MQOM3-L1-gf16-fast-ot: NIST category 1, GF(16), "fast", one tree.
-    cat1_gf16_fast_ot, CAT1_GF16_FAST_OT
+    cat1_gf16_fast_ot,
+    CAT1_GF16_FAST_OT
 );
 paramset!(
     /// MQOM3-L1-gf16-short-ct: NIST category 1, GF(16), "short", correlated trees.
-    cat1_gf16_short_ct, CAT1_GF16_SHORT_CT
+    cat1_gf16_short_ct,
+    CAT1_GF16_SHORT_CT
 );
 paramset!(
     /// MQOM3-L1-gf16-short-ot: NIST category 1, GF(16), "short", one tree.
-    cat1_gf16_short_ot, CAT1_GF16_SHORT_OT
+    cat1_gf16_short_ot,
+    CAT1_GF16_SHORT_OT
 );
 paramset!(
     /// MQOM3-L1-gf2-shorter-ct: NIST category 1, GF(2), "shorter", correlated trees.
-    cat1_gf2_shorter_ct, CAT1_GF2_SHORTER_CT
+    cat1_gf2_shorter_ct,
+    CAT1_GF2_SHORTER_CT
 );
 paramset!(
     /// MQOM3-L1-gf2-shorter-ot: NIST category 1, GF(2), "shorter", one tree.
-    cat1_gf2_shorter_ot, CAT1_GF2_SHORTER_OT
+    cat1_gf2_shorter_ot,
+    CAT1_GF2_SHORTER_OT
 );
 paramset!(
     /// MQOM3-L3-gf16-fast-ct: NIST category 3, GF(16), "fast", correlated trees.
-    cat3_gf16_fast_ct, CAT3_GF16_FAST_CT
+    cat3_gf16_fast_ct,
+    CAT3_GF16_FAST_CT
 );
 paramset!(
     /// MQOM3-L3-gf16-fast-ot: NIST category 3, GF(16), "fast", one tree.
-    cat3_gf16_fast_ot, CAT3_GF16_FAST_OT
+    cat3_gf16_fast_ot,
+    CAT3_GF16_FAST_OT
 );
 paramset!(
     /// MQOM3-L3-gf16-short-ct: NIST category 3, GF(16), "short", correlated trees.
-    cat3_gf16_short_ct, CAT3_GF16_SHORT_CT
+    cat3_gf16_short_ct,
+    CAT3_GF16_SHORT_CT
 );
 paramset!(
     /// MQOM3-L3-gf16-short-ot: NIST category 3, GF(16), "short", one tree.
-    cat3_gf16_short_ot, CAT3_GF16_SHORT_OT
+    cat3_gf16_short_ot,
+    CAT3_GF16_SHORT_OT
 );
 paramset!(
     /// MQOM3-L3-gf2-shorter-ct: NIST category 3, GF(2), "shorter", correlated trees.
-    cat3_gf2_shorter_ct, CAT3_GF2_SHORTER_CT
+    cat3_gf2_shorter_ct,
+    CAT3_GF2_SHORTER_CT
 );
 paramset!(
     /// MQOM3-L3-gf2-shorter-ot: NIST category 3, GF(2), "shorter", one tree.
-    cat3_gf2_shorter_ot, CAT3_GF2_SHORTER_OT
+    cat3_gf2_shorter_ot,
+    CAT3_GF2_SHORTER_OT
 );
 paramset!(
     /// MQOM3-L5-gf16-fast-ct: NIST category 5, GF(16), "fast", correlated trees.
-    cat5_gf16_fast_ct, CAT5_GF16_FAST_CT
+    cat5_gf16_fast_ct,
+    CAT5_GF16_FAST_CT
 );
 paramset!(
     /// MQOM3-L5-gf16-fast-ot: NIST category 5, GF(16), "fast", one tree.
-    cat5_gf16_fast_ot, CAT5_GF16_FAST_OT
+    cat5_gf16_fast_ot,
+    CAT5_GF16_FAST_OT
 );
 paramset!(
     /// MQOM3-L5-gf16-short-ct: NIST category 5, GF(16), "short", correlated trees.
-    cat5_gf16_short_ct, CAT5_GF16_SHORT_CT
+    cat5_gf16_short_ct,
+    CAT5_GF16_SHORT_CT
 );
 paramset!(
     /// MQOM3-L5-gf16-short-ot: NIST category 5, GF(16), "short", one tree.
-    cat5_gf16_short_ot, CAT5_GF16_SHORT_OT
+    cat5_gf16_short_ot,
+    CAT5_GF16_SHORT_OT
 );
 paramset!(
     /// MQOM3-L5-gf2-shorter-ct: NIST category 5, GF(2), "shorter", correlated trees.
-    cat5_gf2_shorter_ct, CAT5_GF2_SHORTER_CT
+    cat5_gf2_shorter_ct,
+    CAT5_GF2_SHORTER_CT
 );
 paramset!(
     /// MQOM3-L5-gf2-shorter-ot: NIST category 5, GF(2), "shorter", one tree.
-    cat5_gf2_shorter_ot, CAT5_GF2_SHORTER_OT
+    cat5_gf2_shorter_ot,
+    CAT5_GF2_SHORTER_OT
 );

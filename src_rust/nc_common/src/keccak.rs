@@ -10,12 +10,30 @@
 use crate::ct::wipe;
 
 const ROUND_CONSTANTS: [u64; 24] = [
-    0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000,
-    0x000000000000808b, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
-    0x000000000000008a, 0x0000000000000088, 0x0000000080008009, 0x000000008000000a,
-    0x000000008000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003,
-    0x8000000000008002, 0x8000000000000080, 0x000000000000800a, 0x800000008000000a,
-    0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+    0x0000000000000001,
+    0x0000000000008082,
+    0x800000000000808a,
+    0x8000000080008000,
+    0x000000000000808b,
+    0x0000000080000001,
+    0x8000000080008081,
+    0x8000000000008009,
+    0x000000000000008a,
+    0x0000000000000088,
+    0x0000000080008009,
+    0x000000008000000a,
+    0x000000008000808b,
+    0x800000000000008b,
+    0x8000000000008089,
+    0x8000000000008003,
+    0x8000000000008002,
+    0x8000000000000080,
+    0x000000000000800a,
+    0x800000008000000a,
+    0x8000000080008081,
+    0x8000000000008080,
+    0x0000000080000001,
+    0x8000000080008008,
 ];
 
 /// Rotation offsets of the rho step, in the order visited by the pi permutation.
@@ -53,7 +71,13 @@ pub fn keccak_f1600(state: &mut [u64; 25]) {
         }
         // chi
         for y in 0..5 {
-            let row = [s[5 * y], s[5 * y + 1], s[5 * y + 2], s[5 * y + 3], s[5 * y + 4]];
+            let row = [
+                s[5 * y],
+                s[5 * y + 1],
+                s[5 * y + 2],
+                s[5 * y + 3],
+                s[5 * y + 4],
+            ];
             for x in 0..5 {
                 s[5 * y + x] = row[x] ^ (!row[(x + 1) % 5] & row[(x + 2) % 5]);
             }
@@ -78,7 +102,13 @@ struct Sponge {
 
 impl Sponge {
     fn new(rate: usize, suffix: u8) -> Self {
-        Sponge { state: [0u64; 25], rate, pos: 0, suffix, squeezing: false }
+        Sponge {
+            state: [0u64; 25],
+            rate,
+            pos: 0,
+            suffix,
+            squeezing: false,
+        }
     }
 
     #[inline]
@@ -90,7 +120,9 @@ impl Sponge {
         assert!(!self.squeezing, "keccak: absorb called after finalize");
         // complete a partially filled block
         while self.pos % 8 != 0 {
-            let Some((&b, rest)) = data.split_first() else { return };
+            let Some((&b, rest)) = data.split_first() else {
+                return;
+            };
             self.xor_byte(self.pos, b);
             data = rest;
             self.pos += 1;
@@ -186,7 +218,9 @@ impl<const RATE: usize> Shake<RATE> {
 
     /// Creates an empty state.
     pub fn new() -> Self {
-        Shake { sponge: Sponge::new(RATE, 0x1F) }
+        Shake {
+            sponge: Sponge::new(RATE, 0x1F),
+        }
     }
 
     /// Absorbs more input. May be called any number of times before [`finalize`](Self::finalize).
@@ -248,7 +282,9 @@ pub type Sha3_512 = Sha3<72, 64>;
 impl<const RATE: usize, const OUT: usize> Sha3<RATE, OUT> {
     /// Creates an empty state.
     pub fn new() -> Self {
-        Sha3 { sponge: Sponge::new(RATE, 0x06) }
+        Sha3 {
+            sponge: Sponge::new(RATE, 0x06),
+        }
     }
 
     /// Absorbs more input.

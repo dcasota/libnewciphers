@@ -124,10 +124,18 @@ pub(crate) fn keypair_internal(p: &Params, xi: &[u8; 32]) -> Result<(Vec<u8>, Ve
     let off_s2 = off_s1 + l * eb;
     let off_t0 = off_s2 + k * eb;
     for i in 0..l {
-        pack_eta(&mut sk[off_s1 + i * eb..off_s1 + (i + 1) * eb], &s1[i], p.eta);
+        pack_eta(
+            &mut sk[off_s1 + i * eb..off_s1 + (i + 1) * eb],
+            &s1[i],
+            p.eta,
+        );
     }
     for i in 0..k {
-        pack_eta(&mut sk[off_s2 + i * eb..off_s2 + (i + 1) * eb], &s2[i], p.eta);
+        pack_eta(
+            &mut sk[off_s2 + i * eb..off_s2 + (i + 1) * eb],
+            &s2[i],
+            p.eta,
+        );
     }
 
     // t = NTT^-1(A * NTT(s1)) + s2; (t1, t0) = Power2Round(t)
@@ -148,7 +156,9 @@ pub(crate) fn keypair_internal(p: &Params, xi: &[u8; 32]) -> Result<(Vec<u8>, Ve
         let o1 = SEEDBYTES + i * POLYT1_BYTES;
         pack_bits(&mut pk[o1..o1 + POLYT1_BYTES], &t1, 10, |c| c as u32);
         let o0 = off_t0 + i * POLYT0_BYTES;
-        pack_bits(&mut sk[o0..o0 + POLYT0_BYTES], &t0, 13, |c| ((1 << (D - 1)) - c) as u32);
+        pack_bits(&mut sk[o0..o0 + POLYT0_BYTES], &t0, 13, |c| {
+            ((1 << (D - 1)) - c) as u32
+        });
     }
     pk[..SEEDBYTES].copy_from_slice(rho);
     sk[..SEEDBYTES].copy_from_slice(rho);
@@ -248,7 +258,12 @@ pub(crate) fn sign_internal(
 
 /// ML-DSA.Sign_internal from line 7 on: signs the 64-byte message representative `mu`
 /// (computed by [`sign_internal`], or supplied by the caller in the external-mu variant).
-pub(crate) fn sign_mu(p: &Params, mu: &[u8; CRHBYTES], rnd: &[u8; 32], sk: &[u8]) -> Result<Vec<u8>, NcError> {
+pub(crate) fn sign_mu(
+    p: &Params,
+    mu: &[u8; CRHBYTES],
+    rnd: &[u8; 32],
+    sk: &[u8],
+) -> Result<Vec<u8>, NcError> {
     if sk.len() != p.sk_bytes() {
         return Err(NcError::InvalidLength);
     }
@@ -267,14 +282,24 @@ pub(crate) fn sign_mu(p: &Params, mu: &[u8; CRHBYTES], rnd: &[u8; 32], sk: &[u8]
     let mut s2 = vec![ZERO; k];
     let mut t0 = vec![ZERO; k];
     for i in 0..l {
-        unpack_eta(&mut s1[i], &sk[off_s1 + i * eb..off_s1 + (i + 1) * eb], p.eta);
+        unpack_eta(
+            &mut s1[i],
+            &sk[off_s1 + i * eb..off_s1 + (i + 1) * eb],
+            p.eta,
+        );
         poly_ntt(&mut s1[i]);
     }
     for i in 0..k {
-        unpack_eta(&mut s2[i], &sk[off_s2 + i * eb..off_s2 + (i + 1) * eb], p.eta);
+        unpack_eta(
+            &mut s2[i],
+            &sk[off_s2 + i * eb..off_s2 + (i + 1) * eb],
+            p.eta,
+        );
         poly_ntt(&mut s2[i]);
         let o0 = off_t0 + i * POLYT0_BYTES;
-        unpack_bits(&mut t0[i], &sk[o0..o0 + POLYT0_BYTES], 13, |v| (1 << (D - 1)) - v as i32);
+        unpack_bits(&mut t0[i], &sk[o0..o0 + POLYT0_BYTES], 13, |v| {
+            (1 << (D - 1)) - v as i32
+        });
         poly_ntt(&mut t0[i]);
     }
 
@@ -387,7 +412,9 @@ pub(crate) fn sign_mu(p: &Params, mu: &[u8; CRHBYTES], rnd: &[u8; 32], sk: &[u8]
         let zb = p.z_bytes();
         for i in 0..l {
             let o = p.ctilde + i * zb;
-            pack_bits(&mut sig[o..o + zb], &z[i], p.gamma1_bits + 1, |c| (gamma1 - c) as u32);
+            pack_bits(&mut sig[o..o + zb], &z[i], p.gamma1_bits + 1, |c| {
+                (gamma1 - c) as u32
+            });
         }
         let hint = &mut sig[p.ctilde + l * zb..];
         hint.fill(0);
@@ -439,7 +466,13 @@ fn draw_rnd(hedged: bool) -> Result<[u8; 32], NcError> {
 
 /// ML-DSA.Sign (Algorithm 2). Hedged: rnd is 32 bytes from `randombytes`; otherwise the
 /// deterministic variant.
-pub(crate) fn sign_ctx(p: &Params, msg: &[u8], ctx: &[u8], sk: &[u8], hedged: bool) -> Result<Vec<u8>, NcError> {
+pub(crate) fn sign_ctx(
+    p: &Params,
+    msg: &[u8],
+    ctx: &[u8],
+    sk: &[u8],
+    hedged: bool,
+) -> Result<Vec<u8>, NcError> {
     if ctx.len() > 255 {
         return Err(NcError::InvalidInput);
     }
@@ -527,7 +560,9 @@ impl Prehash {
             Prehash::Shake128 => 11,
             Prehash::Shake256 => 12,
         };
-        [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, last]
+        [
+            0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, last,
+        ]
     }
 }
 
@@ -555,7 +590,14 @@ pub(crate) fn hash_sign_digest(
 }
 
 /// HashML-DSA.Verify (Algorithm 5) on the caller-computed digest `ph`.
-pub(crate) fn hash_verify_digest(p: &Params, sig: &[u8], ph: &[u8], ctx: &[u8], alg: Prehash, pk: &[u8]) -> bool {
+pub(crate) fn hash_verify_digest(
+    p: &Params,
+    sig: &[u8],
+    ph: &[u8],
+    ctx: &[u8],
+    alg: Prehash,
+    pk: &[u8],
+) -> bool {
     if ctx.len() > 255 || ph.len() != alg.digest_len() {
         return false;
     }
@@ -563,7 +605,12 @@ pub(crate) fn hash_verify_digest(p: &Params, sig: &[u8], ph: &[u8], ctx: &[u8], 
 }
 
 /// `mu = H(H(pk, 64) || 0x00 || |ctx| || ctx || M, 64)` for pure ML-DSA (public data only).
-pub(crate) fn compute_mu(p: &Params, msg: &[u8], ctx: &[u8], pk: &[u8]) -> Result<[u8; CRHBYTES], NcError> {
+pub(crate) fn compute_mu(
+    p: &Params,
+    msg: &[u8],
+    ctx: &[u8],
+    pk: &[u8],
+) -> Result<[u8; CRHBYTES], NcError> {
     if ctx.len() > 255 {
         return Err(NcError::InvalidInput);
     }
@@ -578,7 +625,12 @@ pub(crate) fn compute_mu(p: &Params, msg: &[u8], ctx: &[u8], pk: &[u8]) -> Resul
 }
 
 /// ML-DSA.Sign_internal on a caller-computed `mu` (external mu), hedged or deterministic.
-pub(crate) fn sign_extmu(p: &Params, mu: &[u8; CRHBYTES], sk: &[u8], hedged: bool) -> Result<Vec<u8>, NcError> {
+pub(crate) fn sign_extmu(
+    p: &Params,
+    mu: &[u8; CRHBYTES],
+    sk: &[u8],
+    hedged: bool,
+) -> Result<Vec<u8>, NcError> {
     if sk.len() != p.sk_bytes() {
         return Err(NcError::InvalidLength);
     }
@@ -609,12 +661,20 @@ pub(crate) fn pk_from_sk(p: &Params, sk: &[u8]) -> Result<Vec<u8>, NcError> {
     let mut s1hat = vec![ZERO; l];
     let mut s2 = vec![ZERO; k];
     for i in 0..l {
-        unpack_eta(&mut s1hat[i], &sk[off_s1 + i * eb..off_s1 + (i + 1) * eb], p.eta);
+        unpack_eta(
+            &mut s1hat[i],
+            &sk[off_s1 + i * eb..off_s1 + (i + 1) * eb],
+            p.eta,
+        );
         bad |= poly_chknorm(&s1hat[i], p.eta as i32 + 1);
         poly_ntt(&mut s1hat[i]);
     }
     for i in 0..k {
-        unpack_eta(&mut s2[i], &sk[off_s2 + i * eb..off_s2 + (i + 1) * eb], p.eta);
+        unpack_eta(
+            &mut s2[i],
+            &sk[off_s2 + i * eb..off_s2 + (i + 1) * eb],
+            p.eta,
+        );
         bad |= poly_chknorm(&s2[i], p.eta as i32 + 1);
     }
 
@@ -635,9 +695,12 @@ pub(crate) fn pk_from_sk(p: &Params, sk: &[u8]) -> Result<Vec<u8>, NcError> {
         poly_power2round(&mut t1, &mut t0, &t);
         let o1 = SEEDBYTES + i * POLYT1_BYTES;
         pack_bits(&mut pk[o1..o1 + POLYT1_BYTES], &t1, 10, |c| c as u32);
-        pack_bits(&mut t0_packed[i * POLYT0_BYTES..(i + 1) * POLYT0_BYTES], &t0, 13, |c| {
-            ((1 << (D - 1)) - c) as u32
-        });
+        pack_bits(
+            &mut t0_packed[i * POLYT0_BYTES..(i + 1) * POLYT0_BYTES],
+            &t0,
+            13,
+            |c| ((1 << (D - 1)) - c) as u32,
+        );
     }
     pk[..SEEDBYTES].copy_from_slice(rho);
     let mut tr2 = [0u8; TRBYTES];
@@ -695,7 +758,9 @@ pub(crate) fn verify_mu(p: &Params, sig: &[u8], mu: &[u8; CRHBYTES], pk: &[u8]) 
     let mut z = vec![ZERO; l];
     for i in 0..l {
         let o = p.ctilde + i * zb;
-        unpack_bits(&mut z[i], &sig[o..o + zb], p.gamma1_bits + 1, |v| gamma1 - v as i32);
+        unpack_bits(&mut z[i], &sig[o..o + zb], p.gamma1_bits + 1, |v| {
+            gamma1 - v as i32
+        });
         if poly_chknorm(&z[i], gamma1 - beta) != 0 {
             return false;
         }

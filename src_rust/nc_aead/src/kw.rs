@@ -66,7 +66,8 @@ fn w_inv(aes: &Aes, buf: &mut [u8]) {
 /// `nc_aead_aes_kw_wrap`: KW (RFC 3394) under a 16-, 24- or 32-byte key-encryption key.
 /// `pt.len()` must be a multiple of 8 and at least 16; the result is 8 bytes longer.
 pub fn aead_aes_kw_wrap(kek: &[u8], pt: &[u8]) -> Result<Vec<u8>, NcError> {
-    if pt.len() < AES_KW_MIN_PT_BYTES || pt.len() % 8 != 0 || pt.len() as u64 > AES_KW_MAX_PT_BYTES {
+    if pt.len() < AES_KW_MIN_PT_BYTES || pt.len() % 8 != 0 || pt.len() as u64 > AES_KW_MAX_PT_BYTES
+    {
         return Err(NcError::InvalidLength);
     }
     let aes = Aes::new(kek)?;
@@ -81,7 +82,10 @@ pub fn aead_aes_kw_wrap(kek: &[u8], pt: &[u8]) -> Result<Vec<u8>, NcError> {
 /// check is made in constant time; on failure the decrypted data is wiped and
 /// [`NcError::VerificationFailed`] is returned.
 pub fn aead_aes_kw_unwrap(kek: &[u8], ct: &[u8]) -> Result<Vec<u8>, NcError> {
-    if ct.len() < AES_KW_MIN_PT_BYTES + 8 || ct.len() % 8 != 0 || (ct.len() - 8) as u64 > AES_KW_MAX_PT_BYTES {
+    if ct.len() < AES_KW_MIN_PT_BYTES + 8
+        || ct.len() % 8 != 0
+        || (ct.len() - 8) as u64 > AES_KW_MAX_PT_BYTES
+    {
         return Err(NcError::InvalidLength);
     }
     let aes = Aes::new(kek)?;
@@ -152,7 +156,8 @@ pub fn aead_aes_kwp_unwrap(kek: &[u8], ct: &[u8]) -> Result<Vec<u8>, NcError> {
     let mut bad = 0u8;
     for i in 0..8u64 {
         let idx = lo + i;
-        let inpad = value_barrier_u64(0u64.wrapping_sub(mli.wrapping_sub(idx).wrapping_sub(1) >> 63));
+        let inpad =
+            value_barrier_u64(0u64.wrapping_sub(mli.wrapping_sub(idx).wrapping_sub(1) >> 63));
         bad |= buf[8 + idx as usize] & inpad as u8;
     }
     let pad_ok = ((bad as u32).wrapping_sub(1) >> 8) as u8 & 1;

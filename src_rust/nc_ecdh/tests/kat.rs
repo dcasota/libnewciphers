@@ -76,9 +76,22 @@ impl Curve {
         hex_int(self.n_hex, self.flen).unwrap()
     }
     fn reject(&self, sk: &[u8], pk: &[u8], what: &str) {
-        assert!(!(self.validate_public)(pk), "{} {what}: validate_public accepted", self.label);
-        let want = if pk.len() == self.pklen() { NcError::InvalidInput } else { NcError::InvalidLength };
-        assert_eq!((self.shared_secret)(sk, pk), Err(want), "{} {what}", self.label);
+        assert!(
+            !(self.validate_public)(pk),
+            "{} {what}: validate_public accepted",
+            self.label
+        );
+        let want = if pk.len() == self.pklen() {
+            NcError::InvalidInput
+        } else {
+            NcError::InvalidLength
+        };
+        assert_eq!(
+            (self.shared_secret)(sk, pk),
+            Err(want),
+            "{} {what}",
+            self.label
+        );
     }
 }
 
@@ -98,7 +111,9 @@ fn hex_int(s: &str, len: usize) -> Option<Vec<u8>> {
 
 fn hex_bytes(s: &str) -> Vec<u8> {
     assert!(s.len() % 2 == 0);
-    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).expect("hex")).collect()
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).expect("hex"))
+        .collect()
 }
 
 /// big-endian a += delta (delta = +1 or -1)
@@ -110,7 +125,13 @@ fn be_add(a: &mut [u8], delta: i32) {
         }
         let v = *b as i32 + carry;
         *b = v as u8;
-        carry = if v < 0 { -1 } else if v > 255 { 1 } else { 0 };
+        carry = if v < 0 {
+            -1
+        } else if v > 255 {
+            1
+        } else {
+            0
+        };
     }
 }
 
@@ -118,7 +139,8 @@ type Record = HashMap<String, String>;
 
 /// {section: [record]} of a file with "[section]" lines, "key = value" lines and blank lines.
 fn read_sections(name: &str) -> HashMap<String, Vec<Record>> {
-    let text = std::fs::read_to_string(format!("{KAT_DIR}{name}")).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let text = std::fs::read_to_string(format!("{KAT_DIR}{name}"))
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
     let mut out: HashMap<String, Vec<Record>> = HashMap::new();
     let mut cur: Option<String> = None;
     let mut rec = Record::new();
@@ -137,7 +159,9 @@ fn read_sections(name: &str) -> HashMap<String, Vec<Record>> {
         if line.is_empty() {
             if !rec.is_empty() {
                 if let Some(c) = &cur {
-                    out.entry(c.clone()).or_default().push(std::mem::take(&mut rec));
+                    out.entry(c.clone())
+                        .or_default()
+                        .push(std::mem::take(&mut rec));
                 }
             }
             rec.clear();
@@ -153,8 +177,14 @@ fn read_sections(name: &str) -> HashMap<String, Vec<Record>> {
 #[test]
 fn sizes() {
     use nc_ecdh::{p256, p384};
-    assert_eq!((p256::PUBLICKEYBYTES, p256::SECRETKEYBYTES, p256::BYTES), (65, 32, 32));
-    assert_eq!((p384::PUBLICKEYBYTES, p384::SECRETKEYBYTES, p384::BYTES), (97, 48, 48));
+    assert_eq!(
+        (p256::PUBLICKEYBYTES, p256::SECRETKEYBYTES, p256::BYTES),
+        (65, 32, 32)
+    );
+    assert_eq!(
+        (p384::PUBLICKEYBYTES, p384::SECRETKEYBYTES, p384::BYTES),
+        (97, 48, 48)
+    );
     assert_eq!(nc_ecdh::KEYPAIR_MAX_TRIES, 64);
 }
 
@@ -169,8 +199,16 @@ fn cavp_ecc_cdh() {
             let d = hex_int(&r["dIUT"], c.flen).unwrap();
             let peer = c.point(&r["QCAVSx"], &r["QCAVSy"]).unwrap();
             assert!((c.validate_public)(&peer), "{msg}");
-            assert_eq!((c.public_from_private)(&d).unwrap(), c.point(&r["QIUTx"], &r["QIUTy"]).unwrap(), "{msg}");
-            assert_eq!((c.shared_secret)(&d, &peer).unwrap(), hex_int(&r["ZIUT"], c.flen).unwrap(), "{msg}");
+            assert_eq!(
+                (c.public_from_private)(&d).unwrap(),
+                c.point(&r["QIUTx"], &r["QIUTy"]).unwrap(),
+                "{msg}"
+            );
+            assert_eq!(
+                (c.shared_secret)(&d, &peer).unwrap(),
+                hex_int(&r["ZIUT"], c.flen).unwrap(),
+                "{msg}"
+            );
         }
     }
 }
@@ -203,7 +241,10 @@ fn calls(c: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> usize {
 fn cavp_keypair() {
     let data = read_sections("KeyPair.rsp");
     for c in curves() {
-        let recs: Vec<&Record> = data[c.name].iter().filter(|r| r.contains_key("d")).collect();
+        let recs: Vec<&Record> = data[c.name]
+            .iter()
+            .filter(|r| r.contains_key("d"))
+            .collect();
         assert_eq!(recs.len(), 10);
         for r in recs {
             let d = hex_int(&r["d"], c.flen).unwrap();
@@ -254,8 +295,14 @@ fn rfc5903() {
     for c in curves() {
         assert_eq!(data[c.name].len(), 1);
         let r = &data[c.name][0];
-        let (i, rr) = (hex_int(&r["i"], c.flen).unwrap(), hex_int(&r["r"], c.flen).unwrap());
-        let (gi, gr) = (c.point(&r["gix"], &r["giy"]).unwrap(), c.point(&r["grx"], &r["gry"]).unwrap());
+        let (i, rr) = (
+            hex_int(&r["i"], c.flen).unwrap(),
+            hex_int(&r["r"], c.flen).unwrap(),
+        );
+        let (gi, gr) = (
+            c.point(&r["gix"], &r["giy"]).unwrap(),
+            c.point(&r["grx"], &r["gry"]).unwrap(),
+        );
         let z = hex_int(&r["girx"], c.flen).unwrap();
         assert_eq!((c.public_from_private)(&i).unwrap(), gi, "{}", c.label);
         assert_eq!((c.public_from_private)(&rr).unwrap(), gr, "{}", c.label);
@@ -278,7 +325,11 @@ fn wycheproof() {
                 "valid" => {
                     counts[0] += 1;
                     assert!((c.validate_public)(&public), "{msg}");
-                    assert_eq!((c.shared_secret)(&private, &public).unwrap(), hex_bytes(&t["shared"]), "{msg}");
+                    assert_eq!(
+                        (c.shared_secret)(&private, &public).unwrap(),
+                        hex_bytes(&t["shared"]),
+                        "{msg}"
+                    );
                 }
                 res => {
                     // "invalid", and "acceptable" = compressed point (not implemented: rejected)
@@ -293,7 +344,12 @@ fn wycheproof() {
                 }
             }
         }
-        assert_eq!(counts, want.iter().find(|w| w.0 == c.name).unwrap().1, "{}", c.label);
+        assert_eq!(
+            counts,
+            want.iter().find(|w| w.0 == c.name).unwrap().1,
+            "{}",
+            c.label
+        );
     }
 }
 
@@ -308,7 +364,10 @@ fn own_public_keys() {
             if r["result"] == "valid" {
                 valid += 1;
                 assert!((c.validate_public)(&public), "{} {}", c.label, r["kind"]);
-                assert!((c.shared_secret)(&c.scalar(2), &public).unwrap().iter().any(|b| *b != 0));
+                assert!((c.shared_secret)(&c.scalar(2), &public)
+                    .unwrap()
+                    .iter()
+                    .any(|b| *b != 0));
             } else {
                 invalid += 1;
                 c.reject(&c.scalar(2), &public, &r["kind"]);
@@ -343,8 +402,17 @@ fn encoding_changes() {
         padded.resize(c.pklen(), 0);
         let mut long = g.clone();
         long.push(0);
-        for bad in [&[][..], &[0u8][..], &[4u8][..], &compressed, &padded, &g[..g.len() - 1], &long, &g[1..],
-                    &vec![0u8; c.pklen()]] {
+        for bad in [
+            &[][..],
+            &[0u8][..],
+            &[4u8][..],
+            &compressed,
+            &padded,
+            &g[..g.len() - 1],
+            &long,
+            &g[1..],
+            &vec![0u8; c.pklen()],
+        ] {
             c.reject(&one, bad, "length / form");
         }
         assert_eq!((c.shared_secret)(&one, &g).unwrap(), &g[1..1 + c.flen]);
@@ -359,8 +427,18 @@ fn private_key_range_and_lengths() {
         let mut n_plus_1 = n.clone();
         be_add(&mut n_plus_1, 1);
         for d in [vec![0u8; c.flen], n.clone(), n_plus_1, vec![0xFF; c.flen]] {
-            assert_eq!((c.public_from_private)(&d), Err(NcError::InvalidInput), "{}", c.label);
-            assert_eq!((c.shared_secret)(&d, &g), Err(NcError::InvalidInput), "{}", c.label);
+            assert_eq!(
+                (c.public_from_private)(&d),
+                Err(NcError::InvalidInput),
+                "{}",
+                c.label
+            );
+            assert_eq!(
+                (c.shared_secret)(&d, &g),
+                Err(NcError::InvalidInput),
+                "{}",
+                c.label
+            );
         }
         // d = n - 1: -G has the same x and another y
         let mut d = n.clone();
@@ -418,7 +496,12 @@ fn keypair_rejection_sampling_and_rng_failure() {
         assert_eq!(pk, (c.public_from_private)(&n_minus_1).unwrap());
         assert_eq!(calls(&k), 1);
         // c = n - 1, n, all ones are rejected; the fourth candidate (41) gives d = 42
-        let k = queue_rng(vec![n_minus_1.clone(), n.clone(), vec![0xFF; c.flen], c.scalar(41)]);
+        let k = queue_rng(vec![
+            n_minus_1.clone(),
+            n.clone(),
+            vec![0xFF; c.flen],
+            c.scalar(41),
+        ]);
         let (pk, sk) = (c.keypair)().unwrap();
         assert_eq!(sk, c.scalar(42), "{}", c.label);
         assert_eq!(pk, (c.public_from_private)(&sk).unwrap());

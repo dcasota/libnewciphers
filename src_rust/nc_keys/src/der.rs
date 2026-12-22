@@ -164,14 +164,15 @@ fn check_primitive(tag: u8, val: &[u8]) -> Result<(), NcError> {
         return Ok(()); // context / application / private: opaque when primitive
     }
     let ok = match num {
-        0 => false,                    // end-of-contents does not exist in DER
-        16 | 17 | 8 | 11 => cons,      // SEQUENCE, SET, EXTERNAL, EMBEDDED PDV
-        _ if cons => false,            // DER: every other universal type is primitive
+        0 => false,               // end-of-contents does not exist in DER
+        16 | 17 | 8 | 11 => cons, // SEQUENCE, SET, EXTERNAL, EMBEDDED PDV
+        _ if cons => false,       // DER: every other universal type is primitive
         1 => val.len() == 1 && (val[0] == 0x00 || val[0] == 0xff),
         2 | 10 => {
             !val.is_empty()
                 && !(val.len() > 1
-                    && ((val[0] == 0x00 && val[1] & 0x80 == 0) || (val[0] == 0xff && val[1] & 0x80 != 0)))
+                    && ((val[0] == 0x00 && val[1] & 0x80 == 0)
+                        || (val[0] == 0xff && val[1] & 0x80 != 0)))
         }
         3 => get_bits(val).is_ok(),
         5 => val.is_empty(),

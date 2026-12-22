@@ -136,8 +136,16 @@ macro_rules! ladder_impl {
             mul_t(out, &t, &z11, &mut l1, &mut l2); // 2^255 - 21
 
             for v in [
-                &mut z2, &mut z9, &mut z11, &mut z_5_0, &mut z_10_0, &mut z_20_0, &mut z_50_0,
-                &mut z_100_0, &mut s, &mut t,
+                &mut z2,
+                &mut z9,
+                &mut z11,
+                &mut z_5_0,
+                &mut z_10_0,
+                &mut z_20_0,
+                &mut z_50_0,
+                &mut z_100_0,
+                &mut s,
+                &mut t,
             ] {
                 wipe(&mut v.0);
             }
@@ -200,7 +208,7 @@ macro_rules! ladder_impl {
                 fiat_25519_relax(&mut l2, &bb);
                 fiat_25519_carry_mul(&mut x2, &l1, &l2); // x_2 = AA * BB
                 fiat_25519_sub(&mut ee, &aa, &bb); // E  = AA - BB
-                // z_2 = E * (AA + 121665 * E) = E * (BB + 121666 * E)
+                                                   // z_2 = E * (AA + 121665 * E) = E * (BB + 121666 * E)
                 fiat_25519_carry_scmul_121666(&mut tt, &ee);
                 fiat_25519_add(&mut t, &bb, &tt);
                 fiat_25519_carry_mul(&mut z2, &ee, &t);
@@ -217,8 +225,8 @@ macro_rules! ladder_impl {
             wipe(&mut e);
             wipe(&mut ub);
             for v in [
-                &mut x1t, &mut x2, &mut z2, &mut x3, &mut z3, &mut aa, &mut bb, &mut da,
-                &mut cb, &mut tt, &mut zinv,
+                &mut x1t, &mut x2, &mut z2, &mut x3, &mut z3, &mut aa, &mut bb, &mut da, &mut cb,
+                &mut tt, &mut zinv,
             ] {
                 wipe(&mut v.0);
             }
@@ -252,10 +260,10 @@ mod fe32 {
     ladder_impl!();
 }
 
-#[cfg(target_pointer_width = "64")]
-use fe64::scalarmult as ladder;
 #[cfg(not(target_pointer_width = "64"))]
 use fe32::scalarmult as ladder;
+#[cfg(target_pointer_width = "64")]
+use fe64::scalarmult as ladder;
 
 fn arr32(x: &[u8]) -> Result<&[u8; 32], NcError> {
     x.try_into().map_err(|_| NcError::InvalidLength)

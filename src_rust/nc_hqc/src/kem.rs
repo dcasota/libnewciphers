@@ -183,7 +183,12 @@ pub(crate) fn keypair(p: &Params) -> Result<(Vec<u8>, Vec<u8>), NcError> {
 ///  - (K, theta) <- G(H(ek_kem) || m || salt)
 ///  - c <- HQC-PKE.Encrypt(ek_kem, m, theta)
 ///  - c_kem <- (c, salt)
-fn encaps_internal(p: &Params, ek_kem: &[u8], m: &[u8], salt: &[u8; SALT_BYTES]) -> (Vec<u8>, Vec<u8>) {
+fn encaps_internal(
+    p: &Params,
+    ek_kem: &[u8],
+    m: &[u8],
+    salt: &[u8; SALT_BYTES],
+) -> (Vec<u8>, Vec<u8>) {
     let hash_ek_kem = hash_h(ek_kem);
     let mut k_theta = hash_g(&hash_ek_kem, m, salt);
     let (mut u, mut v) = pke_encrypt(p, ek_kem, m, &k_theta[SHARED_SECRET_BYTES..]);
@@ -255,7 +260,8 @@ pub(crate) fn decaps(p: &Params, c_kem: &[u8], dk_kem: &[u8]) -> Result<Vec<u8>,
     // Compute the shared key K' and the ciphertext c'
     let hash_ek_pke = hash_h(&ek_pke);
     let mut k_theta_prime = hash_g(&hash_ek_pke, &m_prime, &salt);
-    let (mut u_prime, mut v_prime) = pke_encrypt(p, &ek_pke, &m_prime, &k_theta_prime[SHARED_SECRET_BYTES..]);
+    let (mut u_prime, mut v_prime) =
+        pke_encrypt(p, &ek_pke, &m_prime, &k_theta_prime[SHARED_SECRET_BYTES..]);
 
     // Compute the rejection key K_bar
     let mut k_bar = hash_j(p, &hash_ek_pke, &sigma, &c_kem[..nb + n1n2b], &salt);

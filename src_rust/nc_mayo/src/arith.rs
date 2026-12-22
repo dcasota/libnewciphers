@@ -153,7 +153,11 @@ fn mul_add_mat_trans_x_m_mat(
             for k in 0..bs_mat_cols {
                 let s = mvl * (c * bs_mat_cols + k);
                 let d = mvl * (r * bs_mat_cols + k);
-                vec_mul_add(&bs_mat[s..s + mvl], mat[c * mat_cols + r], &mut acc[d..d + mvl]);
+                vec_mul_add(
+                    &bs_mat[s..s + mvl],
+                    mat[c * mat_cols + r],
+                    &mut acc[d..d + mvl],
+                );
             }
         }
     }
@@ -174,7 +178,11 @@ fn mul_add_mat_x_m_mat(
             for k in 0..bs_mat_cols {
                 let s = mvl * (c * bs_mat_cols + k);
                 let d = mvl * (r * bs_mat_cols + k);
-                vec_mul_add(&bs_mat[s..s + mvl], mat[r * mat_cols + c], &mut acc[d..d + mvl]);
+                vec_mul_add(
+                    &bs_mat[s..s + mvl],
+                    mat[r * mat_cols + c],
+                    &mut acc[d..d + mvl],
+                );
             }
         }
     }
@@ -315,7 +323,11 @@ pub(crate) fn calculate_ps_sps(
         }
         for col in 0..k {
             let d = (row * k + col) * mvl;
-            multiply_bins(mvl, &mut bins[col * 16 * mvl..(col + 1) * 16 * mvl], &mut ps[d..d + mvl]);
+            multiply_bins(
+                mvl,
+                &mut bins[col * 16 * mvl..(col + 1) * 16 * mvl],
+                &mut ps[d..d + mvl],
+            );
         }
     }
 
@@ -335,7 +347,11 @@ pub(crate) fn calculate_ps_sps(
         }
     }
     for i in 0..k * k {
-        multiply_bins(mvl, &mut acc[i * 16 * mvl..(i + 1) * 16 * mvl], &mut sps[i * mvl..(i + 1) * mvl]);
+        multiply_bins(
+            mvl,
+            &mut acc[i * 16 * mvl..(i + 1) * 16 * mvl],
+            &mut sps[i * mvl..(i + 1) * mvl],
+        );
     }
 }
 
@@ -415,7 +431,11 @@ fn ef(a: &mut [u8], nrows: usize, ncols: usize) {
             // 0xFF if row > pivot_row
             let below_pivot = ct_64_is_greater_than(row as i64, pivot_row) as u8;
             let elt = extract_element(&packed[row * row_len..(row + 1) * row_len], pivot_col);
-            vec_mul_add(&pivot_row2, below_pivot & elt, &mut packed[row * row_len..(row + 1) * row_len]);
+            vec_mul_add(
+                &pivot_row2,
+                below_pivot & elt,
+                &mut packed[row * row_len..(row + 1) * row_len],
+            );
         }
 
         // +1 if a pivot was found

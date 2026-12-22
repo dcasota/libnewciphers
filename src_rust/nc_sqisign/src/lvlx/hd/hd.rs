@@ -2,12 +2,21 @@
 
 use super::*;
 
-pub fn theta_DBL_couple_point(out: &mut ThetaCouplePoint, in_: &ThetaCouplePoint, E1E2: &ThetaCoupleCurve) {
+pub fn theta_DBL_couple_point(
+    out: &mut ThetaCouplePoint,
+    in_: &ThetaCouplePoint,
+    E1E2: &ThetaCoupleCurve,
+) {
     ec_dbl(&mut out.P1, &in_.P1, &E1E2.E1);
     ec_dbl(&mut out.P2, &in_.P2, &E1E2.E2);
 }
 
-pub fn theta_DBL_couple_point_iter(out: &mut ThetaCouplePoint, n: u16, in_: &ThetaCouplePoint, E1E2: &ThetaCoupleCurve) {
+pub fn theta_DBL_couple_point_iter(
+    out: &mut ThetaCouplePoint,
+    n: u16,
+    in_: &ThetaCouplePoint,
+    E1E2: &ThetaCoupleCurve,
+) {
     if n == 0 {
         *out = *in_;
     } else {

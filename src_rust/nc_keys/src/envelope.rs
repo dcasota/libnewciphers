@@ -77,12 +77,24 @@ pub struct Suite {
 /// For long-lived data where both sides can hold a shared 256-bit key, prefer the KWP method
 /// ([`Kek`]): it is the only wrapping method here that is both a final standard and
 /// quantum-safe.
-pub const SUITE_MLKEM1024_P384: Suite = Suite { kem: 0x0051, kdf: 0x0002, aead: 0x0002 };
+pub const SUITE_MLKEM1024_P384: Suite = Suite {
+    kem: 0x0051,
+    kdf: 0x0002,
+    aead: 0x0002,
+};
 /// Hybrid MLKEM768-X25519 (X-Wing, 0x647a) + HKDF-SHA384 + AES-256-GCM. PROVISIONAL. The
 /// default of earlier revisions of this library.
-pub const SUITE_XWING: Suite = Suite { kem: 0x647a, kdf: 0x0002, aead: 0x0002 };
+pub const SUITE_XWING: Suite = Suite {
+    kem: 0x647a,
+    kdf: 0x0002,
+    aead: 0x0002,
+};
 /// Pure post-quantum: ML-KEM-1024 (0x0042) + HKDF-SHA384 + AES-256-GCM. PROVISIONAL.
-pub const SUITE_MLKEM1024: Suite = Suite { kem: 0x0042, kdf: 0x0002, aead: 0x0002 };
+pub const SUITE_MLKEM1024: Suite = Suite {
+    kem: 0x0042,
+    kdf: 0x0002,
+    aead: 0x0002,
+};
 /// The default: the strongest suite, at present [`SUITE_MLKEM1024_P384`]. It may name another
 /// suite in a later revision; a stored configuration that must not move with it names its
 /// suite explicitly. Earlier revisions used [`SUITE_XWING`]: containers written then still
@@ -90,9 +102,17 @@ pub const SUITE_MLKEM1024: Suite = Suite { kem: 0x0042, kdf: 0x0002, aead: 0x000
 /// to an X-Wing recipient key is now an error (wrong public key length); name `SUITE_XWING`.
 pub const SUITE_DEFAULT: Suite = SUITE_MLKEM1024_P384;
 /// Final standards only (RFC 9180), NOT post-quantum: DHKEM(P-384) + HKDF-SHA384 + AES-256-GCM.
-pub const SUITE_CLASSICAL_P384: Suite = Suite { kem: 0x0011, kdf: 0x0002, aead: 0x0002 };
+pub const SUITE_CLASSICAL_P384: Suite = Suite {
+    kem: 0x0011,
+    kdf: 0x0002,
+    aead: 0x0002,
+};
 /// Final standards only (RFC 9180), NOT post-quantum: DHKEM(X25519) + HKDF-SHA256 + AES-256-GCM.
-pub const SUITE_CLASSICAL_X25519: Suite = Suite { kem: 0x0020, kdf: 0x0001, aead: 0x0002 };
+pub const SUITE_CLASSICAL_X25519: Suite = Suite {
+    kem: 0x0020,
+    kdf: 0x0001,
+    aead: 0x0002,
+};
 
 const AEAD_EXPORT_ONLY: u16 = 0xffff;
 const TAG: usize = 16;
@@ -184,7 +204,11 @@ fn hpke_suite(s: Suite) -> Result<nc_hpke::Suite, NcError> {
 /// The wrapped octets must be what the header says they are (tags and lengths only).
 fn check_payload(key_alg: u16, key_form: u8, key: &[u8]) -> Result<(), NcError> {
     if key_form == FORM_OPAQUE {
-        return if key_alg == 0 { Ok(()) } else { Err(NcError::InvalidInput) };
+        return if key_alg == 0 {
+            Ok(())
+        } else {
+            Err(NcError::InvalidInput)
+        };
     }
     let alg = Alg::from_id(key_alg).ok_or(NcError::Unsupported)?;
     match key_form {
@@ -221,7 +245,11 @@ pub fn wrapped_parse(data: &[u8]) -> Result<WrappedInfo<'_>, NcError> {
         return Err(NcError::Unsupported);
     }
     let (method, key_form) = (data[5], data[14]);
-    let s = Suite { kem: be16(&data[6..]), kdf: be16(&data[8..]), aead: be16(&data[10..]) };
+    let s = Suite {
+        kem: be16(&data[6..]),
+        kdf: be16(&data[8..]),
+        aead: be16(&data[10..]),
+    };
     let key_alg = be16(&data[12..]);
     let (kid_len, kek_len) = (data[16] as usize, data[17] as usize);
     let enc_len = be16(&data[18..]) as usize;
@@ -291,12 +319,34 @@ pub fn wrap(to: &WrapTo<'_>, meta: &Meta<'_>, key: &[u8]) -> Result<Vec<u8>, NcE
             if kek.len() != KEKBYTES {
                 return Err(NcError::InvalidLength);
             }
-            (METHOD_KWP, Suite { kem: 0, kdf: 0, aead: 0 }, kek_id, 0, kwp_ct_len(BINDBYTES + key.len()))
+            (
+                METHOD_KWP,
+                Suite {
+                    kem: 0,
+                    kdf: 0,
+                    aead: 0,
+                },
+                kek_id,
+                0,
+                kwp_ct_len(BINDBYTES + key.len()),
+            )
         }
-        WrapTo::Recipient { suite, psk, kek_id, .. } => {
+        WrapTo::Recipient {
+            suite, psk, kek_id, ..
+        } => {
             hpke_suite(suite)?;
-            let m = if psk.is_some() { METHOD_HPKE_PSK } else { METHOD_HPKE_BASE };
-            (m, suite, kek_id, nc_hpke::kem_nenc(suite.kem), key.len() + TAG)
+            let m = if psk.is_some() {
+                METHOD_HPKE_PSK
+            } else {
+                METHOD_HPKE_BASE
+            };
+            (
+                m,
+                suite,
+                kek_id,
+                nc_hpke::kem_nenc(suite.kem),
+                key.len() + TAG,
+            )
         }
     };
     if kek_id.len() > MAX_IDBYTES {
@@ -312,7 +362,12 @@ pub fn wrap(to: &WrapTo<'_>, meta: &Meta<'_>, key: &[u8]) -> Result<Vec<u8>, NcE
     out.extend_from_slice(&suite.kdf.to_be_bytes());
     out.extend_from_slice(&suite.aead.to_be_bytes());
     out.extend_from_slice(&meta.key_alg.to_be_bytes());
-    out.extend_from_slice(&[meta.key_form, 0, meta.key_id.len() as u8, kek_id.len() as u8]);
+    out.extend_from_slice(&[
+        meta.key_form,
+        0,
+        meta.key_id.len() as u8,
+        kek_id.len() as u8,
+    ]);
     out.extend_from_slice(&(enc_len as u16).to_be_bytes());
     out.extend_from_slice(&(ct_len as u32).to_be_bytes());
     out.extend_from_slice(meta.key_id);
@@ -332,7 +387,9 @@ pub fn wrap(to: &WrapTo<'_>, meta: &Meta<'_>, key: &[u8]) -> Result<Vec<u8>, NcE
             let hs = hpke_suite(suite)?;
             let header = out.clone();
             let r = match psk {
-                Some((psk, psk_id)) => nc_hpke::seal_psk(&hs, pk, &header, &header, key, psk, psk_id),
+                Some((psk, psk_id)) => {
+                    nc_hpke::seal_psk(&hs, pk, &header, &header, key, psk, psk_id)
+                }
                 None => nc_hpke::seal(&hs, pk, &header, &header, key),
             };
             let (enc, ct) = r.map_err(|e| match e {
@@ -352,7 +409,10 @@ pub fn wrap(to: &WrapTo<'_>, meta: &Meta<'_>, key: &[u8]) -> Result<Vec<u8>, NcE
 
 /// Unwraps a container: `(key, info)`. `VerificationFailed` if the key is wrong or any octet
 /// of the container was changed; nothing is released in that case.
-pub fn unwrap<'a>(with: &UnwrapWith<'_>, data: &'a [u8]) -> Result<(Secret, WrappedInfo<'a>), NcError> {
+pub fn unwrap<'a>(
+    with: &UnwrapWith<'_>,
+    data: &'a [u8],
+) -> Result<(Secret, WrappedInfo<'a>), NcError> {
     let info = wrapped_parse(data)?;
     let key = if info.method == METHOD_KWP {
         // the container must be of the kind the caller holds keys for
@@ -377,7 +437,16 @@ pub fn unwrap<'a>(with: &UnwrapWith<'_>, data: &'a [u8]) -> Result<(Secret, Wrap
         let s = info.suite.ok_or(FORMAT)?;
         let hs = hpke_suite(s)?;
         let r = match with.psk {
-            Some((psk, psk_id)) => nc_hpke::open_psk(&hs, info.enc, sk, info.header, info.header, info.ct, psk, psk_id),
+            Some((psk, psk_id)) => nc_hpke::open_psk(
+                &hs,
+                info.enc,
+                sk,
+                info.header,
+                info.header,
+                info.ct,
+                psk,
+                psk_id,
+            ),
             None => nc_hpke::open(&hs, info.enc, sk, info.header, info.header, info.ct),
         };
         Secret::new(r.map_err(|_| AUTH)?) // wrong key, invalid enc, modified container
@@ -395,7 +464,11 @@ pub fn unwrap<'a>(with: &UnwrapWith<'_>, data: &'a [u8]) -> Result<(Secret, Wrap
 /// identifier is the one of `to`.
 pub fn rewrap(with: &UnwrapWith<'_>, to: &WrapTo<'_>, data: &[u8]) -> Result<Vec<u8>, NcError> {
     let (key, info) = unwrap(with, data)?;
-    let meta = Meta { key_alg: info.key_alg, key_form: info.key_form, key_id: info.key_id };
+    let meta = Meta {
+        key_alg: info.key_alg,
+        key_form: info.key_form,
+        key_id: info.key_id,
+    };
     wrap(to, &meta, &key)
 }
 
@@ -416,5 +489,7 @@ pub fn kwp_unwrap(kek: &[u8], ct: &[u8]) -> Result<Secret, NcError> {
     if ct.len() < 16 || ct.len() % 8 != 0 || ct.len() > MAX_KEYBYTES + 16 {
         return Err(FORMAT);
     }
-    nc_aead::aead_aes_kwp_unwrap(kek, ct).map(Secret::new).map_err(|_| AUTH)
+    nc_aead::aead_aes_kwp_unwrap(kek, ct)
+        .map(Secret::new)
+        .map_err(|_| AUTH)
 }

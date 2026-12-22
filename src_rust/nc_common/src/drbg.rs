@@ -22,7 +22,10 @@ pub struct NistCtrDrbg {
 impl NistCtrDrbg {
     /// Seeds the generator with 48 bytes of entropy (`randombytes_init(seed, NULL, 256)`).
     pub fn new(seed: &[u8; 48]) -> Self {
-        let mut d = NistCtrDrbg { key: [0u8; 32], next: [0u8; 16] };
+        let mut d = NistCtrDrbg {
+            key: [0u8; 32],
+            next: [0u8; 16],
+        };
         d.next[15] = 1;
         d.update(Some(seed));
         d

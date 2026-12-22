@@ -35,7 +35,12 @@ pub fn quat_qlapoty_dim2_reduce_last_step(red: &mut IbzMat2x2, ipt: &IbzMat2x2) 
 }
 
 /// C: `quat_qlapoty_gen_to_dim2_lattice`. `target == None` is C `NULL`.
-pub fn quat_qlapoty_gen_to_dim2_lattice(lat: &mut IbzMat2x2, target: Option<&mut IbzVec2>, gen: &QuatAlgElem, N: &Ibz) {
+pub fn quat_qlapoty_gen_to_dim2_lattice(
+    lat: &mut IbzMat2x2,
+    target: Option<&mut IbzVec2>,
+    gen: &QuatAlgElem,
+    N: &Ibz,
+) {
     let mut uv = IbzVec2::default();
     let mut ab = IbzVec2::default();
     let mut kl = IbzVec2::default();
@@ -200,7 +205,7 @@ pub fn quat_qlapoty_initialize_bounds(
     let t = B.v[1];
     ibz_div_2exp(&mut B.v[1], &t, 1); // B2^2  = 5*N/2
     ibz_div_2exp(&mut B.v[0], N, 1); // B1^2  = N/2
-    //  Ba =  sqrt((2 ^(e+3) N ) - 16N 2 )/p), here also compute square
+                                     //  Ba =  sqrt((2 ^(e+3) N ) - 16N 2 )/p), here also compute square
     ibz_mul_2exp(&mut Ba, twoe, 3);
     ibz_mul_2exp(&mut tmp, N, 4);
     let t = Ba;
@@ -709,9 +714,20 @@ pub fn quat_qlapoty_normeq(
     quat_qlapoty_dim2_ct_reduce(&mut Li, &small.norm);
 
     // bound adjustment
-    ibz_mul_2exp(&mut twoe, &IBZ_CONST_ONE, QUAT_qlapoty_used_power_of_two as _);
-    let mut found =
-        quat_qlapoty_initialize_bounds(&mut ab, &mut omega, &mut gen, &mut f_and_big_interval, &small.norm, &Li, &twoe);
+    ibz_mul_2exp(
+        &mut twoe,
+        &IBZ_CONST_ONE,
+        QUAT_qlapoty_used_power_of_two as _,
+    );
+    let mut found = quat_qlapoty_initialize_bounds(
+        &mut ab,
+        &mut omega,
+        &mut gen,
+        &mut f_and_big_interval,
+        &small.norm,
+        &Li,
+        &twoe,
+    );
 
     if found == 0 {
         return found;
@@ -735,7 +751,18 @@ pub fn quat_qlapoty_normeq(
     ibz_div(&mut r, &mut t, &c, &small.norm);
 
     // find lambda
-    found = quat_qlapoty_loop_two(&mut lambda, &mut s, &mut t, &mut sc, &mut tc, &alpha0, &r, &st0, &small.norm, &twoe);
+    found = quat_qlapoty_loop_two(
+        &mut lambda,
+        &mut s,
+        &mut t,
+        &mut sc,
+        &mut tc,
+        &alpha0,
+        &r,
+        &st0,
+        &small.norm,
+        &twoe,
+    );
     if found == 0 {
         // no diagnostics on stderr from library code; the failure is returned
         return found;
@@ -771,7 +798,12 @@ pub fn quat_qlapoty_normeq(
 }
 
 /// C: `quat_qlapoty`.
-pub fn quat_qlapoty(beta1: &mut QuatAlgElem, d1: &mut Ibz, theta: &mut QuatAlgElem, ideal: &QuatIdeal) -> i32 {
+pub fn quat_qlapoty(
+    beta1: &mut QuatAlgElem,
+    d1: &mut Ibz,
+    theta: &mut QuatAlgElem,
+    ideal: &QuatIdeal,
+) -> i32 {
     let alg = quatalg_pinfty();
     let mut mu1 = QuatAlgElem::default();
     let mut mu2 = QuatAlgElem::default();
@@ -807,12 +839,18 @@ pub fn quat_qlapoty(beta1: &mut QuatAlgElem, d1: &mut Ibz, theta: &mut QuatAlgEl
         quat_alg_normalize(beta1);
 
         for i in 0..4 {
-            ibz_set_bound(&mut beta1.coord.v[i], (ibz_get_bound(&ideal.norm) + ibz_get_bound(d1)) / 2 + 3);
+            ibz_set_bound(
+                &mut beta1.coord.v[i],
+                (ibz_get_bound(&ideal.norm) + ibz_get_bound(d1)) / 2 + 3,
+            );
         }
         ibz_set_bound(&mut beta1.denom, 3);
 
         for i in 0..4 {
-            ibz_set_bound(&mut theta.coord.v[i], 2 * (ibz_get_bound(&beta1.coord.v[0]) + 1));
+            ibz_set_bound(
+                &mut theta.coord.v[i],
+                2 * (ibz_get_bound(&beta1.coord.v[0]) + 1),
+            );
         }
         ibz_set_bound(&mut theta.denom, 4);
     }

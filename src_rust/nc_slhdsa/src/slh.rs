@@ -126,7 +126,13 @@ fn xmss_sign(ctx: &Ctx, adrs: &mut Adrs, m: &[u8], idx: u32, sig: &mut [u8]) {
     let (wots, auth) = sig.split_at_mut(ctx.p.len() * n);
     for j in 0..ctx.p.hp {
         let k = (idx >> j) ^ 1;
-        xmss_node(ctx, adrs, k, j, &mut auth[j as usize * n..(j as usize + 1) * n]);
+        xmss_node(
+            ctx,
+            adrs,
+            k,
+            j,
+            &mut auth[j as usize * n..(j as usize + 1) * n],
+        );
     }
     adrs.set_type_and_clear(WOTS_HASH);
     adrs.set_keypair(idx);
@@ -196,7 +202,14 @@ fn ht_verify(ctx: &Ctx, m: &[u8], sig: &[u8], mut idx_tree: u64, mut idx_leaf: u
         adrs.set_layer(j);
         adrs.set_tree(idx_tree);
         let msg = node;
-        xmss_pk_from_sig(ctx, &mut adrs, idx_leaf, &sig[j as usize * xb..(j as usize + 1) * xb], &msg[..p.n], &mut node);
+        xmss_pk_from_sig(
+            ctx,
+            &mut adrs,
+            idx_leaf,
+            &sig[j as usize * xb..(j as usize + 1) * xb],
+            &msg[..p.n],
+            &mut node,
+        );
     }
     ct_eq(&node[..p.n], ctx.pk_root)
 }
@@ -236,11 +249,22 @@ fn fors_sign(ctx: &Ctx, adrs: &mut Adrs, md: &[u8], sig: &mut [u8]) {
     base_2b(&mut ind[..k], md, a);
     let mut pos = 0;
     for i in 0..k {
-        fors_sk_gen(ctx, adrs, ((i as u32) << a) + ind[i], &mut sig[pos..pos + n]);
+        fors_sk_gen(
+            ctx,
+            adrs,
+            ((i as u32) << a) + ind[i],
+            &mut sig[pos..pos + n],
+        );
         pos += n;
         for j in 0..a {
             let s = (ind[i] >> j) ^ 1;
-            fors_node(ctx, adrs, ((i as u32) << (a - j)) + s, j, &mut sig[pos..pos + n]);
+            fors_node(
+                ctx,
+                adrs,
+                ((i as u32) << (a - j)) + s,
+                j,
+                &mut sig[pos..pos + n],
+            );
             pos += n;
         }
     }
@@ -290,7 +314,8 @@ fn split_digest<'a>(p: &Params, digest: &'a [u8]) -> (&'a [u8], u64, u32) {
     if p.h - p.hp != 64 {
         idx_tree &= (1u64 << (p.h - p.hp)) - 1;
     }
-    let idx_leaf = to_int(&digest[md_len + tree_len..md_len + tree_len + leaf_len]) & ((1u64 << p.hp) - 1);
+    let idx_leaf =
+        to_int(&digest[md_len + tree_len..md_len + tree_len + leaf_len]) & ((1u64 << p.hp) - 1);
     (&digest[..md_len], idx_tree, idx_leaf as u32)
 }
 
@@ -427,7 +452,14 @@ fn with_mprime<T>(mode: &Mode, msg: &[u8], ctx: &[u8], f: impl FnOnce(&[&[u8]]) 
 
 /// slh_sign / hash_slh_sign (Algorithms 22 and 23). `hedged`: `opt_rand` is `n` fresh bytes
 /// from `randombytes`; otherwise the deterministic variant.
-pub(crate) fn sign(p: &Params, mode: Mode, hedged: bool, msg: &[u8], ctx: &[u8], sk: &[u8]) -> Result<Vec<u8>, NcError> {
+pub(crate) fn sign(
+    p: &Params,
+    mode: Mode,
+    hedged: bool,
+    msg: &[u8],
+    ctx: &[u8],
+    sk: &[u8],
+) -> Result<Vec<u8>, NcError> {
     if ctx.len() > 255 {
         return Err(NcError::InvalidInput);
     }
@@ -444,12 +476,20 @@ pub(crate) fn sign(p: &Params, mode: Mode, hedged: bool, msg: &[u8], ctx: &[u8],
     } else {
         None
     };
-    let r = with_mprime(&mode, msg, ctx, |parts| sign_internal(p, parts, sk, addrnd)).expect("ctx length checked");
+    let r = with_mprime(&mode, msg, ctx, |parts| sign_internal(p, parts, sk, addrnd))
+        .expect("ctx length checked");
     memzero(&mut rnd);
     r
 }
 
 /// slh_verify / hash_slh_verify (Algorithms 24 and 25).
-pub(crate) fn verify(p: &Params, mode: Mode, sig: &[u8], msg: &[u8], ctx: &[u8], pk: &[u8]) -> bool {
+pub(crate) fn verify(
+    p: &Params,
+    mode: Mode,
+    sig: &[u8],
+    msg: &[u8],
+    ctx: &[u8],
+    pk: &[u8],
+) -> bool {
     with_mprime(&mode, msg, ctx, |parts| verify_internal(p, sig, parts, pk)).unwrap_or(false)
 }

@@ -19,7 +19,7 @@ fn gf_reduce(mut x: u16) -> u16 {
         let mut m = (x >> PARAM_M) as u64; // upper bits
         x &= (1 << PARAM_M) - 1; // lower bits
         x ^= m as u16; // tap 0
-        // taps 1, 3, 4 (distances 1, 2, 1)
+                       // taps 1, 3, 4 (distances 1, 2, 1)
         for dist in [1u32, 2, 1] {
             m <<= dist;
             x ^= m as u16;

@@ -6,7 +6,9 @@
 //! data-dependent control flow uses public values (round indices, parameter-set constants,
 //! the public OWF input / output and round constants).
 
-use crate::fields::{bf_add, bf_add_assign, bf_mul_bit, sq_bit, sq_bit_inplace, Bf, Gf, BF_ONE, BF_ZERO};
+use crate::fields::{
+    bf_add, bf_add_assign, bf_mul_bit, sq_bit, sq_bit_inplace, Bf, Gf, BF_ONE, BF_ZERO,
+};
 use crate::params::{Params, D_ZK};
 use crate::rijndael::expand_key;
 use crate::uhash::{ZkHash, ZkHash7};
@@ -14,8 +16,8 @@ use crate::utils::get_bit;
 use nc_common::ct::{memzero, wipe};
 
 const RCON: [u8; 30] = [
-    0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36, 0x6c, 0xd8, 0xab, 0x4d, 0x9a, 0x2f, 0x5e, 0xbc, 0x63,
-    0xc6, 0x97, 0x35, 0x6a, 0xd4, 0xb3, 0x7d, 0xfa, 0xef, 0xc5, 0x91,
+    0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36, 0x6c, 0xd8, 0xab, 0x4d, 0x9a, 0x2f,
+    0x5e, 0xbc, 0x63, 0xc6, 0x97, 0x35, 0x6a, 0xd4, 0xb3, 0x7d, 0xfa, 0xef, 0xc5, 0x91,
 ];
 
 /// Per-security-level constants of the template (`FAEST_SSS_*`).
@@ -210,7 +212,8 @@ fn keyexp_forward_tags(lv: &Lvl, y: &mut [Bf], w: &[Bf]) {
             i_wd += 32;
         } else {
             for word_idx in 0..32 {
-                y[32 * j + word_idx] = bf_add(&y[32 * (j - nk) + word_idx], &y[32 * (j - 1) + word_idx]);
+                y[32 * j + word_idx] =
+                    bf_add(&y[32 * (j - nk) + word_idx], &y[32 * (j - 1) + word_idx]);
             }
         }
     }
@@ -310,7 +313,10 @@ fn inverse_sbox_eval_prover(gf: &Gf, b_deg: &mut Deg8, s_dash_dash: &[u8], s_das
     let mut s_tag = vec![BF_ZERO; nbytes * 8];
     for i in 0..nbytes {
         s[i] = inverse_affine_byte(s_dash_dash[i]);
-        inverse_affine_tags(&mut s_tag[i * 8..i * 8 + 8], &s_dash_dash_tag[i * 8..i * 8 + 8]);
+        inverse_affine_tags(
+            &mut s_tag[i * 8..i * 8 + 8],
+            &s_dash_dash_tag[i * 8..i * 8 + 8],
+        );
     }
     let mut conj = conjugates_bits(gf, &s);
     let mut conj_tag = conjugates_tags(gf, &s_tag);
@@ -343,7 +349,13 @@ fn inverse_sbox_eval_prover(gf: &Gf, b_deg: &mut Deg8, s_dash_dash: &[u8], s_das
     wipe(&mut conj_tag);
 }
 
-fn bitwise_mix_column_prover(out: &mut [u8], out_tag: &mut [Bf], s: &[u8], s_tag: &[Bf], nst: usize) {
+fn bitwise_mix_column_prover(
+    out: &mut [u8],
+    out_tag: &mut [Bf],
+    s: &[u8],
+    s_tag: &[Bf],
+    nst: usize,
+) {
     for c in 0..nst {
         let a = &s[4 * c..4 * c + 4];
         let mut b = [0u8; 4];
@@ -425,14 +437,27 @@ fn expkey_constraints_prover(
 
     let mut w_flat = vec![0u8; ske];
     let mut w_flat_tag = vec![BF_ZERO; 8 * ske];
-    keyexp_backward_prover(lv, &mut w_flat, &mut w_flat_tag, &w[lambda / 8..], &w_tag[lambda..], k, k_tag, ske);
+    keyexp_backward_prover(
+        lv,
+        &mut w_flat,
+        &mut w_flat_tag,
+        &w[lambda / 8..],
+        &w_tag[lambda..],
+        k,
+        k_tag,
+        ske,
+    );
 
     let mut iwd = 32 * (lv.nk - 1);
     let mut j = 0usize;
     while j < ske {
         for r in 0..4 {
             // public: depends only on indices
-            let r_prime = if lambda == 256 && j % 8 != 0 { r } else { (r + 1) % 4 };
+            let r_prime = if lambda == 256 && j % 8 != 0 {
+                r
+            } else {
+                (r + 1) % 4
+            };
             let k_hat = gf.byte_combine_bits(k[(iwd + 8 * r_prime) / 8]);
             let k_hat_sq = gf.square(&k_hat);
             let w_hat = gf.byte_combine_bits(w_flat[(8 * j + 8 * r) / 8]);
@@ -488,7 +513,11 @@ fn enc_constraints_prover(
     let mut state_bits = vec![0u8; nstbytes];
     let mut state_bits_tag = vec![BF_ZERO; nstbits];
     xor_bytes(&mut state_bits, &owf_in[..nstbytes], &k[..nstbytes]);
-    add_tags(&mut state_bits_tag, &owf_in_tag[..nstbits], &k_tag[..nstbits]);
+    add_tags(
+        &mut state_bits_tag,
+        &owf_in_tag[..nstbits],
+        &k_tag[..nstbits],
+    );
 
     let mut s_tilde = vec![0u8; nstbytes];
     let mut s_tilde_tag = vec![BF_ZERO; nstbits];
@@ -527,8 +556,16 @@ fn enc_constraints_prover(
         }
 
         if r == rounds / 2 - 1 {
-            xor_bytes(&mut s_tilde, &owf_out[..nstbytes], &k[rounds * nstbytes..(rounds + 1) * nstbytes]);
-            add_tags(&mut s_tilde_tag, &owf_out_tag[..nstbits], &k_tag[rounds * nstbits..(rounds + 1) * nstbits]);
+            xor_bytes(
+                &mut s_tilde,
+                &owf_out[..nstbytes],
+                &k[rounds * nstbytes..(rounds + 1) * nstbytes],
+            );
+            add_tags(
+                &mut s_tilde_tag,
+                &owf_out_tag[..nstbits],
+                &k_tag[rounds * nstbits..(rounds + 1) * nstbits],
+            );
         } else {
             s_tilde.copy_from_slice(&w[nstbytes * r..nstbytes * (r + 1)]);
             s_tilde_tag.copy_from_slice(&w_tag[nstbits * r..nstbits * (r + 1)]);
@@ -745,7 +782,11 @@ fn inverse_sbox_eval_verifier(gf: &Gf, b_key: &mut [Bf], s_dash_dash_key: &[Bf],
     let nbytes = b_key.len();
     let mut s_key = vec![BF_ZERO; nbytes * 8];
     for i in 0..nbytes {
-        inverse_affine_byte_verifier(&mut s_key[i * 8..i * 8 + 8], &s_dash_dash_key[i * 8..i * 8 + 8], &delta_i[1]);
+        inverse_affine_byte_verifier(
+            &mut s_key[i * 8..i * 8 + 8],
+            &s_dash_dash_key[i * 8..i * 8 + 8],
+            &delta_i[1],
+        );
     }
     let conj = conjugates_tags(gf, &s_key);
     for j in 0..nbytes {
@@ -756,7 +797,14 @@ fn inverse_sbox_eval_verifier(gf: &Gf, b_key: &mut [Bf], s_dash_dash_key: &[Bf],
     }
 }
 
-fn keyexp_backward_verifier(lv: &Lvl, y_key: &mut [Bf], x_key: &[Bf], key_key: &[Bf], delta: &Bf, ske: usize) {
+fn keyexp_backward_verifier(
+    lv: &Lvl,
+    y_key: &mut [Bf],
+    x_key: &[Bf],
+    key_key: &[Bf],
+    delta: &Bf,
+    ske: usize,
+) {
     let mut iwd = 0usize;
     for j in 0..ske {
         let mut x_tilde_key = [BF_ZERO; 8];
@@ -788,13 +836,24 @@ fn expkey_constraints_verifier(
 
     keyexp_forward_tags(lv, k_key, w_key);
     let mut w_flat_key = vec![BF_ZERO; 8 * ske];
-    keyexp_backward_verifier(lv, &mut w_flat_key, &w_key[lambda..], k_key, &delta_i[1], ske);
+    keyexp_backward_verifier(
+        lv,
+        &mut w_flat_key,
+        &w_key[lambda..],
+        k_key,
+        &delta_i[1],
+        ske,
+    );
 
     let mut iwd = 32 * (lv.nk - 1);
     let mut j = 0usize;
     while j < ske {
         for r in 0..4 {
-            let r_prime = if lambda == 256 && j % 8 != 0 { r } else { (r + 1) % 4 };
+            let r_prime = if lambda == 256 && j % 8 != 0 {
+                r
+            } else {
+                (r + 1) % 4
+            };
             let kk = &k_key[iwd + 8 * r_prime..iwd + 8 * r_prime + 8];
             let wk = &w_flat_key[8 * j + 8 * r..8 * j + 8 * r + 8];
             let k_hat_key = gf.byte_combine(kk);
@@ -836,7 +895,11 @@ fn enc_constraints_verifier(
     let rounds = lv.r;
 
     let mut state_bits_key = vec![BF_ZERO; nstbits];
-    add_tags(&mut state_bits_key, &owf_in_key[..nstbits], &rkeys_key[..nstbits]);
+    add_tags(
+        &mut state_bits_key,
+        &owf_in_key[..nstbits],
+        &rkeys_key[..nstbits],
+    );
     let mut s_tilde_key = vec![BF_ZERO; nstbits];
     let mut s_dash_dash_key = vec![BF_ZERO; nstbits];
     let mut s_key = vec![BF_ZERO; nstbits];
@@ -860,7 +923,11 @@ fn enc_constraints_verifier(
         }
 
         if r == rounds / 2 - 1 {
-            add_tags(&mut s_tilde_key, &owf_out_key[..nstbits], &rkeys_key[rounds * nstbits..(rounds + 1) * nstbits]);
+            add_tags(
+                &mut s_tilde_key,
+                &owf_out_key[..nstbits],
+                &rkeys_key[rounds * nstbits..(rounds + 1) * nstbits],
+            );
         } else {
             s_tilde_key.copy_from_slice(&w_key[nstbits * r..nstbits * (r + 1)]);
         }
@@ -875,7 +942,11 @@ fn enc_constraints_verifier(
 
         if r != rounds / 2 - 1 {
             bitwise_mix_column_tags(&mut s_key, &s_tilde_key, nst);
-            add_tags(&mut state_bits_key, &s_key, &rkeys_key[(2 * r + 2) * nstbits..(2 * r + 3) * nstbits]);
+            add_tags(
+                &mut state_bits_key,
+                &s_key,
+                &rkeys_key[(2 * r + 2) * nstbits..(2 * r + 3) * nstbits],
+            );
         }
     }
 }
@@ -905,7 +976,11 @@ fn constraints_verifier(
 
     if p.is_em() {
         let round_keys = expand_key(owf_in, lv.nk, lv.nk, rounds);
-        constant_to_vole_verifier(&mut rkeys_key, &round_keys.bytes[..(rounds + 1) * blocksize / 8], &delta_i[1]);
+        constant_to_vole_verifier(
+            &mut rkeys_key,
+            &round_keys.bytes[..(rounds + 1) * blocksize / 8],
+            &delta_i[1],
+        );
         in_key.copy_from_slice(&w_key[..blocksize]);
         for i in 0..blocksize {
             out_key[i] = bf_mul_bit(&delta_i[1], get_bit(owf_out, i));
@@ -963,8 +1038,11 @@ pub(crate) fn verify(
     bf_delta[0] = BF_ONE;
     bf_delta[1] = gf.load(delta);
     for j in 2..D_ZK + 1 {
-        bf_delta[j] =
-            if j & 1 == 0 { gf.square(&bf_delta[j / 2]) } else { gf.mul(&bf_delta[j - 1], &bf_delta[1]) };
+        bf_delta[j] = if j & 1 == 0 {
+            gf.square(&bf_delta[j / 2])
+        } else {
+            gf.mul(&bf_delta[j - 1], &bf_delta[1])
+        };
     }
 
     for (i, q) in q_key.iter_mut().enumerate() {

@@ -187,7 +187,11 @@ fn compute_a(p: &Params, vtl: &mut [u64], a_out: &mut [u8]) {
         for t in 0..F_TAIL_LEN {
             // public: a zero tap adds nothing
             if p.f_tail[t] != 0 {
-                gf16_mulc_xor(&mut ft_dst[t..t + labels], &ft_src[src_off..src_off + labels], p.f_tail[t]);
+                gf16_mulc_xor(
+                    &mut ft_dst[t..t + labels],
+                    &ft_src[src_off..src_off + labels],
+                    p.f_tail[t],
+                );
             }
         }
         for b in (0..dst_words).step_by(16) {
@@ -232,7 +236,11 @@ fn expand_sk(p: &Params, csk: &[u8]) -> ExpandedSk {
     // public: seed_pk is part of the public key
     expand_p1_p2(p, &mut pp, &s[..p.pk_seed_bytes]);
     memzero(&mut s);
-    ExpandedSk { p: pp, o, seed: csk[..p.sk_seed_bytes].to_vec() }
+    ExpandedSk {
+        p: pp,
+        o,
+        seed: csk[..p.sk_seed_bytes].to_vec(),
+    }
 }
 
 /// Generates a key pair: `(compact public key, compact secret key)`.
@@ -262,7 +270,12 @@ pub fn keypair(p: &Params) -> Result<(Vec<u8>, Vec<u8>), NcError> {
     cpk[..p.pk_seed_bytes].copy_from_slice(&s[..p.pk_seed_bytes]);
     let mut p3_upper = vec![0u64; p.p3_limbs()];
     m_upper(p, &p3, &mut p3_upper, p.o);
-    pack_m_vecs(&p3_upper, &mut cpk[p.pk_seed_bytes..], p.p3_limbs() / mvl, p.m);
+    pack_m_vecs(
+        &p3_upper,
+        &mut cpk[p.pk_seed_bytes..],
+        p.p3_limbs() / mvl,
+        p.m,
+    );
 
     memzero(&mut s);
     memzero(&mut o);

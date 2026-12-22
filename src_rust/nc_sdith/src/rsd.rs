@@ -50,8 +50,12 @@ impl MatrixRng {
     pub fn new(e: &Ext, seed: &[u8]) -> Self {
         let key = e.pad_block(seed);
         let mut rk = vec![0u8; e.cipher.rk_bytes()];
-        e.cipher.key_schedule_many(&mut rk, &key[..e.cipher.block], 1);
-        MatrixRng { rk, bpr: e.rsd_codim_slice / e.cipher.block }
+        e.cipher
+            .key_schedule_many(&mut rk, &key[..e.cipher.block], 1);
+        MatrixRng {
+            rk,
+            bpr: e.rsd_codim_slice / e.cipher.block,
+        }
     }
 
     /// Writes rows `first .. first + nrows` into `out` (`rsd_codim_slice` bytes per row).
@@ -128,7 +132,12 @@ pub(crate) fn generate_instance(e: &Ext, sk_seed: &[u8], pk_seed: &[u8]) -> (Vec
         let real_index = (i as u64) * (npw as u64) + si as u64;
         let in_id = mask_lt(real_index, e.rsd_codim as u64); // ~0 on the identity block
         let in_rnd = !in_id; // ~0 on the random block
-        pk_rng.get_rows(e, &mut h_row, real_index.wrapping_sub(e.rsd_codim as u64) & in_rnd, 1);
+        pk_rng.get_rows(
+            e,
+            &mut h_row,
+            real_index.wrapping_sub(e.rsd_codim as u64) & in_rnd,
+            1,
+        );
         let m8 = in_rnd as u8;
         for (yb, hb) in y.iter_mut().zip(h_row.iter()) {
             *yb ^= *hb & m8;
@@ -176,7 +185,12 @@ pub(crate) fn encode_solution(e: &Ext, solution: &[u32]) -> Vec<u8> {
 
 /// Expands the public key and multiplies it by the challenge: returns the `rsd_n` elements
 /// `chall_a * H` (column by column) and `<y, chall_a>`. Public data only.
-pub(crate) fn public_key_times_challenge(e: &Ext, chall_a: &[u8], pk_seed: &[u8], y: &[u8]) -> (Vec<u8>, Fe) {
+pub(crate) fn public_key_times_challenge(
+    e: &Ext,
+    chall_a: &[u8],
+    pk_seed: &[u8],
+    y: &[u8],
+) -> (Vec<u8>, Fe) {
     let f = &e.field;
     let lb = e.lb;
     let limbs = e.rsd_codim_limbs;

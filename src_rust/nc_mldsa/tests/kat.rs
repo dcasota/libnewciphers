@@ -92,7 +92,11 @@ fn sizes() {
 
 /// Reads a vector file: `key = value` lines, records closed by a line `end`.
 fn read_records(name: &str) -> Vec<HashMap<String, String>> {
-    let path = format!("{}/../../tests/kat/mldsa/{}", env!("CARGO_MANIFEST_DIR"), name);
+    let path = format!(
+        "{}/../../tests/kat/mldsa/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        name
+    );
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
     let mut out = Vec::new();
     let mut cur = HashMap::new();
@@ -105,15 +109,24 @@ fn read_records(name: &str) -> Vec<HashMap<String, String>> {
             out.push(std::mem::take(&mut cur));
             continue;
         }
-        let (k, v) = line.split_once('=').unwrap_or_else(|| panic!("{name}: malformed line"));
-        assert!(cur.insert(k.trim().to_string(), v.trim().to_string()).is_none(), "{name}: duplicate key");
+        let (k, v) = line
+            .split_once('=')
+            .unwrap_or_else(|| panic!("{name}: malformed line"));
+        assert!(
+            cur.insert(k.trim().to_string(), v.trim().to_string())
+                .is_none(),
+            "{name}: duplicate key"
+        );
     }
     assert!(cur.is_empty(), "{name}: unterminated record");
     out
 }
 
 fn find_ps<'a>(sets: &'a [Ps; 3], rec: &HashMap<String, String>) -> (usize, &'a Ps) {
-    let i = sets.iter().position(|s| s.id == rec["ps"]).expect("unknown parameter set");
+    let i = sets
+        .iter()
+        .position(|s| s.id == rec["ps"])
+        .expect("unknown parameter set");
     (i, &sets[i])
 }
 
@@ -203,11 +216,19 @@ fn acvp_siggen_prehash_extmu() {
         assert_eq!(det, !r.contains_key("rnd"));
         // the vectors carry no pk: recover (and validate) it from the ACVP secret key
         let pk = (p.pk_from_sk)(&sk).unwrap();
-        let rnd: [u8; 32] = if det { [0u8; 32] } else { hex::decode(&r["rnd"]).try_into().unwrap() };
+        let rnd: [u8; 32] = if det {
+            [0u8; 32]
+        } else {
+            hex::decode(&r["rnd"]).try_into().unwrap()
+        };
         match r["iface"].as_str() {
             "prehash" => {
                 let alg = find_ph(&r["hash"]);
-                let (ph, ctx, msg) = (hex::decode(&r["ph"]), hex::decode(&r["ctx"]), hex::decode(&r["msg"]));
+                let (ph, ctx, msg) = (
+                    hex::decode(&r["ph"]),
+                    hex::decode(&r["ctx"]),
+                    hex::decode(&r["msg"]),
+                );
                 if let Some(d) = independent_digest(alg, &msg) {
                     assert_eq!(d, ph, "{} tc {tc}: digest in the vector file", p.name);
                 }
@@ -216,9 +237,16 @@ fn acvp_siggen_prehash_extmu() {
                 } else {
                     with_rnd(rnd, || (p.hash_sign)(&ph, &ctx, alg, &sk)).unwrap()
                 };
-                assert_eq!(sig, want, "{} sigGen tc {tc} (HashML-DSA {})", p.name, r["hash"]);
+                assert_eq!(
+                    sig, want,
+                    "{} sigGen tc {tc} (HashML-DSA {})",
+                    p.name, r["hash"]
+                );
                 assert!((p.hash_verify)(&sig, &ph, &ctx, alg, &pk));
-                assert!(!(p.verify_ctx)(&sig, &ph, &ctx, &pk), "HashML-DSA signature verified as pure");
+                assert!(
+                    !(p.verify_ctx)(&sig, &ph, &ctx, &pk),
+                    "HashML-DSA signature verified as pure"
+                );
                 hashes.insert(r["hash"].clone());
                 n_ph += 1;
             }
@@ -269,7 +297,11 @@ fn acvp_sigver_prehash_extmu() {
                 let alg = find_ph(&r["hash"]);
                 let ph = hex::decode(&r["ph"]);
                 if let Some(d) = independent_digest(alg, &hex::decode(&r["msg"])) {
-                    assert_eq!(d, ph, "{} tc {}: digest in the vector file", p.name, r["tcId"]);
+                    assert_eq!(
+                        d, ph,
+                        "{} tc {}: digest in the vector file",
+                        p.name, r["tcId"]
+                    );
                 }
                 (p.hash_verify)(&sig, &ph, &hex::decode(&r["ctx"]), alg, &pk)
             }
@@ -279,7 +311,11 @@ fn acvp_sigver_prehash_extmu() {
             }
             _ => panic!("bad iface"),
         };
-        assert_eq!(got, pass, "{} sigVer tc {} ({}, {})", p.name, r["tcId"], r["iface"], r["reason"]);
+        assert_eq!(
+            got, pass,
+            "{} sigVer tc {} ({}, {})",
+            p.name, r["tcId"], r["iface"], r["reason"]
+        );
         if pass {
             valid += 1;
         } else {
@@ -304,12 +340,33 @@ fn acvp_keygen() {
         let (i, p) = find_ps(&sets, r);
         let seed: [u8; 32] = hex::decode(&r["seed"]).try_into().expect("32-byte seed");
         let (pk, sk) = (p.keypair_internal)(&seed).unwrap();
-        assert_eq!(pk, hex::decode(&r["pk"]), "{} keyGen tc {} pk", p.name, r["tcId"]);
-        assert_eq!(sk, hex::decode(&r["sk"]), "{} keyGen tc {} sk", p.name, r["tcId"]);
-        assert_eq!((p.pk_from_sk)(&sk).unwrap(), pk, "{} keyGen tc {} pk_from_sk", p.name, r["tcId"]);
+        assert_eq!(
+            pk,
+            hex::decode(&r["pk"]),
+            "{} keyGen tc {} pk",
+            p.name,
+            r["tcId"]
+        );
+        assert_eq!(
+            sk,
+            hex::decode(&r["sk"]),
+            "{} keyGen tc {} sk",
+            p.name,
+            r["tcId"]
+        );
+        assert_eq!(
+            (p.pk_from_sk)(&sk).unwrap(),
+            pk,
+            "{} keyGen tc {} pk_from_sk",
+            p.name,
+            r["tcId"]
+        );
         counts[i] += 1;
     }
-    println!("ML-DSA ACVP keyGen: 44={} 65={} 87={}", counts[0], counts[1], counts[2]);
+    println!(
+        "ML-DSA ACVP keyGen: 44={} 65={} 87={}",
+        counts[0], counts[1], counts[2]
+    );
     assert!(counts.iter().all(|&c| c > 0));
     assert_eq!(recs.len(), 12);
 }
@@ -323,9 +380,16 @@ fn acvp_siggen() {
     for r in &recs {
         let (i, p) = find_ps(&sets, r);
         let tc = &r["tcId"];
-        let (msg, pk, sk, want) =
-            (hex::decode(&r["msg"]), hex::decode(&r["pk"]), hex::decode(&r["sk"]), hex::decode(&r["sig"]));
-        assert_eq!((pk.len(), sk.len(), want.len()), (p.pklen, p.sklen, p.siglen));
+        let (msg, pk, sk, want) = (
+            hex::decode(&r["msg"]),
+            hex::decode(&r["pk"]),
+            hex::decode(&r["sk"]),
+            hex::decode(&r["sig"]),
+        );
+        assert_eq!(
+            (pk.len(), sk.len(), want.len()),
+            (p.pklen, p.sklen, p.siglen)
+        );
         // rnd = 0^32 for the deterministic variant (FIPS 204 Algorithm 2 line 7)
         let det = match r["det"].as_str() {
             "1" => true,
@@ -333,7 +397,11 @@ fn acvp_siggen() {
             _ => panic!("bad det"),
         };
         assert_eq!(det, !r.contains_key("rnd"));
-        let rnd: [u8; 32] = if det { [0u8; 32] } else { hex::decode(&r["rnd"]).try_into().unwrap() };
+        let rnd: [u8; 32] = if det {
+            [0u8; 32]
+        } else {
+            hex::decode(&r["rnd"]).try_into().unwrap()
+        };
         if det {
             n_det += 1;
         } else {
@@ -350,7 +418,11 @@ fn acvp_siggen() {
                     assert_eq!(sig, want, "{} sigGen tc {tc} (sign)", p.name);
                     assert!((p.verify)(&sig, &msg, &pk));
                 }
-                assert!((p.verify_ctx)(&sig, &msg, &ctx, &pk), "{} sigGen tc {tc} verify", p.name);
+                assert!(
+                    (p.verify_ctx)(&sig, &msg, &ctx, &pk),
+                    "{} sigGen tc {tc} verify",
+                    p.name
+                );
                 // the same through the internal interface on M' = 0 || |ctx| || ctx || M
                 let mut mprime = vec![0u8, ctx.len() as u8];
                 mprime.extend_from_slice(&ctx);
@@ -361,7 +433,11 @@ fn acvp_siggen() {
                 if det {
                     // the deterministic API (no RNG) and external mu give the same signature
                     let sig = without_rng(|| (p.sign_ctx_det)(&msg, &ctx, &sk)).unwrap();
-                    assert_eq!(sig, want, "{} sigGen tc {tc} (sign_ctx_deterministic)", p.name);
+                    assert_eq!(
+                        sig, want,
+                        "{} sigGen tc {tc} (sign_ctx_deterministic)",
+                        p.name
+                    );
                     let mu = (p.compute_mu)(&msg, &ctx, &pk).unwrap();
                     let sig = without_rng(|| (p.sign_extmu_det)(&mu, &sk)).unwrap();
                     assert_eq!(sig, want, "{} sigGen tc {tc} (external mu)", p.name);
@@ -396,7 +472,11 @@ fn acvp_sigver() {
     let (mut valid, mut invalid) = (0, 0);
     for r in &recs {
         let (i, p) = find_ps(&sets, r);
-        let (msg, pk, sig) = (hex::decode(&r["msg"]), hex::decode(&r["pk"]), hex::decode(&r["sig"]));
+        let (msg, pk, sig) = (
+            hex::decode(&r["msg"]),
+            hex::decode(&r["pk"]),
+            hex::decode(&r["sig"]),
+        );
         let pass = match r["pass"].as_str() {
             "1" => true,
             "0" => false,
@@ -407,7 +487,11 @@ fn acvp_sigver() {
             "internal" => (p.verify_internal)(&sig, &msg, &pk),
             _ => panic!("bad iface"),
         };
-        assert_eq!(got, pass, "{} sigVer tc {} ({})", p.name, r["tcId"], r["reason"]);
+        assert_eq!(
+            got, pass,
+            "{} sigVer tc {} ({})",
+            p.name, r["tcId"], r["reason"]
+        );
         if pass {
             valid += 1;
         } else {
@@ -443,13 +527,19 @@ fn roundtrip(p: &Ps) {
         assert_eq!(sig.len(), p.siglen);
         assert!((p.verify)(&sig, m, &pk), "{} verify", p.name);
         assert!((p.verify_ctx)(&sig, m, &[], &pk));
-        assert!(!(p.verify_ctx)(&sig, m, &ctx[..1], &pk), "other ctx accepted");
+        assert!(
+            !(p.verify_ctx)(&sig, m, &ctx[..1], &pk),
+            "other ctx accepted"
+        );
         if mlen > 0 {
             let mut m2 = m.to_vec();
             m2[mlen - 1] ^= 1;
             assert!(!(p.verify)(&sig, &m2, &pk), "modified message accepted");
         }
-        assert!(!(p.verify)(&sig, &msg[..mlen + 1], &pk), "longer message accepted");
+        assert!(
+            !(p.verify)(&sig, &msg[..mlen + 1], &pk),
+            "longer message accepted"
+        );
         let pos = i * 97 % p.siglen;
         sig[pos] ^= 0x04;
         assert!(!(p.verify)(&sig, m, &pk), "modified signature accepted");
@@ -457,7 +547,10 @@ fn roundtrip(p: &Ps) {
         sig[p.siglen - 1] ^= 0x80; // hint area
         assert!(!(p.verify)(&sig, m, &pk), "modified hint accepted");
         sig[p.siglen - 1] ^= 0x80;
-        assert!(!(p.verify)(&sig[..p.siglen - 1], m, &pk), "short signature accepted");
+        assert!(
+            !(p.verify)(&sig[..p.siglen - 1], m, &pk),
+            "short signature accepted"
+        );
         let mut long = sig.clone();
         long.push(0);
         assert!(!(p.verify)(&long, m, &pk), "long signature accepted");
@@ -476,7 +569,10 @@ fn roundtrip(p: &Ps) {
             let mut c2 = c.to_vec();
             c2[0] ^= 1;
             assert!(!(p.verify_ctx)(&sig, m, &c2, &pk), "modified ctx accepted");
-            assert!(!(p.verify_ctx)(&sig, m, &c[..ctxlen - 1], &pk), "shortened ctx accepted");
+            assert!(
+                !(p.verify_ctx)(&sig, m, &c[..ctxlen - 1], &pk),
+                "shortened ctx accepted"
+            );
         }
     }
 
@@ -492,14 +588,23 @@ fn roundtrip(p: &Ps) {
     assert_eq!(d1, d2);
 
     // context longer than 255 bytes: error on sign, false on verify
-    assert_eq!((p.sign_ctx)(&msg[..8], &ctx, &sk), Err(NcError::InvalidInput));
+    assert_eq!(
+        (p.sign_ctx)(&msg[..8], &ctx, &sk),
+        Err(NcError::InvalidInput)
+    );
     let sig = (p.sign)(&msg[..8], &sk).unwrap();
     assert!(!(p.verify_ctx)(&sig, &msg[..8], &ctx, &pk));
 
     // wrong secret-key length
     assert_eq!((p.sign)(&msg[..8], &sk[1..]), Err(NcError::InvalidLength));
-    assert_eq!((p.sign_ctx)(&msg[..8], &ctx[..3], &[]), Err(NcError::InvalidLength));
-    assert_eq!((p.sign_internal)(&msg[..8], &[0u8; 32], &sk[..sk.len() - 1]), Err(NcError::InvalidLength));
+    assert_eq!(
+        (p.sign_ctx)(&msg[..8], &ctx[..3], &[]),
+        Err(NcError::InvalidLength)
+    );
+    assert_eq!(
+        (p.sign_internal)(&msg[..8], &[0u8; 32], &sk[..sk.len() - 1]),
+        Err(NcError::InvalidLength)
+    );
 
     // keypair() consumes exactly the 32-byte seed xi from randombytes
     let xi = [0x42u8; 32];
@@ -527,31 +632,77 @@ fn roundtrip(p: &Ps) {
         let c = &ctx[..(i * 51) % 256];
         let sig = (p.hash_sign)(&ph[..n], c, alg, &sk).unwrap();
         assert_eq!(sig.len(), p.siglen);
-        assert!((p.hash_verify)(&sig, &ph[..n], c, alg, &pk), "{} {alg:?}", p.name);
+        assert!(
+            (p.hash_verify)(&sig, &ph[..n], c, alg, &pk),
+            "{} {alg:?}",
+            p.name
+        );
         // another function with the same digest length, pure, internal: all rejected
-        let other = *Prehash::ALL.iter().find(|&&a| a != alg && a.digest_len() == n).unwrap();
-        assert!(!(p.hash_verify)(&sig, &ph[..n], c, other, &pk), "wrong OID accepted");
-        assert!(!(p.verify_ctx)(&sig, &ph[..n], c, &pk), "HashML-DSA verified as pure");
+        let other = *Prehash::ALL
+            .iter()
+            .find(|&&a| a != alg && a.digest_len() == n)
+            .unwrap();
+        assert!(
+            !(p.hash_verify)(&sig, &ph[..n], c, other, &pk),
+            "wrong OID accepted"
+        );
+        assert!(
+            !(p.verify_ctx)(&sig, &ph[..n], c, &pk),
+            "HashML-DSA verified as pure"
+        );
         assert!(!(p.verify_internal)(&sig, &ph[..n], &pk));
         let mut ph2 = ph;
         ph2[0] ^= 1;
-        assert!(!(p.hash_verify)(&sig, &ph2[..n], c, alg, &pk), "modified digest accepted");
+        assert!(
+            !(p.hash_verify)(&sig, &ph2[..n], c, alg, &pk),
+            "modified digest accepted"
+        );
         if !c.is_empty() {
-            assert!(!(p.hash_verify)(&sig, &ph[..n], &c[..c.len() - 1], alg, &pk));
+            assert!(!(p.hash_verify)(
+                &sig,
+                &ph[..n],
+                &c[..c.len() - 1],
+                alg,
+                &pk
+            ));
         }
-        assert!(!(p.hash_verify)(&sig[..p.siglen - 1], &ph[..n], c, alg, &pk));
+        assert!(!(p.hash_verify)(
+            &sig[..p.siglen - 1],
+            &ph[..n],
+            c,
+            alg,
+            &pk
+        ));
         // digest of the wrong length
         assert!(!(p.hash_verify)(&sig, &ph[..n - 1], c, alg, &pk));
-        assert_eq!((p.hash_sign)(&ph[..n - 1], c, alg, &sk), Err(NcError::InvalidLength));
-        assert_eq!((p.hash_sign_det)(&[], c, alg, &sk), Err(NcError::InvalidLength));
+        assert_eq!(
+            (p.hash_sign)(&ph[..n - 1], c, alg, &sk),
+            Err(NcError::InvalidLength)
+        );
+        assert_eq!(
+            (p.hash_sign_det)(&[], c, alg, &sk),
+            Err(NcError::InvalidLength)
+        );
         // deterministic variant
         let d1 = without_rng(|| (p.hash_sign_det)(&ph[..n], c, alg, &sk)).unwrap();
         assert_eq!(d1, (p.hash_sign_det)(&ph[..n], c, alg, &sk).unwrap());
         assert!((p.hash_verify)(&d1, &ph[..n], c, alg, &pk));
     }
-    assert_eq!((p.hash_sign)(&ph[..32], &ctx, Prehash::Sha2_256, &sk), Err(NcError::InvalidInput));
-    assert!(!(p.hash_verify)(&d1, &ph[..32], &ctx, Prehash::Sha2_256, &pk));
-    assert_eq!((p.hash_sign)(&ph[..32], &[], Prehash::Sha2_256, &sk[1..]), Err(NcError::InvalidLength));
+    assert_eq!(
+        (p.hash_sign)(&ph[..32], &ctx, Prehash::Sha2_256, &sk),
+        Err(NcError::InvalidInput)
+    );
+    assert!(!(p.hash_verify)(
+        &d1,
+        &ph[..32],
+        &ctx,
+        Prehash::Sha2_256,
+        &pk
+    ));
+    assert_eq!(
+        (p.hash_sign)(&ph[..32], &[], Prehash::Sha2_256, &sk[1..]),
+        Err(NcError::InvalidLength)
+    );
 
     // external mu: an ordinary pure signature, in both directions
     let c = &ctx[..33];
@@ -564,7 +715,11 @@ fn roundtrip(p: &Ps) {
     mu2[63] ^= 0x80;
     assert!(!(p.verify_extmu)(&sig, &mu2, &pk));
     assert!(!(p.verify_extmu)(&sig[1..], &mu, &pk));
-    assert!((p.verify_extmu)(&(p.sign_ctx)(m, c, &sk).unwrap(), &mu, &pk));
+    assert!((p.verify_extmu)(
+        &(p.sign_ctx)(m, c, &sk).unwrap(),
+        &mu,
+        &pk
+    ));
     assert_eq!(
         without_rng(|| (p.sign_extmu_det)(&mu, &sk)).unwrap(),
         (p.sign_ctx_det)(m, c, &sk).unwrap()
@@ -579,7 +734,12 @@ fn roundtrip(p: &Ps) {
     for pos in [3usize, 64 + 17, p.sklen - 5] {
         let mut bad = sk.clone();
         bad[pos] ^= 0x10;
-        assert_eq!((p.pk_from_sk)(&bad), Err(NcError::InvalidInput), "{} sk byte {pos}", p.name);
+        assert_eq!(
+            (p.pk_from_sk)(&bad),
+            Err(NcError::InvalidInput),
+            "{} sk byte {pos}",
+            p.name
+        );
     }
     let mut bad = sk.clone();
     bad[128] = 0xFF;
@@ -604,7 +764,12 @@ fn roundtrip(p: &Ps) {
             let bit = idx * bits;
             let (byte, sh) = (128 + bit / 8, bit % 8);
             let straddles = sh + bits > 8;
-            let mut w = bad[byte] as usize | if straddles { (bad[byte + 1] as usize) << 8 } else { 0 };
+            let mut w = bad[byte] as usize
+                | if straddles {
+                    (bad[byte + 1] as usize) << 8
+                } else {
+                    0
+                };
             w = (w & !(((1 << bits) - 1) << sh)) | (val << sh);
             bad[byte] = w as u8;
             if straddles {
@@ -624,7 +789,12 @@ fn roundtrip(p: &Ps) {
                     ]
                 });
                 for (i, r) in results.iter().enumerate() {
-                    assert_eq!(r, &Err(NcError::InvalidInput), "{} coefficient {idx} = {val}, function {i}", p.name);
+                    assert_eq!(
+                        r,
+                        &Err(NcError::InvalidInput),
+                        "{} coefficient {idx} = {val}, function {i}",
+                        p.name
+                    );
                 }
                 assert_eq!((p.pk_from_sk)(&bad), Err(NcError::InvalidInput));
             } else {
@@ -634,7 +804,12 @@ fn roundtrip(p: &Ps) {
                     (p.sign_extmu_det)(&mu, &bad),
                     (p.hash_sign_det)(&hash, c, Prehash::Sha2_256, &bad),
                 ] {
-                    assert_eq!(r.map(|s| s.len()), Ok(p.siglen), "{} coefficient {idx} = {val}", p.name);
+                    assert_eq!(
+                        r.map(|s| s.len()),
+                        Ok(p.siglen),
+                        "{} coefficient {idx} = {val}",
+                        p.name
+                    );
                 }
             }
         }
@@ -644,7 +819,10 @@ fn roundtrip(p: &Ps) {
     for b in bad[128..end].iter_mut() {
         *b = 0xFF;
     }
-    assert_eq!((p.sign_internal)(b"m", &[0u8; 32], &bad), Err(NcError::InvalidInput));
+    assert_eq!(
+        (p.sign_internal)(b"m", &[0u8; 32], &bad),
+        Err(NcError::InvalidInput)
+    );
     // the check is the range of s1 and s2 only: a modified t0 is rejected by pk_from_sk (above),
     // not by signing
     let mut bad = sk.clone();
@@ -708,11 +886,22 @@ fn with_failing_rng<T>(good: usize, f: impl FnOnce() -> T) -> (T, usize) {
 fn check_rng_failure<T>(what: &str, expect_calls: usize, op: impl Fn() -> Result<T, NcError>) -> T {
     let (ok, calls) = with_failing_rng(usize::MAX, &op);
     let ok = ok.unwrap_or_else(|e| panic!("{what}: failed with a working RNG: {e:?}"));
-    assert_eq!(calls, expect_calls, "{what}: number of randombytes requests");
+    assert_eq!(
+        calls, expect_calls,
+        "{what}: number of randombytes requests"
+    );
     for k in 0..calls {
         let (r, n) = with_failing_rng(k, &op);
-        assert_eq!(r.err(), Some(NcError::Rng), "{what}: request {k} failed, so the operation must fail");
-        assert_eq!(n, k + 1, "{what}: no request may follow the failed request {k}");
+        assert_eq!(
+            r.err(),
+            Some(NcError::Rng),
+            "{what}: request {k} failed, so the operation must fail"
+        );
+        assert_eq!(
+            n,
+            k + 1,
+            "{what}: no request may follow the failed request {k}"
+        );
     }
     ok
 }
@@ -720,7 +909,10 @@ fn check_rng_failure<T>(what: &str, expect_calls: usize, op: impl Fn() -> Result
 /// Runs a deterministic operation under a failing RNG: it must not ask for randomness.
 fn check_no_rng<T>(what: &str, op: impl FnOnce() -> T) -> T {
     let (r, calls) = with_failing_rng(0, op);
-    assert_eq!(calls, 0, "{what}: a deterministic function called randombytes");
+    assert_eq!(
+        calls, 0,
+        "{what}: a deterministic function called randombytes"
+    );
     r
 }
 
@@ -743,7 +935,9 @@ fn rng_failure() {
         let ph = [0x5Au8; 64];
         for alg in [Prehash::Sha2_256, Prehash::Shake256] {
             let d = &ph[..alg.digest_len()];
-            let sig = check_rng_failure(&format!("{n} hash_sign_digest"), 1, || (p.hash_sign)(d, ctx, alg, &sk));
+            let sig = check_rng_failure(&format!("{n} hash_sign_digest"), 1, || {
+                (p.hash_sign)(d, ctx, alg, &sk)
+            });
             assert!((p.hash_verify)(&sig, d, ctx, alg, &pk));
         }
         let mu = (p.compute_mu)(msg, ctx, &pk).unwrap();
@@ -759,14 +953,24 @@ fn rng_failure() {
         // deterministic and internal functions: no request at all, and the usual result
         let d = check_no_rng("sign_ctx_deterministic", || (p.sign_ctx_det)(msg, ctx, &sk)).unwrap();
         assert!((p.verify_ctx)(&d, msg, ctx, &pk));
-        assert_eq!(check_no_rng("sign_extmu_deterministic", || (p.sign_extmu_det)(&mu, &sk)).unwrap(), d);
-        let h = check_no_rng("hash_sign_digest_deterministic", || (p.hash_sign_det)(&ph[..32], ctx, Prehash::Sha3_256, &sk))
-            .unwrap();
+        assert_eq!(
+            check_no_rng("sign_extmu_deterministic", || (p.sign_extmu_det)(&mu, &sk)).unwrap(),
+            d
+        );
+        let h = check_no_rng("hash_sign_digest_deterministic", || {
+            (p.hash_sign_det)(&ph[..32], ctx, Prehash::Sha3_256, &sk)
+        })
+        .unwrap();
         assert!((p.hash_verify)(&h, &ph[..32], ctx, Prehash::Sha3_256, &pk));
         let i = check_no_rng("sign_internal", || (p.sign_internal)(msg, &[7u8; 32], &sk)).unwrap();
-        assert!(check_no_rng("verify_internal", || (p.verify_internal)(&i, msg, &pk)));
+        assert!(check_no_rng("verify_internal", || (p.verify_internal)(
+            &i, msg, &pk
+        )));
         let kp = check_no_rng("keypair_internal", || (p.keypair_internal)(&[9u8; 32])).unwrap();
-        assert_eq!(check_no_rng("pk_from_sk", || (p.pk_from_sk)(&kp.1)).unwrap(), kp.0);
+        assert_eq!(
+            check_no_rng("pk_from_sk", || (p.pk_from_sk)(&kp.1)).unwrap(),
+            kp.0
+        );
         assert!(check_no_rng("compute_mu", || (p.compute_mu)(msg, ctx, &pk)).is_ok());
     }
     // the hook is gone: the system RNG works again on this thread

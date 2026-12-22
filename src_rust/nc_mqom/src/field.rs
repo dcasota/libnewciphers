@@ -88,7 +88,10 @@ fn gf256_mult4(x: u32, y: u32) -> u32 {
 pub fn ext_mul(a: u16, b: u16) -> u16 {
     let (a0, a1) = ((a & 0xff) as u32, (a >> 8) as u32);
     let (b0, b1) = ((b & 0xff) as u32, (b >> 8) as u32);
-    let r = gf256_mult4((a1 << 16) | (a0 << 8) | (a0 ^ a1), (b1 << 16) | (b0 << 8) | (b0 ^ b1));
+    let r = gf256_mult4(
+        (a1 << 16) | (a0 << 8) | (a0 ^ a1),
+        (b1 << 16) | (b0 << 8) | (b0 ^ b1),
+    );
     let a1b1 = (r >> 16) & 0xff;
     let a0b0 = (r >> 8) & 0xff;
     let cross = r & 0xff;

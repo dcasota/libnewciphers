@@ -61,9 +61,16 @@ const CL_DASH: u32 = 4;
 #[inline]
 fn char_class(c: u8) -> u32 {
     let c = c as u32;
-    let data = in_range(c, 65, 90) | in_range(c, 97, 122) | in_range(c, 48, 57) | in_range(c, 43, 43) | in_range(c, 47, 47);
+    let data = in_range(c, 65, 90)
+        | in_range(c, 97, 122)
+        | in_range(c, 48, 57)
+        | in_range(c, 43, 43)
+        | in_range(c, 47, 47);
     let space = in_range(c, 32, 32) | in_range(c, 9, 9) | in_range(c, 13, 13) | in_range(c, 10, 10);
-    (data & CL_DATA) | (space & CL_SPACE) | (in_range(c, 61, 61) & CL_PAD) | (in_range(c, 45, 45) & CL_DASH)
+    (data & CL_DATA)
+        | (space & CL_SPACE)
+        | (in_range(c, 61, 61) & CL_PAD)
+        | (in_range(c, 45, 45) & CL_DASH)
 }
 
 /// RFC 7468 label grammar (the empty label is not accepted here), at most 64 characters.
@@ -94,7 +101,11 @@ pub fn encoded_len(label: &str, derlen: usize) -> Option<usize> {
         return None;
     }
     let b64 = derlen.checked_add(2)? / 3 * 4;
-    let b64 = if b64 / 4 * 3 < derlen { return None } else { b64 };
+    let b64 = if b64 / 4 * 3 < derlen {
+        return None;
+    } else {
+        b64
+    };
     let lines = (b64 + LINE - 1) / LINE;
     (32 + 2 * label.len()).checked_add(b64)?.checked_add(lines)
 }
@@ -119,8 +130,16 @@ pub fn encode(label: &str, der: &[u8]) -> Result<Vec<u8>, NcError> {
         }
         out.push(b64_char((v >> 18) & 63));
         out.push(b64_char((v >> 12) & 63));
-        out.push(if chunk.len() > 1 { b64_char((v >> 6) & 63) } else { b'=' });
-        out.push(if chunk.len() > 2 { b64_char(v & 63) } else { b'=' });
+        out.push(if chunk.len() > 1 {
+            b64_char((v >> 6) & 63)
+        } else {
+            b'='
+        });
+        out.push(if chunk.len() > 2 {
+            b64_char(v & 63)
+        } else {
+            b'='
+        });
         col += 4;
         if col == LINE {
             out.push(b'\n');

@@ -46,7 +46,17 @@ const fn ps(
     last_arity: usize,
     cipher_pow: bool,
 ) -> Params {
-    Params { lambda, kappa, tau, target_topen, proofow_w, rsd_w, rsd_n, mux_arities: [4, 4, 4, last_arity], cipher_pow }
+    Params {
+        lambda,
+        kappa,
+        tau,
+        target_topen,
+        proofow_w,
+        rsd_w,
+        rsd_n,
+        mux_arities: [4, 4, 4, last_arity],
+        cipher_pow,
+    }
 }
 
 pub(crate) const CAT1_SHORT: Params = ps(128, 11, 11, 109, 9, 56, 10360, 3, false);
@@ -150,7 +160,11 @@ impl Ext {
         let l = (real_l + 7) & !7;
         let lbyte = l / 8;
         let lslice = (lbyte + 31) & !31;
-        let cipher = if lambda == 128 { Cipher::aes128() } else { Cipher::rijndael256() };
+        let cipher = if lambda == 128 {
+            Cipher::aes128()
+        } else {
+            Cipher::rijndael256()
+        };
         let rsd_codim_bytes = rsd_codim.div_ceil(8);
         let rsd_codim_limbs = rsd_codim.div_ceil(lambda);
         let rsd_codim_slice = rsd_codim_bytes.div_ceil(cipher.block) * cipher.block;

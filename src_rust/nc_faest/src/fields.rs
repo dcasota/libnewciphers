@@ -138,12 +138,27 @@ pub(crate) struct Gf {
     pub bc2: Bf,
 }
 
-pub(crate) static GF128: Gf =
-    Gf { n: 2, bytes: 16, alpha: &consts::ALPHA_128, c: &consts::C_128, bc2: consts::BC2_128[0] };
-pub(crate) static GF192: Gf =
-    Gf { n: 3, bytes: 24, alpha: &consts::ALPHA_192, c: &consts::C_192, bc2: consts::BC2_192[0] };
-pub(crate) static GF256: Gf =
-    Gf { n: 4, bytes: 32, alpha: &consts::ALPHA_256, c: &consts::C_256, bc2: consts::BC2_256[0] };
+pub(crate) static GF128: Gf = Gf {
+    n: 2,
+    bytes: 16,
+    alpha: &consts::ALPHA_128,
+    c: &consts::C_128,
+    bc2: consts::BC2_128[0],
+};
+pub(crate) static GF192: Gf = Gf {
+    n: 3,
+    bytes: 24,
+    alpha: &consts::ALPHA_192,
+    c: &consts::C_192,
+    bc2: consts::BC2_192[0],
+};
+pub(crate) static GF256: Gf = Gf {
+    n: 4,
+    bytes: 32,
+    alpha: &consts::ALPHA_256,
+    c: &consts::C_256,
+    bc2: consts::BC2_256[0],
+};
 
 impl Gf {
     pub fn for_lambda(lambda: usize) -> &'static Gf {
@@ -249,7 +264,13 @@ fn load_limbs<const N: usize>(src: &[u8]) -> [u64; N] {
     r
 }
 
-fn leaf_hash_n<const N3: usize>(h: &mut [u8], uhash: &[u8], x: &[u8], lambda_bytes: usize, modulus: u64) {
+fn leaf_hash_n<const N3: usize>(
+    h: &mut [u8],
+    uhash: &[u8],
+    x: &[u8],
+    lambda_bytes: usize,
+    modulus: u64,
+) {
     let mut x0 = [0u64; 4];
     for i in 0..lambda_bytes / 8 {
         x0[i] = u64::from_le_bytes(x[8 * i..8 * i + 8].try_into().expect("8 bytes"));
@@ -301,7 +322,11 @@ pub(crate) fn parity64(mut x: u64) -> u8 {
 fn load_src_word(src: &[u8], word_idx: usize, rows: usize) -> u64 {
     let remaining_bits = rows - word_idx * 64;
     let start = word_idx * 8;
-    let n = if remaining_bits >= 64 { 8 } else { remaining_bits.div_ceil(8) };
+    let n = if remaining_bits >= 64 {
+        8
+    } else {
+        remaining_bits.div_ceil(8)
+    };
     let mut b = [0u8; 8];
     b[..n].copy_from_slice(&src[start..start + n]);
     u64::from_le_bytes(b) & bit_word_mask(remaining_bits)
@@ -317,7 +342,10 @@ fn xor_dst_word(dst: &mut [u8], word_idx: usize, dst_bits: usize, value: u64) {
     let word_bits = remaining_bits.min(64);
     let word_bytes = word_bits.div_ceil(8);
     let v = (value & bit_word_mask(word_bits)).to_le_bytes();
-    for (d, s) in dst[word_idx * 8..word_idx * 8 + word_bytes].iter_mut().zip(v.iter()) {
+    for (d, s) in dst[word_idx * 8..word_idx * 8 + word_bytes]
+        .iter_mut()
+        .zip(v.iter())
+    {
         *d ^= *s;
     }
 }
@@ -348,7 +376,14 @@ pub(crate) fn bf2_matrix_mul_tbl(
     nc_common::ct::wipe(&mut s);
 }
 
-fn xor_shifted_table(dst: &mut [u8], dst_bits: usize, table: &[u64], table_bits: usize, shift: usize, mask: u64) {
+fn xor_shifted_table(
+    dst: &mut [u8],
+    dst_bits: usize,
+    table: &[u64],
+    table_bits: usize,
+    shift: usize,
+    mask: u64,
+) {
     let table_words = table_bits.div_ceil(64);
     let dst_word_idx = shift / 64;
     let dst_bit_offset = shift % 64;
@@ -367,7 +402,13 @@ fn xor_shifted_table(dst: &mut [u8], dst_bits: usize, table: &[u64], table_bits:
 }
 
 /// `dst ^= src * table` in F_2[X] (`src` has `src_bits` bits, the public `table` `table_bits`).
-pub(crate) fn bf2_poly_mul(dst: &mut [u8], src: &[u8], src_bits: usize, table: &[u64], table_bits: usize) {
+pub(crate) fn bf2_poly_mul(
+    dst: &mut [u8],
+    src: &[u8],
+    src_bits: usize,
+    table: &[u64],
+    table_bits: usize,
+) {
     let src_words = src_bits.div_ceil(64);
     let dst_bits = src_bits + table_bits - 1;
     for w in 0..src_words {
@@ -381,7 +422,13 @@ pub(crate) fn bf2_poly_mul(dst: &mut [u8], src: &[u8], src_bits: usize, table: &
 }
 
 /// `dst = src mod table` in F_2[X] (`table` has `table_bits` bits, top bit set).
-pub(crate) fn bf2_poly_reduce(dst: &mut [u8], src: &[u8], src_bits: usize, table: &[u64], table_bits: usize) {
+pub(crate) fn bf2_poly_reduce(
+    dst: &mut [u8],
+    src: &[u8],
+    src_bits: usize,
+    table: &[u64],
+    table_bits: usize,
+) {
     let src_bytes = src_bits.div_ceil(8);
     dst[..src_bytes].copy_from_slice(&src[..src_bytes]);
     let mut i = src_bits;
@@ -419,7 +466,10 @@ mod tests {
             assert_eq!(gf.mul(&a, &BF_ONE), a);
             assert_eq!(gf.mul(&a, &b), gf.mul(&b, &a));
             assert_eq!(gf.mul(&gf.mul(&a, &b), &c), gf.mul(&a, &gf.mul(&b, &c)));
-            assert_eq!(gf.mul(&a, &bf_add(&b, &c)), bf_add(&gf.mul(&a, &b), &gf.mul(&a, &c)));
+            assert_eq!(
+                gf.mul(&a, &bf_add(&b, &c)),
+                bf_add(&gf.mul(&a, &b), &gf.mul(&a, &c))
+            );
             assert_eq!(gf.mul_64(&a, b[0]), gf.mul(&a, &[b[0], 0, 0, 0]));
             // ByteCombine is a ring homomorphism GF(2^8) -> GF(2^lambda)
             let (x, y) = (0x57u8, 0x83u8);

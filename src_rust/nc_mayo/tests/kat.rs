@@ -49,7 +49,12 @@ fn sets() -> Vec<Set> {
 
 #[test]
 fn sizes_match_c_header() {
-    let expect = [(1456, 24, 464), (2928, 24, 239), (2986, 32, 681), (5554, 40, 964)];
+    let expect = [
+        (1456, 24, 464),
+        (2928, 24, 239),
+        (2986, 32, 681),
+        (5554, 40, 964),
+    ];
     for (s, e) in sets().iter().zip(expect.iter()) {
         assert_eq!((s.pklen, s.sklen, s.siglen), *e, "{}", s.name);
     }
@@ -65,26 +70,53 @@ fn roundtrip(s: &Set) {
         assert_eq!(sk.len(), s.sklen);
         let mut sig = (s.sign)(&msg[..mlen], &sk).unwrap();
         assert_eq!(sig.len(), s.siglen);
-        assert!((s.verify)(&sig, &msg[..mlen], &pk), "{} valid signature", s.name);
+        assert!(
+            (s.verify)(&sig, &msg[..mlen], &pk),
+            "{} valid signature",
+            s.name
+        );
         if mlen > 0 {
             msg[0] ^= 1;
-            assert!(!(s.verify)(&sig, &msg[..mlen], &pk), "{} modified message", s.name);
+            assert!(
+                !(s.verify)(&sig, &msg[..mlen], &pk),
+                "{} modified message",
+                s.name
+            );
             msg[0] ^= 1;
         }
         let mid = s.siglen / 2;
         sig[mid] ^= 0x10;
-        assert!(!(s.verify)(&sig, &msg[..mlen], &pk), "{} modified signature", s.name);
+        assert!(
+            !(s.verify)(&sig, &msg[..mlen], &pk),
+            "{} modified signature",
+            s.name
+        );
         sig[mid] ^= 0x10;
-        assert!(!(s.verify)(&sig[..s.siglen - 1], &msg[..mlen], &pk), "{} short signature", s.name);
+        assert!(
+            !(s.verify)(&sig[..s.siglen - 1], &msg[..mlen], &pk),
+            "{} short signature",
+            s.name
+        );
         let mut long = sig.clone();
         long.push(0);
-        assert!(!(s.verify)(&long, &msg[..mlen], &pk), "{} long signature", s.name);
+        assert!(
+            !(s.verify)(&long, &msg[..mlen], &pk),
+            "{} long signature",
+            s.name
+        );
         // wrong key lengths
         assert!(!(s.verify)(&sig, &msg[..mlen], &pk[..s.pklen - 1]));
-        assert_eq!((s.sign)(&msg[..mlen], &sk[..s.sklen - 1]), Err(NcError::InvalidLength));
+        assert_eq!(
+            (s.sign)(&msg[..mlen], &sk[..s.sklen - 1]),
+            Err(NcError::InvalidLength)
+        );
         // a different key pair does not verify
         let (pk2, _) = (s.keypair)().unwrap();
-        assert!(!(s.verify)(&sig, &msg[..mlen], &pk2), "{} wrong public key", s.name);
+        assert!(
+            !(s.verify)(&sig, &msg[..mlen], &pk2),
+            "{} wrong public key",
+            s.name
+        );
     }
 }
 
@@ -155,10 +187,33 @@ fn kat(s: &Set) -> usize {
         } else if let Some(v) = field(line, "sm = ") {
             let c = cur.as_ref().expect("msg before sm");
             let sm = hex::decode(v);
-            assert_eq!(sm.len(), s.siglen + c.0.len(), "{} count {} smlen", s.name, count);
-            assert_eq!(&sm[..s.siglen], &c.3[..], "{} count {} signature", s.name, count);
-            assert_eq!(&sm[s.siglen..], &c.0[..], "{} count {} message", s.name, count);
-            assert!((s.verify)(&c.3, &c.0, &c.1), "{} count {} verify", s.name, count);
+            assert_eq!(
+                sm.len(),
+                s.siglen + c.0.len(),
+                "{} count {} smlen",
+                s.name,
+                count
+            );
+            assert_eq!(
+                &sm[..s.siglen],
+                &c.3[..],
+                "{} count {} signature",
+                s.name,
+                count
+            );
+            assert_eq!(
+                &sm[s.siglen..],
+                &c.0[..],
+                "{} count {} message",
+                s.name,
+                count
+            );
+            assert!(
+                (s.verify)(&c.3, &c.0, &c.1),
+                "{} count {} verify",
+                s.name,
+                count
+            );
             done += 1;
         }
     }
@@ -185,7 +240,10 @@ fn kat_mayo_5() {
 
 /// The SHA-256 of upstream's complete KAT file, from `tests/kat/mayo/SHA256SUMS`.
 fn official_digest(file: &str) -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/kat/mayo/SHA256SUMS");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/kat/mayo/SHA256SUMS"
+    );
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {}", path, e));
     for line in text.lines() {
         let mut it = line.split_whitespace();
@@ -244,7 +302,12 @@ fn kat_full(s: &Set) {
         hbstr(&mut h, "sm = ", &sm);
         h.update(b"\n");
     }
-    assert_eq!(hex::encode(&h.finalize()), official_digest(s.file), "{}: sha256 of the regenerated .rsp", s.name);
+    assert_eq!(
+        hex::encode(&h.finalize()),
+        official_digest(s.file),
+        "{}: sha256 of the regenerated .rsp",
+        s.name
+    );
 }
 
 #[test]
@@ -319,11 +382,22 @@ fn with_failing_rng<T>(good: usize, f: impl FnOnce() -> T) -> (T, usize) {
 fn check_rng_failure<T>(what: &str, expect_calls: usize, op: impl Fn() -> Result<T, NcError>) -> T {
     let (ok, calls) = with_failing_rng(usize::MAX, &op);
     let ok = ok.unwrap_or_else(|e| panic!("{what}: failed with a working RNG: {e:?}"));
-    assert_eq!(calls, expect_calls, "{what}: number of randombytes requests");
+    assert_eq!(
+        calls, expect_calls,
+        "{what}: number of randombytes requests"
+    );
     for k in 0..calls {
         let (r, n) = with_failing_rng(k, &op);
-        assert_eq!(r.err(), Some(NcError::Rng), "{what}: request {k} failed, so the operation must fail");
-        assert_eq!(n, k + 1, "{what}: no request may follow the failed request {k}");
+        assert_eq!(
+            r.err(),
+            Some(NcError::Rng),
+            "{what}: request {k} failed, so the operation must fail"
+        );
+        assert_eq!(
+            n,
+            k + 1,
+            "{what}: no request may follow the failed request {k}"
+        );
     }
     ok
 }
@@ -331,7 +405,10 @@ fn check_rng_failure<T>(what: &str, expect_calls: usize, op: impl Fn() -> Result
 /// Runs a deterministic operation under a failing RNG: it must not ask for randomness.
 fn check_no_rng<T>(what: &str, op: impl FnOnce() -> T) -> T {
     let (r, calls) = with_failing_rng(0, op);
-    assert_eq!(calls, 0, "{what}: a deterministic function called randombytes");
+    assert_eq!(
+        calls, 0,
+        "{what}: a deterministic function called randombytes"
+    );
     r
 }
 
@@ -344,7 +421,11 @@ fn rng_failure() {
         let (pk, sk) = check_rng_failure(&format!("{} keypair", s.name), 1, || (s.keypair)());
         assert_eq!((pk.len(), sk.len()), (s.pklen, s.sklen));
         let sig = check_rng_failure(&format!("{} sign", s.name), 1, || (s.sign)(msg, &sk));
-        assert!(check_no_rng("verify", || (s.verify)(&sig, msg, &pk)), "{}", s.name);
+        assert!(
+            check_no_rng("verify", || (s.verify)(&sig, msg, &pk)),
+            "{}",
+            s.name
+        );
         // a wrong key length is found before the RNG is asked
         let (r, calls) = with_failing_rng(0, || (s.sign)(msg, &sk[1..]));
         assert_eq!((r, calls), (Err(NcError::InvalidLength), 0), "{}", s.name);

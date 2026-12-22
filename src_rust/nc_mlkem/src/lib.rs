@@ -40,7 +40,13 @@ macro_rules! mlkem_module {
             use crate::kem::{self, Params};
             use nc_common::NcError;
 
-            const P: Params = Params { k: $k, eta1: $eta1, eta2: 2, du: $du, dv: $dv };
+            const P: Params = Params {
+                k: $k,
+                eta1: $eta1,
+                eta2: 2,
+                du: $du,
+                dv: $dv,
+            };
 
             /// Length of the encapsulation key `ek`.
             pub const PUBLICKEYBYTES: usize = P.pk_bytes();

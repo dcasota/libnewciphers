@@ -11,7 +11,11 @@ fn h32(s: &str) -> [u8; 32] {
 }
 
 fn run_kat_file(name: &str) -> usize {
-    let path = format!("{}/../../tests/kat/rijndael256/{}", env!("CARGO_MANIFEST_DIR"), name);
+    let path = format!(
+        "{}/../../tests/kat/rijndael256/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        name
+    );
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot open {path}: {e}"));
     let (mut key, mut pt) = ([0u8; 32], [0u8; 32]);
     let mut n = 0;
@@ -72,7 +76,10 @@ fn iterated_chain() {
     for _ in 0..1000 {
         ctx.encrypt_block(&mut out);
     }
-    assert_eq!(out, h32("5577542b847d3417be4008e5288f7efbcbb6a626a23733898610d30cff4be40a"));
+    assert_eq!(
+        out,
+        h32("5577542b847d3417be4008e5288f7efbcbb6a626a23733898610d30cff4be40a")
+    );
     for _ in 0..1000 {
         ctx.decrypt_block(&mut out);
     }
@@ -127,7 +134,11 @@ fn random_round_trips_and_multi_block() {
 fn bad_key_lengths_are_rejected() {
     let key = [0u8; 40];
     for len in [0usize, 16, 24, 31, 33, 40] {
-        assert_eq!(Rijndael256::new(&key[..len]).err(), Some(nc_common::NcError::InvalidLength), "keylen {len}");
+        assert_eq!(
+            Rijndael256::new(&key[..len]).err(),
+            Some(nc_common::NcError::InvalidLength),
+            "keylen {len}"
+        );
     }
     assert!(Rijndael256::new(&key[..32]).is_ok());
 }
@@ -139,8 +150,14 @@ fn try_blocks_reject_partial_blocks() {
     let ctx = Rijndael256::new(&[0x42u8; 32]).unwrap();
     for len in [1usize, 31, 33, 63, 95] {
         let mut d = vec![0x11u8; len];
-        assert_eq!(ctx.try_encrypt_blocks(&mut d), Err(nc_common::NcError::InvalidLength));
-        assert_eq!(ctx.try_decrypt_blocks(&mut d), Err(nc_common::NcError::InvalidLength));
+        assert_eq!(
+            ctx.try_encrypt_blocks(&mut d),
+            Err(nc_common::NcError::InvalidLength)
+        );
+        assert_eq!(
+            ctx.try_decrypt_blocks(&mut d),
+            Err(nc_common::NcError::InvalidLength)
+        );
         assert!(d.iter().all(|&b| b == 0x11));
     }
     for len in [0usize, 32, 64, 160, 320] {

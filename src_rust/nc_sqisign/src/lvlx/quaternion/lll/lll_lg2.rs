@@ -16,7 +16,12 @@ pub struct QuatLllGram2 {
 impl Default for QuatLllGram2 {
     /// C `quat_lll_gram2_t g = { 0 };`
     fn default() -> Self {
-        QuatLllGram2 { a: QB_IBZ_ZEROED, b: QB_IBZ_ZEROED, c: QB_IBZ_ZEROED, e: 0 }
+        QuatLllGram2 {
+            a: QB_IBZ_ZEROED,
+            b: QB_IBZ_ZEROED,
+            c: QB_IBZ_ZEROED,
+            e: 0,
+        }
     }
 }
 
@@ -62,7 +67,10 @@ const EXTRACT_W_PARAM: i32 = 2 * THRESHOLD_PARAM + 3;
 
 /// Proven bound on extra_shift.
 const LG_EXTRA_SHIFT_MAX: i32 = (GRAM_TOT_BITS - THRESHOLD_PARAM + 2) / 2;
-const _: () = assert!(LG_EXTRA_SHIFT_MAX > 0, "LG_EXTRA_SHIFT_MAX must be positive");
+const _: () = assert!(
+    LG_EXTRA_SHIFT_MAX > 0,
+    "LG_EXTRA_SHIFT_MAX must be positive"
+);
 
 fn fast_log2_ratio(a: u64, b: u64, clz_b: i32) -> i32 {
     let clz_a = (a | 1).leading_zeros() as i32;
@@ -80,7 +88,13 @@ fn fast_log2_ratio(a: u64, b: u64, clz_b: i32) -> i32 {
 ///
 /// Shifts by data-dependent counts use the x86-64 semantics of the C build (count taken modulo
 /// the operand width), which only matters on steps that are masked out.
-fn partial_gram_msb(mut a: u64, mut b: i64, mut c: u64, matrix: &mut [[i32; 2]; 2], swap: u64) -> i32 {
+fn partial_gram_msb(
+    mut a: u64,
+    mut b: i64,
+    mut c: u64,
+    matrix: &mut [[i32; 2]; 2],
+    swap: u64,
+) -> i32 {
     let mut u00: i32 = 1;
     let mut u01: i32 = 0;
     let mut u10: i32 = 0;
@@ -127,7 +141,8 @@ fn partial_gram_msb(mut a: u64, mut b: i64, mut c: u64, matrix: &mut [[i32; 2]; 
         k = ct_max(0, k);
 
         // 6. Update remainder and matrix
-        let t = (b_abs.wrapping_shl((k + 1) as u32) as i64).wrapping_sub(a.wrapping_shl((2 * k) as u32) as i64);
+        let t = (b_abs.wrapping_shl((k + 1) as u32) as i64)
+            .wrapping_sub(a.wrapping_shl((2 * k) as u32) as i64);
         c = c.wrapping_sub((t as u64) & valid_mask);
         b = (b as u64).wrapping_sub(a.wrapping_shl(k as u32) & valid_mask) as i64;
         u01 = u01.wrapping_sub(((u00 as u32).wrapping_shl(k as u32) & (valid_mask as u32)) as i32);
@@ -144,7 +159,14 @@ fn partial_gram_msb(mut a: u64, mut b: i64, mut c: u64, matrix: &mut [[i32; 2]; 
     valid_steps
 }
 
-fn apply_matrix_2x2_shift(a: &mut Ibz, b: &mut Ibz, c: &mut Ibz, m: &[[i32; 2]; 2], extra_shift: i32, wbits: i32) {
+fn apply_matrix_2x2_shift(
+    a: &mut Ibz,
+    b: &mut Ibz,
+    c: &mut Ibz,
+    m: &[[i32; 2]; 2],
+    extra_shift: i32,
+    wbits: i32,
+) {
     let (m00, m01, m10, m11) = (m[0][0], m[0][1], m[1][0], m[1][1]);
 
     let c_a0 = m00.wrapping_mul(m00);
@@ -180,7 +202,13 @@ fn apply_matrix_2x2_shift(a: &mut Ibz, b: &mut Ibz, c: &mut Ibz, m: &[[i32; 2]; 
     ibz_mul_by_int_and_set_bound(&mut t, c, c_b2, wbits);
     qb_add_bound_to(&mut nb, &t, wbits);
 
-    ibz_ct_shl(&mut a_shifted, a, 2 * extra_shift, 2 * LG_EXTRA_SHIFT_MAX, wbits);
+    ibz_ct_shl(
+        &mut a_shifted,
+        a,
+        2 * extra_shift,
+        2 * LG_EXTRA_SHIFT_MAX,
+        wbits,
+    );
     ibz_mul_by_int_and_set_bound(&mut nc, &a_shifted, c_c0, wbits);
     ibz_mul_by_int_and_set_bound(&mut t, &b_shifted, c_c1, wbits);
     qb_add_bound_to(&mut nc, &t, wbits);
@@ -207,12 +235,24 @@ fn apply_matrix_to_U_shift(u: &mut [[Ibz; 2]; 2], m: &[[i32; 2]; 2], extra_shift
     qb_add_bound_to(&mut nu10, &t, FP_U_BITS);
 
     let mut u_shifted = QB_IBZ_ZEROED;
-    ibz_ct_shl(&mut u_shifted, &u[0][0], extra_shift, LG_EXTRA_SHIFT_MAX, FP_U_BITS);
+    ibz_ct_shl(
+        &mut u_shifted,
+        &u[0][0],
+        extra_shift,
+        LG_EXTRA_SHIFT_MAX,
+        FP_U_BITS,
+    );
     ibz_mul_by_int_and_set_bound(&mut nu01, &u_shifted, m[0][1], FP_U_BITS);
     ibz_mul_by_int_and_set_bound(&mut t, &u[0][1], m[1][1], FP_U_BITS);
     qb_add_bound_to(&mut nu01, &t, FP_U_BITS);
 
-    ibz_ct_shl(&mut u_shifted, &u[1][0], extra_shift, LG_EXTRA_SHIFT_MAX, FP_U_BITS);
+    ibz_ct_shl(
+        &mut u_shifted,
+        &u[1][0],
+        extra_shift,
+        LG_EXTRA_SHIFT_MAX,
+        FP_U_BITS,
+    );
     ibz_mul_by_int_and_set_bound(&mut nu11, &u_shifted, m[0][1], FP_U_BITS);
     ibz_mul_by_int_and_set_bound(&mut t, &u[1][1], m[1][1], FP_U_BITS);
     qb_add_bound_to(&mut nu11, &t, FP_U_BITS);
@@ -271,7 +311,14 @@ pub fn quat_lll_gram_lehmer(g: &mut QuatLllGram2, u: &mut [[Ibz; 2]; 2], outer_i
         partial_gram_msb(pa, pb, pc, &mut m, (large_diff == 0) as u64);
 
         // 6. Apply transform globally
-        apply_matrix_2x2_shift(&mut g.a, &mut g.b, &mut g.c, &m, extra_shift, GRAM_WORK_BITS);
+        apply_matrix_2x2_shift(
+            &mut g.a,
+            &mut g.b,
+            &mut g.c,
+            &m,
+            extra_shift,
+            GRAM_WORK_BITS,
+        );
         apply_matrix_to_U_shift(u, &m, extra_shift);
     }
 

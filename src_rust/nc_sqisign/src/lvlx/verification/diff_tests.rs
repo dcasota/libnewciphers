@@ -21,7 +21,11 @@ struct Ctx {
 
 impl Ctx {
     fn new() -> Self {
-        Ctx { s: 0x5151517369676e21, h: FNV_INIT, lines: Vec::new() }
+        Ctx {
+            s: 0x5151517369676e21,
+            h: FNV_INIT,
+            lines: Vec::new(),
+        }
     }
     fn rnd64(&mut self) -> u64 {
         self.s = self.s.wrapping_add(0x9e3779b97f4a7c15);
@@ -563,7 +567,12 @@ fn test_curve(c: &mut Ctx, E0: &EcCurve, idx: usize) -> EcCurve {
     let fr = (RESPONSE_BITS + HD_EXTRA_TORSION) as i32;
     let fc = (CHALLENGE_BITS + EC_EXTRA_TORSION) as i32;
     let mut next = EcCurve::default();
-    let (mut B, mut B2, mut Bc, mut T2) = (EcBasis::default(), EcBasis::default(), EcBasis::default(), EcBasis::default());
+    let (mut B, mut B2, mut Bc, mut T2) = (
+        EcBasis::default(),
+        EcBasis::default(),
+        EcBasis::default(),
+        EcBasis::default(),
+    );
     let mut RS = EcBasis::default();
     let mut RSe = EcBasis::default();
     let mut R = EcPoint::default();
@@ -758,7 +767,14 @@ fn test_chain(c: &mut Ctx, pkb: &[u8], sm: &[u8], idx: usize) {
     phi.curve = pk.curve;
     phi.length = fc as u32;
     c.h_u32(ec_curve_to_basis_2f_from_hint(&mut bas_EA, &mut phi.curve, fc, pk.hint_pk) as u32);
-    c.h_u32(ec_ladder3pt(&mut phi.kernel, &sig.chall_coeff, &bas_EA.P, &bas_EA.Q, &bas_EA.PmQ, &phi.curve) as u32);
+    c.h_u32(ec_ladder3pt(
+        &mut phi.kernel,
+        &sig.chall_coeff,
+        &bas_EA.P,
+        &bas_EA.Q,
+        &bas_EA.PmQ,
+        &phi.curve,
+    ) as u32);
     let mut E_chall = phi.curve;
     c.h_u32(iso_isogeny_2chain(&mut E_chall, &phi));
     c.h_curve(&E_chall);
@@ -766,8 +782,12 @@ fn test_chain(c: &mut Ctx, pkb: &[u8], sm: &[u8], idx: usize) {
     c.h_u32(ec_curve_to_basis_2f_from_hint(&mut B_aux, &mut E_aux, fr, sig.hint_aux) as u32);
     let tmp = B_chall;
     let m = &sig.mat_Bchall_can_to_B_chall;
-    c.h_u32(ec_biscalar_mul_verif(&mut B_chall.P, &m[0][0], &m[1][0], fr, &tmp, &mut E_chall) as u32);
-    c.h_u32(ec_biscalar_mul_verif(&mut B_chall.Q, &m[0][1], &m[1][1], fr, &tmp, &mut E_chall) as u32);
+    c.h_u32(
+        ec_biscalar_mul_verif(&mut B_chall.P, &m[0][0], &m[1][0], fr, &tmp, &mut E_chall) as u32,
+    );
+    c.h_u32(
+        ec_biscalar_mul_verif(&mut B_chall.Q, &m[0][1], &m[1][1], fr, &tmp, &mut E_chall) as u32,
+    );
     c.h_basis(&B_chall);
     c.h_basis(&B_aux);
     c.emit("chain_setup");
@@ -776,7 +796,10 @@ fn test_chain(c: &mut Ctx, pkb: &[u8], sm: &[u8], idx: usize) {
     theta_copy_bases_to_kernel(&mut ker, &B_chall, &B_aux);
     for mode in 0..4 {
         for np in [0u8, 4] {
-            let mut E12 = ThetaCoupleCurve { E1: E_chall, E2: E_aux };
+            let mut E12 = ThetaCoupleCurve {
+                E1: E_chall,
+                E2: E_aux,
+            };
             let mut E34 = ThetaCoupleCurve::default();
             ec_curve_init(&mut E34.E1);
             ec_curve_init(&mut E34.E2);
@@ -820,14 +843,24 @@ fn test_chain(c: &mut Ctx, pkb: &[u8], sm: &[u8], idx: usize) {
         }
     }
     if idx == 0 {
-        let mut E12 = ThetaCoupleCurve { E1: E_chall, E2: E_aux };
+        let mut E12 = ThetaCoupleCurve {
+            E1: E_chall,
+            E2: E_aux,
+        };
         let mut E34 = ThetaCoupleCurve::default();
         let mut ker2 = ThetaKernelCouplePoints::default();
         theta_DBL_couple_point_iter(&mut ker2.T1, 10, &ker.T1, &E12);
         theta_DBL_couple_point_iter(&mut ker2.T2, 10, &ker.T2, &E12);
         c.h_pt(&ker2.T1.P1);
         c.h_pt(&ker2.T2.P2);
-        let ret = theta_chain_compute_and_eval((RESPONSE_BITS - 10) as u16, &mut E12, &ker2, &mut E34, &mut [], 0);
+        let ret = theta_chain_compute_and_eval(
+            (RESPONSE_BITS - 10) as u16,
+            &mut E12,
+            &ker2,
+            &mut E34,
+            &mut [],
+            0,
+        );
         assert_eq!(ret, 0);
         c.h_u32(ret as u32);
         c.emit("chain_short");
@@ -840,7 +873,12 @@ fn kat_vectors() -> Vec<(Vec<u8>, Vec<u8>)> {
         "p500_27" => "PQCsignKAT_417_SQIsign_p500_27.rsp",
         _ => "PQCsignKAT_549_SQIsign_p664_17.rsp",
     };
-    let text = std::fs::read_to_string(format!("{}/../../tests/kat/sqisign/{}", env!("CARGO_MANIFEST_DIR"), name)).unwrap();
+    let text = std::fs::read_to_string(format!(
+        "{}/../../tests/kat/sqisign/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        name
+    ))
+    .unwrap();
     let mut pks = Vec::new();
     let mut sms = Vec::new();
     for line in text.lines() {
@@ -857,14 +895,32 @@ fn kat_vectors() -> Vec<(Vec<u8>, Vec<u8>)> {
 }
 
 fn reference_lines() -> Vec<String> {
-    let path = format!("{}/tests/data/ec_{}.txt", env!("CARGO_MANIFEST_DIR"), VARIANT);
-    std::fs::read_to_string(path).expect("reference data").lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
+    let path = format!(
+        "{}/tests/data/ec_{}.txt",
+        env!("CARGO_MANIFEST_DIR"),
+        VARIANT
+    );
+    std::fs::read_to_string(path)
+        .expect("reference data")
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 fn compare(lines: &[String], reference: &[String], what: &str) {
-    assert_eq!(lines.len(), reference.len(), "{}: number of test cases differs", what);
+    assert_eq!(
+        lines.len(),
+        reference.len(),
+        "{}: number of test cases differs",
+        what
+    );
     for (i, (a, b)) in lines.iter().zip(reference).enumerate() {
-        assert_eq!(a, b, "{} {}: mismatch against the C reference at case {}", VARIANT, what, i);
+        assert_eq!(
+            a, b,
+            "{} {}: mismatch against the C reference at case {}",
+            VARIANT, what, i
+        );
     }
 }
 
@@ -894,7 +950,9 @@ fn differential_against_c_reference() {
         c.h_basis(&B);
         c.h_curve(&E2);
         E2 = E0;
-        c.h_u32(ec_curve_to_basis_2f_from_hint(&mut B, &mut E2, (RESPONSE_BITS + 2) as i32, 0) as u32);
+        c.h_u32(
+            ec_curve_to_basis_2f_from_hint(&mut B, &mut E2, (RESPONSE_BITS + 2) as i32, 0) as u32,
+        );
         c.h_basis(&B);
         E2 = E0;
         ec_curve_to_basis_2f_to_hint(&mut B, &mut E2, TORSION_EVEN_POWER as i32, 0);
@@ -913,13 +971,19 @@ fn differential_against_c_reference() {
         let be = BASIS_EVEN();
         assert_eq!(fp2_is_equal(&be.P.x, &basis_e0_px()), u32::MAX);
         assert_eq!(fp2_is_equal(&be.Q.x, &basis_e0_qx()), u32::MAX);
-        assert_eq!(test_basis_order_twof(&be, &e0, TORSION_EVEN_POWER as i32), u32::MAX);
+        assert_eq!(
+            test_basis_order_twof(&be, &e0, TORSION_EVEN_POWER as i32),
+            u32::MAX
+        );
     }
     for (i, (pk, sm)) in kats.iter().enumerate() {
         test_chain(&mut c, pk, sm, i);
     }
 
-    let reference: Vec<String> = reference_lines().into_iter().filter(|l| !l.starts_with("flip ") && !l.starts_with("verify0 ")).collect();
+    let reference: Vec<String> = reference_lines()
+        .into_iter()
+        .filter(|l| !l.starts_with("flip ") && !l.starts_with("verify0 "))
+        .collect();
     compare(&c.lines, &reference, "gf/ec/hd");
 }
 
@@ -934,7 +998,9 @@ fn signature_bit_flips_match_c_verifier() {
     let mut lines = Vec::new();
     for i in 0..SIGNATURE_BYTES {
         let allbits = (i >= SIGNATURE_BYTES - 2)
-            || ((i >= 2 * FB) && (i < 2 * FB + 4 * RESPONSE_BYTES) && ((i - 2 * FB) % RESPONSE_BYTES == RESPONSE_BYTES - 1))
+            || ((i >= 2 * FB)
+                && (i < 2 * FB + 4 * RESPONSE_BYTES)
+                && ((i - 2 * FB) % RESPONSE_BYTES == RESPONSE_BYTES - 1))
             || i == FB - 1
             || i == 2 * FB - 1;
         for bit in 0..8 {
@@ -943,10 +1009,18 @@ fn signature_bit_flips_match_c_verifier() {
             }
             let mut s = sig.to_vec();
             s[i] ^= 1 << bit;
-            lines.push(format!("flip {} {} {}", i, bit, sqisign_verify(&s, msg, pk) as u32));
+            lines.push(format!(
+                "flip {} {} {}",
+                i,
+                bit,
+                sqisign_verify(&s, msg, pk) as u32
+            ));
         }
     }
     lines.push(format!("verify0 {}", sqisign_verify(sig, msg, pk) as u32));
-    let reference: Vec<String> = reference_lines().into_iter().filter(|l| l.starts_with("flip ") || l.starts_with("verify0 ")).collect();
+    let reference: Vec<String> = reference_lines()
+        .into_iter()
+        .filter(|l| l.starts_with("flip ") || l.starts_with("verify0 "))
+        .collect();
     compare(&lines, &reference, "bit flips");
 }

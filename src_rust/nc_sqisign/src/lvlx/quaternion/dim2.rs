@@ -86,7 +86,11 @@ pub fn ibz_mat_2x2_mul(prod: &mut IbzMat2x2, mat_a: &IbzMat2x2, mat_b: &IbzMat2x
 }
 
 /// C `ibz_mat_2x2_inv_with_det_as_denom`. `inv` and `det` may be `None` (C: `NULL`).
-pub fn ibz_mat_2x2_inv_with_det_as_denom(inv: Option<&mut IbzMat2x2>, det: Option<&mut Ibz>, mat: &IbzMat2x2) -> i32 {
+pub fn ibz_mat_2x2_inv_with_det_as_denom(
+    inv: Option<&mut IbzMat2x2>,
+    det: Option<&mut Ibz>,
+    mat: &IbzMat2x2,
+) -> i32 {
     let mut deti = QB_IBZ_INIT;
     let mut prod = QB_IBZ_INIT;
     ibz_mul(&mut deti, &mat.m[0][0], &mat.m[1][1]);

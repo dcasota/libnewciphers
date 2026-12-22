@@ -1,7 +1,15 @@
 //! Isogenies between abelian surfaces in the theta model: (2^n, 2^n)-isogeny chains between products
 //! of elliptic curves (C: `src/hd/ref`: `hd.h`, `lvlx/{hd,gluing,splitting,theta_isogenies,theta_structure}.c`
 //! and the private headers `gluing.h`, `splitting.h`, `theta_structure.h`).
-#![allow(non_snake_case, clippy::too_many_arguments, unused_assignments, unused_parens, unused_mut, unused_variables, clippy::needless_return)]
+#![allow(
+    non_snake_case,
+    clippy::too_many_arguments,
+    unused_assignments,
+    unused_parens,
+    unused_mut,
+    unused_variables,
+    clippy::needless_return
+)]
 
 use super::ec::*;
 use super::gf::*;

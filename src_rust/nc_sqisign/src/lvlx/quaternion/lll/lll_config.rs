@@ -61,13 +61,25 @@ pub(super) const QUAT_GRAM_SHIFT: i32 = FP_D_SHIFT;
 pub(super) const QUAT_GRAM_OUT_BITS: i32 = QUAT_GRAM_BITS + QUAT_GRAM_SHIFT;
 
 // --- Static asserts
-const _: () = assert!(((61i64 - 2) << FP_NR_ROUNDS) + 2 >= (FP_P_BITS + 4) as i64, "FP_NR_ROUNDS too small");
-const _: () = assert!(GRAM_WORK_BITS <= IBZ_MAX_BITS, "bsum must fit a single ibz_t");
+const _: () = assert!(
+    ((61i64 - 2) << FP_NR_ROUNDS) + 2 >= (FP_P_BITS + 4) as i64,
+    "FP_NR_ROUNDS too small"
+);
+const _: () = assert!(
+    GRAM_WORK_BITS <= IBZ_MAX_BITS,
+    "bsum must fit a single ibz_t"
+);
 const _: () = assert!(FP_GAP_PUB > 0, "(2N)^2 must exceed p");
 const _: () = assert!(FP_L_BITS >= FP_P_BITS + FP_HEAD, "FP_L_BITS under-sized");
 const _: () = assert!(FP_E_BITS + FP_D_SHIFT >= 2 * FP_NORM, "D must hold (2N)^2");
-const _: () = assert!(GRAM_TOT_BITS >= FP_GAP_PUB + FP_LAMBDA, "GRAM_TOT_BITS: precision");
-const _: () = assert!(BLOCK_U_BITS > FP_GAP_PUB / 4 + 1, "BLOCK_U_BITS below the proven worst-case |U|");
+const _: () = assert!(
+    GRAM_TOT_BITS >= FP_GAP_PUB + FP_LAMBDA,
+    "GRAM_TOT_BITS: precision"
+);
+const _: () = assert!(
+    BLOCK_U_BITS > FP_GAP_PUB / 4 + 1,
+    "BLOCK_U_BITS below the proven worst-case |U|"
+);
 const _: () = assert!(IBZ_MAX_BITS >= FP_E_BITS + BLOCK_U_BITS);
 const _: () = assert!(IBZ_MAX_BITS >= FP_L_BITS + BLOCK_U_BITS);
 const _: () = assert!(IBZ_MAX_BITS >= QUAT_HNF_BITS + QUAT_AINVOUT_BITS);
@@ -116,5 +128,11 @@ pub(super) const fn DIM2I_HERM_BITS(inb: i32) -> i32 {
 }
 
 const _: () = assert!(DIM2_W <= 63, "the Z window must fit a signed 64-bit word");
-const _: () = assert!(DIM2I_W <= 63, "the Z[i] window must fit a signed 64-bit word");
-const _: () = assert!(DIM2I_OUTER_ITS(QUAT_SQRT_P_BITS + 1) >= 1, "DIM2I_OUTER_ITS must be positive");
+const _: () = assert!(
+    DIM2I_W <= 63,
+    "the Z[i] window must fit a signed 64-bit word"
+);
+const _: () = assert!(
+    DIM2I_OUTER_ITS(QUAT_SQRT_P_BITS + 1) >= 1,
+    "DIM2I_OUTER_ITS must be positive"
+);

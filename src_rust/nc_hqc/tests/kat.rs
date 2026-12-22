@@ -62,7 +62,9 @@ fn repo_file(rel: &str) -> String {
 /// test `tests/test_hqc.c` next to the name of the trimmed file.
 fn upstream_digest(rsp: &str) -> String {
     let c = repo_file("tests/test_hqc.c");
-    let at = c.find(&format!("\"{rsp}\"")).expect("rsp name in test_hqc.c");
+    let at = c
+        .find(&format!("\"{rsp}\""))
+        .expect("rsp name in test_hqc.c");
     c[at + rsp.len() + 2..]
         .split('"')
         .find(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -84,9 +86,14 @@ struct Record {
 fn parse_rsp(text: &str) -> Vec<Record> {
     let mut out: Vec<Record> = Vec::new();
     for line in text.lines() {
-        let Some((k, v)) = line.split_once(" = ") else { continue };
+        let Some((k, v)) = line.split_once(" = ") else {
+            continue;
+        };
         if k == "count" {
-            out.push(Record { count: v.trim().parse().unwrap(), ..Default::default() });
+            out.push(Record {
+                count: v.trim().parse().unwrap(),
+                ..Default::default()
+            });
             continue;
         }
         let r = out.last_mut().expect("count first");
@@ -104,7 +111,12 @@ fn parse_rsp(text: &str) -> Vec<Record> {
 
 fn kat(p: &Set) {
     let records = parse_rsp(&repo_file(&format!("tests/kat/hqc/{}", p.rsp)));
-    assert_eq!(records.len(), 5, "{}: the trimmed KAT file has 5 vectors", p.name);
+    assert_eq!(
+        records.len(),
+        5,
+        "{}: the trimmed KAT file has 5 vectors",
+        p.name
+    );
 
     // the 100 seeds of PQCgenKAT_kem: DRBG seeded with 00 01 .. 2F
     let entropy: [u8; 48] = std::array::from_fn(|i| i as u8);
@@ -126,10 +138,19 @@ fn kat(p: &Set) {
         let (ct, ss) = (p.encaps)(&pk).unwrap();
         let ss2 = (p.decaps)(&ct, &sk).unwrap();
         assert_eq!(ss, ss2, "{} KAT {i} decaps", p.name);
-        assert_eq!((pk.len(), sk.len(), ct.len(), ss.len()), (p.pklen, p.sklen, p.ctlen, p.sslen));
+        assert_eq!(
+            (pk.len(), sk.len(), ct.len(), ss.len()),
+            (p.pklen, p.sklen, p.ctlen, p.sslen)
+        );
 
         h.update(format!("count = {i}\n").as_bytes());
-        for (label, value) in [("seed", &seed[..]), ("pk", &pk[..]), ("sk", &sk[..]), ("ct", &ct[..]), ("ss", &ss[..])] {
+        for (label, value) in [
+            ("seed", &seed[..]),
+            ("pk", &pk[..]),
+            ("sk", &sk[..]),
+            ("ct", &ct[..]),
+            ("ss", &ss[..]),
+        ] {
             h.update(format!("{label} = {}\n", hex::encode_upper(value)).as_bytes());
         }
         h.update(b"\n");
@@ -142,15 +163,28 @@ fn kat(p: &Set) {
             assert_eq!(r.ct, ct, "{} KAT {i} ct mismatch", p.name);
             assert_eq!(r.ss, ss, "{} KAT {i} ss mismatch", p.name);
             // decapsulating the ciphertext of the file with the key of the file
-            assert_eq!((p.decaps)(&r.ct, &r.sk).unwrap(), r.ss, "{} KAT {i} decaps of the file's ct", p.name);
+            assert_eq!(
+                (p.decaps)(&r.ct, &r.sk).unwrap(),
+                r.ss,
+                "{} KAT {i} decaps of the file's ct",
+                p.name
+            );
             nfield += 1;
         }
     }
     nc_common::set_randombytes_hook(None);
     assert_eq!(nfield, 5);
     let digest = hex::encode(&h.finalize());
-    assert_eq!(digest, upstream_digest(p.rsp), "{} KAT: SHA-256 of the regenerated rsp != upstream", p.name);
-    println!("{} KAT: {nfield} vectors field-compared, 100 vectors digest-compared", p.name);
+    assert_eq!(
+        digest,
+        upstream_digest(p.rsp),
+        "{} KAT: SHA-256 of the regenerated rsp != upstream",
+        p.name
+    );
+    println!(
+        "{} KAT: {nfield} vectors field-compared, 100 vectors digest-compared",
+        p.name
+    );
 }
 
 #[test]
@@ -172,14 +206,23 @@ fn roundtrip(p: &Set, iters: usize) {
     for i in 0..iters {
         let (pk, mut sk) = (p.keypair)().unwrap();
         let (mut ct, ss) = (p.encaps)(&pk).unwrap();
-        assert_eq!((p.decaps)(&ct, &sk).unwrap(), ss, "{} round-trip shared secret mismatch", p.name);
+        assert_eq!(
+            (p.decaps)(&ct, &sk).unwrap(),
+            ss,
+            "{} round-trip shared secret mismatch",
+            p.name
+        );
         // tampered ciphertext -> implicit rejection: a different (pseudorandom) ss, no error;
         // one position in each of u, v and the salt
         let pos = [(i * 997) % p.ctlen, p.ctlen / 2 + 3 * i, p.ctlen - 1 - i];
         for &at in &pos {
             ct[at] ^= 0x04;
             let rejected = (p.decaps)(&ct, &sk).unwrap();
-            assert_ne!(rejected, ss, "{} tampered ciphertext (byte {at}) gave the same ss", p.name);
+            assert_ne!(
+                rejected, ss,
+                "{} tampered ciphertext (byte {at}) gave the same ss",
+                p.name
+            );
             // the rejection key is deterministic
             assert_eq!((p.decaps)(&ct, &sk).unwrap(), rejected);
             ct[at] ^= 0x04;
@@ -187,7 +230,12 @@ fn roundtrip(p: &Set, iters: usize) {
         assert_eq!((p.decaps)(&ct, &sk).unwrap(), ss);
         // wrong secret key
         sk[i % p.sklen] ^= 0x01;
-        assert_ne!((p.decaps)(&ct, &sk).unwrap(), ss, "{} wrong sk gave the same ss", p.name);
+        assert_ne!(
+            (p.decaps)(&ct, &sk).unwrap(),
+            ss,
+            "{} wrong sk gave the same ss",
+            p.name
+        );
     }
     // two encapsulations for one key differ
     let (pk, sk) = (p.keypair)().unwrap();
@@ -200,9 +248,15 @@ fn roundtrip(p: &Set, iters: usize) {
     assert_eq!((p.encaps)(&[pk.clone(), vec![0]].concat()).unwrap_err(), e);
     assert_eq!((p.encaps)(&[]).unwrap_err(), e);
     assert_eq!((p.decaps)(&ct1[..p.ctlen - 1], &sk).unwrap_err(), e);
-    assert_eq!((p.decaps)(&[ct1.clone(), vec![0]].concat(), &sk).unwrap_err(), e);
+    assert_eq!(
+        (p.decaps)(&[ct1.clone(), vec![0]].concat(), &sk).unwrap_err(),
+        e
+    );
     assert_eq!((p.decaps)(&ct1, &sk[..31]).unwrap_err(), e);
-    assert_eq!((p.decaps)(&ct1, &[sk.clone(), vec![0]].concat()).unwrap_err(), e);
+    assert_eq!(
+        (p.decaps)(&ct1, &[sk.clone(), vec![0]].concat()).unwrap_err(),
+        e
+    );
 }
 
 #[test]
@@ -310,7 +364,9 @@ fn small_stack() {
 /// Strips C comments and returns every integer literal between the first `{` after `start`
 /// and the matching `};`.
 fn c_array(text: &str, start: &str) -> Vec<u64> {
-    let at = text.find(start).unwrap_or_else(|| panic!("{start} not found"));
+    let at = text
+        .find(start)
+        .unwrap_or_else(|| panic!("{start} not found"));
     let body = &text[at..];
     let body = &body[body.find('{').unwrap()..body.find("};").unwrap()];
     numbers(body)
@@ -325,7 +381,11 @@ fn numbers(body: &str) -> Vec<u64> {
         rest = &rest[i + rest[i..].find("*/").expect("comment end") + 2..];
     }
     clean.push_str(rest);
-    let clean: String = clean.lines().map(|l| l.split("//").next().unwrap()).collect::<Vec<_>>().join(" ");
+    let clean: String = clean
+        .lines()
+        .map(|l| l.split("//").next().unwrap())
+        .collect::<Vec<_>>()
+        .join(" ");
     clean
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|t| !t.is_empty())
@@ -343,7 +403,13 @@ fn constant_tables_match_the_c_headers() {
     assert_eq!(gf_exp.len(), 258);
     for level in [1u8, 3, 5] {
         let (n1, k, t, _) = testing::code_params(level);
-        assert_eq!(testing::gf_exp(level).iter().map(|&x| x as u64).collect::<Vec<_>>(), gf_exp);
+        assert_eq!(
+            testing::gf_exp(level)
+                .iter()
+                .map(|&x| x as u64)
+                .collect::<Vec<_>>(),
+            gf_exp
+        );
 
         let params_h = repo_file(&format!("src/hqc/upstream/ref/hqc-{level}/parameters.h"));
         let at = params_h.find("#define RS_POLY_COEFS").unwrap();
@@ -356,16 +422,41 @@ fn constant_tables_match_the_c_headers() {
             }
         }
         let coefs = numbers(def.trim_start_matches("#define RS_POLY_COEFS"));
-        assert_eq!(coefs.len(), 2 * t + 1, "HQC-{level} generator polynomial length");
-        assert_eq!(testing::rs_generator(level).iter().map(|&x| x as u64).collect::<Vec<_>>(), coefs, "HQC-{level} RS_POLY_COEFS");
+        assert_eq!(
+            coefs.len(),
+            2 * t + 1,
+            "HQC-{level} generator polynomial length"
+        );
+        assert_eq!(
+            testing::rs_generator(level)
+                .iter()
+                .map(|&x| x as u64)
+                .collect::<Vec<_>>(),
+            coefs,
+            "HQC-{level} RS_POLY_COEFS"
+        );
 
         let rs_h = repo_file(&format!("src/hqc/upstream/ref/hqc-{level}/reed_solomon.h"));
         let alpha = c_array(&rs_h, "alpha_ij_pow[");
         assert_eq!(alpha.len(), 2 * t * (n1 - 1));
-        assert_eq!(testing::alpha_ij_pow(level).iter().map(|&x| x as u64).collect::<Vec<_>>(), alpha, "HQC-{level} alpha_ij_pow");
+        assert_eq!(
+            testing::alpha_ij_pow(level)
+                .iter()
+                .map(|&x| x as u64)
+                .collect::<Vec<_>>(),
+            alpha,
+            "HQC-{level} alpha_ij_pow"
+        );
         let eval = c_array(&rs_h, "eval_alpha_pow[PARAM_K][PARAM_T] =");
         assert_eq!(eval.len(), k * t);
-        assert_eq!(testing::eval_alpha_pow(level).iter().map(|&x| x as u64).collect::<Vec<_>>(), eval, "HQC-{level} eval_alpha_pow");
+        assert_eq!(
+            testing::eval_alpha_pow(level)
+                .iter()
+                .map(|&x| x as u64)
+                .collect::<Vec<_>>(),
+            eval,
+            "HQC-{level} eval_alpha_pow"
+        );
     }
 }
 
@@ -434,7 +525,11 @@ fn reed_solomon_corrects_up_to_t_errors() {
                     bad[pos] ^= 1 + rng.below(255) as u8;
                 }
             }
-            assert_eq!(testing::rs_decode(level, &bad), msg, "HQC-{level}: {nerr} errors at {positions:?}");
+            assert_eq!(
+                testing::rs_decode(level, &bad),
+                msg,
+                "HQC-{level}: {nerr} errors at {positions:?}"
+            );
         }
     }
 }
@@ -473,7 +568,11 @@ fn concatenated_code_decodes_noisy_codewords() {
 /// Bit-by-bit multiplication modulo X^n - 1.
 fn vect_mul_model(n: usize, a: &[u64], b: &[u64]) -> Vec<u64> {
     let mut o = vec![0u64; n.div_ceil(64)];
-    let bits = |v: &[u64]| -> Vec<usize> { (0..n).filter(|&i| (v[i / 64] >> (i % 64)) & 1 == 1).collect() };
+    let bits = |v: &[u64]| -> Vec<usize> {
+        (0..n)
+            .filter(|&i| (v[i / 64] >> (i % 64)) & 1 == 1)
+            .collect()
+    };
     let (sa, sb) = (bits(a), bits(b));
     for &i in &sa {
         for &j in &sb {
@@ -492,7 +591,15 @@ fn gf2x_multiplication_matches_the_model() {
         let words = n.div_ceil(64);
         let last_mask = (1u64 << (n % 64)) - 1;
         // sparse * dense and sparse * sparse, as in the scheme
-        let dense: Vec<u64> = (0..words).map(|i| if i + 1 == words { rng.next() & last_mask } else { rng.next() }).collect();
+        let dense: Vec<u64> = (0..words)
+            .map(|i| {
+                if i + 1 == words {
+                    rng.next() & last_mask
+                } else {
+                    rng.next()
+                }
+            })
+            .collect();
         let mut sparse = vec![0u64; words];
         for _ in 0..70 {
             let bit = rng.below(n);
@@ -502,9 +609,21 @@ fn gf2x_multiplication_matches_the_model() {
         sparse[0] |= 1;
         sparse[(n - 1) / 64] |= 1 << ((n - 1) % 64);
         let expected = vect_mul_model(n, &sparse, &dense);
-        assert_eq!(testing::vect_mul(level, &sparse, &dense), expected, "HQC-{level} sparse * dense");
-        assert_eq!(testing::vect_mul(level, &dense, &sparse), expected, "HQC-{level} dense * sparse");
+        assert_eq!(
+            testing::vect_mul(level, &sparse, &dense),
+            expected,
+            "HQC-{level} sparse * dense"
+        );
+        assert_eq!(
+            testing::vect_mul(level, &dense, &sparse),
+            expected,
+            "HQC-{level} dense * sparse"
+        );
         let sq = vect_mul_model(n, &sparse, &sparse);
-        assert_eq!(testing::vect_mul(level, &sparse, &sparse), sq, "HQC-{level} sparse * sparse");
+        assert_eq!(
+            testing::vect_mul(level, &sparse, &sparse),
+            sq,
+            "HQC-{level} sparse * sparse"
+        );
     }
 }

@@ -10,7 +10,11 @@ use nc_keys::{der, pem, Alg, Form, Kind, NcError, PrivateKey, SkFormat, ALGS};
 const FORMAT: NcError = NcError::InvalidInput;
 
 fn kat(name: &str) -> Vec<u8> {
-    let path = format!("{}/../../tests/kat/keys/{}", env!("CARGO_MANIFEST_DIR"), name);
+    let path = format!(
+        "{}/../../tests/kat/keys/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        name
+    );
     std::fs::read(&path).unwrap_or_else(|e| panic!("cannot open {path}: {e}"))
 }
 
@@ -47,7 +51,12 @@ fn alg_table() {
             assert_eq!(Alg::from_oid(oid), Some(a.alg));
             assert_eq!(Alg::from_name(a.std_name.unwrap()), Some(a.alg));
             // the dotted text and the DER octets say the same
-            let parts: Vec<u64> = a.oid_text.unwrap().split('.').map(|x| x.parse().unwrap()).collect();
+            let parts: Vec<u64> = a
+                .oid_text
+                .unwrap()
+                .split('.')
+                .map(|x| x.parse().unwrap())
+                .collect();
             let mut enc = vec![(parts[0] * 40 + parts[1]) as u8];
             for &p in &parts[2..] {
                 let mut t = vec![(p & 0x7f) as u8];
@@ -62,31 +71,74 @@ fn alg_table() {
             assert_eq!(enc, oid, "{}", a.name);
         } else {
             // no standard encoding: nothing may be invented
-            assert!(a.std_name.is_none() && a.oid_text.is_none() && a.sk_format == SkFormat::None && a.seed_len == 0);
-            assert_eq!(nc_keys::spki_encode(a.alg, &vec![0u8; a.pk_len]).unwrap_err(), NcError::Unsupported);
+            assert!(
+                a.std_name.is_none()
+                    && a.oid_text.is_none()
+                    && a.sk_format == SkFormat::None
+                    && a.seed_len == 0
+            );
+            assert_eq!(
+                nc_keys::spki_encode(a.alg, &vec![0u8; a.pk_len]).unwrap_err(),
+                NcError::Unsupported
+            );
         }
     }
     assert_eq!(n_oid, 19);
     // values typed in from the RFC texts, independent of the generated table
-    assert_eq!(Alg::from_oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x02]), Some(Alg::Mlkem768));
-    assert_eq!(Alg::from_oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13]), Some(Alg::Mldsa87));
-    assert_eq!(Alg::from_oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1f]), Some(Alg::SlhdsaShake256f));
+    assert_eq!(
+        Alg::from_oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x02]),
+        Some(Alg::Mlkem768)
+    );
+    assert_eq!(
+        Alg::from_oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13]),
+        Some(Alg::Mldsa87)
+    );
+    assert_eq!(
+        Alg::from_oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1f]),
+        Some(Alg::SlhdsaShake256f)
+    );
     assert_eq!(Alg::from_oid(&[0x2b, 0x65, 0x6e]), Some(Alg::X25519));
     assert_eq!(Alg::from_oid(&[]), None);
     assert_eq!(Alg::from_oid(&[0x2b, 0x65]), None);
     let a = Alg::Mlkem768.info();
-    assert_eq!((a.pk_len, a.sk_len, a.seed_len, a.kind), (1184, 2400, 64, Kind::Kem));
-    assert_eq!((a.oid_text, a.std_name), (Some("2.16.840.1.101.3.4.4.2"), Some("ML-KEM-768")));
+    assert_eq!(
+        (a.pk_len, a.sk_len, a.seed_len, a.kind),
+        (1184, 2400, 64, Kind::Kem)
+    );
+    assert_eq!(
+        (a.oid_text, a.std_name),
+        (Some("2.16.840.1.101.3.4.4.2"), Some("ML-KEM-768"))
+    );
     let a = Alg::Mldsa44.info();
-    assert_eq!((a.pk_len, a.sk_len, a.seed_len, a.oid_text), (1312, 2560, 32, Some("2.16.840.1.101.3.4.3.17")));
+    assert_eq!(
+        (a.pk_len, a.sk_len, a.seed_len, a.oid_text),
+        (1312, 2560, 32, Some("2.16.840.1.101.3.4.3.17"))
+    );
     let a = Alg::SlhdsaSha2128s.info();
-    assert_eq!((a.pk_len, a.sk_len, a.seed_len, a.oid_text), (32, 64, 0, Some("2.16.840.1.101.3.4.3.20")));
+    assert_eq!(
+        (a.pk_len, a.sk_len, a.seed_len, a.oid_text),
+        (32, 64, 0, Some("2.16.840.1.101.3.4.3.20"))
+    );
     let a = Alg::X25519.info();
-    assert_eq!((a.pk_len, a.sk_len, a.kind, a.oid_text), (32, 32, Kind::Dh, Some("1.3.101.110")));
-    assert_eq!((Alg::Mlkem512.id(), Alg::Mldsa44.id(), Alg::SlhdsaSha2128s.id(), Alg::X25519.id(), Alg::Hqc1.id()),
-               (0x0101, 0x0201, 0x0301, 0x0401, 0x1001));
+    assert_eq!(
+        (a.pk_len, a.sk_len, a.kind, a.oid_text),
+        (32, 32, Kind::Dh, Some("1.3.101.110"))
+    );
+    assert_eq!(
+        (
+            Alg::Mlkem512.id(),
+            Alg::Mldsa44.id(),
+            Alg::SlhdsaSha2128s.id(),
+            Alg::X25519.id(),
+            Alg::Hqc1.id()
+        ),
+        (0x0101, 0x0201, 0x0301, 0x0401, 0x1001)
+    );
     assert_eq!(Alg::from_name("hqc_1"), Some(Alg::Hqc1));
-    assert_eq!(Alg::from_name("SLH-DSA-SHAKE-192f"), Some(Alg::SlhdsaShake192f));
+    assert_eq!(
+        Alg::from_name("SLH-DSA-SHAKE-192f"),
+        Some(Alg::SlhdsaShake192f)
+    );
     assert_eq!(Alg::from_name("ml-kem-768"), None);
     assert_eq!(Alg::from_id(0), None);
     assert_eq!(Alg::from_id(0x7777), None);
@@ -95,9 +147,16 @@ fn alg_table() {
 #[test]
 fn der_units() {
     let lens: [(usize, &[u8]); 10] = [
-        (0, &[4, 0]), (1, &[4, 1]), (127, &[4, 0x7f]), (128, &[4, 0x81, 0x80]), (255, &[4, 0x81, 0xff]),
-        (256, &[4, 0x82, 1, 0]), (65535, &[4, 0x82, 0xff, 0xff]), (65536, &[4, 0x83, 1, 0, 0]),
-        (0xff_ffff, &[4, 0x83, 0xff, 0xff, 0xff]), (0x100_0000, &[4, 0x84, 1, 0, 0, 0]),
+        (0, &[4, 0]),
+        (1, &[4, 1]),
+        (127, &[4, 0x7f]),
+        (128, &[4, 0x81, 0x80]),
+        (255, &[4, 0x81, 0xff]),
+        (256, &[4, 0x82, 1, 0]),
+        (65535, &[4, 0x82, 0xff, 0xff]),
+        (65536, &[4, 0x83, 1, 0, 0]),
+        (0xff_ffff, &[4, 0x83, 0xff, 0xff, 0xff]),
+        (0x100_0000, &[4, 0x84, 1, 0, 0, 0]),
     ];
     for (n, hdr) in lens {
         let mut v = Vec::new();
@@ -126,7 +185,10 @@ fn der_units() {
     for bad in [&[0u8, 0x7f][..], &[0x80], &[1, 0, 0, 0, 0], &[]] {
         assert!(der::get_uint(bad).is_err());
     }
-    assert!(der::check_oid(&[0x2b, 0x65, 0x6e]).is_ok() && der::check_oid(&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d]).is_ok());
+    assert!(
+        der::check_oid(&[0x2b, 0x65, 0x6e]).is_ok()
+            && der::check_oid(&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d]).is_ok()
+    );
     for bad in [&[0x2bu8, 0x80, 0x01][..], &[0x2b, 0x86], &[]] {
         assert!(der::check_oid(bad).is_err());
     }
@@ -136,12 +198,22 @@ fn der_units() {
     for bad in [&[3u8, 0xfc][..], &[8, 0], &[1], &[]] {
         assert!(der::get_bits(bad).is_err());
     }
-    assert!(der::check_tree(&[0x30, 0x0b, 0x02, 0x01, 0x05, 0x01, 0x01, 0xff, 0x31, 0x03, 0x0c, 0x01, 0x41]).is_ok());
+    assert!(der::check_tree(&[
+        0x30, 0x0b, 0x02, 0x01, 0x05, 0x01, 0x01, 0xff, 0x31, 0x03, 0x0c, 0x01, 0x41
+    ])
+    .is_ok());
     assert!(der::check_tree(&[]).is_ok());
     assert!(der::check_tree(&[0xa3, 0x02, 0x05, 0x00]).is_ok());
     assert!(der::check_tree(&[0x87, 0x02, 0xff, 0xff]).is_ok());
-    for bad in [&[0x10u8, 0x00][..], &[0x22, 0x03, 0x02, 0x01, 0x00], &[0x01, 0x01, 0x01], &[0x00, 0x00],
-                &[0x05, 0x01, 0x00], &[0x30, 0x03, 0x04, 0x02, 0x00, 0x00], &[0x24, 0x03, 0x04, 0x01, 0x00]] {
+    for bad in [
+        &[0x10u8, 0x00][..],
+        &[0x22, 0x03, 0x02, 0x01, 0x00],
+        &[0x01, 0x01, 0x01],
+        &[0x00, 0x00],
+        &[0x05, 0x01, 0x00],
+        &[0x30, 0x03, 0x04, 0x02, 0x00, 0x00],
+        &[0x24, 0x03, 0x04, 0x01, 0x00],
+    ] {
         assert!(der::check_tree(bad).is_err(), "{bad:02x?}");
     }
     for d in 1..=30usize {
@@ -149,7 +221,11 @@ fn der_units() {
         for i in 0..d {
             deep.extend_from_slice(&[0x30, (2 * (d - 1 - i)) as u8]);
         }
-        assert_eq!(der::check_tree(&deep).is_ok(), d <= der::MAX_DEPTH, "depth {d}");
+        assert_eq!(
+            der::check_tree(&deep).is_ok(),
+            d <= der::MAX_DEPTH,
+            "depth {d}"
+        );
     }
 }
 
@@ -158,11 +234,21 @@ fn ref_b64(data: &[u8]) -> String {
     const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for c in data.chunks(3) {
-        let v = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let v = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
         out.push(T[(v >> 18) as usize] as char);
         out.push(T[(v >> 12 & 63) as usize] as char);
-        out.push(if c.len() > 1 { T[(v >> 6 & 63) as usize] as char } else { '=' });
-        out.push(if c.len() > 2 { T[(v & 63) as usize] as char } else { '=' });
+        out.push(if c.len() > 1 {
+            T[(v >> 6 & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[(v & 63) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -170,9 +256,19 @@ fn ref_b64(data: &[u8]) -> String {
 #[test]
 fn pem_units() {
     // RFC 4648 section 10 test vectors
-    for (plain, b64) in [("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
+    for (plain, b64) in [
+        ("f", "Zg=="),
+        ("fo", "Zm8="),
+        ("foo", "Zm9v"),
+        ("foob", "Zm9vYg=="),
+        ("fooba", "Zm9vYmE="),
+        ("foobar", "Zm9vYmFy"),
+    ] {
         let text = pem::encode("X", plain.as_bytes()).unwrap();
-        assert_eq!(text, format!("-----BEGIN X-----\n{b64}\n-----END X-----\n").as_bytes());
+        assert_eq!(
+            text,
+            format!("-----BEGIN X-----\n{b64}\n-----END X-----\n").as_bytes()
+        );
         assert_eq!(pem::decode("X", &text).unwrap(), plain.as_bytes());
     }
     for n in 1..=400usize {
@@ -191,7 +287,10 @@ fn pem_units() {
         want.push_str("-----END PRIVATE KEY-----\n");
         assert_eq!(text, want.as_bytes());
         assert_eq!(pem::decode(pem::PRIVATE, &text).unwrap(), data);
-        assert_eq!(pem::decode(pem::PRIVATE, &text[..text.len() - 2]).unwrap_err(), FORMAT);
+        assert_eq!(
+            pem::decode(pem::PRIVATE, &text[..text.len() - 2]).unwrap_err(),
+            FORMAT
+        );
         assert_eq!(pem::decode(pem::PUBLIC, &text).unwrap_err(), FORMAT);
     }
     // all 256 octet values as base64 "characters": exactly the 64 of the alphabet are accepted
@@ -210,7 +309,11 @@ fn pem_units() {
     }
     assert_eq!(accepted, 64);
     for bad in ["", "A-", " A", "A  B", "A\nB", &"A".repeat(65)] {
-        assert!(pem::encoded_len(bad, 1).is_none() && pem::encode(bad, &[1]).is_err() && pem::decode(bad, b"x").is_err());
+        assert!(
+            pem::encoded_len(bad, 1).is_none()
+                && pem::encode(bad, &[1]).is_err()
+                && pem::decode(bad, b"x").is_err()
+        );
     }
     assert!(pem::encoded_len("A-B C", 1).is_some());
     assert!(pem::encode("X", &[]).is_err());
@@ -235,7 +338,14 @@ fn manifest(name: &str) -> Vec<Vector> {
         }
         let f: Vec<&str> = line.split_whitespace().collect();
         assert!(f.len() >= 6, "{line}");
-        out.push(Vector { file: f[0].into(), kind: f[1].into(), alg: f[2].into(), form: f[3].into(), expect: f[4].into(), pair: f[5].into() });
+        out.push(Vector {
+            file: f[0].into(),
+            kind: f[1].into(),
+            alg: f[2].into(),
+            form: f[3].into(),
+            expect: f[4].into(),
+            pair: f[5].into(),
+        });
     }
     assert!(out.len() >= 30, "{name}");
     out
@@ -284,8 +394,14 @@ fn vector_files() {
                 continue;
             }
             let der = der_r.unwrap_or_else(|e| panic!("{f}: {e}"));
-            let strict = !(f.starts_with("rfc8410/") || f.starts_with("variant/") || f.starts_with("negative/"));
-            let err = if is_pub { nc_keys::spki_decode(&der).err() } else { nc_keys::pkcs8_decode(&der).err() };
+            let strict = !(f.starts_with("rfc8410/")
+                || f.starts_with("variant/")
+                || f.starts_with("negative/"));
+            let err = if is_pub {
+                nc_keys::spki_decode(&der).err()
+            } else {
+                nc_keys::pkcs8_decode(&der).err()
+            };
             match v.expect.as_str() {
                 "format" => {
                     assert_eq!(err, Some(FORMAT), "{f}");
@@ -300,7 +416,10 @@ fn vector_files() {
                     if is_pub {
                         assert!(!nc_keys::spki_parse(&der).unwrap().key.is_empty(), "{f}");
                     } else {
-                        assert!(!nc_keys::pkcs8_parse(&der).unwrap().private_key.is_empty(), "{f}");
+                        assert!(
+                            !nc_keys::pkcs8_parse(&der).unwrap().private_key.is_empty(),
+                            "{f}"
+                        );
                     }
                     continue;
                 }
@@ -320,7 +439,11 @@ fn vector_files() {
             }
             let k = nc_keys::pkcs8_decode(&der).unwrap();
             assert_eq!((k.alg, k.form), (want, form_of(&v.form)), "{f}");
-            assert_eq!(nc_keys::pkcs8_encode(&k).unwrap().as_bytes(), &der[..], "{f}");
+            assert_eq!(
+                nc_keys::pkcs8_encode(&k).unwrap().as_bytes(),
+                &der[..],
+                "{f}"
+            );
             let Some(r) = import(&k) else { continue };
             n_import += 1;
             if v.expect == "mismatch" {
@@ -342,7 +465,11 @@ fn vector_files() {
                 let mut wrong = ppk.to_vec();
                 *wrong.last_mut().unwrap() ^= 1;
                 k2.public = Some(&wrong);
-                assert_eq!(import(&k2).unwrap().unwrap_err(), NcError::VerificationFailed, "{f}");
+                assert_eq!(
+                    import(&k2).unwrap().unwrap_err(),
+                    NcError::VerificationFailed,
+                    "{f}"
+                );
             }
         }
     }
@@ -353,7 +480,9 @@ fn vector_files() {
 }
 
 fn fill(n: usize, seed: usize) -> Vec<u8> {
-    (0..n).map(|i| (seed + i * 131 + (i >> 8) * 7) as u8).collect()
+    (0..n)
+        .map(|i| (seed + i * 131 + (i >> 8) * 7) as u8)
+        .collect()
 }
 
 #[test]
@@ -361,14 +490,27 @@ fn round_trips() {
     for a in ALGS.iter() {
         let (pubk, key, seed) = (fill(a.pk_len, 1), fill(a.sk_len, 2), fill(a.seed_len, 3));
         if a.oid.is_none() {
-            let k = PrivateKey { alg: a.alg, form: Form::Raw, seed: None, key: Some(&key), public: None, has_attributes: false };
+            let k = PrivateKey {
+                alg: a.alg,
+                form: Form::Raw,
+                seed: None,
+                key: Some(&key),
+                public: None,
+                has_attributes: false,
+            };
             assert_eq!(nc_keys::pkcs8_encode(&k).unwrap_err(), NcError::Unsupported);
             continue;
         }
         let der = nc_keys::spki_encode(a.alg, &pubk).unwrap();
         assert_eq!(nc_keys::spki_decode(&der).unwrap(), (a.alg, &pubk[..]));
-        assert_eq!(nc_keys::spki_encode(a.alg, &pubk[1..]).unwrap_err(), NcError::InvalidLength);
-        assert_eq!(pem::decode(pem::PUBLIC, &pem::encode(pem::PUBLIC, &der).unwrap()).unwrap(), der);
+        assert_eq!(
+            nc_keys::spki_encode(a.alg, &pubk[1..]).unwrap_err(),
+            NcError::InvalidLength
+        );
+        assert_eq!(
+            pem::decode(pem::PUBLIC, &pem::encode(pem::PUBLIC, &der).unwrap()).unwrap(),
+            der
+        );
         for form in [Form::Seed, Form::Expanded, Form::Both, Form::Raw] {
             let valid = (a.sk_format == SkFormat::SeedChoice) != (form == Form::Raw);
             for with_pub in [false, true] {
@@ -387,28 +529,46 @@ fn round_trips() {
                 let der = nc_keys::pkcs8_encode(&k).unwrap();
                 der::check_tree(&der).unwrap();
                 let d = nc_keys::pkcs8_decode(&der).unwrap();
-                assert_eq!((d.alg, d.form, d.seed, d.key, d.public, d.has_attributes), (k.alg, k.form, k.seed, k.key, k.public, false));
-                assert_eq!(nc_keys::pkcs8_encode(&d).unwrap().as_bytes(), der.as_bytes());
+                assert_eq!(
+                    (d.alg, d.form, d.seed, d.key, d.public, d.has_attributes),
+                    (k.alg, k.form, k.seed, k.key, k.public, false)
+                );
+                assert_eq!(
+                    nc_keys::pkcs8_encode(&d).unwrap().as_bytes(),
+                    der.as_bytes()
+                );
                 let text = nc_keys::Secret::new(pem::encode(pem::PRIVATE, &der).unwrap());
                 assert_eq!(pem::decode(pem::PRIVATE, &text).unwrap(), der.as_bytes());
                 // wrong lengths and inconsistent descriptions
                 if let Some(s) = k.seed {
                     let mut k2 = k;
                     k2.seed = Some(&s[1..]);
-                    assert_eq!(nc_keys::pkcs8_encode(&k2).unwrap_err(), NcError::InvalidLength);
+                    assert_eq!(
+                        nc_keys::pkcs8_encode(&k2).unwrap_err(),
+                        NcError::InvalidLength
+                    );
                 }
                 if let Some(s) = k.key {
                     let mut k2 = k;
                     k2.key = Some(&s[1..]);
-                    assert_eq!(nc_keys::pkcs8_encode(&k2).unwrap_err(), NcError::InvalidLength);
+                    assert_eq!(
+                        nc_keys::pkcs8_encode(&k2).unwrap_err(),
+                        NcError::InvalidLength
+                    );
                 }
                 if with_pub {
                     let mut k2 = k;
                     k2.public = Some(&pubk[1..]);
-                    assert_eq!(nc_keys::pkcs8_encode(&k2).unwrap_err(), NcError::InvalidLength);
+                    assert_eq!(
+                        nc_keys::pkcs8_encode(&k2).unwrap_err(),
+                        NcError::InvalidLength
+                    );
                 }
                 k.has_attributes = true;
-                assert_eq!(nc_keys::pkcs8_encode(&k).unwrap_err(), NcError::InvalidInput);
+                assert_eq!(
+                    nc_keys::pkcs8_encode(&k).unwrap_err(),
+                    NcError::InvalidInput
+                );
                 k.has_attributes = false;
                 if form == Form::Seed {
                     k.key = Some(&key);
@@ -417,7 +577,10 @@ fn round_trips() {
                 } else {
                     k.seed = None;
                 }
-                assert_eq!(nc_keys::pkcs8_encode(&k).unwrap_err(), NcError::InvalidInput);
+                assert_eq!(
+                    nc_keys::pkcs8_encode(&k).unwrap_err(),
+                    NcError::InvalidInput
+                );
             }
         }
     }
@@ -445,14 +608,28 @@ fn pkcs8_version_strict() {
                 has_attributes: false,
             };
             let mut der = nc_keys::pkcs8_encode(&k).unwrap().as_bytes().to_vec();
-            let v = if der[1] < 0x80 { 2 } else { 2 + (der[1] & 0x7f) as usize } + 2; // SEQUENCE header, then 02 01 vv
+            let v = if der[1] < 0x80 {
+                2
+            } else {
+                2 + (der[1] & 0x7f) as usize
+            } + 2; // SEQUENCE header, then 02 01 vv
             assert_eq!(der[v - 2..=v], [0x02, 0x01, with_pub as u8], "{}", a.name);
             let raw = nc_keys::pkcs8_parse(&der).unwrap();
-            assert_eq!((raw.version, raw.public_key.is_some()), (with_pub as u32, with_pub), "{}", a.name);
+            assert_eq!(
+                (raw.version, raw.public_key.is_some()),
+                (with_pub as u32, with_pub),
+                "{}",
+                a.name
+            );
             assert!(nc_keys::pkcs8_decode(&der).is_ok(), "{}", a.name);
             der[v] ^= 1; // version 1 without publicKey; version 0 with publicKey
             assert_eq!(nc_keys::pkcs8_parse(&der).err(), Some(FORMAT), "{}", a.name);
-            assert_eq!(nc_keys::pkcs8_decode(&der).err(), Some(FORMAT), "{}", a.name);
+            assert_eq!(
+                nc_keys::pkcs8_decode(&der).err(),
+                Some(FORMAT),
+                "{}",
+                a.name
+            );
             done += 1;
         }
     }
@@ -466,7 +643,12 @@ fn pkcs8_version_strict() {
     der[4] = 0;
     let d = nc_keys::pkcs8_decode(&der).unwrap();
     let mlkem_512 = ALGS.iter().find(|a| a.name == "mlkem_512").unwrap().alg;
-    assert!(d.alg == mlkem_512 && d.form == Form::Seed && d.seed.map(|s| s.len()) == Some(64) && d.public.is_none());
+    assert!(
+        d.alg == mlkem_512
+            && d.form == Form::Seed
+            && d.seed.map(|s| s.len()) == Some(64)
+            && d.public.is_none()
+    );
 }
 
 #[test]
@@ -479,9 +661,18 @@ fn raw_container() {
             let key = fill(len, i);
             let out = nc_keys::raw_encode(a.alg, is_private, &key).unwrap();
             assert_eq!(out.len(), len + nc_keys::RAW_HEADERBYTES);
-            assert_eq!(&out[..6], &[b'N', b'C', b'R', b'K', 1, if is_private { 2 } else { 1 }]);
-            assert_eq!(nc_keys::raw_decode(&out).unwrap(), (a.alg, is_private, &key[..]));
-            assert_eq!(nc_keys::raw_decode(&out[..out.len() - 1]).unwrap_err(), FORMAT);
+            assert_eq!(
+                &out[..6],
+                &[b'N', b'C', b'R', b'K', 1, if is_private { 2 } else { 1 }]
+            );
+            assert_eq!(
+                nc_keys::raw_decode(&out).unwrap(),
+                (a.alg, is_private, &key[..])
+            );
+            assert_eq!(
+                nc_keys::raw_decode(&out[..out.len() - 1]).unwrap_err(),
+                FORMAT
+            );
             let mut bad = out.to_vec();
             bad[4] = 2;
             assert_eq!(nc_keys::raw_decode(&bad).unwrap_err(), FORMAT);
@@ -491,18 +682,33 @@ fn raw_container() {
             bad[5] = 1;
             bad[6] = 0x7f;
             assert_eq!(nc_keys::raw_decode(&bad).unwrap_err(), NcError::Unsupported);
-            assert_eq!(nc_keys::raw_encode(a.alg, is_private, &key[1..]).unwrap_err(), NcError::InvalidLength);
+            assert_eq!(
+                nc_keys::raw_encode(a.alg, is_private, &key[1..]).unwrap_err(),
+                NcError::InvalidLength
+            );
         }
     }
-    assert_eq!(nc_keys::raw_decode(b"NCRK\x01\x01\x04\x01\x00\x00\x00\x03\x01\x02\x03").unwrap_err(), NcError::InvalidLength);
-    assert_eq!(nc_keys::raw_decode(b"NCRK\x01\x01\x04\x01\x00\x00\x00\x02\x01\x02\x03").unwrap_err(), FORMAT);
-    assert_eq!(nc_keys::raw_decode(b"NCRK\x01\x01\x04\x01\x00\x00\x00").unwrap_err(), FORMAT);
+    assert_eq!(
+        nc_keys::raw_decode(b"NCRK\x01\x01\x04\x01\x00\x00\x00\x03\x01\x02\x03").unwrap_err(),
+        NcError::InvalidLength
+    );
+    assert_eq!(
+        nc_keys::raw_decode(b"NCRK\x01\x01\x04\x01\x00\x00\x00\x02\x01\x02\x03").unwrap_err(),
+        FORMAT
+    );
+    assert_eq!(
+        nc_keys::raw_decode(b"NCRK\x01\x01\x04\x01\x00\x00\x00").unwrap_err(),
+        FORMAT
+    );
     // the raw container under its own PEM labels
     let key = fill(32, 9);
     let raw = nc_keys::raw_encode(Alg::Hqc1, true, &key).unwrap();
     let text = pem::encode(pem::RAW_PRIVATE, &raw).unwrap();
     assert!(text.starts_with(b"-----BEGIN NEWCIPHERS RAW PRIVATE KEY-----\n"));
-    assert_eq!(pem::decode(pem::RAW_PRIVATE, &text).unwrap(), raw.as_bytes());
+    assert_eq!(
+        pem::decode(pem::RAW_PRIVATE, &text).unwrap(),
+        raw.as_bytes()
+    );
     assert!(pem::decode(pem::PRIVATE, &text).is_err());
 }
 
@@ -530,20 +736,30 @@ fn fuzz_pem(p: &[u8], label: &str, accepted: &mut u64) {
     if let Ok(out) = pem::decode(label, p) {
         *accepted += 1;
         assert!(!out.is_empty());
-        assert_eq!(pem::decode(label, &pem::encode(label, &out).unwrap()).unwrap(), out);
+        assert_eq!(
+            pem::decode(label, &pem::encode(label, &out).unwrap()).unwrap(),
+            out
+        );
         fuzz_one(&out, accepted);
     }
 }
 
 #[test]
 fn fuzz() {
-    const VALS: [u8; 12] = [0x00, 0x01, 0x7f, 0x80, 0x81, 0x82, 0x84, 0xff, 0x30, 0x04, 0xa0, 0x1f];
+    const VALS: [u8; 12] = [
+        0x00, 0x01, 0x7f, 0x80, 0x81, 0x82, 0x84, 0xff, 0x30, 0x04, 0xa0, 0x1f,
+    ];
     let seeds = [
-        ("rfc9935/mlkem_512_seed.pem", pem::PRIVATE), ("rfc9935/mlkem_512_both.pem", pem::PRIVATE),
-        ("rfc9935/mlkem_512_expanded.pem", pem::PRIVATE), ("rfc9881/mldsa_44_seed.pem", pem::PRIVATE),
-        ("rfc9909/slhdsa_sha2_128s_priv.pem", pem::PRIVATE), ("rfc8410/ed25519_priv_attr_pub.pem", pem::PRIVATE),
-        ("rfc9909/slhdsa_sha2_128s_pub.pem", pem::PUBLIC), ("rfc9935/mlkem_512_pub.pem", pem::PUBLIC),
-        ("rfc8410/x25519_pub_from_cert.pem", pem::PUBLIC), ("negative/p8_public_short.pem", pem::PRIVATE),
+        ("rfc9935/mlkem_512_seed.pem", pem::PRIVATE),
+        ("rfc9935/mlkem_512_both.pem", pem::PRIVATE),
+        ("rfc9935/mlkem_512_expanded.pem", pem::PRIVATE),
+        ("rfc9881/mldsa_44_seed.pem", pem::PRIVATE),
+        ("rfc9909/slhdsa_sha2_128s_priv.pem", pem::PRIVATE),
+        ("rfc8410/ed25519_priv_attr_pub.pem", pem::PRIVATE),
+        ("rfc9909/slhdsa_sha2_128s_pub.pem", pem::PUBLIC),
+        ("rfc9935/mlkem_512_pub.pem", pem::PUBLIC),
+        ("rfc8410/x25519_pub_from_cert.pem", pem::PUBLIC),
+        ("negative/p8_public_short.pem", pem::PRIVATE),
     ];
     let mut rng = Rng(0x9e3779b97f4a7c15);
     let (mut n, mut ok) = (0u64, 0u64);
@@ -580,7 +796,11 @@ fn fuzz() {
                 if d.len() < 2 {
                     break;
                 }
-                let bound = if rng.below(4) != 0 { lim.min(48) } else { d.len() };
+                let bound = if rng.below(4) != 0 {
+                    lim.min(48)
+                } else {
+                    d.len()
+                };
                 let pos = rng.below(bound) % d.len();
                 match rng.below(4) {
                     0 => d[pos] = rng.next() as u8,
@@ -620,7 +840,15 @@ fn fuzz() {
     // random octets and random TLV soup
     for it in 0..30000 {
         let len = rng.below(64);
-        let d: Vec<u8> = (0..len).map(|_| if it & 1 == 1 { rng.next() as u8 } else { VALS[rng.below(12)] }).collect();
+        let d: Vec<u8> = (0..len)
+            .map(|_| {
+                if it & 1 == 1 {
+                    rng.next() as u8
+                } else {
+                    VALS[rng.below(12)]
+                }
+            })
+            .collect();
         fuzz_one(&d, &mut ok);
         n += 1;
     }

@@ -138,11 +138,17 @@ fn expand_public(p: &Params, seed: &[u8]) -> PublicMatrices {
     let (v, o) = (p.v, p.o);
     let off12 = M1 * v * v * L2;
     let off21 = M1 * v * p.n() * L2;
-    let mut pm = PublicMatrices { p11: Vec::new(), p12: Vec::new(), p21: Vec::new() };
+    let mut pm = PublicMatrices {
+        p11: Vec::new(),
+        p12: Vec::new(),
+        p21: Vec::new(),
+    };
     for mi in 0..M1 {
         pm.p11.push(blocks_to_mat(&gf[mi * v * v * L2..], v, v));
-        pm.p12.push(blocks_to_mat(&gf[off12 + mi * v * o * L2..], v, o));
-        pm.p21.push(blocks_to_mat(&gf[off21 + mi * o * v * L2..], o, v));
+        pm.p12
+            .push(blocks_to_mat(&gf[off12 + mi * v * o * L2..], v, o));
+        pm.p21
+            .push(blocks_to_mat(&gf[off21 + mi * o * v * L2..], o, v));
     }
     pm
 }
@@ -195,7 +201,8 @@ fn genkeys(p: &Params, seed: &[u8]) -> (Vec<u8>, Vec<u8>) {
             for ni in 0..o {
                 for i1 in 0..L {
                     for j1 in 0..L {
-                        p22[((mi * o + nk) * o + ni) * L2 + i1 * L + j1] = m.d[(nk * L + i1) * ol + ni * L + j1];
+                        p22[((mi * o + nk) * o + ni) * L2 + i1 * L + j1] =
+                            m.d[(nk * L + i1) * ol + ni * L + j1];
                     }
                 }
             }
@@ -206,7 +213,8 @@ fn genkeys(p: &Params, seed: &[u8]) -> (Vec<u8>, Vec<u8>) {
     pk[..SEED_LENGTH_PUBLIC].copy_from_slice(&seed[..SEED_LENGTH_PUBLIC]);
     compress_gf(&mut pk[SEED_LENGTH_PUBLIC..], &p22);
     let mut sk = vec![0u8; p.sk_bytes()];
-    sk[..SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE].copy_from_slice(&seed[..SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE]);
+    sk[..SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE]
+        .copy_from_slice(&seed[..SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE]);
     shake256(&pk, &mut sk[SEED_LENGTH_PUBLIC + SEED_LENGTH_PRIVATE..]);
     (pk, sk)
 }
@@ -514,7 +522,11 @@ fn sign_digest(p: &Params, sk: &[u8], digest: &[u8], salt: &[u8]) -> Result<Vec<
         for x in 0..vl {
             let t_row = t12.row(x);
             for (y, &t) in t_row.iter().enumerate() {
-                row_madd(&mut vin_part[x * r..(x + 1) * r], &oil_part[y * r..(y + 1) * r], t);
+                row_madd(
+                    &mut vin_part[x * r..(x + 1) * r],
+                    &oil_part[y * r..(y + 1) * r],
+                    t,
+                );
             }
         }
         found = true;
@@ -597,7 +609,11 @@ mod tests {
     #[test]
     fn s_powers() {
         // S is symmetric and GF_S holds S^0 .. S^3
-        let s = |k: usize| Mat { rows: L, cols: L, d: GF_S[k * L2..(k + 1) * L2].to_vec() };
+        let s = |k: usize| Mat {
+            rows: L,
+            cols: L,
+            d: GF_S[k * L2..(k + 1) * L2].to_vec(),
+        };
         for k in 0..L {
             assert_eq!(s(k).d, s(k).transpose().d);
         }

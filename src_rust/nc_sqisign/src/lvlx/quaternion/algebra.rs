@@ -65,7 +65,12 @@ pub fn quat_alg_coord_mul(res: &mut IbzVec4, a: &IbzVec4, b: &IbzVec4, alg: &Qua
 }
 
 /// C `quat_alg_equal_denom`.
-pub fn quat_alg_equal_denom(res_a: &mut QuatAlgElem, res_b: &mut QuatAlgElem, a: &QuatAlgElem, b: &QuatAlgElem) {
+pub fn quat_alg_equal_denom(
+    res_a: &mut QuatAlgElem,
+    res_b: &mut QuatAlgElem,
+    a: &QuatAlgElem,
+    b: &QuatAlgElem,
+) {
     let mut gcd = QB_IBZ_INIT;
     let mut r = QB_IBZ_INIT;
     ibz_gcd(&mut gcd, &a.denom, &b.denom);
@@ -158,7 +163,12 @@ pub fn quat_alg_conj(conj: &mut QuatAlgElem, x: &QuatAlgElem) {
 }
 
 /// C `quat_alg_make_primitive`.
-pub fn quat_alg_make_primitive(primitive_x: &mut IbzVec4, content: &mut Ibz, x: &QuatAlgElem, order: &QuatLattice) {
+pub fn quat_alg_make_primitive(
+    primitive_x: &mut IbzVec4,
+    content: &mut Ibz,
+    x: &QuatAlgElem,
+    order: &QuatLattice,
+) {
     let ok = quat_lattice_contains(Some(primitive_x), order, x);
     debug_assert!(ok != 0);
     let _ = ok;
@@ -184,7 +194,11 @@ pub fn quat_alg_normalize(x: &mut QuatAlgElem) {
     ibz_div(&mut x.denom, &mut r, &t, &gcd);
     let t = x.coord;
     ibz_vec_4_scalar_div(&mut x.coord, &gcd, &t);
-    ibz_set(&mut sign, (2 * ((0 > ibz_cmp(&IBZ_CONST_ZERO, &x.denom)) as i64)) - 1, 2);
+    ibz_set(
+        &mut sign,
+        (2 * ((0 > ibz_cmp(&IBZ_CONST_ZERO, &x.denom)) as i64)) - 1,
+        2,
+    );
     let t = x.coord;
     ibz_vec_4_scalar_mul(&mut x.coord, &sign, &t);
     let t = x.denom;
@@ -204,9 +218,20 @@ pub fn quat_alg_elem_is_zero(x: &QuatAlgElem) -> i32 {
 }
 
 /// C `quat_alg_elem_set`.
-pub fn quat_alg_elem_set(elem: &mut QuatAlgElem, denom: i32, coord0: i32, coord1: i32, coord2: i32, coord3: i32) {
+pub fn quat_alg_elem_set(
+    elem: &mut QuatAlgElem,
+    denom: i32,
+    coord0: i32,
+    coord1: i32,
+    coord2: i32,
+    coord3: i32,
+) {
     debug_assert!(
-        denom != i32::MIN && coord0 != i32::MIN && coord1 != i32::MIN && coord2 != i32::MIN && coord3 != i32::MIN
+        denom != i32::MIN
+            && coord0 != i32::MIN
+            && coord1 != i32::MIN
+            && coord2 != i32::MIN
+            && coord3 != i32::MIN
     );
     ibz_set(&mut elem.coord.v[0], coord0 as i64, 32);
     ibz_set(&mut elem.coord.v[1], coord1 as i64, 32);

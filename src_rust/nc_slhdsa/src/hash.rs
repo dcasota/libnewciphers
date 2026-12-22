@@ -122,7 +122,13 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
-    pub fn new(p: &'a Params, sk_seed: &'a [u8], sk_prf: &'a [u8], pk_seed: &'a [u8], pk_root: &'a [u8]) -> Self {
+    pub fn new(
+        p: &'a Params,
+        sk_seed: &'a [u8],
+        sk_prf: &'a [u8],
+        pk_seed: &'a [u8],
+        pk_root: &'a [u8],
+    ) -> Self {
         let (mut s256, mut s512) = (None, None);
         if p.sha2 {
             let zeros = [0u8; 128];
@@ -135,7 +141,15 @@ impl<'a> Ctx<'a> {
             h.update(&zeros[..128 - p.n]);
             s512 = Some(h);
         }
-        Ctx { p, pk_seed, pk_root, sk_seed, sk_prf, s256, s512 }
+        Ctx {
+            p,
+            pk_seed,
+            pk_root,
+            sk_seed,
+            sk_prf,
+            s256,
+            s512,
+        }
     }
 
     /// The tweakable hash: F, H, T_l and PRF all have the form
@@ -356,7 +370,9 @@ impl Prehash {
             Prehash::Shake128 => 11,
             Prehash::Shake256 => 12,
         };
-        [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, last]
+        [
+            0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, last,
+        ]
     }
 
     /// Hashes the message: `PH(M)`.

@@ -32,7 +32,12 @@ fn mul_word(a: u64, m: &[u64; 4]) -> u64 {
 
 #[inline(always)]
 fn masks(b: u8) -> [u64; 4] {
-    [bit_mask(b, 0), bit_mask(b, 1), bit_mask(b, 2), bit_mask(b, 3)]
+    [
+        bit_mask(b, 0),
+        bit_mask(b, 1),
+        bit_mask(b, 2),
+        bit_mask(b, 3),
+    ]
 }
 
 /// Product of two field elements, constant time in both.
@@ -108,7 +113,11 @@ impl Drop for Mat {
 
 impl Mat {
     pub fn zero(rows: usize, cols: usize) -> Mat {
-        Mat { rows, cols, d: vec![0u8; rows * cols] }
+        Mat {
+            rows,
+            cols,
+            d: vec![0u8; rows * cols],
+        }
     }
 
     #[inline(always)]
@@ -147,7 +156,11 @@ impl Mat {
         for x in 0..self.rows {
             let b_row = b.row(x);
             for s in 0..self.cols {
-                row_madd(&mut out.d[s * b.cols..(s + 1) * b.cols], b_row, self.d[x * self.cols + s]);
+                row_madd(
+                    &mut out.d[s * b.cols..(s + 1) * b.cols],
+                    b_row,
+                    self.d[x * self.cols + s],
+                );
             }
         }
         out

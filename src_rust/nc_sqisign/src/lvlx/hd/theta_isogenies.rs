@@ -16,7 +16,13 @@ use super::*;
  * verify: add extra sanity check to ensure our 8-torsion points are coherent with the isogeny
  *
  */
-fn theta_isogeny_compute(out: &mut ThetaIsogeny, T1_8: &ThetaPoint, T2_8: &ThetaPoint, dual_domain_bool: bool, verify: bool) -> i32 {
+fn theta_isogeny_compute(
+    out: &mut ThetaIsogeny,
+    T1_8: &ThetaPoint,
+    T2_8: &ThetaPoint,
+    dual_domain_bool: bool,
+    verify: bool,
+) -> i32 {
     out.codomain.precomputation = false;
 
     let mut TT1 = ThetaPoint::default();
@@ -40,7 +46,13 @@ fn theta_isogeny_compute(out: &mut ThetaIsogeny, T1_8: &ThetaPoint, T2_8: &Theta
     // the isogeny chain. In either case reject
     // (this is not strictly necessary, we could just return (0:0:0:0))
     if verify
-        && (fp2_is_zero(&TT2.x) | fp2_is_zero(&TT2.y) | fp2_is_zero(&TT2.z) | fp2_is_zero(&TT2.t) | fp2_is_zero(&TT1.x) | fp2_is_zero(&TT1.y)) != 0
+        && (fp2_is_zero(&TT2.x)
+            | fp2_is_zero(&TT2.y)
+            | fp2_is_zero(&TT2.z)
+            | fp2_is_zero(&TT2.t)
+            | fp2_is_zero(&TT1.x)
+            | fp2_is_zero(&TT1.y))
+            != 0
     {
         return 0;
     }
@@ -81,7 +93,12 @@ fn theta_isogeny_compute(out: &mut ThetaIsogeny, T1_8: &ThetaPoint, T2_8: &Theta
     return 1;
 }
 
-fn theta_isogeny_eval(out: &mut ThetaPoint, phi: &ThetaIsogeny, P: &ThetaPoint, dual_domain_bool: bool) {
+fn theta_isogeny_eval(
+    out: &mut ThetaPoint,
+    phi: &ThetaIsogeny,
+    P: &ThetaPoint,
+    dual_domain_bool: bool,
+) {
     if dual_domain_bool {
         theta_hadamard(out, P);
         let t1_ = *out;
@@ -99,7 +116,15 @@ fn theta_isogeny_eval(out: &mut ThetaPoint, phi: &ThetaIsogeny, P: &ThetaPoint, 
     fp2_mul(&mut out.t, &t1_, &phi.codomain.inv_dual_null_point.t);
 }
 
-fn theta_chain_compute_impl(n: u16, E12: &mut ThetaCoupleCurve, ker: &ThetaKernelCouplePoints, E34: &mut ThetaCoupleCurve, P12: &mut [ThetaCouplePoint], numP: u8, mode: i8) -> i32 {
+fn theta_chain_compute_impl(
+    n: u16,
+    E12: &mut ThetaCoupleCurve,
+    ker: &ThetaKernelCouplePoints,
+    E34: &mut ThetaCoupleCurve,
+    P12: &mut [ThetaCouplePoint],
+    numP: u8,
+    mode: i8,
+) -> i32 {
     ec_curve_normalize_A24(&mut E12.E1);
     ec_curve_normalize_A24(&mut E12.E2);
 
@@ -129,7 +154,19 @@ fn theta_chain_compute_impl(n: u16, E12: &mut ThetaCoupleCurve, ker: &ThetaKerne
     // Reject at once if the gluing step failed. Upstream's helper returned 0 both for failure and for the valid
     // position 0, so its chain continued on unset data (uninitialised stack in C, all-zero in the first version
     // of this port). This is reachable from verification with a malformed signature.
-    let mut current: i8 = gluing_start_chain(&mut first_step, &mut thetaQ1, &mut thetaQ2, &mut pts, &mut todo, space, numP, E12, P12, ker, mode) as i8;
+    let mut current: i8 = gluing_start_chain(
+        &mut first_step,
+        &mut thetaQ1,
+        &mut thetaQ2,
+        &mut pts,
+        &mut todo,
+        space,
+        numP,
+        E12,
+        P12,
+        ker,
+        mode,
+    ) as i8;
     if current as i32 == GLUING_START_CHAIN_FAILED {
         return 0;
     }
@@ -168,7 +205,13 @@ fn theta_chain_compute_impl(n: u16, E12: &mut ThetaCoupleCurve, ker: &ThetaKerne
             // ultimate step
             ret = theta_isogeny_compute(&mut step, &thetaQ1[c], &thetaQ2[c], is_not_step2, false);
         } else {
-            ret = theta_isogeny_compute(&mut step, &thetaQ1[c], &thetaQ2[c], is_not_step2, (mode == -1));
+            ret = theta_isogeny_compute(
+                &mut step,
+                &thetaQ1[c],
+                &thetaQ2[c],
+                is_not_step2,
+                (mode == -1),
+            );
         }
         if ret == 0 {
             // failure of the codomain computation during the HD chain
@@ -195,27 +238,62 @@ fn theta_chain_compute_impl(n: u16, E12: &mut ThetaCoupleCurve, ker: &ThetaKerne
     //-------------- SPLITTING STEP --------------------
     let mut dual_null_pt = ThetaPoint::default();
     theta_extract_dual_null_point(&mut dual_null_pt, &step.codomain);
-    if !splitting_to_elliptic_product(E34, P12, &mut dual_null_pt, &mut pts, numP as usize, mode as i32) {
+    if !splitting_to_elliptic_product(
+        E34,
+        P12,
+        &mut dual_null_pt,
+        &mut pts,
+        numP as usize,
+        mode as i32,
+    ) {
         return 0;
     }
 
     return 1;
 }
 
-pub fn theta_chain_compute_and_eval(n: u16, E12: &mut ThetaCoupleCurve, ker: &ThetaKernelCouplePoints, E34: &mut ThetaCoupleCurve, P12: &mut [ThetaCouplePoint], numP: u8) -> i32 {
+pub fn theta_chain_compute_and_eval(
+    n: u16,
+    E12: &mut ThetaCoupleCurve,
+    ker: &ThetaKernelCouplePoints,
+    E34: &mut ThetaCoupleCurve,
+    P12: &mut [ThetaCouplePoint],
+    numP: u8,
+) -> i32 {
     return theta_chain_compute_impl(n, E12, ker, E34, P12, numP, 0);
 }
 
-pub fn theta_chain_compute_and_eval_E1(n: u16, E12: &mut ThetaCoupleCurve, ker: &ThetaKernelCouplePoints, E34: &mut ThetaCoupleCurve, P12: &mut [ThetaCouplePoint], numP: u8) -> i32 {
+pub fn theta_chain_compute_and_eval_E1(
+    n: u16,
+    E12: &mut ThetaCoupleCurve,
+    ker: &ThetaKernelCouplePoints,
+    E34: &mut ThetaCoupleCurve,
+    P12: &mut [ThetaCouplePoint],
+    numP: u8,
+) -> i32 {
     return theta_chain_compute_impl(n, E12, ker, E34, P12, numP, 1);
 }
 
-pub fn theta_chain_compute_and_eval_E2(n: u16, E12: &mut ThetaCoupleCurve, ker: &ThetaKernelCouplePoints, E34: &mut ThetaCoupleCurve, P12: &mut [ThetaCouplePoint], numP: u8) -> i32 {
+pub fn theta_chain_compute_and_eval_E2(
+    n: u16,
+    E12: &mut ThetaCoupleCurve,
+    ker: &ThetaKernelCouplePoints,
+    E34: &mut ThetaCoupleCurve,
+    P12: &mut [ThetaCouplePoint],
+    numP: u8,
+) -> i32 {
     return theta_chain_compute_impl(n, E12, ker, E34, P12, numP, 2);
 }
 
 // Like theta_chain_compute_and_eval, adding extra verification checks;
 // used in the signature verification
-pub fn theta_chain_compute_and_eval_verify(n: u16, E12: &mut ThetaCoupleCurve, ker: &ThetaKernelCouplePoints, E34: &mut ThetaCoupleCurve, P12: &mut [ThetaCouplePoint], numP: u8) -> i32 {
+pub fn theta_chain_compute_and_eval_verify(
+    n: u16,
+    E12: &mut ThetaCoupleCurve,
+    ker: &ThetaKernelCouplePoints,
+    E34: &mut ThetaCoupleCurve,
+    P12: &mut [ThetaCouplePoint],
+    numP: u8,
+) -> i32 {
     return theta_chain_compute_impl(n, E12, ker, E34, P12, numP, -1);
 }

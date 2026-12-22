@@ -4,7 +4,13 @@ use super::lll_config::*;
 use super::*;
 
 /// C `partial_xgcd_msb`: constant-time MSB-based reduction.
-fn partial_xgcd_msb(mut a: u64, mut b: u64, sqrta: u64, matrix: &mut [[i32; 2]; 2], swap: u64) -> i32 {
+fn partial_xgcd_msb(
+    mut a: u64,
+    mut b: u64,
+    sqrta: u64,
+    matrix: &mut [[i32; 2]; 2],
+    swap: u64,
+) -> i32 {
     let mut u00: i32 = 1;
     let mut u01: i32 = 0;
     let mut u10: i32 = 0;
@@ -31,7 +37,9 @@ fn partial_xgcd_msb(mut a: u64, mut b: u64, sqrta: u64, matrix: &mut [[i32; 2]; 
         // 4. Local stopping condition
         let lza: u32 = (a | 1).leading_zeros();
         let lzb: u32 = (b | 1).leading_zeros();
-        valid_mask &= !ct_mask(((lza > DIM2_THRESHOLD as u32) as u64) | ((lzb > DIM2_THRESHOLD as u32) as u64));
+        valid_mask &= !ct_mask(
+            ((lza > DIM2_THRESHOLD as u32) as u64) | ((lzb > DIM2_THRESHOLD as u32) as u64),
+        );
 
         // 5. Shift calculation
         // k = floor(log_2(lza) - log_2(lzb)).
@@ -64,7 +72,8 @@ fn lg_window_u64(x: &Ibz, off: i32) -> u64 {
 }
 
 fn lg_window_i64(x: &Ibz, off: i32) -> i64 {
-    (ibz_extract_i64(x, ct_max0(off)) as u64).wrapping_shl(ct_max0(off.wrapping_neg()) as u32) as i64
+    (ibz_extract_i64(x, ct_max0(off)) as u64).wrapping_shl(ct_max0(off.wrapping_neg()) as u32)
+        as i64
 }
 
 /// Apply the int32 transform M to the pair (A, B), with an extra left shift of `extra_shift` on
@@ -92,14 +101,27 @@ fn ct_apply_matrix(
 
 /// A += mu * (B << extra_shift)
 fn ct_size_reduce(a: &mut Ibz, b: &Ibz, mu: i32, extra_shift: i32, t1: &mut Ibz, det_bits: i32) {
-    ibz_ct_shl(t1, b, extra_shift, DIM2_SHIFT_MAX(det_bits), DIM2_WORK_BITS(det_bits));
+    ibz_ct_shl(
+        t1,
+        b,
+        extra_shift,
+        DIM2_SHIFT_MAX(det_bits),
+        DIM2_WORK_BITS(det_bits),
+    );
     qb_mul_int_bound_by(t1, mu, DIM2_WORK_BITS(det_bits));
     qb_add_bound_to(a, t1, DIM2_VAL_BITS(det_bits));
 }
 
 /// C `partial_xgcd_lehmer`. Expects HNF form, A >= 0, B >= 0, CC = 0, DD > 0, and
 /// det = AA*DD <= 2^det_bits.
-fn partial_xgcd_lehmer(aa: &mut Ibz, bb: &mut Ibz, cc: &mut Ibz, dd: &mut Ibz, outer_iters: i32, det_bits: i32) {
+fn partial_xgcd_lehmer(
+    aa: &mut Ibz,
+    bb: &mut Ibz,
+    cc: &mut Ibz,
+    dd: &mut Ibz,
+    outer_iters: i32,
+    det_bits: i32,
+) {
     let mut m = [[0i32; 2]; 2];
     let mut tt1 = QB_IBZ_ZEROED;
     let mut tt2 = QB_IBZ_ZEROED;
@@ -128,7 +150,11 @@ fn partial_xgcd_lehmer(aa: &mut Ibz, bb: &mut Ibz, cc: &mut Ibz, dd: &mut Ibz, o
         let rho = bits_a - bits_b + 1; // size difference
         let bits_from_a = bits_a - DIM2_W;
         let large_diff = (rho >= DIM2_THRESHOLD) as i32;
-        let bits_from_b = ct_select32(large_diff, bits_b - (DIM2_W - DIM2_THRESHOLD + 1), bits_from_a);
+        let bits_from_b = ct_select32(
+            large_diff,
+            bits_b - (DIM2_W - DIM2_THRESHOLD + 1),
+            bits_from_a,
+        );
         let extra_shift = ct_select32(large_diff, rho - DIM2_THRESHOLD, 0);
 
         // 3. Extract MSB
@@ -178,8 +204,10 @@ fn sizered_msb(a: u64, b: u64, c: i64, d: i64) -> i32 {
     let v1_shift = ct_min((b | 1).leading_zeros() as i32 - 1, clrsb);
     let b_shifted: i64 = b.wrapping_shl(v1_shift as u32) as i64;
     let d_shifted: i64 = (d as u64).wrapping_shl(v1_shift as u32) as i64;
-    let num: i64 = (ct_mul_high(a as i64, b_shifted) >> 1).wrapping_add(ct_mul_high(c, d_shifted) >> 1);
-    let denom: i64 = (ct_mul_high(b as i64, b_shifted) >> 1).wrapping_add(ct_mul_high(d, d_shifted) >> 1);
+    let num: i64 =
+        (ct_mul_high(a as i64, b_shifted) >> 1).wrapping_add(ct_mul_high(c, d_shifted) >> 1);
+    let denom: i64 =
+        (ct_mul_high(b as i64, b_shifted) >> 1).wrapping_add(ct_mul_high(d, d_shifted) >> 1);
 
     let mut num_abs: u64 = 0;
     let mut num_sign: u64 = 0;
@@ -195,7 +223,14 @@ fn sizered_msb(a: u64, b: u64, c: i64, d: i64) -> i32 {
 }
 
 /// C `sizered_lehmer`: postprocessing after `partial_xgcd_lehmer`.
-fn sizered_lehmer(aa: &mut Ibz, bb: &mut Ibz, cc: &mut Ibz, dd: &mut Ibz, outer_iters: i32, det_bits: i32) {
+fn sizered_lehmer(
+    aa: &mut Ibz,
+    bb: &mut Ibz,
+    cc: &mut Ibz,
+    dd: &mut Ibz,
+    outer_iters: i32,
+    det_bits: i32,
+) {
     let mut tt1 = QB_IBZ_ZEROED;
 
     for _ in 0..outer_iters {
@@ -212,7 +247,11 @@ fn sizered_lehmer(aa: &mut Ibz, bb: &mut Ibz, cc: &mut Ibz, dd: &mut Ibz, outer_
 
         let bits_from_v2 = bits_max - DIM2_W;
         let large_diff = (rho >= DIM2_THRESHOLD) as i32;
-        let bits_from_v1 = ct_select32(large_diff, bits_v1 - (DIM2_W - DIM2_THRESHOLD + 1), bits_from_v2);
+        let bits_from_v1 = ct_select32(
+            large_diff,
+            bits_v1 - (DIM2_W - DIM2_THRESHOLD + 1),
+            bits_from_v2,
+        );
         let extra_shift = ct_select32(large_diff, rho - DIM2_THRESHOLD, 0);
 
         // 2. Extract MSB's
@@ -313,7 +352,9 @@ pub fn quat_lll_dim2_sumofsquares(x: &mut Ibz, y: &mut Ibz, p: &Ibz, r: &Ibz) {
     let outer_iters = DIM2_OUTER_ITS(det_bits);
 
     // 1. Setup matrix to be reduced
-    let mut basis = IbzMat2x2 { m: [[QB_IBZ_ZEROED; 2]; 2] };
+    let mut basis = IbzMat2x2 {
+        m: [[QB_IBZ_ZEROED; 2]; 2],
+    };
     ibz_copy(&mut basis.m[0][0], p);
     ibz_copy(&mut basis.m[0][1], r);
     ibz_set_bound_ct(&mut basis.m[0][0], DIM2_VAL_BITS(det_bits));

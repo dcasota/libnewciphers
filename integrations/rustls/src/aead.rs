@@ -4,11 +4,15 @@
 use nc_common::ct::memzero;
 use nc_common::NcError;
 use rustls::crypto::cipher::{
-    make_tls13_aad, AeadKey, InboundOpaqueMessage, InboundPlainMessage, Iv, MessageDecrypter, MessageEncrypter, Nonce,
-    OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload, Tls13AeadAlgorithm, UnsupportedOperationError,
+    make_tls13_aad, AeadKey, InboundOpaqueMessage, InboundPlainMessage, Iv, MessageDecrypter,
+    MessageEncrypter, Nonce, OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload,
+    Tls13AeadAlgorithm, UnsupportedOperationError,
 };
 use rustls::crypto::CipherSuiteCommon;
-use rustls::{CipherSuite, ConnectionTrafficSecrets, ContentType, Error, ProtocolVersion, SupportedCipherSuite, Tls13CipherSuite};
+use rustls::{
+    CipherSuite, ConnectionTrafficSecrets, ContentType, Error, ProtocolVersion,
+    SupportedCipherSuite, Tls13CipherSuite,
+};
 
 use crate::hash;
 
@@ -49,7 +53,10 @@ impl RecordKey {
         if key.len() != alg.key_len() {
             return None;
         }
-        let mut k = RecordKey { alg, key: [0u8; MAX_KEY_LEN] };
+        let mut k = RecordKey {
+            alg,
+            key: [0u8; MAX_KEY_LEN],
+        };
         k.key[..key.len()].copy_from_slice(key);
         Some(k)
     }
@@ -59,19 +66,39 @@ impl RecordKey {
     }
 
     /// Encrypts `data` in place and writes the 16-byte tag.
-    pub(crate) fn seal(&self, nonce: &[u8; 12], aad: &[u8], data: &mut [u8], tag: &mut [u8]) -> Result<(), NcError> {
+    pub(crate) fn seal(
+        &self,
+        nonce: &[u8; 12],
+        aad: &[u8],
+        data: &mut [u8],
+        tag: &mut [u8],
+    ) -> Result<(), NcError> {
         match self.alg {
-            Alg::Aes128Gcm | Alg::Aes256Gcm => nc_aead::aead_aes_gcm_encrypt_in_place(self.key(), nonce, aad, data, tag),
-            Alg::Chacha20Poly1305 => nc_aead::aead_chacha20_poly1305_encrypt_in_place(self.key(), nonce, aad, data, tag),
+            Alg::Aes128Gcm | Alg::Aes256Gcm => {
+                nc_aead::aead_aes_gcm_encrypt_in_place(self.key(), nonce, aad, data, tag)
+            }
+            Alg::Chacha20Poly1305 => {
+                nc_aead::aead_chacha20_poly1305_encrypt_in_place(self.key(), nonce, aad, data, tag)
+            }
         }
     }
 
     /// Verifies the tag in constant time, then decrypts `data` in place. On failure `data` is
     /// zeroed by the library and no plaintext is released.
-    pub(crate) fn open(&self, nonce: &[u8; 12], aad: &[u8], data: &mut [u8], tag: &[u8]) -> Result<(), NcError> {
+    pub(crate) fn open(
+        &self,
+        nonce: &[u8; 12],
+        aad: &[u8],
+        data: &mut [u8],
+        tag: &[u8],
+    ) -> Result<(), NcError> {
         match self.alg {
-            Alg::Aes128Gcm | Alg::Aes256Gcm => nc_aead::aead_aes_gcm_decrypt_in_place(self.key(), nonce, aad, data, tag),
-            Alg::Chacha20Poly1305 => nc_aead::aead_chacha20_poly1305_decrypt_in_place(self.key(), nonce, aad, data, tag),
+            Alg::Aes128Gcm | Alg::Aes256Gcm => {
+                nc_aead::aead_aes_gcm_decrypt_in_place(self.key(), nonce, aad, data, tag)
+            }
+            Alg::Chacha20Poly1305 => {
+                nc_aead::aead_chacha20_poly1305_decrypt_in_place(self.key(), nonce, aad, data, tag)
+            }
         }
     }
 }
@@ -98,7 +125,11 @@ impl Tls13AeadAlgorithm for Tls13Aead {
         self.0.key_len()
     }
 
-    fn extract_keys(&self, key: AeadKey, iv: Iv) -> Result<ConnectionTrafficSecrets, UnsupportedOperationError> {
+    fn extract_keys(
+        &self,
+        key: AeadKey,
+        iv: Iv,
+    ) -> Result<ConnectionTrafficSecrets, UnsupportedOperationError> {
         Ok(match self.0 {
             Alg::Aes128Gcm => ConnectionTrafficSecrets::Aes128Gcm { key, iv },
             Alg::Aes256Gcm => ConnectionTrafficSecrets::Aes256Gcm { key, iv },
@@ -110,7 +141,11 @@ impl Tls13AeadAlgorithm for Tls13Aead {
 struct Unusable;
 
 impl MessageEncrypter for Unusable {
-    fn encrypt(&mut self, _msg: OutboundPlainMessage<'_>, _seq: u64) -> Result<OutboundOpaqueMessage, Error> {
+    fn encrypt(
+        &mut self,
+        _msg: OutboundPlainMessage<'_>,
+        _seq: u64,
+    ) -> Result<OutboundOpaqueMessage, Error> {
         Err(Error::EncryptError)
     }
 
@@ -120,7 +155,11 @@ impl MessageEncrypter for Unusable {
 }
 
 impl MessageDecrypter for Unusable {
-    fn decrypt<'a>(&mut self, _msg: InboundOpaqueMessage<'a>, _seq: u64) -> Result<InboundPlainMessage<'a>, Error> {
+    fn decrypt<'a>(
+        &mut self,
+        _msg: InboundOpaqueMessage<'a>,
+        _seq: u64,
+    ) -> Result<InboundPlainMessage<'a>, Error> {
         Err(Error::DecryptError)
     }
 }
@@ -136,7 +175,11 @@ struct Decrypter {
 }
 
 impl MessageEncrypter for Encrypter {
-    fn encrypt(&mut self, msg: OutboundPlainMessage<'_>, seq: u64) -> Result<OutboundOpaqueMessage, Error> {
+    fn encrypt(
+        &mut self,
+        msg: OutboundPlainMessage<'_>,
+        seq: u64,
+    ) -> Result<OutboundOpaqueMessage, Error> {
         let total_len = self.encrypted_payload_len(msg.payload.len());
         let mut payload = PrefixedPayload::with_capacity(total_len);
 
@@ -150,10 +193,16 @@ impl MessageEncrypter for Encrypter {
         payload.extend_from_slice(&[0u8; TAG_LEN]);
 
         let (data, tag) = payload.as_mut().split_at_mut(total_len - TAG_LEN);
-        self.key.seal(&nonce, &aad, data, tag).map_err(|_| Error::EncryptError)?;
+        self.key
+            .seal(&nonce, &aad, data, tag)
+            .map_err(|_| Error::EncryptError)?;
 
         // All TLS 1.3 records carry the legacy version 0x0303 (RFC 8446 section 5.1).
-        Ok(OutboundOpaqueMessage::new(ContentType::ApplicationData, ProtocolVersion::TLSv1_2, payload))
+        Ok(OutboundOpaqueMessage::new(
+            ContentType::ApplicationData,
+            ProtocolVersion::TLSv1_2,
+            payload,
+        ))
     }
 
     fn encrypted_payload_len(&self, payload_len: usize) -> usize {
@@ -162,7 +211,11 @@ impl MessageEncrypter for Encrypter {
 }
 
 impl MessageDecrypter for Decrypter {
-    fn decrypt<'a>(&mut self, mut msg: InboundOpaqueMessage<'a>, seq: u64) -> Result<InboundPlainMessage<'a>, Error> {
+    fn decrypt<'a>(
+        &mut self,
+        mut msg: InboundOpaqueMessage<'a>,
+        seq: u64,
+    ) -> Result<InboundPlainMessage<'a>, Error> {
         let payload = &mut msg.payload;
         let len = payload.len();
         if len < TAG_LEN {
@@ -172,7 +225,9 @@ impl MessageDecrypter for Decrypter {
         let nonce = Nonce::new(&self.iv, seq).0;
         let aad = make_tls13_aad(len);
         let (data, tag) = payload.split_at_mut(len - TAG_LEN);
-        self.key.open(&nonce, &aad, data, tag).map_err(|_| Error::DecryptError)?;
+        self.key
+            .open(&nonce, &aad, data, tag)
+            .map_err(|_| Error::DecryptError)?;
 
         payload.truncate(len - TAG_LEN);
         msg.into_tls13_unpadded_message()
@@ -220,14 +275,16 @@ static TLS13_CHACHA20_POLY1305_SHA256_SUITE: Tls13CipherSuite = Tls13CipherSuite
 };
 
 /// TLS_AES_256_GCM_SHA384 (0x1302): AES-256-GCM from `nc_aead`, SHA-384 / HKDF-SHA-384.
-pub static TLS13_AES_256_GCM_SHA384: SupportedCipherSuite = SupportedCipherSuite::Tls13(&TLS13_AES_256_GCM_SHA384_SUITE);
+pub static TLS13_AES_256_GCM_SHA384: SupportedCipherSuite =
+    SupportedCipherSuite::Tls13(&TLS13_AES_256_GCM_SHA384_SUITE);
 
 /// TLS_AES_128_GCM_SHA256 (0x1301): AES-128-GCM from `nc_aead`, SHA-256 / HKDF-SHA-256.
 ///
 /// **Not offered by [`crate::provider`]** (128-bit key). RFC 8446 section 9.1 makes this
 /// suite mandatory to implement: it is implemented and exported here, and an application
 /// that needs it adds it explicitly ([`ALL_CIPHER_SUITES`]).
-pub static TLS13_AES_128_GCM_SHA256: SupportedCipherSuite = SupportedCipherSuite::Tls13(&TLS13_AES_128_GCM_SHA256_SUITE);
+pub static TLS13_AES_128_GCM_SHA256: SupportedCipherSuite =
+    SupportedCipherSuite::Tls13(&TLS13_AES_128_GCM_SHA256_SUITE);
 
 /// TLS_CHACHA20_POLY1305_SHA256 (0x1303): ChaCha20-Poly1305 from `nc_aead`, SHA-256 /
 /// HKDF-SHA-256.
@@ -240,7 +297,8 @@ pub static TLS13_CHACHA20_POLY1305_SHA256: SupportedCipherSuite =
 ///
 /// A rustls server takes the first suite of the *client's* list that it has, unless
 /// `ServerConfig::ignore_client_order` is set.
-pub static DEFAULT_CIPHER_SUITES: &[SupportedCipherSuite] = &[TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256];
+pub static DEFAULT_CIPHER_SUITES: &[SupportedCipherSuite] =
+    &[TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256];
 
 /// All three TLS 1.3 cipher suites, **opt-in**: [`DEFAULT_CIPHER_SUITES`] followed by
 /// TLS_AES_128_GCM_SHA256, for peers that offer nothing else:
@@ -251,5 +309,8 @@ pub static DEFAULT_CIPHER_SUITES: &[SupportedCipherSuite] = &[TLS13_AES_256_GCM_
 ///     ..nc_rustls::provider()
 /// };
 /// ```
-pub static ALL_CIPHER_SUITES: &[SupportedCipherSuite] =
-    &[TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256, TLS13_AES_128_GCM_SHA256];
+pub static ALL_CIPHER_SUITES: &[SupportedCipherSuite] = &[
+    TLS13_AES_256_GCM_SHA384,
+    TLS13_CHACHA20_POLY1305_SHA256,
+    TLS13_AES_128_GCM_SHA256,
+];

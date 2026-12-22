@@ -206,7 +206,9 @@ fn mix_column(x: u32) -> u32 {
     xt ^ r1 ^ r2 ^ r3
 }
 
-const RCON: [u8; 14] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36, 0x6c, 0xd8, 0xab, 0x4d];
+const RCON: [u8; 14] = [
+    0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36, 0x6c, 0xd8, 0xab, 0x4d,
+];
 
 /// The block cipher of a parameter set: AES-128 (`block == 16`) or Rijndael-256 (`block == 32`).
 #[derive(Clone, Copy, Debug)]
@@ -228,7 +230,11 @@ impl Cipher {
                 }
             }
         }
-        Cipher { block: 16, rounds: 10, perm }
+        Cipher {
+            block: 16,
+            rounds: 10,
+            perm,
+        }
     }
 
     pub fn rijndael256() -> Self {
@@ -241,7 +247,11 @@ impl Cipher {
                 }
             }
         }
-        Cipher { block: 32, rounds: 14, perm }
+        Cipher {
+            block: 32,
+            rounds: 14,
+            perm,
+        }
     }
 
     /// Size of an expanded key in bytes (176 or 480).
@@ -268,7 +278,8 @@ impl Cipher {
             let out = &mut out[done * rkb..(done + m) * rkb];
             let keys = &keys[done * self.block..(done + m) * self.block];
             for k in 0..m {
-                out[k * rkb..k * rkb + self.block].copy_from_slice(&keys[k * self.block..(k + 1) * self.block]);
+                out[k * rkb..k * rkb + self.block]
+                    .copy_from_slice(&keys[k * self.block..(k + 1) * self.block]);
             }
             let mut st = [0u8; 64];
             let mut i = nk;
@@ -296,7 +307,9 @@ impl Cipher {
                         for d in 0..lim {
                             let j = i + ph + d;
                             let p = k * rkb + 4 * j;
-                            let prev = u32::from_le_bytes(out[p - 4 * nk..p - 4 * nk + 4].try_into().unwrap());
+                            let prev = u32::from_le_bytes(
+                                out[p - 4 * nk..p - 4 * nk + 4].try_into().unwrap(),
+                            );
                             let cur = if d == 0 {
                                 prev ^ t
                             } else {
@@ -315,7 +328,13 @@ impl Cipher {
 
     /// Encrypts `n <= per_batch` blocks held in `st` (block b at `st[b * block ..]`), block b
     /// under the round keys `rk_for(b)`.
-    fn enc_batch<'a>(&self, st: &mut [u8; 64], n: usize, base: usize, rk_for: &impl Fn(usize) -> &'a [u8]) {
+    fn enc_batch<'a>(
+        &self,
+        st: &mut [u8; 64],
+        n: usize,
+        base: usize,
+        rk_for: &impl Fn(usize) -> &'a [u8],
+    ) {
         let bl = self.block;
         let mut tmp = [0u8; 64];
         for r in 0..=self.rounds {
@@ -392,7 +411,10 @@ mod tests {
         c.key_schedule_many(&mut rk, &key, 1);
         let mut blk: Vec<u8> = (0u8..16).map(|i| i * 0x11).collect();
         c.encrypt_many(&mut blk, |_| &rk);
-        assert_eq!(nc_common::hex::encode(&blk), "69c4e0d86a7b0430d8cdb78070b4c55a");
+        assert_eq!(
+            nc_common::hex::encode(&blk),
+            "69c4e0d86a7b0430d8cdb78070b4c55a"
+        );
         // and agreement with nc_common's AES on several blocks / several keys
         let keys: Vec<u8> = (0..16 * 5).map(|i| (i * 7 + 3) as u8).collect();
         let mut rks = vec![0u8; 5 * c.rk_bytes()];

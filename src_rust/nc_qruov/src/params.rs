@@ -141,61 +141,271 @@ macro_rules! qruov_params {
 
 qruov_params!(
     /// qruov1q127L3v156m54.
-    Q127L3Aes, Q127L3Shake, 1, 127, 3, 156, 54, 1, 1, 1, 4267, 2916, 192, 82, "qruov1q127l3v156m54"
+    Q127L3Aes,
+    Q127L3Shake,
+    1,
+    127,
+    3,
+    156,
+    54,
+    1,
+    1,
+    1,
+    4267,
+    2916,
+    192,
+    82,
+    "qruov1q127l3v156m54"
 );
 qruov_params!(
     /// qruov1q127L10v540m60.
-    Q127L10Aes, Q127L10Shake, 1, 127, 10, 540, 60, 2, 1, 3, 15135, 3357, 594, 89, "qruov1q127l10v540m60"
+    Q127L10Aes,
+    Q127L10Shake,
+    1,
+    127,
+    10,
+    540,
+    60,
+    2,
+    1,
+    3,
+    15135,
+    3357,
+    594,
+    89,
+    "qruov1q127l10v540m60"
 );
 qruov_params!(
     /// qruov1q31L3v165m60.
-    Q31L3Aes, Q31L3Shake, 1, 31, 3, 165, 60, 1, 1, 1, 4959, 3571, 226, 104, "qruov1q31l3v165m60"
+    Q31L3Aes,
+    Q31L3Shake,
+    1,
+    31,
+    3,
+    165,
+    60,
+    1,
+    1,
+    1,
+    4959,
+    3571,
+    226,
+    104,
+    "qruov1q31l3v165m60"
 );
 qruov_params!(
     /// qruov1q31L10v600m70.
-    Q31L10Aes, Q31L10Shake, 1, 31, 10, 600, 70, 5, 1, 3, 19242, 4518, 704, 116, "qruov1q31l10v600m70"
+    Q31L10Aes,
+    Q31L10Shake,
+    1,
+    31,
+    10,
+    600,
+    70,
+    5,
+    1,
+    3,
+    19242,
+    4518,
+    704,
+    116,
+    "qruov1q31l10v600m70"
 );
 qruov_params!(
     /// qruov1q7L10v740m100.
-    Q7L10Aes, Q7L10Shake, 1, 7, 10, 740, 100, 2, 1, 1, 32629, 8947, 1024, 201, "qruov1q7l10v740m100"
+    Q7L10Aes,
+    Q7L10Shake,
+    1,
+    7,
+    10,
+    740,
+    100,
+    2,
+    1,
+    1,
+    32629,
+    8947,
+    1024,
+    201,
+    "qruov1q7l10v740m100"
 );
 qruov_params!(
     /// qruov3q127L3v228m78 (NIST category 3).
-    C3Q127L3Aes, C3Q127L3Shake, 3, 127, 3, 228, 78, 1, 1, 1, 9020, 6123, 283, 120, "qruov3q127l3v228m78"
+    C3Q127L3Aes,
+    C3Q127L3Shake,
+    3,
+    127,
+    3,
+    228,
+    78,
+    1,
+    1,
+    1,
+    9020,
+    6123,
+    283,
+    120,
+    "qruov3q127l3v228m78"
 );
 qruov_params!(
     /// qruov3q127L10v820m90 (NIST category 3).
-    C3Q127L10Aes, C3Q127L10Shake, 3, 127, 10, 820, 90, 2, 1, 3, 34603, 7600, 902, 134, "qruov3q127l10v820m90"
+    C3Q127L10Aes,
+    C3Q127L10Shake,
+    3,
+    127,
+    10,
+    820,
+    90,
+    2,
+    1,
+    3,
+    34603,
+    7600,
+    902,
+    134,
+    "qruov3q127l10v820m90"
 );
 qruov_params!(
     /// qruov3q31L3v246m87 (NIST category 3).
-    C3Q31L3Aes, C3Q31L3Shake, 3, 31, 3, 246, 87, 1, 1, 1, 10878, 7655, 338, 154, "qruov3q31l3v246m87"
+    C3Q31L3Aes,
+    C3Q31L3Shake,
+    3,
+    31,
+    3,
+    246,
+    87,
+    1,
+    1,
+    1,
+    10878,
+    7655,
+    338,
+    154,
+    "qruov3q31l3v246m87"
 );
 qruov_params!(
     /// qruov3q31L10v890m100 (NIST category 3).
-    C3Q31L10Aes, C3Q31L10Shake, 3, 31, 10, 890, 100, 5, 1, 3, 41974, 9507, 1046, 169, "qruov3q31l10v890m100"
+    C3Q31L10Aes,
+    C3Q31L10Shake,
+    3,
+    31,
+    10,
+    890,
+    100,
+    5,
+    1,
+    3,
+    41974,
+    9507,
+    1046,
+    169,
+    "qruov3q31l10v890m100"
 );
 qruov_params!(
     /// qruov3q7L10v1100m140 (NIST category 3).
-    C3Q7L10Aes, C3Q7L10Shake, 3, 7, 10, 1100, 140, 2, 1, 1, 71432, 18461, 1526, 289, "qruov3q7l10v1100m140"
+    C3Q7L10Aes,
+    C3Q7L10Shake,
+    3,
+    7,
+    10,
+    1100,
+    140,
+    2,
+    1,
+    1,
+    71432,
+    18461,
+    1526,
+    289,
+    "qruov3q7l10v1100m140"
 );
 qruov_params!(
     /// qruov5q127L3v306m105 (NIST category 5).
-    C5Q127L3Aes, C5Q127L3Shake, 5, 127, 3, 306, 105, 1, 1, 1, 16144, 11018, 380, 162, "qruov5q127l3v306m105"
+    C5Q127L3Aes,
+    C5Q127L3Shake,
+    5,
+    127,
+    3,
+    306,
+    105,
+    1,
+    1,
+    1,
+    16144,
+    11018,
+    380,
+    162,
+    "qruov5q127l3v306m105"
 );
 qruov_params!(
     /// qruov5q127L10v1040m110 (NIST category 5).
-    C5Q127L10Aes, C5Q127L10Shake, 5, 127, 10, 1040, 110, 2, 1, 3, 55473, 11760, 1148, 168, "qruov5q127l10v1040m110"
+    C5Q127L10Aes,
+    C5Q127L10Shake,
+    5,
+    127,
+    10,
+    1040,
+    110,
+    2,
+    1,
+    3,
+    55473,
+    11760,
+    1148,
+    168,
+    "qruov5q127l10v1040m110"
 );
 qruov_params!(
     /// qruov5q31L3v324m114 (NIST category 5).
-    C5Q31L3Aes, C5Q31L3Shake, 5, 31, 3, 324, 114, 1, 1, 1, 18738, 13145, 447, 203, "qruov5q31l3v324m114"
+    C5Q31L3Aes,
+    C5Q31L3Shake,
+    5,
+    31,
+    3,
+    324,
+    114,
+    1,
+    1,
+    1,
+    18738,
+    13145,
+    447,
+    203,
+    "qruov5q31l3v324m114"
 );
 qruov_params!(
     /// qruov5q31L10v1120m120 (NIST category 5).
-    C5Q31L10Aes, C5Q31L10Shake, 5, 31, 10, 1120, 120, 5, 1, 3, 66236, 14326, 1324, 210, "qruov5q31l10v1120m120"
+    C5Q31L10Aes,
+    C5Q31L10Shake,
+    5,
+    31,
+    10,
+    1120,
+    120,
+    5,
+    1,
+    3,
+    66236,
+    14326,
+    1324,
+    210,
+    "qruov5q31l10v1120m120"
 );
 qruov_params!(
     /// qruov5q7L10v1490m190 (NIST category 5).
-    C5Q7L10Aes, C5Q7L10Shake, 5, 7, 10, 1490, 190, 2, 1, 1, 130305, 33694, 2065, 391, "qruov5q7l10v1490m190"
+    C5Q7L10Aes,
+    C5Q7L10Shake,
+    5,
+    7,
+    10,
+    1490,
+    190,
+    2,
+    1,
+    1,
+    130305,
+    33694,
+    2065,
+    391,
+    "qruov5q7l10v1490m190"
 );

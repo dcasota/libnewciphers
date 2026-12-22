@@ -10,7 +10,11 @@ use nc_common::hex;
 use nc_hpke::*;
 
 fn read(name: &str) -> String {
-    let path = format!("{}/../../tests/kat/hpke/{}", env!("CARGO_MANIFEST_DIR"), name);
+    let path = format!(
+        "{}/../../tests/kat/hpke/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        name
+    );
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot open {path}: {e}"))
 }
 
@@ -35,7 +39,8 @@ impl Vector {
 
 fn vectors(name: &str) -> Vec<Vector> {
     let mut out: Vec<Vector> = Vec::new();
-    let (mut seq, mut aad, mut nonce, mut pt, mut ectx, mut l) = (0u64, vec![], vec![], vec![], vec![], 0usize);
+    let (mut seq, mut aad, mut nonce, mut pt, mut ectx, mut l) =
+        (0u64, vec![], vec![], vec![], vec![], 0usize);
     for line in read(name).lines() {
         let s = line.trim();
         if s.is_empty() || s.starts_with('#') {
@@ -53,7 +58,9 @@ fn vectors(name: &str) -> Vec<Vector> {
             "aad" => aad = hex::decode(v),
             "nonce" => nonce = hex::decode(v),
             "pt" => pt = hex::decode(v),
-            "ct" => cur.enc.push((seq, aad.clone(), nonce.clone(), pt.clone(), hex::decode(v))),
+            "ct" => cur
+                .enc
+                .push((seq, aad.clone(), nonce.clone(), pt.clone(), hex::decode(v))),
             "exporter_context" => ectx = hex::decode(v),
             "L" => l = v.parse().unwrap(),
             "exported_value" => cur.exp.push((ectx.clone(), l, hex::decode(v))),
@@ -66,12 +73,21 @@ fn vectors(name: &str) -> Vec<Vector> {
 }
 
 fn run_vector(v: &Vector, id: &str) {
-    let suite = Suite::new(v.num("kem_id") as u16, v.num("kdf_id") as u16, v.num("aead_id") as u16);
+    let suite = Suite::new(
+        v.num("kem_id") as u16,
+        v.num("kdf_id") as u16,
+        v.num("aead_id") as u16,
+    );
     let mode = v.num("mode") as u8;
     assert!(suite.is_supported(), "{id}");
     let kem = suite.kem;
     let (info, ikm_e, ikm_r) = (v.hex("info"), v.hex("ikmE"), v.hex("ikmR"));
-    let (pk_r, sk_r, enc, ss) = (v.hex("pkRm"), v.hex("skRm"), v.hex("enc"), v.hex("shared_secret"));
+    let (pk_r, sk_r, enc, ss) = (
+        v.hex("pkRm"),
+        v.hex("skRm"),
+        v.hex("enc"),
+        v.hex("shared_secret"),
+    );
     let (psk, psk_id) = (v.hex("psk"), v.hex("psk_id"));
     let sk_s_v = v.hex("skSm");
     let pk_s_v = v.hex("pkSm");
@@ -79,25 +95,59 @@ fn run_vector(v: &Vector, id: &str) {
     let pk_s = v.has("pkSm").then_some(&pk_s_v[..]);
 
     // DeriveKeyPair
-    assert_eq!(derive_key_pair(kem, &ikm_r).unwrap(), (pk_r.clone(), sk_r.clone()), "DeriveKeyPair(ikmR) {id}");
-    assert_eq!(public_from_private(kem, &sk_r).unwrap(), pk_r, "pk(skR) {id}");
+    assert_eq!(
+        derive_key_pair(kem, &ikm_r).unwrap(),
+        (pk_r.clone(), sk_r.clone()),
+        "DeriveKeyPair(ikmR) {id}"
+    );
+    assert_eq!(
+        public_from_private(kem, &sk_r).unwrap(),
+        pk_r,
+        "pk(skR) {id}"
+    );
     if v.has("skEm") {
-        assert_eq!(derive_key_pair(kem, &ikm_e).unwrap(), (v.hex("pkEm"), v.hex("skEm")), "DeriveKeyPair(ikmE) {id}");
+        assert_eq!(
+            derive_key_pair(kem, &ikm_e).unwrap(),
+            (v.hex("pkEm"), v.hex("skEm")),
+            "DeriveKeyPair(ikmE) {id}"
+        );
     }
     if v.has("ikmS") {
-        assert_eq!(derive_key_pair(kem, &v.hex("ikmS")).unwrap(), (pk_s_v.clone(), sk_s_v.clone()), "DeriveKeyPair(ikmS) {id}");
+        assert_eq!(
+            derive_key_pair(kem, &v.hex("ikmS")).unwrap(),
+            (pk_s_v.clone(), sk_s_v.clone()),
+            "DeriveKeyPair(ikmS) {id}"
+        );
     }
     assert_eq!(deserialize_public_key(kem, &pk_r).unwrap(), pk_r, "{id}");
 
     // KEM
-    assert_eq!(kem_encap_derand(kem, &pk_r, sk_s, &ikm_e).unwrap(), (ss.clone(), enc.clone()), "Encap {id}");
+    assert_eq!(
+        kem_encap_derand(kem, &pk_r, sk_s, &ikm_e).unwrap(),
+        (ss.clone(), enc.clone()),
+        "Encap {id}"
+    );
     assert_eq!(kem_decap(kem, &enc, &sk_r, pk_s).unwrap(), ss, "Decap {id}");
 
     // key schedule from the shared secret of the vector
     let mut tr = KatTrace::default();
-    let c3 = key_schedule(&suite, Role::Sender, mode, &ss, &info, &psk, &psk_id, Some(&mut tr)).unwrap();
+    let c3 = key_schedule(
+        &suite,
+        Role::Sender,
+        mode,
+        &ss,
+        &info,
+        &psk,
+        &psk_id,
+        Some(&mut tr),
+    )
+    .unwrap();
     if v.has("key_schedule_context") {
-        assert_eq!(tr.key_schedule_context, v.hex("key_schedule_context"), "key_schedule_context {id}");
+        assert_eq!(
+            tr.key_schedule_context,
+            v.hex("key_schedule_context"),
+            "key_schedule_context {id}"
+        );
         assert_eq!(tr.secret, v.hex("secret"), "secret {id}");
     } else if kdf_is_one_stage(suite.kdf) {
         assert!(tr.secret.is_empty() && tr.key_schedule_context.is_empty());
@@ -110,10 +160,15 @@ fn run_vector(v: &Vector, id: &str) {
         assert_eq!(sid, v.hex("suite_id"), "suite_id {id}");
     }
     let want = (v.hex("key"), v.hex("base_nonce"), v.hex("exporter_secret"));
-    assert_eq!(c3.kat_secrets(), want, "key / base_nonce / exporter_secret {id}");
+    assert_eq!(
+        c3.kat_secrets(),
+        want,
+        "key / base_nonce / exporter_secret {id}"
+    );
 
     // the public way
-    let (enc2, mut cs) = setup_sender_derand(&suite, mode, &pk_r, &info, &psk, &psk_id, sk_s, &ikm_e).unwrap();
+    let (enc2, mut cs) =
+        setup_sender_derand(&suite, mode, &pk_r, &info, &psk, &psk_id, sk_s, &ikm_e).unwrap();
     assert_eq!(enc2, enc, "SetupS {id}");
     let mut cr = setup_receiver(&suite, mode, &enc, &sk_r, &info, &psk, &psk_id, pk_s).unwrap();
     assert_eq!(cs.kat_secrets(), want, "sender context {id}");
@@ -162,7 +217,10 @@ fn run_file(name: &str) -> (usize, usize, usize) {
     let vs = vectors(name);
     let (mut ne, mut nx) = (0, 0);
     for (i, v) in vs.iter().enumerate() {
-        let id = format!("{name} #{i} (kem {} kdf {} aead {} mode {})", v.f["kem_id"], v.f["kdf_id"], v.f["aead_id"], v.f["mode"]);
+        let id = format!(
+            "{name} #{i} (kem {} kdf {} aead {} mode {})",
+            v.f["kem_id"], v.f["kdf_id"], v.f["aead_id"], v.f["mode"]
+        );
         run_vector(v, &id);
         ne += v.enc.len();
         nx += v.exp.len();
@@ -198,19 +256,34 @@ fn turboshake_rfc9861() {
                 let tail = hex::decode(v);
                 let msg: Vec<u8> = (0..msglen).map(|i| (i % 251) as u8).collect();
                 let out = kdf_derive(kdf, outlen, &msg).unwrap();
-                assert_eq!(&out[outlen - tail.len()..], &tail[..], "TurboSHAKE vector {n}");
+                assert_eq!(
+                    &out[outlen - tail.len()..],
+                    &tail[..],
+                    "TurboSHAKE vector {n}"
+                );
                 n += 1;
             }
             _ => {}
         }
     }
     assert_eq!(n, 19);
-    assert_eq!(kdf_derive(KDF_SHAKE128, 8, b"").unwrap(), hex::decode("7f9c2ba4e88f827d"));
-    assert_eq!(kdf_derive(KDF_SHAKE256, 8, b"").unwrap(), hex::decode("46b9dd2b0ba88d13"));
-    assert_eq!(kdf_derive(KDF_HKDF_SHA256, 8, b""), Err(HpkeError::Unsupported));
+    assert_eq!(
+        kdf_derive(KDF_SHAKE128, 8, b"").unwrap(),
+        hex::decode("7f9c2ba4e88f827d")
+    );
+    assert_eq!(
+        kdf_derive(KDF_SHAKE256, 8, b"").unwrap(),
+        hex::decode("46b9dd2b0ba88d13")
+    );
+    assert_eq!(
+        kdf_derive(KDF_HKDF_SHA256, 8, b""),
+        Err(HpkeError::Unsupported)
+    );
 }
 
-const KEMS: [u16; 9] = [0x0010, 0x0011, 0x0020, 0x0040, 0x0041, 0x0042, 0x0050, 0x0051, 0x647a];
+const KEMS: [u16; 9] = [
+    0x0010, 0x0011, 0x0020, 0x0040, 0x0041, 0x0042, 0x0050, 0x0051, 0x647a,
+];
 const KDFS: [u16; 7] = [1, 2, 3, 0x10, 0x11, 0x12, 0x13];
 const AEADS: [u16; 4] = [1, 2, 3, 0xFFFF];
 const PSK: &[u8; 32] = b"0123456789abcdef0123456789abcdef";
@@ -268,28 +341,51 @@ fn roundtrips_all_suites_and_modes() {
             for (ai, &aead) in AEADS.iter().enumerate() {
                 for mode in 0..4u8 {
                     let su = Suite::new(kem, kdf, aead);
-                    let (psk, psk_id): (&[u8], &[u8]) = if mode & 1 == 1 { (PSK, PSK_ID) } else { (b"", b"") };
+                    let (psk, psk_id): (&[u8], &[u8]) = if mode & 1 == 1 {
+                        (PSK, PSK_ID)
+                    } else {
+                        (b"", b"")
+                    };
                     if mode >= 2 && !kem_has_auth(kem) {
-                        assert_eq!(seal_mode(&su, mode, &k, b"hello").err(), Some(HpkeError::Unsupported));
+                        assert_eq!(
+                            seal_mode(&su, mode, &k, b"hello").err(),
+                            Some(HpkeError::Unsupported)
+                        );
                         let enc = vec![0u8; kem_nenc(kem)];
-                        assert_eq!(setup_receiver(&su, mode, &enc, &k.sk, b"", psk, psk_id, Some(&k.pk_s)).err(), Some(HpkeError::Unsupported));
+                        assert_eq!(
+                            setup_receiver(&su, mode, &enc, &k.sk, b"", psk, psk_id, Some(&k.pk_s))
+                                .err(),
+                            Some(HpkeError::Unsupported)
+                        );
                         continue;
                     }
                     n += 1;
                     let id = format!("kem {kem:04x} kdf {kdf:04x} aead {aead:04x} mode {mode}");
                     if aead == AEAD_EXPORT_ONLY {
-                        assert_eq!(seal_mode(&su, mode, &k, b"hello").err(), Some(HpkeError::Unsupported), "{id}");
+                        assert_eq!(
+                            seal_mode(&su, mode, &k, b"hello").err(),
+                            Some(HpkeError::Unsupported),
+                            "{id}"
+                        );
                     } else {
                         let len = lens[(ki + di + ai + mode as usize) % lens.len()];
-                        let (enc, ct) = seal_mode(&su, mode, &k, &msg[..len]).unwrap_or_else(|e| panic!("seal {id}: {e}"));
+                        let (enc, ct) = seal_mode(&su, mode, &k, &msg[..len])
+                            .unwrap_or_else(|e| panic!("seal {id}: {e}"));
                         assert_eq!(enc.len(), kem_nenc(kem));
                         assert_eq!(ct.len(), len + NT);
-                        assert_eq!(open_mode(&su, mode, &k, &enc, &ct).unwrap_or_else(|e| panic!("open {id}: {e}")), &msg[..len], "{id}");
+                        assert_eq!(
+                            open_mode(&su, mode, &k, &enc, &ct)
+                                .unwrap_or_else(|e| panic!("open {id}: {e}")),
+                            &msg[..len],
+                            "{id}"
+                        );
                     }
                     let sk_s = (mode >= 2).then_some(&k.sk_s[..]);
                     let pk_s = (mode >= 2).then_some(&k.pk_s[..]);
-                    let (enc, mut cs) = setup_sender(&su, mode, &k.pk, INFO, psk, psk_id, sk_s).unwrap();
-                    let mut cr = setup_receiver(&su, mode, &enc, &k.sk, INFO, psk, psk_id, pk_s).unwrap();
+                    let (enc, mut cs) =
+                        setup_sender(&su, mode, &k.pk, INFO, psk, psk_id, sk_s).unwrap();
+                    let mut cr =
+                        setup_receiver(&su, mode, &enc, &k.sk, INFO, psk, psk_id, pk_s).unwrap();
                     if aead != AEAD_EXPORT_ONLY {
                         for i in 0..3usize {
                             let ct = cs.seal(&AAD[..i], &msg[..40 + i]).unwrap();
@@ -312,20 +408,51 @@ fn tampering_and_confusion() {
     let msg = b"attack at dawn, 24 bytes";
     for (ki, &kem) in KEMS.iter().enumerate() {
         let k = keys(kem);
-        let su = Suite::new(kem, if ki % 2 == 1 { KDF_HKDF_SHA256 } else { KDF_SHAKE256 }, if ki % 3 == 0 { AEAD_CHACHA20_POLY1305 } else { AEAD_AES_256_GCM });
+        let su = Suite::new(
+            kem,
+            if ki % 2 == 1 {
+                KDF_HKDF_SHA256
+            } else {
+                KDF_SHAKE256
+            },
+            if ki % 3 == 0 {
+                AEAD_CHACHA20_POLY1305
+            } else {
+                AEAD_AES_256_GCM
+            },
+        );
         let (enc, mut ct) = seal(&su, &k.pk, INFO, AAD, msg).unwrap();
         assert_eq!(open(&su, &enc, &k.sk, INFO, AAD, &ct).unwrap(), msg);
         for i in 0..ct.len() {
             ct[i] ^= 1 << (i % 8);
-            assert_eq!(open(&su, &enc, &k.sk, INFO, AAD, &ct), Err(HpkeError::Open), "ct byte {i}, kem {kem:04x}");
+            assert_eq!(
+                open(&su, &enc, &k.sk, INFO, AAD, &ct),
+                Err(HpkeError::Open),
+                "ct byte {i}, kem {kem:04x}"
+            );
             ct[i] ^= 1 << (i % 8);
         }
-        assert_eq!(open(&su, &enc, &k.sk, INFO, b"aa", &ct), Err(HpkeError::Open));
-        assert_eq!(open(&su, &enc, &k.sk, b"test inf", AAD, &ct), Err(HpkeError::Open));
-        assert_eq!(open(&su, &enc, &k.sk, INFO, AAD, &ct[..39]), Err(HpkeError::Open));
-        assert_eq!(open(&su, &enc, &k.sk, INFO, AAD, &ct[..15]), Err(HpkeError::Open));
+        assert_eq!(
+            open(&su, &enc, &k.sk, INFO, b"aa", &ct),
+            Err(HpkeError::Open)
+        );
+        assert_eq!(
+            open(&su, &enc, &k.sk, b"test inf", AAD, &ct),
+            Err(HpkeError::Open)
+        );
+        assert_eq!(
+            open(&su, &enc, &k.sk, INFO, AAD, &ct[..39]),
+            Err(HpkeError::Open)
+        );
+        assert_eq!(
+            open(&su, &enc, &k.sk, INFO, AAD, &ct[..15]),
+            Err(HpkeError::Open)
+        );
         assert_eq!(open(&su, &enc, &k.sk, INFO, AAD, b""), Err(HpkeError::Open));
-        assert_eq!(open(&su, &enc[1..], &k.sk, INFO, AAD, &ct), Err(HpkeError::Key));
+        assert_eq!(
+            open(&su, &enc[1..], &k.sk, INFO, AAD, &ct),
+            Err(HpkeError::Key)
+        );
         let mut long = enc.clone();
         long.push(0);
         assert_eq!(open(&su, &long, &k.sk, INFO, AAD, &ct), Err(HpkeError::Key));
@@ -334,45 +461,111 @@ fn tampering_and_confusion() {
             let mut bad = enc.clone();
             bad[i] ^= 0x04;
             let r = open(&su, &bad, &k.sk, INFO, AAD, &ct);
-            assert!(r == Err(HpkeError::Open) || r == Err(HpkeError::Key), "enc byte {i}, kem {kem:04x}");
+            assert!(
+                r == Err(HpkeError::Open) || r == Err(HpkeError::Key),
+                "enc byte {i}, kem {kem:04x}"
+            );
         }
-        assert_eq!(open(&su, &enc, &k.sk_s, INFO, AAD, &ct), Err(HpkeError::Open), "wrong key");
-        assert_eq!(open_psk(&su, &enc, &k.sk, INFO, AAD, &ct, PSK, PSK_ID), Err(HpkeError::Open), "wrong mode");
+        assert_eq!(
+            open(&su, &enc, &k.sk_s, INFO, AAD, &ct),
+            Err(HpkeError::Open),
+            "wrong key"
+        );
+        assert_eq!(
+            open_psk(&su, &enc, &k.sk, INFO, AAD, &ct, PSK, PSK_ID),
+            Err(HpkeError::Open),
+            "wrong mode"
+        );
         // cross-suite confusion
         let mut su2 = su;
-        su2.kdf = if su.kdf == KDF_HKDF_SHA256 { KDF_HKDF_SHA512 } else { KDF_SHAKE128 };
-        assert_eq!(open(&su2, &enc, &k.sk, INFO, AAD, &ct), Err(HpkeError::Open), "other KDF");
+        su2.kdf = if su.kdf == KDF_HKDF_SHA256 {
+            KDF_HKDF_SHA512
+        } else {
+            KDF_SHAKE128
+        };
+        assert_eq!(
+            open(&su2, &enc, &k.sk, INFO, AAD, &ct),
+            Err(HpkeError::Open),
+            "other KDF"
+        );
         su2 = su;
-        su2.aead = if su.aead == AEAD_AES_256_GCM { AEAD_CHACHA20_POLY1305 } else { AEAD_AES_256_GCM };
-        assert_eq!(open(&su2, &enc, &k.sk, INFO, AAD, &ct), Err(HpkeError::Open), "other AEAD");
+        su2.aead = if su.aead == AEAD_AES_256_GCM {
+            AEAD_CHACHA20_POLY1305
+        } else {
+            AEAD_AES_256_GCM
+        };
+        assert_eq!(
+            open(&su2, &enc, &k.sk, INFO, AAD, &ct),
+            Err(HpkeError::Open),
+            "other AEAD"
+        );
         su2.aead = AEAD_AES_128_GCM;
-        assert_eq!(open(&su2, &enc, &k.sk, INFO, AAD, &ct), Err(HpkeError::Open), "AES-128-GCM");
+        assert_eq!(
+            open(&su2, &enc, &k.sk, INFO, AAD, &ct),
+            Err(HpkeError::Open),
+            "AES-128-GCM"
+        );
         if kem == 0x0020 {
             let p = keys(0x0010);
-            assert_eq!(open(&Suite::new(0x0010, su.kdf, su.aead), &enc, &p.sk, INFO, AAD, &ct), Err(HpkeError::Key), "other KEM");
+            assert_eq!(
+                open(
+                    &Suite::new(0x0010, su.kdf, su.aead),
+                    &enc,
+                    &p.sk,
+                    INFO,
+                    AAD,
+                    &ct
+                ),
+                Err(HpkeError::Key),
+                "other KEM"
+            );
         }
     }
     // auth: wrong sender key; auth vs base
     let su = Suite::new(0x0010, 1, 2);
     let k = keys(0x0010);
     let (enc, ct) = seal_auth(&su, &k.pk, INFO, AAD, msg, &k.sk_s).unwrap();
-    assert_eq!(open_auth(&su, &enc, &k.sk, INFO, AAD, &ct, &k.pk_s).unwrap(), msg);
-    assert_eq!(open_auth(&su, &enc, &k.sk, INFO, AAD, &ct, &k.pk), Err(HpkeError::Open));
+    assert_eq!(
+        open_auth(&su, &enc, &k.sk, INFO, AAD, &ct, &k.pk_s).unwrap(),
+        msg
+    );
+    assert_eq!(
+        open_auth(&su, &enc, &k.sk, INFO, AAD, &ct, &k.pk),
+        Err(HpkeError::Open)
+    );
     assert_eq!(open(&su, &enc, &k.sk, INFO, AAD, &ct), Err(HpkeError::Open));
-    assert_eq!(open_auth(&su, &enc, &k.sk, INFO, AAD, &ct, &k.pk_s[1..]), Err(HpkeError::Key));
+    assert_eq!(
+        open_auth(&su, &enc, &k.sk, INFO, AAD, &ct, &k.pk_s[1..]),
+        Err(HpkeError::Key)
+    );
     let mut bad = k.pk_s.clone();
     *bad.last_mut().unwrap() ^= 1;
-    assert_eq!(open_auth(&su, &enc, &k.sk, INFO, AAD, &ct, &bad), Err(HpkeError::Key));
-    assert_eq!(seal_auth(&su, &k.pk, INFO, AAD, msg, &k.sk_s[1..]).err(), Some(HpkeError::Key));
+    assert_eq!(
+        open_auth(&su, &enc, &k.sk, INFO, AAD, &ct, &bad),
+        Err(HpkeError::Key)
+    );
+    assert_eq!(
+        seal_auth(&su, &k.pk, INFO, AAD, msg, &k.sk_s[1..]).err(),
+        Some(HpkeError::Key)
+    );
     // PSK: wrong psk, wrong psk_id
     let su = Suite::new(0x0041, 0x11, 3);
     let k = keys(0x0041);
     let (enc, ct) = seal_psk(&su, &k.pk, INFO, AAD, msg, PSK, PSK_ID).unwrap();
-    assert_eq!(open_psk(&su, &enc, &k.sk, INFO, AAD, &ct, PSK, PSK_ID).unwrap(), msg);
+    assert_eq!(
+        open_psk(&su, &enc, &k.sk, INFO, AAD, &ct, PSK, PSK_ID).unwrap(),
+        msg
+    );
     let mut psk2 = *PSK;
     psk2[31] ^= 1;
-    assert_eq!(open_psk(&su, &enc, &k.sk, INFO, AAD, &ct, &psk2, PSK_ID), Err(HpkeError::Open));
-    assert_eq!(open_psk(&su, &enc, &k.sk, INFO, AAD, &ct, PSK, b"psk-id"), Err(HpkeError::Open));
+    assert_eq!(
+        open_psk(&su, &enc, &k.sk, INFO, AAD, &ct, &psk2, PSK_ID),
+        Err(HpkeError::Open)
+    );
+    assert_eq!(
+        open_psk(&su, &enc, &k.sk, INFO, AAD, &ct, PSK, b"psk-id"),
+        Err(HpkeError::Open)
+    );
     assert_eq!(open(&su, &enc, &k.sk, INFO, AAD, &ct), Err(HpkeError::Open));
 }
 
@@ -391,53 +584,156 @@ fn arguments_psk_rules_limits_roles() {
         (0x647a, 32, 1120, 1216, 32, 64),
     ];
     for (kem, nsecret, nenc, npk, nsk, nrandom) in t {
-        assert_eq!((kem_nsecret(kem), kem_nenc(kem), kem_npk(kem), kem_nsk(kem), kem_nrandom(kem)), (nsecret, nenc, npk, nsk, nrandom));
+        assert_eq!(
+            (
+                kem_nsecret(kem),
+                kem_nenc(kem),
+                kem_npk(kem),
+                kem_nsk(kem),
+                kem_nrandom(kem)
+            ),
+            (nsecret, nenc, npk, nsk, nrandom)
+        );
         assert_eq!(kem_has_auth(kem), kem < 0x0040);
     }
-    assert_eq!([1u16, 2, 3, 0x10, 0x11, 0x12, 0x13].map(kdf_nh), [32, 48, 64, 32, 64, 32, 64]);
+    assert_eq!(
+        [1u16, 2, 3, 0x10, 0x11, 0x12, 0x13].map(kdf_nh),
+        [32, 48, 64, 32, 64, 32, 64]
+    );
     assert!(!kdf_is_one_stage(3) && kdf_is_one_stage(0x10) && kdf_is_one_stage(0x13));
-    assert_eq!([1u16, 2, 3, 0xFFFF, 0, 4].map(aead_nk), [16, 32, 32, 0, 0, 0]);
+    assert_eq!(
+        [1u16, 2, 3, 0xFFFF, 0, 4].map(aead_nk),
+        [16, 32, 32, 0, 0, 0]
+    );
     assert!(aead_nn(1) == 12 && aead_nt(3) == 16 && aead_nn(0xFFFF) == 0);
     assert!(kem_npk(0x0021) == 0 && kdf_nh(4) == 0 && !kem_has_auth(0x0021));
     // DHKEM(P-521) of RFC 9180 is not in the library
-    assert_eq!((kem_nsecret(0x0012), kem_nenc(0x0012), kem_npk(0x0012), kem_nsk(0x0012), kem_nrandom(0x0012)), (0, 0, 0, 0, 0));
-    assert!(!kem_has_auth(0x0012) && !Suite::new(0x0012, 1, 1).is_supported() && !Suite::new(0x0012, 1, 1).is_provisional());
-    assert_eq!((MAX_NSECRET, MAX_NSK, MAX_NPK, MAX_NENC), (48, 64, 1665, 1665));
+    assert_eq!(
+        (
+            kem_nsecret(0x0012),
+            kem_nenc(0x0012),
+            kem_npk(0x0012),
+            kem_nsk(0x0012),
+            kem_nrandom(0x0012)
+        ),
+        (0, 0, 0, 0, 0)
+    );
+    assert!(
+        !kem_has_auth(0x0012)
+            && !Suite::new(0x0012, 1, 1).is_supported()
+            && !Suite::new(0x0012, 1, 1).is_provisional()
+    );
+    assert_eq!(
+        (MAX_NSECRET, MAX_NSK, MAX_NPK, MAX_NENC),
+        (48, 64, 1665, 1665)
+    );
     let su = Suite::new(0x0020, 1, 1);
     assert!(su.is_supported() && !su.is_provisional());
-    assert!(!Suite::new(0x0021, 1, 1).is_supported() && !Suite::new(0x0020, 4, 1).is_supported() && !Suite::new(0x0020, 1, 0).is_supported());
-    assert!(Suite::new(0x0020, 0x11, 1).is_provisional() && Suite::new(0x0041, 1, 1).is_provisional());
+    assert!(
+        !Suite::new(0x0021, 1, 1).is_supported()
+            && !Suite::new(0x0020, 4, 1).is_supported()
+            && !Suite::new(0x0020, 1, 0).is_supported()
+    );
+    assert!(
+        Suite::new(0x0020, 0x11, 1).is_provisional() && Suite::new(0x0041, 1, 1).is_provisional()
+    );
 
     let k = keys(0x0020);
     let msg = b"8 bytes.";
-    assert_eq!(seal(&Suite::new(0x0021, 1, 1), &k.pk, b"", b"", msg).err(), Some(HpkeError::Unsupported));
-    assert_eq!(seal(&Suite::new(0x0020, 4, 1), &k.pk, b"", b"", msg).err(), Some(HpkeError::Unsupported));
-    assert_eq!(seal(&Suite::new(0x0020, 1, 0), &k.pk, b"", b"", msg).err(), Some(HpkeError::Unsupported));
-    assert_eq!(generate_key_pair(0x0021).err(), Some(HpkeError::Unsupported));
-    assert_eq!(seal(&Suite::new(0x0012, 3, 1), &[4u8; 133], b"", b"", msg).err(), Some(HpkeError::Unsupported));
-    assert_eq!(generate_key_pair(0x0012).err(), Some(HpkeError::Unsupported));
-    assert_eq!(derive_key_pair(0x0012, msg).err(), Some(HpkeError::Unsupported));
-    assert_eq!(derive_key_pair(0x0021, msg).err(), Some(HpkeError::Unsupported));
-    assert_eq!(seal(&su, &k.pk[1..], b"", b"", msg).err(), Some(HpkeError::Key));
+    assert_eq!(
+        seal(&Suite::new(0x0021, 1, 1), &k.pk, b"", b"", msg).err(),
+        Some(HpkeError::Unsupported)
+    );
+    assert_eq!(
+        seal(&Suite::new(0x0020, 4, 1), &k.pk, b"", b"", msg).err(),
+        Some(HpkeError::Unsupported)
+    );
+    assert_eq!(
+        seal(&Suite::new(0x0020, 1, 0), &k.pk, b"", b"", msg).err(),
+        Some(HpkeError::Unsupported)
+    );
+    assert_eq!(
+        generate_key_pair(0x0021).err(),
+        Some(HpkeError::Unsupported)
+    );
+    assert_eq!(
+        seal(&Suite::new(0x0012, 3, 1), &[4u8; 133], b"", b"", msg).err(),
+        Some(HpkeError::Unsupported)
+    );
+    assert_eq!(
+        generate_key_pair(0x0012).err(),
+        Some(HpkeError::Unsupported)
+    );
+    assert_eq!(
+        derive_key_pair(0x0012, msg).err(),
+        Some(HpkeError::Unsupported)
+    );
+    assert_eq!(
+        derive_key_pair(0x0021, msg).err(),
+        Some(HpkeError::Unsupported)
+    );
+    assert_eq!(
+        seal(&su, &k.pk[1..], b"", b"", msg).err(),
+        Some(HpkeError::Key)
+    );
     let (enc, ct) = seal(&su, &k.pk, b"", b"", msg).unwrap();
-    assert_eq!(open(&su, &enc, &k.sk[1..], b"", b"", &ct), Err(HpkeError::Key));
+    assert_eq!(
+        open(&su, &enc, &k.sk[1..], b"", b"", &ct),
+        Err(HpkeError::Key)
+    );
 
     // PSK rules in every mode
     for mode in 0..4u8 {
         let want = mode & 1 == 1;
         let sk_s = (mode >= 2).then_some(&k.sk_s[..]);
         let pk_s = (mode >= 2).then_some(&k.pk_s[..]);
-        assert_eq!(setup_sender(&su, mode, &k.pk, b"", PSK, PSK_ID, sk_s).is_ok(), want, "mode {mode}");
-        assert_eq!(setup_sender(&su, mode, &k.pk, b"", b"", b"", sk_s).is_ok(), !want, "mode {mode}");
-        assert_eq!(setup_sender(&su, mode, &k.pk, b"", PSK, b"", sk_s).err(), Some(HpkeError::Fail));
-        assert_eq!(setup_sender(&su, mode, &k.pk, b"", b"", PSK_ID, sk_s).err(), Some(HpkeError::Fail));
-        assert_eq!(setup_receiver(&su, mode, &enc, &k.sk, b"", PSK, b"", pk_s).err(), Some(HpkeError::Fail));
+        assert_eq!(
+            setup_sender(&su, mode, &k.pk, b"", PSK, PSK_ID, sk_s).is_ok(),
+            want,
+            "mode {mode}"
+        );
+        assert_eq!(
+            setup_sender(&su, mode, &k.pk, b"", b"", b"", sk_s).is_ok(),
+            !want,
+            "mode {mode}"
+        );
+        assert_eq!(
+            setup_sender(&su, mode, &k.pk, b"", PSK, b"", sk_s).err(),
+            Some(HpkeError::Fail)
+        );
+        assert_eq!(
+            setup_sender(&su, mode, &k.pk, b"", b"", PSK_ID, sk_s).err(),
+            Some(HpkeError::Fail)
+        );
+        assert_eq!(
+            setup_receiver(&su, mode, &enc, &k.sk, b"", PSK, b"", pk_s).err(),
+            Some(HpkeError::Fail)
+        );
     }
-    assert_eq!(setup_sender(&su, 1, &k.pk, b"", &PSK[..31], PSK_ID, None).err(), Some(HpkeError::Fail), "short PSK");
-    assert_eq!(setup_sender(&su, 4, &k.pk, b"", b"", b"", None).err(), Some(HpkeError::Fail), "mode 4");
-    assert_eq!(setup_sender(&su, 0, &k.pk, b"", b"", b"", Some(&k.sk_s)).err(), Some(HpkeError::Fail), "skS in base mode");
-    assert_eq!(setup_sender(&su, 2, &k.pk, b"", b"", b"", None).err(), Some(HpkeError::Fail), "auth without skS");
-    assert_eq!(setup_receiver(&su, 0, &enc, &k.sk, b"", b"", b"", Some(&k.pk_s)).err(), Some(HpkeError::Fail));
+    assert_eq!(
+        setup_sender(&su, 1, &k.pk, b"", &PSK[..31], PSK_ID, None).err(),
+        Some(HpkeError::Fail),
+        "short PSK"
+    );
+    assert_eq!(
+        setup_sender(&su, 4, &k.pk, b"", b"", b"", None).err(),
+        Some(HpkeError::Fail),
+        "mode 4"
+    );
+    assert_eq!(
+        setup_sender(&su, 0, &k.pk, b"", b"", b"", Some(&k.sk_s)).err(),
+        Some(HpkeError::Fail),
+        "skS in base mode"
+    );
+    assert_eq!(
+        setup_sender(&su, 2, &k.pk, b"", b"", b"", None).err(),
+        Some(HpkeError::Fail),
+        "auth without skS"
+    );
+    assert_eq!(
+        setup_receiver(&su, 0, &enc, &k.sk, b"", b"", b"", Some(&k.pk_s)).err(),
+        Some(HpkeError::Fail)
+    );
 
     // one-stage KDF: 65535-byte limits
     let big = vec![0u8; 70000];
@@ -446,14 +742,26 @@ fn arguments_psk_rules_limits_roles() {
     assert_eq!(cs.export(b"", 65535).unwrap().len(), 65535);
     assert_eq!(cs.export(b"", 65536), Err(HpkeError::Fail));
     assert!(cs.export(&big, 8).is_ok());
-    assert_eq!(setup_sender(&one, 0, &k.pk, &big[..65536], b"", b"", None).err(), Some(HpkeError::Fail));
-    assert_eq!(setup_sender(&one, 1, &k.pk, b"", &big[..65536], PSK_ID, None).err(), Some(HpkeError::Fail));
-    assert_eq!(setup_sender(&one, 1, &k.pk, b"", PSK, &big[..65536], None).err(), Some(HpkeError::Fail));
+    assert_eq!(
+        setup_sender(&one, 0, &k.pk, &big[..65536], b"", b"", None).err(),
+        Some(HpkeError::Fail)
+    );
+    assert_eq!(
+        setup_sender(&one, 1, &k.pk, b"", &big[..65536], PSK_ID, None).err(),
+        Some(HpkeError::Fail)
+    );
+    assert_eq!(
+        setup_sender(&one, 1, &k.pk, b"", PSK, &big[..65536], None).err(),
+        Some(HpkeError::Fail)
+    );
     assert!(setup_sender(&one, 1, &k.pk, b"", &big[..65535], &big[..65535], None).is_ok());
     // HKDF: long info, export up to 255 * Nh
     let (enc, mut cs) = setup_sender(&su, 0, &k.pk, &big, b"", b"", None).unwrap();
     let mut cr = setup_receiver(&su, 0, &enc, &k.sk, &big, b"", b"", None).unwrap();
-    assert_eq!(cs.export(b"", 255 * 32).unwrap(), cr.export(b"", 255 * 32).unwrap());
+    assert_eq!(
+        cs.export(b"", 255 * 32).unwrap(),
+        cr.export(b"", 255 * 32).unwrap()
+    );
     assert_eq!(cs.export(b"", 255 * 32 + 1), Err(HpkeError::Fail));
     assert_eq!(cs.export(b"", 0).unwrap(), b"");
 
@@ -480,14 +788,59 @@ fn arguments_psk_rules_limits_roles() {
     assert_eq!(cs.export(b"", 8), Err(HpkeError::Fail));
 
     // building blocks
-    assert_eq!(key_schedule(&su, Role::Sender, 0, &PSK[..31], b"", b"", b"", None).err(), Some(HpkeError::Fail));
-    assert_eq!(key_schedule(&Suite::new(0x0041, 1, 1), Role::Sender, 2, PSK, b"", b"", b"", None).err(), Some(HpkeError::Unsupported));
+    assert_eq!(
+        key_schedule(&su, Role::Sender, 0, &PSK[..31], b"", b"", b"", None).err(),
+        Some(HpkeError::Fail)
+    );
+    assert_eq!(
+        key_schedule(
+            &Suite::new(0x0041, 1, 1),
+            Role::Sender,
+            2,
+            PSK,
+            b"",
+            b"",
+            b"",
+            None
+        )
+        .err(),
+        Some(HpkeError::Unsupported)
+    );
     let m = keys(0x0041);
-    assert_eq!(setup_sender_derand(&Suite::new(0x0041, 1, 1), 0, &m.pk, b"", b"", b"", None, &PSK[..31]).err(), Some(HpkeError::Fail));
+    assert_eq!(
+        setup_sender_derand(
+            &Suite::new(0x0041, 1, 1),
+            0,
+            &m.pk,
+            b"",
+            b"",
+            b"",
+            None,
+            &PSK[..31]
+        )
+        .err(),
+        Some(HpkeError::Fail)
+    );
     let x = keys(0x647a);
-    assert_eq!(setup_sender_derand(&Suite::new(0x647a, 1, 1), 0, &x.pk, b"", b"", b"", None, &big[..65]).err(), Some(HpkeError::Fail));
+    assert_eq!(
+        setup_sender_derand(
+            &Suite::new(0x647a, 1, 1),
+            0,
+            &x.pk,
+            b"",
+            b"",
+            b"",
+            None,
+            &big[..65]
+        )
+        .err(),
+        Some(HpkeError::Fail)
+    );
     assert_eq!(HpkeError::Open.code(), -3);
-    assert_eq!(nc_common::NcError::from(HpkeError::Open), nc_common::NcError::VerificationFailed);
+    assert_eq!(
+        nc_common::NcError::from(HpkeError::Open),
+        nc_common::NcError::VerificationFailed
+    );
 }
 
 #[test]
@@ -502,10 +855,16 @@ fn invalid_keys_and_enc() {
     let low2 = hex::decode("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800");
     for p in [&zero[..], &low1[..], &low2[..]] {
         assert_eq!(seal(&su, p, b"", b"", msg).err(), Some(HpkeError::Key));
-        assert_eq!(open(&su, p, &k.sk, b"", b"", &[0u8; 20]), Err(HpkeError::Key));
+        assert_eq!(
+            open(&su, p, &k.sk, b"", b"", &[0u8; 20]),
+            Err(HpkeError::Key)
+        );
     }
     let (enc, ct) = seal_auth(&su, &k.pk, b"", b"", msg, &k.sk_s).unwrap();
-    assert_eq!(open_auth(&su, &enc, &k.sk, b"", b"", &ct, &low1), Err(HpkeError::Key));
+    assert_eq!(
+        open_auth(&su, &enc, &k.sk, b"", b"", &ct, &low1),
+        Err(HpkeError::Key)
+    );
     // NIST curves
     for kem in [0x0010u16, 0x0011] {
         let su = Suite::new(kem, 1, 2);
@@ -514,20 +873,35 @@ fn invalid_keys_and_enc() {
         *pk.last_mut().unwrap() ^= 1;
         assert_eq!(deserialize_public_key(kem, &pk), Err(HpkeError::Key));
         assert_eq!(seal(&su, &pk, b"", b"", msg).err(), Some(HpkeError::Key));
-        assert_eq!(open(&su, &pk, &k.sk, b"", b"", &[0u8; 20]), Err(HpkeError::Key));
+        assert_eq!(
+            open(&su, &pk, &k.sk, b"", b"", &[0u8; 20]),
+            Err(HpkeError::Key)
+        );
         let mut pk = k.pk.clone();
         pk[0] = 0x02;
         assert_eq!(seal(&su, &pk, b"", b"", msg).err(), Some(HpkeError::Key));
         let mut pk = vec![0xFFu8; k.pk.len()];
         pk[0] = 0x04;
         assert_eq!(seal(&su, &pk, b"", b"", msg).err(), Some(HpkeError::Key));
-        assert_eq!(seal(&su, &vec![0u8; k.pk.len()], b"", b"", msg).err(), Some(HpkeError::Key));
+        assert_eq!(
+            seal(&su, &vec![0u8; k.pk.len()], b"", b"", msg).err(),
+            Some(HpkeError::Key)
+        );
         let n = k.sk.len();
         assert_eq!(public_from_private(kem, &vec![0u8; n]), Err(HpkeError::Key));
-        assert_eq!(deserialize_private_key(kem, &vec![0u8; n]), Err(HpkeError::Key));
-        assert_eq!(public_from_private(kem, &vec![0xFFu8; n]), Err(HpkeError::Key));
+        assert_eq!(
+            deserialize_private_key(kem, &vec![0u8; n]),
+            Err(HpkeError::Key)
+        );
+        assert_eq!(
+            public_from_private(kem, &vec![0xFFu8; n]),
+            Err(HpkeError::Key)
+        );
         let (enc, ct) = seal(&su, &k.pk, b"", b"", msg).unwrap();
-        assert_eq!(open(&su, &enc, &vec![0xFFu8; n], b"", b"", &ct), Err(HpkeError::Key));
+        assert_eq!(
+            open(&su, &enc, &vec![0xFFu8; n], b"", b"", &ct),
+            Err(HpkeError::Key)
+        );
     }
     // ML-KEM and hybrids: FIPS 203 encapsulation-key check
     for kem in [0x0040u16, 0x0041, 0x0042, 0x0050, 0x0051, 0x647a] {
@@ -537,14 +911,21 @@ fn invalid_keys_and_enc() {
         pk[..16].fill(0xFF);
         assert_eq!(deserialize_public_key(kem, &pk), Err(HpkeError::Key));
         assert_eq!(seal(&su, &pk, b"", b"", msg).err(), Some(HpkeError::Key));
-        assert_eq!(seal(&su, &k.pk[1..], b"", b"", msg).err(), Some(HpkeError::Key));
+        assert_eq!(
+            seal(&su, &k.pk[1..], b"", b"", msg).err(),
+            Some(HpkeError::Key)
+        );
         if kem == 0x0050 || kem == 0x0051 {
             let mut pk = k.pk.clone();
             *pk.last_mut().unwrap() ^= 1;
             assert_eq!(seal(&su, &pk, b"", b"", msg).err(), Some(HpkeError::Key));
             let (mut enc, ct) = seal(&su, &k.pk, b"", b"", msg).unwrap();
             *enc.last_mut().unwrap() ^= 1;
-            assert_eq!(open(&su, &enc, &k.sk, b"", b"", &ct), Err(HpkeError::Key), "off-curve ct_T is an explicit error");
+            assert_eq!(
+                open(&su, &enc, &k.sk, b"", b"", &ct),
+                Err(HpkeError::Key),
+                "off-curve ct_T is an explicit error"
+            );
         }
     }
 }
@@ -565,17 +946,32 @@ fn rng_use_and_failure() {
             }
         })));
         let (enc, cs) = setup_sender(&su, 0, &k.pk, b"", b"", b"", None).unwrap();
-        assert_eq!(*calls.lock().unwrap(), vec![kem_nrandom(kem)], "kem {kem:04x}");
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![kem_nrandom(kem)],
+            "kem {kem:04x}"
+        );
         let rnd: Vec<u8> = (0..kem_nrandom(kem)).map(|i| 0xA5 ^ i as u8).collect();
         let (enc2, cs2) = setup_sender_derand(&su, 0, &k.pk, b"", b"", b"", None, &rnd).unwrap();
-        assert!(enc == enc2 && cs.kat_secrets() == cs2.kat_secrets(), "kem {kem:04x}");
+        assert!(
+            enc == enc2 && cs.kat_secrets() == cs2.kat_secrets(),
+            "kem {kem:04x}"
+        );
         calls.lock().unwrap().clear();
         generate_key_pair(kem).unwrap();
         assert_eq!(*calls.lock().unwrap(), vec![kem_nsk(kem)]);
         // failure
-        nc_common::set_randombytes_try_hook(Some(Box::new(|_buf: &mut [u8]| Err(nc_common::NcError::Rng))));
-        assert_eq!(seal(&su, &k.pk, b"", b"", b"abc").err(), Some(HpkeError::Rng));
-        assert_eq!(setup_sender(&su, 0, &k.pk, b"", b"", b"", None).err(), Some(HpkeError::Rng));
+        nc_common::set_randombytes_try_hook(Some(Box::new(|_buf: &mut [u8]| {
+            Err(nc_common::NcError::Rng)
+        })));
+        assert_eq!(
+            seal(&su, &k.pk, b"", b"", b"abc").err(),
+            Some(HpkeError::Rng)
+        );
+        assert_eq!(
+            setup_sender(&su, 0, &k.pk, b"", b"", b"", None).err(),
+            Some(HpkeError::Rng)
+        );
         assert_eq!(generate_key_pair(kem).err(), Some(HpkeError::Rng));
         nc_common::set_randombytes_try_hook(None);
     }
@@ -589,7 +985,9 @@ fn rng_use_and_failure() {
 fn mlkem768_x25519_is_xwing_of_nc_hybrid() {
     for t in 0..4u8 {
         let seed: Vec<u8> = (0..32).map(|i| i as u8 ^ (t * 37)).collect();
-        let eseed: Vec<u8> = (0..64).map(|i| (i as u8).wrapping_mul(3) ^ (t * 91)).collect();
+        let eseed: Vec<u8> = (0..64)
+            .map(|i| (i as u8).wrapping_mul(3) ^ (t * 91))
+            .collect();
         let (xpk, xsk) = nc_hybrid::xwing::keypair_derand(&seed).unwrap();
         assert_eq!(xsk, seed);
         assert_eq!(public_from_private(KEM_XWING, &seed).unwrap(), xpk);
@@ -619,37 +1017,72 @@ fn ikm_length() {
         let su = Suite::new(kem, 1, 1);
         if matches!(kem, 0x0010 | 0x0011 | 0x0020) {
             ndh += 1;
-            assert_eq!((nsk, nrand), if kem == 0x0011 { (48, 48) } else { (32, 32) });
+            assert_eq!(
+                (nsk, nrand),
+                if kem == 0x0011 { (48, 48) } else { (32, 32) }
+            );
             for n in [0, 1, nsk - 1] {
                 let id = format!("kem {kem:04x}, {n} bytes");
-                assert_eq!(derive_key_pair(kem, &ikm[..n]).err(), Some(HpkeError::Fail), "{id}");
-                assert_eq!(kem_encap_derand(kem, &k.pk, None, &ikm[..n]).err(), Some(HpkeError::Fail), "{id}");
-                assert_eq!(kem_encap_derand(kem, &k.pk, Some(&k.sk_s), &ikm[..n]).err(), Some(HpkeError::Fail), "{id}");
-                assert_eq!(setup_sender_derand(&su, 0, &k.pk, b"", b"", b"", None, &ikm[..n]).err(), Some(HpkeError::Fail), "{id}");
+                assert_eq!(
+                    derive_key_pair(kem, &ikm[..n]).err(),
+                    Some(HpkeError::Fail),
+                    "{id}"
+                );
+                assert_eq!(
+                    kem_encap_derand(kem, &k.pk, None, &ikm[..n]).err(),
+                    Some(HpkeError::Fail),
+                    "{id}"
+                );
+                assert_eq!(
+                    kem_encap_derand(kem, &k.pk, Some(&k.sk_s), &ikm[..n]).err(),
+                    Some(HpkeError::Fail),
+                    "{id}"
+                );
+                assert_eq!(
+                    setup_sender_derand(&su, 0, &k.pk, b"", b"", b"", None, &ikm[..n]).err(),
+                    Some(HpkeError::Fail),
+                    "{id}"
+                );
             }
             // Nsk and longer are accepted, and every length gives another key
             let mut last = Vec::new();
             for n in [nsk, nsk + 1, 2 * nsk + 1] {
                 let id = format!("kem {kem:04x}, {n} bytes");
-                let (pk, sk) = derive_key_pair(kem, &ikm[..n]).unwrap_or_else(|e| panic!("{id}: {e}"));
+                let (pk, sk) =
+                    derive_key_pair(kem, &ikm[..n]).unwrap_or_else(|e| panic!("{id}: {e}"));
                 assert_eq!(public_from_private(kem, &sk).unwrap(), pk, "{id}");
                 assert_ne!(sk, last, "{id}");
                 let (_ss, enc) = kem_encap_derand(kem, &k.pk, None, &ikm[..n]).unwrap();
                 assert_eq!(enc, pk, "enc = pk(DeriveKeyPair(ikmE)), {id}");
-                assert!(setup_sender_derand(&su, 0, &k.pk, b"", b"", b"", None, &ikm[..n]).is_ok(), "{id}");
+                assert!(
+                    setup_sender_derand(&su, 0, &k.pk, b"", b"", b"", None, &ikm[..n]).is_ok(),
+                    "{id}"
+                );
                 last = sk;
             }
         } else {
             // ML-KEM (Nsk = 64) and hybrid KEMs (Nsk = 32). DeriveKeyPair: the same minimum.
             // Encapsulation: ikmE has exactly Nrandom bytes.
-            assert_eq!(nsk, if (0x0040..=0x0042).contains(&kem) { 64 } else { 32 });
+            assert_eq!(
+                nsk,
+                if (0x0040..=0x0042).contains(&kem) {
+                    64
+                } else {
+                    32
+                }
+            );
             for n in [0, 1, nsk - 1] {
-                assert_eq!(derive_key_pair(kem, &ikm[..n]).err(), Some(HpkeError::Fail), "kem {kem:04x}, {n} bytes");
+                assert_eq!(
+                    derive_key_pair(kem, &ikm[..n]).err(),
+                    Some(HpkeError::Fail),
+                    "kem {kem:04x}, {n} bytes"
+                );
             }
             let mut last = Vec::new();
             for n in [nsk, nsk + 1, 2 * nsk + 1] {
                 let id = format!("kem {kem:04x}, {n} bytes");
-                let (pk, sk) = derive_key_pair(kem, &ikm[..n]).unwrap_or_else(|e| panic!("{id}: {e}"));
+                let (pk, sk) =
+                    derive_key_pair(kem, &ikm[..n]).unwrap_or_else(|e| panic!("{id}: {e}"));
                 assert_eq!(public_from_private(kem, &sk).unwrap(), pk, "{id}");
                 assert_ne!(sk, last, "{id}");
                 last = sk;
@@ -657,8 +1090,16 @@ fn ikm_length() {
             assert!(kem_encap_derand(kem, &k.pk, None, &ikm[..nrand]).is_ok());
             for n in [0, nrand - 1, nrand + 1] {
                 let id = format!("kem {kem:04x}, {n} bytes");
-                assert_eq!(kem_encap_derand(kem, &k.pk, None, &ikm[..n]).err(), Some(HpkeError::Fail), "{id}");
-                assert_eq!(setup_sender_derand(&su, 0, &k.pk, b"", b"", b"", None, &ikm[..n]).err(), Some(HpkeError::Fail), "{id}");
+                assert_eq!(
+                    kem_encap_derand(kem, &k.pk, None, &ikm[..n]).err(),
+                    Some(HpkeError::Fail),
+                    "{id}"
+                );
+                assert_eq!(
+                    setup_sender_derand(&su, 0, &k.pk, b"", b"", b"", None, &ikm[..n]).err(),
+                    Some(HpkeError::Fail),
+                    "{id}"
+                );
             }
         }
     }
@@ -687,11 +1128,19 @@ fn ikm_length_parity() {
         (0x647a, 32, "500a2fcddc9bb84831d976401247c836dc6625f676cc6d72c6c971c178ffed10"),
     ];
     for (kem, n, sk) in table {
-        assert_eq!(derive_key_pair(kem, &ikm[..n]).unwrap().1, hex::decode(sk), "kem {kem:04x}, {n} bytes");
+        assert_eq!(
+            derive_key_pair(kem, &ikm[..n]).unwrap().1,
+            hex::decode(sk),
+            "kem {kem:04x}, {n} bytes"
+        );
     }
     for kem in KEMS {
         for n in [0, kem_nsk(kem) - 1] {
-            assert_eq!(derive_key_pair(kem, &ikm[..n]).map_err(|e| e.code()).err(), Some(-1), "kem {kem:04x}, {n} bytes");
+            assert_eq!(
+                derive_key_pair(kem, &ikm[..n]).map_err(|e| e.code()).err(),
+                Some(-1),
+                "kem {kem:04x}, {n} bytes"
+            );
         }
     }
 }
@@ -708,34 +1157,71 @@ fn empty_plaintext() {
             for mode in 0..2u8 {
                 for aad in [&b""[..], AAD] {
                     let su = Suite::new(kem, KDFS[(ki + ai) % KDFS.len()], aead);
-                    let (psk, psk_id): (&[u8], &[u8]) = if mode == 1 { (PSK, PSK_ID) } else { (b"", b"") };
-                    let id = format!("kem {kem:04x} aead {aead:04x} mode {mode} aad {}", aad.len());
+                    let (psk, psk_id): (&[u8], &[u8]) =
+                        if mode == 1 { (PSK, PSK_ID) } else { (b"", b"") };
+                    let id = format!(
+                        "kem {kem:04x} aead {aead:04x} mode {mode} aad {}",
+                        aad.len()
+                    );
                     n += 1;
                     // single-shot
-                    let sealed = if mode == 0 { seal(&su, &k.pk, INFO, aad, b"") } else { seal_psk(&su, &k.pk, INFO, aad, b"", psk, psk_id) };
+                    let sealed = if mode == 0 {
+                        seal(&su, &k.pk, INFO, aad, b"")
+                    } else {
+                        seal_psk(&su, &k.pk, INFO, aad, b"", psk, psk_id)
+                    };
                     let (enc, mut ct) = sealed.unwrap_or_else(|e| panic!("seal {id}: {e}"));
                     assert_eq!(ct.len(), NT, "{id}");
-                    let opened = if mode == 0 { open(&su, &enc, &k.sk, INFO, aad, &ct) } else { open_psk(&su, &enc, &k.sk, INFO, aad, &ct, psk, psk_id) };
-                    assert!(opened.unwrap_or_else(|e| panic!("open {id}: {e}")).is_empty(), "{id}");
+                    let opened = if mode == 0 {
+                        open(&su, &enc, &k.sk, INFO, aad, &ct)
+                    } else {
+                        open_psk(&su, &enc, &k.sk, INFO, aad, &ct, psk, psk_id)
+                    };
+                    assert!(
+                        opened
+                            .unwrap_or_else(|e| panic!("open {id}: {e}"))
+                            .is_empty(),
+                        "{id}"
+                    );
                     // the tag is checked: other aad, modified tag, truncated tag
                     if mode == 0 {
-                        assert_eq!(open(&su, &enc, &k.sk, INFO, b"aa", &ct), Err(HpkeError::Open), "{id}");
+                        assert_eq!(
+                            open(&su, &enc, &k.sk, INFO, b"aa", &ct),
+                            Err(HpkeError::Open),
+                            "{id}"
+                        );
                         ct[15] ^= 1;
-                        assert_eq!(open(&su, &enc, &k.sk, INFO, aad, &ct), Err(HpkeError::Open), "{id}");
+                        assert_eq!(
+                            open(&su, &enc, &k.sk, INFO, aad, &ct),
+                            Err(HpkeError::Open),
+                            "{id}"
+                        );
                         ct[15] ^= 1;
-                        assert_eq!(open(&su, &enc, &k.sk, INFO, aad, &ct[..15]), Err(HpkeError::Open), "{id}");
+                        assert_eq!(
+                            open(&su, &enc, &k.sk, INFO, aad, &ct[..15]),
+                            Err(HpkeError::Open),
+                            "{id}"
+                        );
                     }
                     // context: empty, empty again (another nonce: another tag), then a message
-                    let (enc, mut cs) = setup_sender(&su, mode, &k.pk, INFO, psk, psk_id, None).unwrap();
-                    let mut cr = setup_receiver(&su, mode, &enc, &k.sk, INFO, psk, psk_id, None).unwrap();
+                    let (enc, mut cs) =
+                        setup_sender(&su, mode, &k.pk, INFO, psk, psk_id, None).unwrap();
+                    let mut cr =
+                        setup_receiver(&su, mode, &enc, &k.sk, INFO, psk, psk_id, None).unwrap();
                     let t1 = cs.seal(aad, b"").unwrap();
                     assert!(t1.len() == NT && cs.seq() == 1, "{id}");
-                    assert!(cr.open(aad, &t1).unwrap().is_empty() && cr.seq() == 1, "{id}");
+                    assert!(
+                        cr.open(aad, &t1).unwrap().is_empty() && cr.seq() == 1,
+                        "{id}"
+                    );
                     let t2 = cs.seal(aad, b"").unwrap();
                     assert!(t2.len() == NT && t2 != t1 && cs.seq() == 2, "{id}");
                     assert_eq!(cr.open(aad, &t1), Err(HpkeError::Open), "{id}");
                     assert_eq!(cr.seq(), 1, "{id}");
-                    assert!(cr.open(aad, &t2).unwrap().is_empty() && cr.seq() == 2, "{id}");
+                    assert!(
+                        cr.open(aad, &t2).unwrap().is_empty() && cr.seq() == 2,
+                        "{id}"
+                    );
                     let ct = cs.seal(aad, msg).unwrap();
                     assert_eq!(cr.open(aad, &ct).unwrap(), msg, "{id}");
                     assert_eq!(cr.seq(), 3, "{id}");

@@ -22,7 +22,11 @@ fn parse_kat(text: &str) -> Vec<Record> {
     let mut cur: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut flush = |cur: &mut std::collections::HashMap<String, String>| {
         if cur.contains_key("count") {
-            let get = |k: &str| cur.get(k).unwrap_or_else(|| panic!("KAT record without {k}")).clone();
+            let get = |k: &str| {
+                cur.get(k)
+                    .unwrap_or_else(|| panic!("KAT record without {k}"))
+                    .clone()
+            };
             let mlen: usize = get("mlen").parse().unwrap();
             let smlen: usize = get("smlen").parse().unwrap();
             let msg = hex::decode(&get("msg"));
@@ -44,7 +48,9 @@ fn parse_kat(text: &str) -> Vec<Record> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let (k, v) = line.split_once(" = ").unwrap_or_else(|| panic!("bad KAT line: {line}"));
+        let (k, v) = line
+            .split_once(" = ")
+            .unwrap_or_else(|| panic!("bad KAT line: {line}"));
         if k == "count" {
             flush(&mut cur);
         }
@@ -62,9 +68,18 @@ macro_rules! sdith_tests {
 
             #[test]
             fn kat() {
-                let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/kat/sdith/", $file));
+                let text = include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../tests/kat/sdith/",
+                    $file
+                ));
                 let recs = parse_kat(text);
-                assert_eq!(recs.len(), $expected_vectors, "number of KAT records in {}", $file);
+                assert_eq!(
+                    recs.len(),
+                    $expected_vectors,
+                    "number of KAT records in {}",
+                    $file
+                );
                 for (n, r) in recs.iter().enumerate() {
                     assert_eq!(r.pk.len(), PUBLICKEYBYTES);
                     assert_eq!(r.sk.len(), SECRETKEYBYTES);
@@ -76,8 +91,15 @@ macro_rules! sdith_tests {
                     assert_eq!(hex::encode(&pk), hex::encode(&r.pk), "pk, vector {n}");
                     assert_eq!(hex::encode(&sk), hex::encode(&r.sk), "sk, vector {n}");
                     assert_eq!(&r.sm[..r.msg.len()], &r.msg[..], "sm prefix, vector {n}");
-                    assert_eq!(hex::encode(&sig), hex::encode(&r.sm[r.msg.len()..]), "signature, vector {n}");
-                    assert!(verify(&r.sm[r.msg.len()..], &r.msg, &r.pk), "KAT signature verifies, vector {n}");
+                    assert_eq!(
+                        hex::encode(&sig),
+                        hex::encode(&r.sm[r.msg.len()..]),
+                        "signature, vector {n}"
+                    );
+                    assert!(
+                        verify(&r.sm[r.msg.len()..], &r.msg, &r.pk),
+                        "KAT signature verifies, vector {n}"
+                    );
                 }
             }
 
@@ -99,10 +121,21 @@ macro_rules! sdith_tests {
                 m2[3] ^= 1;
                 assert!(!verify(&sig, &m2, &pk));
                 // tampered signature: one bit in several places (salt, middle, hash, counter)
-                for pos in [0usize, 20, BYTES / 3, BYTES / 2, BYTES - 40, BYTES - 5, BYTES - 1] {
+                for pos in [
+                    0usize,
+                    20,
+                    BYTES / 3,
+                    BYTES / 2,
+                    BYTES - 40,
+                    BYTES - 5,
+                    BYTES - 1,
+                ] {
                     let mut s2 = sig.clone();
                     s2[pos] ^= 0x04;
-                    assert!(!verify(&s2, msg, &pk), "tampered signature byte {pos} accepted");
+                    assert!(
+                        !verify(&s2, msg, &pk),
+                        "tampered signature byte {pos} accepted"
+                    );
                 }
                 // tampered public key
                 let mut pk2 = pk.clone();
@@ -114,7 +147,10 @@ macro_rules! sdith_tests {
                 long.push(0);
                 assert!(!verify(&long, msg, &pk));
                 assert!(!verify(&sig, msg, &pk[..PUBLICKEYBYTES - 1]));
-                assert_eq!(sign(msg, &sk[..SECRETKEYBYTES - 1]).unwrap_err(), NcError::InvalidLength);
+                assert_eq!(
+                    sign(msg, &sk[..SECRETKEYBYTES - 1]).unwrap_err(),
+                    NcError::InvalidLength
+                );
                 assert!(!verify(&sig[..BYTES / 2], msg, &pk));
                 assert!(!verify(&[], msg, &pk));
                 assert!(!verify(&sig, msg, &[]));
@@ -171,7 +207,9 @@ macro_rules! sdith_tests {
             #[test]
             fn rng_failure() {
                 let (_, sk) = keypair().unwrap();
-                nc_common::set_randombytes_try_hook(Some(Box::new(|_buf: &mut [u8]| Err(NcError::Rng))));
+                nc_common::set_randombytes_try_hook(Some(Box::new(|_buf: &mut [u8]| {
+                    Err(NcError::Rng)
+                })));
                 let k = keypair();
                 let s = sign(b"m", &sk);
                 set_randombytes_hook(None);

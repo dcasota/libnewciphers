@@ -123,121 +123,151 @@ macro_rules! qruov_set {
 
 qruov_set!(
     /// qruov1q127L3v156m54, AES-128-CTR public-seed expansion (C suffix `1q127l3_aes`).
-    qruov_1q127l3_aes, Q127L3Aes
+    qruov_1q127l3_aes,
+    Q127L3Aes
 );
 qruov_set!(
     /// qruov1q127L3v156m54, SHAKE128 public-seed expansion (C suffix `1q127l3_shake`).
-    qruov_1q127l3_shake, Q127L3Shake
+    qruov_1q127l3_shake,
+    Q127L3Shake
 );
 qruov_set!(
     /// qruov1q127L10v540m60, AES-128-CTR public-seed expansion (C suffix `1q127l10_aes`).
-    qruov_1q127l10_aes, Q127L10Aes
+    qruov_1q127l10_aes,
+    Q127L10Aes
 );
 qruov_set!(
     /// qruov1q127L10v540m60, SHAKE128 public-seed expansion (C suffix `1q127l10_shake`).
-    qruov_1q127l10_shake, Q127L10Shake
+    qruov_1q127l10_shake,
+    Q127L10Shake
 );
 qruov_set!(
     /// qruov1q31L3v165m60, AES-128-CTR public-seed expansion (C suffix `1q31l3_aes`).
-    qruov_1q31l3_aes, Q31L3Aes
+    qruov_1q31l3_aes,
+    Q31L3Aes
 );
 qruov_set!(
     /// qruov1q31L3v165m60, SHAKE128 public-seed expansion (C suffix `1q31l3_shake`).
-    qruov_1q31l3_shake, Q31L3Shake
+    qruov_1q31l3_shake,
+    Q31L3Shake
 );
 qruov_set!(
     /// qruov1q31L10v600m70, AES-128-CTR public-seed expansion (C suffix `1q31l10_aes`).
-    qruov_1q31l10_aes, Q31L10Aes
+    qruov_1q31l10_aes,
+    Q31L10Aes
 );
 qruov_set!(
     /// qruov1q31L10v600m70, SHAKE128 public-seed expansion (C suffix `1q31l10_shake`).
-    qruov_1q31l10_shake, Q31L10Shake
+    qruov_1q31l10_shake,
+    Q31L10Shake
 );
 qruov_set!(
     /// qruov1q7L10v740m100, AES-128-CTR public-seed expansion (C suffix `1q7l10_aes`).
-    qruov_1q7l10_aes, Q7L10Aes
+    qruov_1q7l10_aes,
+    Q7L10Aes
 );
 qruov_set!(
     /// qruov1q7L10v740m100, SHAKE128 public-seed expansion (C suffix `1q7l10_shake`).
-    qruov_1q7l10_shake, Q7L10Shake
+    qruov_1q7l10_shake,
+    Q7L10Shake
 );
 qruov_set!(
     /// qruov3q127L3v228m78, AES-128-CTR public-seed expansion (C suffix `3q127l3_aes`).
-    qruov_3q127l3_aes, C3Q127L3Aes
+    qruov_3q127l3_aes,
+    C3Q127L3Aes
 );
 qruov_set!(
     /// qruov3q127L3v228m78, SHAKE128 public-seed expansion (C suffix `3q127l3_shake`).
-    qruov_3q127l3_shake, C3Q127L3Shake
+    qruov_3q127l3_shake,
+    C3Q127L3Shake
 );
 qruov_set!(
     /// qruov3q127L10v820m90, AES-128-CTR public-seed expansion (C suffix `3q127l10_aes`).
-    qruov_3q127l10_aes, C3Q127L10Aes
+    qruov_3q127l10_aes,
+    C3Q127L10Aes
 );
 qruov_set!(
     /// qruov3q127L10v820m90, SHAKE128 public-seed expansion (C suffix `3q127l10_shake`).
-    qruov_3q127l10_shake, C3Q127L10Shake
+    qruov_3q127l10_shake,
+    C3Q127L10Shake
 );
 qruov_set!(
     /// qruov3q31L3v246m87, AES-128-CTR public-seed expansion (C suffix `3q31l3_aes`).
-    qruov_3q31l3_aes, C3Q31L3Aes
+    qruov_3q31l3_aes,
+    C3Q31L3Aes
 );
 qruov_set!(
     /// qruov3q31L3v246m87, SHAKE128 public-seed expansion (C suffix `3q31l3_shake`).
-    qruov_3q31l3_shake, C3Q31L3Shake
+    qruov_3q31l3_shake,
+    C3Q31L3Shake
 );
 qruov_set!(
     /// qruov3q31L10v890m100, AES-128-CTR public-seed expansion (C suffix `3q31l10_aes`).
-    qruov_3q31l10_aes, C3Q31L10Aes
+    qruov_3q31l10_aes,
+    C3Q31L10Aes
 );
 qruov_set!(
     /// qruov3q31L10v890m100, SHAKE128 public-seed expansion (C suffix `3q31l10_shake`).
-    qruov_3q31l10_shake, C3Q31L10Shake
+    qruov_3q31l10_shake,
+    C3Q31L10Shake
 );
 qruov_set!(
     /// qruov3q7L10v1100m140, AES-128-CTR public-seed expansion (C suffix `3q7l10_aes`).
-    qruov_3q7l10_aes, C3Q7L10Aes
+    qruov_3q7l10_aes,
+    C3Q7L10Aes
 );
 qruov_set!(
     /// qruov3q7L10v1100m140, SHAKE128 public-seed expansion (C suffix `3q7l10_shake`).
-    qruov_3q7l10_shake, C3Q7L10Shake
+    qruov_3q7l10_shake,
+    C3Q7L10Shake
 );
 qruov_set!(
     /// qruov5q127L3v306m105, AES-128-CTR public-seed expansion (C suffix `5q127l3_aes`).
-    qruov_5q127l3_aes, C5Q127L3Aes
+    qruov_5q127l3_aes,
+    C5Q127L3Aes
 );
 qruov_set!(
     /// qruov5q127L3v306m105, SHAKE128 public-seed expansion (C suffix `5q127l3_shake`).
-    qruov_5q127l3_shake, C5Q127L3Shake
+    qruov_5q127l3_shake,
+    C5Q127L3Shake
 );
 qruov_set!(
     /// qruov5q127L10v1040m110, AES-128-CTR public-seed expansion (C suffix `5q127l10_aes`).
-    qruov_5q127l10_aes, C5Q127L10Aes
+    qruov_5q127l10_aes,
+    C5Q127L10Aes
 );
 qruov_set!(
     /// qruov5q127L10v1040m110, SHAKE128 public-seed expansion (C suffix `5q127l10_shake`).
-    qruov_5q127l10_shake, C5Q127L10Shake
+    qruov_5q127l10_shake,
+    C5Q127L10Shake
 );
 qruov_set!(
     /// qruov5q31L3v324m114, AES-128-CTR public-seed expansion (C suffix `5q31l3_aes`).
-    qruov_5q31l3_aes, C5Q31L3Aes
+    qruov_5q31l3_aes,
+    C5Q31L3Aes
 );
 qruov_set!(
     /// qruov5q31L3v324m114, SHAKE128 public-seed expansion (C suffix `5q31l3_shake`).
-    qruov_5q31l3_shake, C5Q31L3Shake
+    qruov_5q31l3_shake,
+    C5Q31L3Shake
 );
 qruov_set!(
     /// qruov5q31L10v1120m120, AES-128-CTR public-seed expansion (C suffix `5q31l10_aes`).
-    qruov_5q31l10_aes, C5Q31L10Aes
+    qruov_5q31l10_aes,
+    C5Q31L10Aes
 );
 qruov_set!(
     /// qruov5q31L10v1120m120, SHAKE128 public-seed expansion (C suffix `5q31l10_shake`).
-    qruov_5q31l10_shake, C5Q31L10Shake
+    qruov_5q31l10_shake,
+    C5Q31L10Shake
 );
 qruov_set!(
     /// qruov5q7L10v1490m190, AES-128-CTR public-seed expansion (C suffix `5q7l10_aes`).
-    qruov_5q7l10_aes, C5Q7L10Aes
+    qruov_5q7l10_aes,
+    C5Q7L10Aes
 );
 qruov_set!(
     /// qruov5q7L10v1490m190, SHAKE128 public-seed expansion (C suffix `5q7l10_shake`).
-    qruov_5q7l10_shake, C5Q7L10Shake
+    qruov_5q7l10_shake,
+    C5Q7L10Shake
 );

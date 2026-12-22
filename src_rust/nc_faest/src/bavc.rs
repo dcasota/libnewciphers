@@ -66,7 +66,15 @@ fn compute_uhash(iv: &[u8], lambda: usize) -> Vec<u8> {
 }
 
 /// LeafCommit for FAEST (`uhash` given) and FAEST-EM (`uhash` empty).
-fn leaf_commit(sd: &mut [u8], com: &mut [u8], key: &[u8], iv: &[u8], tweak: u32, uhash: &[u8], p: &Params) {
+fn leaf_commit(
+    sd: &mut [u8],
+    com: &mut [u8],
+    key: &[u8],
+    iv: &[u8],
+    tweak: u32,
+    uhash: &[u8],
+    p: &Params,
+) {
     let lb = p.lambda_bytes();
     if p.is_em() {
         sd.copy_from_slice(key);
@@ -93,10 +101,19 @@ pub(crate) fn commit(p: &Params, root_key: &[u8], iv: &[u8]) -> Bavc {
     nodes[..lb].copy_from_slice(root_key);
     for alpha in 0..l - 1 {
         let (head, tail) = nodes.split_at_mut((2 * alpha + 1) * lb);
-        prg(&head[alpha * lb..(alpha + 1) * lb], iv, alpha as u32, &mut tail[..2 * lb]);
+        prg(
+            &head[alpha * lb..(alpha + 1) * lb],
+            iv,
+            alpha as u32,
+            &mut tail[..2 * lb],
+        );
     }
 
-    let uhash = if p.is_em() { Vec::new() } else { compute_uhash(iv, lambda) };
+    let uhash = if p.is_em() {
+        Vec::new()
+    } else {
+        compute_uhash(iv, lambda)
+    };
     let mut h = vec![0u8; 2 * lb];
     let mut com = vec![0u8; l * cs];
     let mut sd = vec![0u8; l * lb];
@@ -185,7 +202,14 @@ pub(crate) fn open(decom_i: &mut [u8], vc: &Bavc, i_delta: &[u16], p: &Params) -
 }
 
 /// Rebuilds all tree nodes that the opening determines. `s` marks the hidden nodes.
-fn reconstruct_keys(s: &mut [u8], keys: &mut [u8], decom_i: &[u8], i_delta: &[u16], iv: &[u8], p: &Params) -> bool {
+fn reconstruct_keys(
+    s: &mut [u8],
+    keys: &mut [u8],
+    decom_i: &[u8],
+    i_delta: &[u16],
+    iv: &[u8],
+    p: &Params,
+) -> bool {
     let lb = p.lambda_bytes();
     let l = p.l;
     let tau = p.tau;
@@ -219,7 +243,12 @@ fn reconstruct_keys(s: &mut [u8], keys: &mut [u8], decom_i: &[u8], i_delta: &[u1
     for i in 0..l - 1 {
         if get_bit(s, i) == 0 {
             let (head, tail) = keys.split_at_mut((2 * i + 1) * lb);
-            prg(&head[i * lb..(i + 1) * lb], iv, i as u32, &mut tail[..2 * lb]);
+            prg(
+                &head[i * lb..(i + 1) * lb],
+                iv,
+                i as u32,
+                &mut tail[..2 * lb],
+            );
         }
     }
     true
@@ -227,7 +256,13 @@ fn reconstruct_keys(s: &mut [u8], keys: &mut [u8], decom_i: &[u8], i_delta: &[u1
 
 /// BAVC.Reconstruct (verifier, public data only): writes the commitment to `h` and returns
 /// the `L - tau` revealed leaf seeds, or `None` if the opening is malformed.
-pub(crate) fn reconstruct(h: &mut [u8], decom_i: &[u8], i_delta: &[u16], iv: &[u8], p: &Params) -> Option<Vec<u8>> {
+pub(crate) fn reconstruct(
+    h: &mut [u8],
+    decom_i: &[u8],
+    i_delta: &[u16],
+    iv: &[u8],
+    p: &Params,
+) -> Option<Vec<u8>> {
     let lambda = p.lambda;
     let lb = p.lambda_bytes();
     let l = p.l;
@@ -239,7 +274,11 @@ pub(crate) fn reconstruct(h: &mut [u8], decom_i: &[u8], i_delta: &[u16], iv: &[u
         return None;
     }
 
-    let uhash = if p.is_em() { Vec::new() } else { compute_uhash(iv, lambda) };
+    let uhash = if p.is_em() {
+        Vec::new()
+    } else {
+        compute_uhash(iv, lambda)
+    };
     let mut rec_s = vec![0u8; (l - p.tau) * lb];
     let mut h1_com_ctx = Xof::new(lambda);
     let mut offset = 0usize;

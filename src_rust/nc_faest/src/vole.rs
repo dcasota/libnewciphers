@@ -5,7 +5,9 @@ use crate::fields::{bf2_matrix_mul_tbl, bf2_poly_mul, bf2_poly_reduce, bit_word_
 use crate::params::{Params, MAX_TAU, N_MASK, N_MASK_BYTES};
 use crate::prg::prg;
 use crate::ro::h5;
-use crate::utils::{decode_all_chall_3, extract_bit_slice, insert_bit_slice, transpose_matrix, xor_into};
+use crate::utils::{
+    decode_all_chall_3, extract_bit_slice, insert_bit_slice, transpose_matrix, xor_into,
+};
 use nc_common::ct::memzero;
 
 const TWEAK_OFFSET: u32 = 0x8000_0000; // 2^31
@@ -38,7 +40,12 @@ fn convert_to_vole(
         prg(&sd[..lb], iv, tweak, &mut r[..outlen]);
     }
     for j in 1..num_instances {
-        prg(&sd[lb * j..lb * (j + 1)], iv, tweak, &mut r[j * outlen..(j + 1) * outlen]);
+        prg(
+            &sd[lb * j..lb * (j + 1)],
+            iv,
+            tweak,
+            &mut r[j * outlen..(j + 1) * outlen],
+        );
     }
 
     for b in v[..depth * outlen].iter_mut() {
@@ -72,7 +79,14 @@ fn convert_to_vole(
 }
 
 /// `acc(X) = sum_d (bits of column ell_m + d) X^d` reduced modulo the tree modulus.
-fn reduce_tree(columns: &[u8], stride: usize, ell_m: usize, idx: usize, deg: usize, modulus: &u64) -> u16 {
+fn reduce_tree(
+    columns: &[u8],
+    stride: usize,
+    ell_m: usize,
+    idx: usize,
+    deg: usize,
+    modulus: &u64,
+) -> u16 {
     let mut acc_value: u32 = 0;
     for d in 0..deg {
         let col = &columns[(ell_m + d) * stride..(ell_m + d + 1) * stride];
@@ -83,7 +97,13 @@ fn reduce_tree(columns: &[u8], stride: usize, ell_m: usize, idx: usize, deg: usi
         *a = (acc_value >> (8 * byte)) as u8;
     }
     let mut reduced_out = [0u8; ACC_BYTES];
-    bf2_poly_reduce(&mut reduced_out, &acc, deg * 2, std::slice::from_ref(modulus), deg + 1);
+    bf2_poly_reduce(
+        &mut reduced_out,
+        &acc,
+        deg * 2,
+        std::slice::from_ref(modulus),
+        deg + 1,
+    );
     extract_bit_slice(&reduced_out, 0, deg)
 }
 
@@ -175,7 +195,11 @@ pub(crate) fn vole_commit(
         );
     }
 
-    let mut out = VoleCommitment { bavc, u: Vec::new(), v_rows: vec![0u8; (ell + 2 * N_MASK) * lb] };
+    let mut out = VoleCommitment {
+        bavc,
+        u: Vec::new(),
+        v_rows: vec![0u8; (ell + 2 * N_MASK) * lb],
+    };
     let depth0 = max_node_depth(0, tau_1, k);
     let mut u_low = vec![0u8; N_MASK * lb];
     let mut r_tilde = vec![0u8; N_MASK * lmw_bytes];
@@ -190,16 +214,33 @@ pub(crate) fn vole_commit(
                 insert_bit_slice(
                     &mut u_low[m * lb..(m + 1) * lb],
                     bit_idx,
-                    extract_bit_slice(&ui[tt * ell_hat_bytes..(tt + 1) * ell_hat_bytes], ell_m, depth),
+                    extract_bit_slice(
+                        &ui[tt * ell_hat_bytes..(tt + 1) * ell_hat_bytes],
+                        ell_m,
+                        depth,
+                    ),
                     depth,
                 );
                 bit_idx += depth;
             }
 
             let mut first_prod = [0u8; 32];
-            bf2_matrix_mul_tbl(&mut first_prod, &u_low[m * lb..(m + 1) * lb], t.w_crt, lmw, lambda, t.w_crt_words);
+            bf2_matrix_mul_tbl(
+                &mut first_prod,
+                &u_low[m * lb..(m + 1) * lb],
+                t.w_crt,
+                lmw,
+                lambda,
+                t.w_crt_words,
+            );
             let mut second_prod = [0u8; 32];
-            bf2_poly_mul(&mut second_prod, &u_hi[m * w_grind_bytes..], w_grind, t.m_tree, lmw + 1);
+            bf2_poly_mul(
+                &mut second_prod,
+                &u_hi[m * w_grind_bytes..],
+                w_grind,
+                t.m_tree,
+                lmw + 1,
+            );
             for j in 0..lb {
                 u_bar[m * lb + j] = first_prod[j] ^ second_prod[j];
             }
@@ -210,9 +251,21 @@ pub(crate) fn vole_commit(
             let mut vi = 0usize;
             for tau_idx in 0..tau {
                 let deg = max_node_depth(tau_idx, tau_1, k);
-                let red = reduce_tree(&v_columns, lmw_bytes, ell_m, vi, deg, &t.tree_moduli[tau_idx]);
+                let red = reduce_tree(
+                    &v_columns,
+                    lmw_bytes,
+                    ell_m,
+                    vi,
+                    deg,
+                    &t.tree_moduli[tau_idx],
+                );
                 vi += deg;
-                insert_bit_slice(&mut r_tilde[m * lmw_bytes..(m + 1) * lmw_bytes], bit_idx, red, deg);
+                insert_bit_slice(
+                    &mut r_tilde[m * lmw_bytes..(m + 1) * lmw_bytes],
+                    bit_idx,
+                    red,
+                    deg,
+                );
                 bit_idx += deg;
             }
         }
@@ -222,7 +275,14 @@ pub(crate) fn vole_commit(
             for b in c_mult_m.iter_mut() {
                 *b = 0;
             }
-            bf2_matrix_mul_tbl(c_mult_m, &u_bar[m * lb..(m + 1) * lb], t.f, lambda, n_mult, t.f_words);
+            bf2_matrix_mul_tbl(
+                c_mult_m,
+                &u_bar[m * lb..(m + 1) * lb],
+                t.f,
+                lambda,
+                n_mult,
+                t.f_words,
+            );
         }
     }
 
@@ -263,10 +323,24 @@ pub(crate) fn vole_commit(
     memzero(&mut v);
 
     let mut gate_inputs = vec![0u8; N_MASK * n_mult_bytes];
-    transpose_matrix(&c_mult_diff, N_MASK_BYTES, &mut gate_inputs, n_mult_bytes, n_mult, N_MASK);
+    transpose_matrix(
+        &c_mult_diff,
+        N_MASK_BYTES,
+        &mut gate_inputs,
+        n_mult_bytes,
+        n_mult,
+        N_MASK,
+    );
     xor_into(&mut c_mult[..N_MASK * n_mult_bytes], &gate_inputs);
     gate_inputs.fill(0);
-    transpose_matrix(&v_tilde, N_MASK_BYTES, &mut gate_inputs, n_mult_bytes, n_mult, N_MASK);
+    transpose_matrix(
+        &v_tilde,
+        N_MASK_BYTES,
+        &mut gate_inputs,
+        n_mult_bytes,
+        n_mult,
+        N_MASK,
+    );
 
     {
         let (rows, bars) = out.v_rows.split_at_mut(ell * lb);
@@ -377,9 +451,11 @@ pub(crate) fn vole_reconstruct(
         let d_i = i_delta[i] as usize;
         for j in 0..n_i {
             if j < d_i {
-                sd[(j ^ d_i) * lb..(j ^ d_i) * lb + lb].copy_from_slice(&rec_s[sd_off + lb * j..sd_off + lb * (j + 1)]);
+                sd[(j ^ d_i) * lb..(j ^ d_i) * lb + lb]
+                    .copy_from_slice(&rec_s[sd_off + lb * j..sd_off + lb * (j + 1)]);
             } else if j > d_i {
-                sd[(j ^ d_i) * lb..(j ^ d_i) * lb + lb].copy_from_slice(&rec_s[sd_off + lb * (j - 1)..sd_off + lb * j]);
+                sd[(j ^ d_i) * lb..(j ^ d_i) * lb + lb]
+                    .copy_from_slice(&rec_s[sd_off + lb * (j - 1)..sd_off + lb * j]);
             }
         }
         let ki = convert_to_vole(iv, &sd, true, i, ellhat_bytes, None, &mut qtmp, p);
@@ -411,16 +487,35 @@ pub(crate) fn vole_reconstruct(
         let mut qi = 0usize;
         for tau_idx in 0..tau {
             let deg = max_node_depth(tau_idx, tau_1, k);
-            let red = reduce_tree(&q_columns, lmw_bytes, ell_m, qi, deg, &t.tree_moduli[tau_idx]);
+            let red = reduce_tree(
+                &q_columns,
+                lmw_bytes,
+                ell_m,
+                qi,
+                deg,
+                &t.tree_moduli[tau_idx],
+            );
             qi += deg;
-            insert_bit_slice(&mut r_tilde_prime[m * lmw_bytes..(m + 1) * lmw_bytes], bit_idx, red, deg);
+            insert_bit_slice(
+                &mut r_tilde_prime[m * lmw_bytes..(m + 1) * lmw_bytes],
+                bit_idx,
+                red,
+                deg,
+            );
             bit_idx += deg;
         }
     }
 
     let mut c_mult_by_e = vec![0u8; n_mult * N_MASK_BYTES];
     let mut q_tilde = vec![0u8; n_mult * N_MASK_BYTES];
-    transpose_matrix(c_mult, n_mult_bytes, &mut c_mult_by_e, N_MASK_BYTES, N_MASK, n_mult);
+    transpose_matrix(
+        c_mult,
+        n_mult_bytes,
+        &mut c_mult_by_e,
+        N_MASK_BYTES,
+        N_MASK,
+        n_mult,
+    );
     let mut l_e_prime = [0u8; 32];
     for e in 0..n_mult {
         l_e_prime[..lb].fill(0);
@@ -454,7 +549,14 @@ pub(crate) fn vole_reconstruct(
     drop(q);
 
     let mut gate_inputs = vec![0u8; N_MASK * n_mult_bytes];
-    transpose_matrix(&q_tilde, N_MASK_BYTES, &mut gate_inputs, n_mult_bytes, n_mult, N_MASK);
+    transpose_matrix(
+        &q_tilde,
+        N_MASK_BYTES,
+        &mut gate_inputs,
+        n_mult_bytes,
+        n_mult,
+        N_MASK,
+    );
 
     let mut q_rows = vec![0u8; (ell + N_MASK) * lb];
     let (rows, q_bar) = q_rows.split_at_mut(ell * lb);
@@ -493,5 +595,9 @@ pub(crate) fn vole_reconstruct(
         );
     }
 
-    Some(VoleReconstruction { hcom, q_rows, delta })
+    Some(VoleReconstruction {
+        hcom,
+        q_rows,
+        delta,
+    })
 }

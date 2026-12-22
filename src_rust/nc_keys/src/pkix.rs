@@ -127,7 +127,12 @@ pub fn spki_parse(der_in: &[u8]) -> Result<SpkiRaw<'_>, NcError> {
     if !r.at_end() {
         return Err(FORMAT);
     }
-    Ok(SpkiRaw { oid, params, key, unused_bits })
+    Ok(SpkiRaw {
+        oid,
+        params,
+        key,
+        unused_bits,
+    })
 }
 
 /// Encodes a public key as SubjectPublicKeyInfo (parameters absent, raw key in the BIT STRING).
@@ -204,7 +209,14 @@ pub fn pkcs8_parse(der_in: &[u8]) -> Result<Pkcs8Raw<'_>, NcError> {
     if (version == 1) != public_key.is_some() {
         return Err(FORMAT);
     }
-    Ok(Pkcs8Raw { version, oid, params, private_key, attributes, public_key })
+    Ok(Pkcs8Raw {
+        version,
+        oid,
+        params,
+        private_key,
+        attributes,
+        public_key,
+    })
 }
 
 /// Checks a key description; returns the table row, the OID and the size of the content of
@@ -310,7 +322,13 @@ pub fn pkcs8_decode(der_in: &[u8]) -> Result<PrivateKey<'_>, NcError> {
         public: raw.public_key,
         has_attributes: raw.attributes.is_some(),
     };
-    let len = |v: &[u8], n: usize| if v.len() == n { Ok(()) } else { Err(NcError::InvalidLength) };
+    let len = |v: &[u8], n: usize| {
+        if v.len() == n {
+            Ok(())
+        } else {
+            Err(NcError::InvalidLength)
+        }
+    };
     if a.sk_format == SkFormat::Raw {
         len(raw.private_key, a.sk_len)?;
         k.key = Some(raw.private_key);
@@ -371,7 +389,10 @@ fn raw_len_ok(a: &AlgInfo, is_private: bool, n: usize) -> bool {
 /// Usable for every algorithm; private keys of ML-KEM / ML-DSA may be the expanded key or the
 /// seed (the length tells which).
 pub fn raw_encode(alg: Alg, is_private: bool, key: &[u8]) -> Result<Secret, NcError> {
-    if key.is_empty() || key.len() as u64 > 0xffff_ffff || !raw_len_ok(alg.info(), is_private, key.len()) {
+    if key.is_empty()
+        || key.len() as u64 > 0xffff_ffff
+        || !raw_len_ok(alg.info(), is_private, key.len())
+    {
         return Err(NcError::InvalidLength);
     }
     let mut out = Vec::with_capacity(RAW_HEADERBYTES + key.len());
@@ -386,7 +407,11 @@ pub fn raw_encode(alg: Alg, is_private: bool, key: &[u8]) -> Result<Secret, NcEr
 
 /// Reads a raw container: `(algorithm, is_private, key)`.
 pub fn raw_decode(input: &[u8]) -> Result<(Alg, bool, &[u8]), NcError> {
-    if input.len() < RAW_HEADERBYTES || &input[..4] != RAW_MAGIC || input[4] != 1 || (input[5] != 1 && input[5] != 2) {
+    if input.len() < RAW_HEADERBYTES
+        || &input[..4] != RAW_MAGIC
+        || input[4] != 1
+        || (input[5] != 1 && input[5] != 2)
+    {
         return Err(FORMAT);
     }
     let is_private = input[5] == 2;

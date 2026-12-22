@@ -24,7 +24,9 @@ fn kat(rel: &str) -> String {
 
 fn unhex(s: &str) -> Vec<u8> {
     assert!(s.len() % 2 == 0, "odd hex");
-    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
 }
 
 type Record = HashMap<String, String>;
@@ -87,7 +89,10 @@ fn replay_rng(data: Vec<u8>) {
 #[test]
 fn kwp_cavp() {
     let (mut n_ok, mut n_fail) = (0, 0);
-    for (file, encrypt) in [("aead/KWP_AE_256.txt", true), ("aead/KWP_AD_256.txt", false)] {
+    for (file, encrypt) in [
+        ("aead/KWP_AE_256.txt", true),
+        ("aead/KWP_AD_256.txt", false),
+    ] {
         for r in records(&kat(file)) {
             if !r.contains_key("K") {
                 continue;
@@ -110,14 +115,25 @@ fn kwp_cavp() {
     let (kek, key) = ([1u8; 32], [2u8; 33]);
     let ct = env::kwp_wrap(&kek, &key).unwrap();
     assert_eq!(ct.len(), 48);
-    assert_eq!(env::kwp_wrap(&kek[..31], &key).unwrap_err(), NcError::InvalidLength);
-    assert_eq!(env::kwp_wrap(&kek, &[]).unwrap_err(), NcError::InvalidLength);
+    assert_eq!(
+        env::kwp_wrap(&kek[..31], &key).unwrap_err(),
+        NcError::InvalidLength
+    );
+    assert_eq!(
+        env::kwp_wrap(&kek, &[]).unwrap_err(),
+        NcError::InvalidLength
+    );
     assert_eq!(env::kwp_unwrap(&kek, &ct[..47]).unwrap_err(), FORMAT);
     assert_eq!(env::kwp_unwrap(&kek, &ct[..8]).unwrap_err(), FORMAT);
 }
 
 fn with_of(r: &Record) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
-    (hexf(r, "Kek"), hexf(r, "Sk"), hexf(r, "Psk"), hexf(r, "PskId"))
+    (
+        hexf(r, "Kek"),
+        hexf(r, "Sk"),
+        hexf(r, "Psk"),
+        hexf(r, "PskId"),
+    )
 }
 
 fn unwrap_with<'a>(s: &'a (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)) -> UnwrapWith<'a> {
@@ -141,26 +157,65 @@ fn vector_file() {
                 n_wrap += 1;
                 let secrets = with_of(r);
                 let with = unwrap_with(&secrets);
-                let (container, key, key_id, kek_id, pk) = (hexf(r, "Container"), hexf(r, "Key"), hexf(r, "KeyId"), hexf(r, "KekId"), hexf(r, "Pk"));
+                let (container, key, key_id, kek_id, pk) = (
+                    hexf(r, "Container"),
+                    hexf(r, "Key"),
+                    hexf(r, "KeyId"),
+                    hexf(r, "KekId"),
+                    hexf(r, "Pk"),
+                );
                 let method: u8 = r["Method"].parse().unwrap();
                 let suite = Suite {
                     kem: u16::from_str_radix(&r["Kem"], 16).unwrap(),
                     kdf: u16::from_str_radix(&r["Kdf"], 16).unwrap(),
                     aead: u16::from_str_radix(&r["Aead"], 16).unwrap(),
                 };
-                let meta = Meta { key_alg: u16::from_str_radix(&r["KeyAlg"], 16).unwrap(), key_form: r["KeyForm"].parse().unwrap(), key_id: &key_id };
+                let meta = Meta {
+                    key_alg: u16::from_str_radix(&r["KeyAlg"], 16).unwrap(),
+                    key_form: r["KeyForm"].parse().unwrap(),
+                    key_id: &key_id,
+                };
                 // (a) unwrap
                 let info = env::wrapped_parse(&container).unwrap();
-                assert_eq!((info.method, info.key_alg, info.key_form, info.key_id, info.kek_id), (method, meta.key_alg, meta.key_form, &key_id[..], &kek_id[..]), "{name}");
-                assert_eq!(info.suite, (method != env::METHOD_KWP).then_some(suite), "{name}");
-                let (k, info2) = env::unwrap(&with, &container).unwrap_or_else(|e| panic!("{name}: {e}"));
+                assert_eq!(
+                    (
+                        info.method,
+                        info.key_alg,
+                        info.key_form,
+                        info.key_id,
+                        info.kek_id
+                    ),
+                    (
+                        method,
+                        meta.key_alg,
+                        meta.key_form,
+                        &key_id[..],
+                        &kek_id[..]
+                    ),
+                    "{name}"
+                );
+                assert_eq!(
+                    info.suite,
+                    (method != env::METHOD_KWP).then_some(suite),
+                    "{name}"
+                );
+                let (k, info2) =
+                    env::unwrap(&with, &container).unwrap_or_else(|e| panic!("{name}: {e}"));
                 assert_eq!(k.as_bytes(), &key[..], "{name}");
                 assert_eq!(info2, info);
                 // (b) the same container from the same RNG output
                 let to = if method == env::METHOD_KWP {
-                    WrapTo::Kek { kek: &secrets.0, kek_id: &kek_id }
+                    WrapTo::Kek {
+                        kek: &secrets.0,
+                        kek_id: &kek_id,
+                    }
                 } else {
-                    WrapTo::Recipient { suite, pk: &pk, psk: with.psk, kek_id: &kek_id }
+                    WrapTo::Recipient {
+                        suite,
+                        pk: &pk,
+                        psk: with.psk,
+                        kek_id: &kek_id,
+                    }
                 };
                 replay_rng(hexf(r, "Rng"));
                 let again = env::wrap(&to, &meta, &key);
@@ -173,11 +228,25 @@ fn vector_file() {
                 assert!(pem::decode(pem::PRIVATE, &text).is_err());
                 // re-wrap to a fresh KEK
                 let kek2 = rng.bytes(32);
-                let to2 = WrapTo::Kek { kek: &kek2, kek_id: b"new-kek" };
+                let to2 = WrapTo::Kek {
+                    kek: &kek2,
+                    kek_id: b"new-kek",
+                };
                 let c2 = env::rewrap(&with, &to2, &container).unwrap();
-                let (k2, i2) = env::unwrap(&UnwrapWith { kek: Some(&kek2), ..Default::default() }, &c2).unwrap();
+                let (k2, i2) = env::unwrap(
+                    &UnwrapWith {
+                        kek: Some(&kek2),
+                        ..Default::default()
+                    },
+                    &c2,
+                )
+                .unwrap();
                 assert_eq!(k2.as_bytes(), &key[..], "{name}");
-                assert_eq!((i2.key_alg, i2.key_form, i2.key_id, i2.kek_id), (meta.key_alg, meta.key_form, &key_id[..], &b"new-kek"[..]), "{name}");
+                assert_eq!(
+                    (i2.key_alg, i2.key_form, i2.key_id, i2.kek_id),
+                    (meta.key_alg, meta.key_form, &key_id[..], &b"new-kek"[..]),
+                    "{name}"
+                );
                 wraps.insert(name.clone(), r.clone());
             }
             "negative" => {
@@ -189,15 +258,30 @@ fn vector_file() {
                     "unsupported" => NcError::Unsupported,
                     other => panic!("{other}"),
                 };
-                assert_eq!(env::unwrap(&unwrap_with(&secrets), &hexf(r, "Container")).err(), Some(want), "{name}");
+                assert_eq!(
+                    env::unwrap(&unwrap_with(&secrets), &hexf(r, "Container")).err(),
+                    Some(want),
+                    "{name}"
+                );
             }
             "derive" => {
                 n_der += 1;
                 let (m, p, id) = (hexf(r, "Master"), hexf(r, "Purpose"), hexf(r, "KeyId"));
-                let (epoch, outlen): (u64, usize) = (r["Epoch"].parse().unwrap(), r["OutLen"].parse().unwrap());
+                let (epoch, outlen): (u64, usize) =
+                    (r["Epoch"].parse().unwrap(), r["OutLen"].parse().unwrap());
                 let h = DeriveHash::from_id(r["Hash"].parse().unwrap()).unwrap();
-                assert_eq!(hierarchy::derive_info(&p, &id, epoch, outlen).unwrap(), hexf(r, "Info"), "{name}");
-                assert_eq!(hierarchy::derive(h, &m, &p, &id, epoch, outlen).unwrap().as_bytes(), &hexf(r, "Out")[..], "{name}");
+                assert_eq!(
+                    hierarchy::derive_info(&p, &id, epoch, outlen).unwrap(),
+                    hexf(r, "Info"),
+                    "{name}"
+                );
+                assert_eq!(
+                    hierarchy::derive(h, &m, &p, &id, epoch, outlen)
+                        .unwrap()
+                        .as_bytes(),
+                    &hexf(r, "Out")[..],
+                    "{name}"
+                );
             }
             other => panic!("{other}"),
         }
@@ -210,20 +294,72 @@ fn construction() {
     let mut rng = Rng(11);
     let (kek, key) = (rng.bytes(32), rng.bytes(32));
     // KWP container: header by hand, ct = AES-256-KWP(kek, SHA-384(header) || key)
-    let hdr: Vec<u8> = [&b"NCWK"[..], &[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 0, 0, 0, 0, 0, 0x58], b"id", b"kek"].concat();
-    let meta = Meta { key_alg: 0, key_form: env::FORM_OPAQUE, key_id: b"id" };
-    let c = env::wrap(&WrapTo::Kek { kek: &kek, kek_id: b"kek" }, &meta, &key).unwrap();
+    let hdr: Vec<u8> = [
+        &b"NCWK"[..],
+        &[
+            1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 0, 0, 0, 0, 0, 0x58,
+        ],
+        b"id",
+        b"kek",
+    ]
+    .concat();
+    let meta = Meta {
+        key_alg: 0,
+        key_form: env::FORM_OPAQUE,
+        key_id: b"id",
+    };
+    let c = env::wrap(
+        &WrapTo::Kek {
+            kek: &kek,
+            kek_id: b"kek",
+        },
+        &meta,
+        &key,
+    )
+    .unwrap();
     assert_eq!(&c[..29], &hdr[..]);
     let mut pt = nc_hash::hash_sha384(&hdr).to_vec();
     pt.extend_from_slice(&key);
-    assert_eq!(&c[29..], &nc_aead::aead_aes_kwp_wrap(&kek, &pt).unwrap()[..]);
+    assert_eq!(
+        &c[29..],
+        &nc_aead::aead_aes_kwp_wrap(&kek, &pt).unwrap()[..]
+    );
     // HPKE containers: the same octets as the HPKE context API with the same randomness
     // the named suites: the default is MLKEM1024-P384, and X-Wing keeps a name of its own
-    assert_eq!(env::SUITE_DEFAULT, Suite { kem: 0x0051, kdf: 0x0002, aead: 0x0002 });
+    assert_eq!(
+        env::SUITE_DEFAULT,
+        Suite {
+            kem: 0x0051,
+            kdf: 0x0002,
+            aead: 0x0002
+        }
+    );
     assert_eq!(env::SUITE_MLKEM1024_P384, env::SUITE_DEFAULT);
-    assert_eq!(env::SUITE_XWING, Suite { kem: 0x647a, kdf: 0x0002, aead: 0x0002 });
-    for suite in [env::SUITE_DEFAULT, env::SUITE_XWING, env::SUITE_MLKEM1024, env::SUITE_CLASSICAL_P384, env::SUITE_CLASSICAL_X25519,
-                  Suite { kem: 0x0041, kdf: 0x0011, aead: 0x0003 }, Suite { kem: 0x0051, kdf: 0x0003, aead: 0x0002 }] {
+    assert_eq!(
+        env::SUITE_XWING,
+        Suite {
+            kem: 0x647a,
+            kdf: 0x0002,
+            aead: 0x0002
+        }
+    );
+    for suite in [
+        env::SUITE_DEFAULT,
+        env::SUITE_XWING,
+        env::SUITE_MLKEM1024,
+        env::SUITE_CLASSICAL_P384,
+        env::SUITE_CLASSICAL_X25519,
+        Suite {
+            kem: 0x0041,
+            kdf: 0x0011,
+            aead: 0x0003,
+        },
+        Suite {
+            kem: 0x0051,
+            kdf: 0x0003,
+            aead: 0x0002,
+        },
+    ] {
         for psk_mode in [false, true] {
             let hs = nc_hpke::Suite::new(suite.kem, suite.kdf, suite.aead);
             let (pk, sk) = nc_hpke::generate_key_pair(suite.kem).unwrap();
@@ -231,7 +367,16 @@ fn construction() {
             let psk = rng.bytes(32);
             let p = psk_mode.then_some((&psk[..], &b"psk-1"[..]));
             replay_rng(ikm.clone());
-            let c = env::wrap(&WrapTo::Recipient { suite, pk: &pk, psk: p, kek_id: b"rcp" }, &meta, &key);
+            let c = env::wrap(
+                &WrapTo::Recipient {
+                    suite,
+                    pk: &pk,
+                    psk: p,
+                    kek_id: b"rcp",
+                },
+                &meta,
+                &key,
+            );
             nc_common::set_randombytes_try_hook(None);
             let c = c.unwrap();
             let nenc = nc_hpke::kem_nenc(suite.kem);
@@ -245,20 +390,60 @@ fn construction() {
             hdr.extend_from_slice(&[0, 0, 0, 48]);
             hdr.extend_from_slice(b"idrcp");
             assert_eq!(&c[..29], &hdr[..], "{suite:?}");
-            let (pskv, pskid): (&[u8], &[u8]) = if psk_mode { (&psk, b"psk-1") } else { (&[], &[]) };
-            let (enc, mut ctx) = nc_hpke::setup_sender_derand(&hs, if psk_mode { 1 } else { 0 }, &pk, &hdr, pskv, pskid, None, &ikm).unwrap();
+            let (pskv, pskid): (&[u8], &[u8]) = if psk_mode {
+                (&psk, b"psk-1")
+            } else {
+                (&[], &[])
+            };
+            let (enc, mut ctx) = nc_hpke::setup_sender_derand(
+                &hs,
+                if psk_mode { 1 } else { 0 },
+                &pk,
+                &hdr,
+                pskv,
+                pskid,
+                None,
+                &ikm,
+            )
+            .unwrap();
             let ct = ctx.seal(&hdr, &key).unwrap();
             assert_eq!(&c[29..29 + nenc], &enc[..], "{suite:?}");
             assert_eq!(&c[29 + nenc..], &ct[..], "{suite:?}");
-            let (k, info) = env::unwrap(&UnwrapWith { sk: Some(&sk), psk: p, ..Default::default() }, &c).unwrap();
+            let (k, info) = env::unwrap(
+                &UnwrapWith {
+                    sk: Some(&sk),
+                    psk: p,
+                    ..Default::default()
+                },
+                &c,
+            )
+            .unwrap();
             assert_eq!((k.as_bytes(), info.suite), (&key[..], Some(suite)));
         }
     }
     // key hierarchy: HKDF with info written by hand
-    let info: Vec<u8> = [&[24u8][..], b"newciphers key hierarchy", &[1, 0, 4], b"aead", &[0, 2], b"k1", &[0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 32]].concat();
+    let info: Vec<u8> = [
+        &[24u8][..],
+        b"newciphers key hierarchy",
+        &[1, 0, 4],
+        b"aead",
+        &[0, 2],
+        b"k1",
+        &[0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 32],
+    ]
+    .concat();
     assert_eq!(hierarchy::derive_info(b"aead", b"k1", 7, 32).unwrap(), info);
-    for (h, id) in [(DeriveHash::Sha256, nc_kdf::HashId::Sha256), (DeriveHash::Sha384, nc_kdf::HashId::Sha384), (DeriveHash::Sha512, nc_kdf::HashId::Sha512)] {
-        assert_eq!(hierarchy::derive(h, &key, b"aead", b"k1", 7, 32).unwrap().as_bytes(), &nc_kdf::kdf_hkdf(id, 32, &[], &key, &info).unwrap()[..]);
+    for (h, id) in [
+        (DeriveHash::Sha256, nc_kdf::HashId::Sha256),
+        (DeriveHash::Sha384, nc_kdf::HashId::Sha384),
+        (DeriveHash::Sha512, nc_kdf::HashId::Sha512),
+    ] {
+        assert_eq!(
+            hierarchy::derive(h, &key, b"aead", b"k1", 7, 32)
+                .unwrap()
+                .as_bytes(),
+            &nc_kdf::kdf_hkdf(id, 32, &[], &key, &info).unwrap()[..]
+        );
     }
     assert_eq!(DeriveHash::default(), DeriveHash::Sha384);
 }
@@ -273,14 +458,43 @@ fn default_suite_change() {
     let (xpk, xsk) = nc_hpke::generate_key_pair(xw.kem).unwrap();
     let (dpk, dsk) = nc_hpke::generate_key_pair(d.kem).unwrap();
     assert_ne!(xpk.len(), dpk.len());
-    let meta = Meta { key_alg: 0, key_form: env::FORM_OPAQUE, key_id: b"key-7" };
-    let with_x = UnwrapWith { sk: Some(&xsk), ..Default::default() };
-    let with_d = UnwrapWith { sk: Some(&dsk), ..Default::default() };
+    let meta = Meta {
+        key_alg: 0,
+        key_form: env::FORM_OPAQUE,
+        key_id: b"key-7",
+    };
+    let with_x = UnwrapWith {
+        sk: Some(&xsk),
+        ..Default::default()
+    };
+    let with_d = UnwrapWith {
+        sk: Some(&dsk),
+        ..Default::default()
+    };
     // a caller that relied on the default and holds an X-Wing recipient key: an error
-    let e = env::wrap(&WrapTo::Recipient { suite: env::SUITE_DEFAULT, pk: &xpk, psk: None, kek_id: b"" }, &meta, &key);
+    let e = env::wrap(
+        &WrapTo::Recipient {
+            suite: env::SUITE_DEFAULT,
+            pk: &xpk,
+            psk: None,
+            kek_id: b"",
+        },
+        &meta,
+        &key,
+    );
     assert_eq!(e.err(), Some(NcError::InvalidInput));
     // naming X-Wing explicitly works as before
-    let c = env::wrap(&WrapTo::Recipient { suite: env::SUITE_XWING, pk: &xpk, psk: None, kek_id: b"" }, &meta, &key).unwrap();
+    let c = env::wrap(
+        &WrapTo::Recipient {
+            suite: env::SUITE_XWING,
+            pk: &xpk,
+            psk: None,
+            kek_id: b"",
+        },
+        &meta,
+        &key,
+    )
+    .unwrap();
     assert_eq!(env::wrapped_parse(&c).unwrap().suite, Some(xw));
     // a container of the former default still unwraps: the suite comes from the header ...
     let (k, info) = env::unwrap(&with_x, &c).unwrap();
@@ -292,8 +506,21 @@ fn default_suite_change() {
     assert!(env::unwrap(&with_x, &m).is_err());
     assert!(env::unwrap(&with_d, &c).is_err());
     // re-wrapping moves it to the present default
-    let c2 = env::rewrap(&with_x, &WrapTo::Recipient { suite: d, pk: &dpk, psk: None, kek_id: b"" }, &c).unwrap();
-    assert_eq!(env::wrapped_parse(&c2).unwrap().suite, Some(env::SUITE_MLKEM1024_P384));
+    let c2 = env::rewrap(
+        &with_x,
+        &WrapTo::Recipient {
+            suite: d,
+            pk: &dpk,
+            psk: None,
+            kek_id: b"",
+        },
+        &c,
+    )
+    .unwrap();
+    assert_eq!(
+        env::wrapped_parse(&c2).unwrap().suite,
+        Some(env::SUITE_MLKEM1024_P384)
+    );
     assert_eq!(env::unwrap(&with_d, &c2).unwrap().0.as_bytes(), &key[..]);
 }
 
@@ -301,21 +528,57 @@ fn default_suite_change() {
 fn tamper_and_methods() {
     let mut rng = Rng(5);
     let x = env::SUITE_CLASSICAL_X25519;
-    let (kek, kek2, key, psk, psk2) = (rng.bytes(32), rng.bytes(32), rng.bytes(48), rng.bytes(32), rng.bytes(32));
+    let (kek, kek2, key, psk, psk2) = (
+        rng.bytes(32),
+        rng.bytes(32),
+        rng.bytes(48),
+        rng.bytes(32),
+        rng.bytes(32),
+    );
     let (pk, sk) = nc_hpke::generate_key_pair(x.kem).unwrap();
     let (_, sk2) = nc_hpke::generate_key_pair(x.kem).unwrap();
-    let meta = Meta { key_alg: 0, key_form: env::FORM_OPAQUE, key_id: b"key-7" };
+    let meta = Meta {
+        key_alg: 0,
+        key_form: env::FORM_OPAQUE,
+        key_id: b"key-7",
+    };
     let to = [
-        WrapTo::Kek { kek: &kek, kek_id: b"K" },
-        WrapTo::Recipient { suite: x, pk: &pk, psk: None, kek_id: b"R" },
-        WrapTo::Recipient { suite: x, pk: &pk, psk: Some((&psk, b"p")), kek_id: b"R" },
+        WrapTo::Kek {
+            kek: &kek,
+            kek_id: b"K",
+        },
+        WrapTo::Recipient {
+            suite: x,
+            pk: &pk,
+            psk: None,
+            kek_id: b"R",
+        },
+        WrapTo::Recipient {
+            suite: x,
+            pk: &pk,
+            psk: Some((&psk, b"p")),
+            kek_id: b"R",
+        },
     ];
     let with = [
-        UnwrapWith { kek: Some(&kek), ..Default::default() },
-        UnwrapWith { sk: Some(&sk), ..Default::default() },
-        UnwrapWith { sk: Some(&sk), psk: Some((&psk, b"p")), ..Default::default() },
+        UnwrapWith {
+            kek: Some(&kek),
+            ..Default::default()
+        },
+        UnwrapWith {
+            sk: Some(&sk),
+            ..Default::default()
+        },
+        UnwrapWith {
+            sk: Some(&sk),
+            psk: Some((&psk, b"p")),
+            ..Default::default()
+        },
     ];
-    let c: Vec<Vec<u8>> = to.iter().map(|t| env::wrap(t, &meta, &key).unwrap()).collect();
+    let c: Vec<Vec<u8>> = to
+        .iter()
+        .map(|t| env::wrap(t, &meta, &key).unwrap())
+        .collect();
     for v in 0..3 {
         assert_eq!(env::unwrap(&with[v], &c[v]).unwrap().0.as_bytes(), &key[..]);
         // every octet of the container, two bit positions each: never accepted
@@ -323,7 +586,9 @@ fn tamper_and_methods() {
             for bit in [0x01u8, 0x80] {
                 let mut m = c[v].clone();
                 m[i] ^= bit;
-                let e = env::unwrap(&with[v], &m).err().unwrap_or_else(|| panic!("accepted: method {v} octet {i}"));
+                let e = env::unwrap(&with[v], &m)
+                    .err()
+                    .unwrap_or_else(|| panic!("accepted: method {v} octet {i}"));
                 if i >= 24 {
                     assert_eq!(e, AUTH, "method {v} octet {i}");
                 }
@@ -338,18 +603,64 @@ fn tamper_and_methods() {
     }
     // wrong secrets
     let bad = [
-        (UnwrapWith { kek: Some(&kek2), ..Default::default() }, 0),
-        (UnwrapWith { sk: Some(&sk2), ..Default::default() }, 1),
-        (UnwrapWith { sk: Some(&sk[..31]), ..Default::default() }, 1),
-        (UnwrapWith { sk: Some(&sk), psk: Some((&psk2, b"p")), ..Default::default() }, 2),
-        (UnwrapWith { sk: Some(&sk), psk: Some((&psk, b"q")), ..Default::default() }, 2),
+        (
+            UnwrapWith {
+                kek: Some(&kek2),
+                ..Default::default()
+            },
+            0,
+        ),
+        (
+            UnwrapWith {
+                sk: Some(&sk2),
+                ..Default::default()
+            },
+            1,
+        ),
+        (
+            UnwrapWith {
+                sk: Some(&sk[..31]),
+                ..Default::default()
+            },
+            1,
+        ),
+        (
+            UnwrapWith {
+                sk: Some(&sk),
+                psk: Some((&psk2, b"p")),
+                ..Default::default()
+            },
+            2,
+        ),
+        (
+            UnwrapWith {
+                sk: Some(&sk),
+                psk: Some((&psk, b"q")),
+                ..Default::default()
+            },
+            2,
+        ),
         // the container must be of the kind the caller holds keys for
         (with[1], 2),
         (with[2], 1),
         (with[0], 1),
         (with[1], 0),
-        (UnwrapWith { kek: Some(&kek), sk: Some(&sk), ..Default::default() }, 0),
-        (UnwrapWith { kek: Some(&kek), sk: Some(&sk), ..Default::default() }, 1),
+        (
+            UnwrapWith {
+                kek: Some(&kek),
+                sk: Some(&sk),
+                ..Default::default()
+            },
+            0,
+        ),
+        (
+            UnwrapWith {
+                kek: Some(&kek),
+                sk: Some(&sk),
+                ..Default::default()
+            },
+            1,
+        ),
         (UnwrapWith::default(), 0),
         (UnwrapWith::default(), 1),
     ];
@@ -365,42 +676,150 @@ fn tamper_and_methods() {
     assert_eq!(env::unwrap(&with[1], &m).err(), Some(AUTH));
     // substitution under the same key: header of one container, ciphertext of another
     let key2 = rng.bytes(48);
-    let meta2 = Meta { key_id: b"key-8", ..meta };
+    let meta2 = Meta {
+        key_id: b"key-8",
+        ..meta
+    };
     for v in 0..2 {
-        let (a, b) = (env::wrap(&to[v], &meta, &key).unwrap(), env::wrap(&to[v], &meta2, &key2).unwrap());
+        let (a, b) = (
+            env::wrap(&to[v], &meta, &key).unwrap(),
+            env::wrap(&to[v], &meta2, &key2).unwrap(),
+        );
         let m = [&a[..30], &b[30..]].concat();
         assert_eq!(env::unwrap(&with[v], &m).err(), Some(AUTH));
         assert_eq!(env::unwrap(&with[v], &b).unwrap().0.as_bytes(), &key2[..]);
     }
     // key forms: the wrapped octets must be what the header says
     let seed = rng.bytes(64);
-    let p8 = nc_keys::pkcs8_encode(&PrivateKey { alg: Alg::Mlkem768, form: Form::Seed, seed: Some(&seed), key: None, public: None, has_attributes: false }).unwrap();
+    let p8 = nc_keys::pkcs8_encode(&PrivateKey {
+        alg: Alg::Mlkem768,
+        form: Form::Seed,
+        seed: Some(&seed),
+        key: None,
+        public: None,
+        has_attributes: false,
+    })
+    .unwrap();
     let raw = nc_keys::raw_encode(Alg::Hqc1, true, &rng.bytes(32)).unwrap();
     let rawpub = nc_keys::raw_encode(Alg::X25519, false, &rng.bytes(32)).unwrap();
-    let m = |alg: u16, form: u8| Meta { key_alg: alg, key_form: form, key_id: b"" };
+    let m = |alg: u16, form: u8| Meta {
+        key_alg: alg,
+        key_form: form,
+        key_id: b"",
+    };
     let c8 = env::wrap(&to[0], &m(Alg::Mlkem768.id(), env::FORM_PKCS8), &p8).unwrap();
     let (k, info) = env::unwrap(&with[0], &c8).unwrap();
-    assert_eq!((k.as_bytes(), info.key_alg, info.key_form), (p8.as_bytes(), Alg::Mlkem768.id(), env::FORM_PKCS8));
-    assert_eq!(env::wrap(&to[0], &m(Alg::Mlkem1024.id(), env::FORM_PKCS8), &p8).unwrap_err(), FORMAT);
-    assert_eq!(env::wrap(&to[0], &m(Alg::Hqc1.id(), env::FORM_PKCS8), &p8).unwrap_err(), NcError::Unsupported);
+    assert_eq!(
+        (k.as_bytes(), info.key_alg, info.key_form),
+        (p8.as_bytes(), Alg::Mlkem768.id(), env::FORM_PKCS8)
+    );
+    assert_eq!(
+        env::wrap(&to[0], &m(Alg::Mlkem1024.id(), env::FORM_PKCS8), &p8).unwrap_err(),
+        FORMAT
+    );
+    assert_eq!(
+        env::wrap(&to[0], &m(Alg::Hqc1.id(), env::FORM_PKCS8), &p8).unwrap_err(),
+        NcError::Unsupported
+    );
     let cr = env::wrap(&to[1], &m(Alg::Hqc1.id(), env::FORM_RAW), &raw).unwrap();
-    assert_eq!(env::unwrap(&with[1], &cr).unwrap().0.as_bytes(), raw.as_bytes());
-    assert_eq!(env::wrap(&to[1], &m(Alg::Hqc3.id(), env::FORM_RAW), &raw).unwrap_err(), FORMAT);
-    assert_eq!(env::wrap(&to[1], &m(Alg::Hqc1.id(), env::FORM_RAW), &p8).unwrap_err(), FORMAT);
-    assert_eq!(env::wrap(&to[1], &m(0x7777, env::FORM_RAW), &raw).unwrap_err(), NcError::Unsupported);
-    assert_eq!(env::wrap(&to[1], &m(Alg::Mlkem768.id(), env::FORM_OPAQUE), &raw).unwrap_err(), FORMAT);
-    assert_eq!(env::wrap(&to[1], &m(Alg::Mlkem768.id(), 3), &raw).unwrap_err(), FORMAT);
-    assert_eq!(env::wrap(&to[1], &m(Alg::X25519.id(), env::FORM_RAW), &rawpub).unwrap_err(), FORMAT);
+    assert_eq!(
+        env::unwrap(&with[1], &cr).unwrap().0.as_bytes(),
+        raw.as_bytes()
+    );
+    assert_eq!(
+        env::wrap(&to[1], &m(Alg::Hqc3.id(), env::FORM_RAW), &raw).unwrap_err(),
+        FORMAT
+    );
+    assert_eq!(
+        env::wrap(&to[1], &m(Alg::Hqc1.id(), env::FORM_RAW), &p8).unwrap_err(),
+        FORMAT
+    );
+    assert_eq!(
+        env::wrap(&to[1], &m(0x7777, env::FORM_RAW), &raw).unwrap_err(),
+        NcError::Unsupported
+    );
+    assert_eq!(
+        env::wrap(&to[1], &m(Alg::Mlkem768.id(), env::FORM_OPAQUE), &raw).unwrap_err(),
+        FORMAT
+    );
+    assert_eq!(
+        env::wrap(&to[1], &m(Alg::Mlkem768.id(), 3), &raw).unwrap_err(),
+        FORMAT
+    );
+    assert_eq!(
+        env::wrap(&to[1], &m(Alg::X25519.id(), env::FORM_RAW), &rawpub).unwrap_err(),
+        FORMAT
+    );
     // arguments
-    assert_eq!(env::wrap(&to[1], &meta, &[]).unwrap_err(), NcError::InvalidLength);
-    assert_eq!(env::wrap(&WrapTo::Kek { kek: &kek[..31], kek_id: b"" }, &meta, &key).unwrap_err(), NcError::InvalidLength);
-    assert_eq!(env::wrap(&WrapTo::Kek { kek: &kek, kek_id: &[0u8; 256] }, &meta, &key).unwrap_err(), NcError::InvalidLength);
-    assert_eq!(env::wrap(&to[0], &Meta { key_id: &[0u8; 256], ..meta }, &key).unwrap_err(), NcError::InvalidLength);
-    let r = |suite: Suite, pk: &'static [u8]| WrapTo::Recipient { suite, pk, psk: None, kek_id: b"" };
-    assert_eq!(env::wrap(&r(Suite { aead: 0xffff, ..x }, &[0; 32]), &meta, &key).unwrap_err(), NcError::Unsupported);
-    assert_eq!(env::wrap(&r(Suite { kem: 0x0021, ..x }, &[0; 32]), &meta, &key).unwrap_err(), NcError::Unsupported);
+    assert_eq!(
+        env::wrap(&to[1], &meta, &[]).unwrap_err(),
+        NcError::InvalidLength
+    );
+    assert_eq!(
+        env::wrap(
+            &WrapTo::Kek {
+                kek: &kek[..31],
+                kek_id: b""
+            },
+            &meta,
+            &key
+        )
+        .unwrap_err(),
+        NcError::InvalidLength
+    );
+    assert_eq!(
+        env::wrap(
+            &WrapTo::Kek {
+                kek: &kek,
+                kek_id: &[0u8; 256]
+            },
+            &meta,
+            &key
+        )
+        .unwrap_err(),
+        NcError::InvalidLength
+    );
+    assert_eq!(
+        env::wrap(
+            &to[0],
+            &Meta {
+                key_id: &[0u8; 256],
+                ..meta
+            },
+            &key
+        )
+        .unwrap_err(),
+        NcError::InvalidLength
+    );
+    let r = |suite: Suite, pk: &'static [u8]| WrapTo::Recipient {
+        suite,
+        pk,
+        psk: None,
+        kek_id: b"",
+    };
+    assert_eq!(
+        env::wrap(&r(Suite { aead: 0xffff, ..x }, &[0; 32]), &meta, &key).unwrap_err(),
+        NcError::Unsupported
+    );
+    assert_eq!(
+        env::wrap(&r(Suite { kem: 0x0021, ..x }, &[0; 32]), &meta, &key).unwrap_err(),
+        NcError::Unsupported
+    );
     assert_eq!(env::wrap(&r(x, &[0; 31]), &meta, &key).unwrap_err(), FORMAT);
-    assert_eq!(env::wrap(&WrapTo::Recipient { suite: x, pk: &pk, psk: Some((&psk[..31], b"p")), kek_id: b"" }, &meta, &key).unwrap_err(), FORMAT);
+    assert_eq!(
+        env::wrap(
+            &WrapTo::Recipient {
+                suite: x,
+                pk: &pk,
+                psk: Some((&psk[..31], b"p")),
+                kek_id: b""
+            },
+            &meta,
+            &key
+        )
+        .unwrap_err(),
+        FORMAT
+    );
     // RNG failure is passed on
     nc_common::set_randombytes_try_hook(Some(Box::new(|_| Err(NcError::Rng))));
     let e = env::wrap(&to[1], &meta, &key);
@@ -415,36 +834,81 @@ fn rewrap_all_pairs() {
     let (kek_a, kek_b, key, psk) = (rng.bytes(32), rng.bytes(32), rng.bytes(61), rng.bytes(32));
     let (pk_x, sk_x) = nc_hpke::generate_key_pair(x.kem).unwrap();
     let (pk_m, sk_m) = nc_hpke::generate_key_pair(m1024.kem).unwrap();
-    let meta = Meta { key_alg: 0, key_form: env::FORM_OPAQUE, key_id: b"the-key" };
+    let meta = Meta {
+        key_alg: 0,
+        key_form: env::FORM_OPAQUE,
+        key_id: b"the-key",
+    };
     let to = [
-        WrapTo::Kek { kek: &kek_a, kek_id: b"kek-A" },
-        WrapTo::Kek { kek: &kek_b, kek_id: b"kek-B" },
-        WrapTo::Recipient { suite: x, pk: &pk_x, psk: None, kek_id: b"" },
-        WrapTo::Recipient { suite: m1024, pk: &pk_m, psk: Some((&psk, b"id")), kek_id: b"rcp-D" },
+        WrapTo::Kek {
+            kek: &kek_a,
+            kek_id: b"kek-A",
+        },
+        WrapTo::Kek {
+            kek: &kek_b,
+            kek_id: b"kek-B",
+        },
+        WrapTo::Recipient {
+            suite: x,
+            pk: &pk_x,
+            psk: None,
+            kek_id: b"",
+        },
+        WrapTo::Recipient {
+            suite: m1024,
+            pk: &pk_m,
+            psk: Some((&psk, b"id")),
+            kek_id: b"rcp-D",
+        },
     ];
     let ids: [&[u8]; 4] = [b"kek-A", b"kek-B", b"", b"rcp-D"];
     let with = [
-        UnwrapWith { kek: Some(&kek_a), ..Default::default() },
-        UnwrapWith { kek: Some(&kek_b), ..Default::default() },
-        UnwrapWith { sk: Some(&sk_x), ..Default::default() },
-        UnwrapWith { sk: Some(&sk_m), psk: Some((&psk, b"id")), ..Default::default() },
+        UnwrapWith {
+            kek: Some(&kek_a),
+            ..Default::default()
+        },
+        UnwrapWith {
+            kek: Some(&kek_b),
+            ..Default::default()
+        },
+        UnwrapWith {
+            sk: Some(&sk_x),
+            ..Default::default()
+        },
+        UnwrapWith {
+            sk: Some(&sk_m),
+            psk: Some((&psk, b"id")),
+            ..Default::default()
+        },
     ];
-    let c: Vec<Vec<u8>> = to.iter().map(|t| env::wrap(t, &meta, &key).unwrap()).collect();
+    let c: Vec<Vec<u8>> = to
+        .iter()
+        .map(|t| env::wrap(t, &meta, &key).unwrap())
+        .collect();
     for a in 0..4 {
         for b in 0..4 {
             let out = env::rewrap(&with[a], &to[b], &c[a]).unwrap();
             let (k, info) = env::unwrap(&with[b], &out).unwrap();
             assert_eq!(k.as_bytes(), &key[..]);
-            assert_eq!((info.key_id, info.kek_id, info.key_alg, info.key_form), (&b"the-key"[..], ids[b], 0, env::FORM_OPAQUE));
+            assert_eq!(
+                (info.key_id, info.kek_id, info.key_alg, info.key_form),
+                (&b"the-key"[..], ids[b], 0, env::FORM_OPAQUE)
+            );
             assert!(!out.windows(24).any(|w| w == &key[20..44]));
             if a != b {
                 assert_eq!(env::unwrap(&with[a], &out).err(), Some(AUTH));
             }
-            assert_eq!(env::rewrap(&with[(a + 1) % 4], &to[b], &c[a]).unwrap_err(), AUTH);
+            assert_eq!(
+                env::rewrap(&with[(a + 1) % 4], &to[b], &c[a]).unwrap_err(),
+                AUTH
+            );
             let mut m = c[a].clone();
             *m.last_mut().unwrap() ^= 1;
             assert_eq!(env::rewrap(&with[a], &to[b], &m).unwrap_err(), AUTH);
-            assert_eq!(env::rewrap(&with[a], &to[b], &c[a][..c[a].len() - 1]).unwrap_err(), FORMAT);
+            assert_eq!(
+                env::rewrap(&with[a], &to[b], &c[a][..c[a].len() - 1]).unwrap_err(),
+                FORMAT
+            );
         }
     }
 }
@@ -452,7 +916,9 @@ fn rewrap_all_pairs() {
 #[test]
 fn hierarchy_properties() {
     let master = [7u8; 64];
-    let d = |h, m: &[u8], p: &[u8], id: &[u8], e, n| hierarchy::derive(h, m, p, id, e, n).map(|s| s.to_vec());
+    let d = |h, m: &[u8], p: &[u8], id: &[u8], e, n| {
+        hierarchy::derive(h, m, p, id, e, n).map(|s| s.to_vec())
+    };
     let s = DeriveHash::Sha384;
     let outs = [
         d(s, &master[..32], b"purpose", b"id", 0, 32).unwrap(),
@@ -471,8 +937,25 @@ fn hierarchy_properties() {
             assert_ne!(outs[i], outs[j], "{i} {j}");
         }
     }
-    assert_eq!(d(DeriveHash::Sha256, &master, b"p", b"", 0, 255 * 32).unwrap().len(), 255 * 32);
-    assert_eq!(d(DeriveHash::Sha512, &master, b"p", &[b'x'; 255], u64::MAX, 255 * 64).unwrap().len(), 255 * 64);
+    assert_eq!(
+        d(DeriveHash::Sha256, &master, b"p", b"", 0, 255 * 32)
+            .unwrap()
+            .len(),
+        255 * 32
+    );
+    assert_eq!(
+        d(
+            DeriveHash::Sha512,
+            &master,
+            b"p",
+            &[b'x'; 255],
+            u64::MAX,
+            255 * 64
+        )
+        .unwrap()
+        .len(),
+        255 * 64
+    );
     for (m, p, id, n) in [
         (&master[..], &b"p"[..], &b""[..], 255 * 48 + 1),
         (&master[..31], b"p", b"", 32),
@@ -494,7 +977,10 @@ fn fuzz_parser() {
     const VALS: [u8; 10] = [0x00, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x80, 0xff, 0x41, 0x20];
     let mut rng = Rng(0x9e3779b97f4a7c15);
     let (mut n_in, mut n_parsed, mut n_ok) = (0u64, 0u64, 0u64);
-    for r in records(&kat("keys/envelope/vectors.txt")).iter().filter(|r| r["Kind"] == "wrap") {
+    for r in records(&kat("keys/envelope/vectors.txt"))
+        .iter()
+        .filter(|r| r["Kind"] == "wrap")
+    {
         let (c, key) = (hexf(r, "Container"), hexf(r, "Key"));
         if c.len() > 4000 {
             continue;
@@ -511,7 +997,11 @@ fn fuzz_parser() {
                     if m.len() < 2 {
                         break;
                     }
-                    let bound = if rng.below(3) != 0 { (hl + 8).min(m.len()) } else { m.len() };
+                    let bound = if rng.below(3) != 0 {
+                        (hl + 8).min(m.len())
+                    } else {
+                        m.len()
+                    };
                     let pos = rng.below(bound) % m.len();
                     match rng.below(5) {
                         0 => m[pos] = rng.next() as u8,
@@ -539,7 +1029,17 @@ fn fuzz_parser() {
         }
         for i in 0..2000 {
             let n = rng.below(80);
-            let q: Vec<u8> = (0..n).map(|j| if j < 6 && i & 1 == 1 { c[j] } else if i & 2 == 2 { VALS[rng.below(10)] } else { rng.next() as u8 }).collect();
+            let q: Vec<u8> = (0..n)
+                .map(|j| {
+                    if j < 6 && i & 1 == 1 {
+                        c[j]
+                    } else if i & 2 == 2 {
+                        VALS[rng.below(10)]
+                    } else {
+                        rng.next() as u8
+                    }
+                })
+                .collect();
             n_in += 1;
             assert!(env::unwrap(&with, &q).is_err());
         }

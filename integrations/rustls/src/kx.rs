@@ -102,7 +102,11 @@ impl fmt::Debug for Ecdh {
 impl SupportedKxGroup for Ecdh {
     fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
         let (pk, sk) = (self.keypair)().map_err(map_err)?;
-        Ok(Box::new(ActiveEcdh { group: *self, pk, sk }))
+        Ok(Box::new(ActiveEcdh {
+            group: *self,
+            pk,
+            sk,
+        }))
     }
 
     fn name(&self) -> NamedGroup {
@@ -221,7 +225,11 @@ impl SupportedKxGroup for Hybrid {
             memzero(&mut state);
             return Err(Error::General("nc_rustls: key exchange failed".into()));
         }
-        Ok(Box::new(ActiveHybrid { group: *self, share, state }))
+        Ok(Box::new(ActiveHybrid {
+            group: *self,
+            share,
+            state,
+        }))
     }
 
     fn start_and_complete(&self, client_share: &[u8]) -> Result<CompletedKeyExchange, Error> {
@@ -229,7 +237,11 @@ impl SupportedKxGroup for Hybrid {
             return Err(INVALID_KEY_SHARE);
         }
         let (server_share, ss) = (self.encaps)(client_share).map_err(map_err)?;
-        Ok(CompletedKeyExchange { group: self.name, pub_key: server_share, secret: SharedSecret::from(ss) })
+        Ok(CompletedKeyExchange {
+            group: self.name,
+            pub_key: server_share,
+            secret: SharedSecret::from(ss),
+        })
     }
 
     fn name(&self) -> NamedGroup {
@@ -265,12 +277,18 @@ impl ActiveKeyExchange for ActiveHybrid {
     /// The classical share inside the hybrid share, so that rustls can offer the classical
     /// group in the same ClientHello without a second key generation.
     fn hybrid_component(&self) -> Option<(NamedGroup, &[u8])> {
-        Some((self.group.classical, self.group.ec_part(&self.share, self.group.ec_share_len)))
+        Some((
+            self.group.classical,
+            self.group.ec_part(&self.share, self.group.ec_share_len),
+        ))
     }
 
     /// The server selected the classical group: plain ECDH with the classical half of the
     /// private state.
-    fn complete_hybrid_component(self: Box<Self>, peer_pub_key: &[u8]) -> Result<SharedSecret, Error> {
+    fn complete_hybrid_component(
+        self: Box<Self>,
+        peer_pub_key: &[u8],
+    ) -> Result<SharedSecret, Error> {
         if peer_pub_key.len() != self.group.ec_share_len {
             return Err(INVALID_KEY_SHARE);
         }
@@ -346,7 +364,8 @@ pub static SECP256R1MLKEM768: &dyn SupportedKxGroup = &SECP256R1MLKEM768_GROUP;
 pub static SECP384R1MLKEM1024: &dyn SupportedKxGroup = &SECP384R1MLKEM1024_GROUP;
 
 /// The three hybrid groups, strongest first (the same list as [`DEFAULT_KX_GROUPS`]).
-pub static HYBRID_KX_GROUPS: &[&dyn SupportedKxGroup] = &[SECP384R1MLKEM1024, X25519MLKEM768, SECP256R1MLKEM768];
+pub static HYBRID_KX_GROUPS: &[&dyn SupportedKxGroup] =
+    &[SECP384R1MLKEM1024, X25519MLKEM768, SECP256R1MLKEM768];
 
 /// The `kx_groups` of [`crate::provider`]: **the hybrid groups only, strongest first**:
 /// SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768. There is no classical-only key
@@ -381,7 +400,8 @@ pub static HYBRID_KX_GROUPS: &[&dyn SupportedKxGroup] = &[SECP384R1MLKEM1024, X2
 ///   never negotiate less than SecP384r1MLKEM1024 lists that group alone; a server that
 ///   wants it whenever the client offers it can choose its `ServerConfig` per ClientHello
 ///   with `rustls::server::Acceptor` (tested in `default_server_group_choice`).
-pub static DEFAULT_KX_GROUPS: &[&dyn SupportedKxGroup] = &[SECP384R1MLKEM1024, X25519MLKEM768, SECP256R1MLKEM768];
+pub static DEFAULT_KX_GROUPS: &[&dyn SupportedKxGroup] =
+    &[SECP384R1MLKEM1024, X25519MLKEM768, SECP256R1MLKEM768];
 
 /// All six groups, **opt-in**: the hybrid groups as in [`DEFAULT_KX_GROUPS`], then the
 /// classical ones, strongest first (secp384r1, X25519, secp256r1). Using this list allows a
@@ -398,5 +418,11 @@ pub static DEFAULT_KX_GROUPS: &[&dyn SupportedKxGroup] = &[SECP384R1MLKEM1024, X
 /// sends the same two hybrid key shares as with the default list and no classical share, so
 /// a classical-only server answers with a HelloRetryRequest (one more round trip). A rustls
 /// server never prefers a classical group while the client offers a hybrid one it has.
-pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] =
-    &[SECP384R1MLKEM1024, X25519MLKEM768, SECP256R1MLKEM768, SECP384R1, X25519, SECP256R1];
+pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] = &[
+    SECP384R1MLKEM1024,
+    X25519MLKEM768,
+    SECP256R1MLKEM768,
+    SECP384R1,
+    X25519,
+    SECP256R1,
+];

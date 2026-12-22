@@ -84,8 +84,9 @@ fn find_peaks(transform: &[i16; 128]) -> i32 {
         let pos_mask = ((t.wrapping_neg() as u32) >> 31).wrapping_neg() as i32;
         let absolute = (pos_mask & t) | (!pos_mask & t.wrapping_neg());
         // all ones if absolute > peak_abs_value, zero otherwise
-        let update_mask =
-            value_barrier_u32(((peak_abs_value.wrapping_sub(absolute) as u32) >> 31).wrapping_neg()) as i32;
+        let update_mask = value_barrier_u32(
+            ((peak_abs_value.wrapping_sub(absolute) as u32) >> 31).wrapping_neg(),
+        ) as i32;
         peak_value ^= update_mask & (peak_value ^ t);
         peak_pos ^= update_mask & (peak_pos ^ i as i32);
         peak_abs_value ^= update_mask & (peak_abs_value ^ absolute);

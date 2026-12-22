@@ -126,7 +126,14 @@ fn tweak_block(e: &Ext, out: &mut [u8], salt: &[u8; 32], tweak: u64) {
 /// `salt | tweak_i` and `salt | tweak_i + 1`. `out` receives `2 * lambda / 8` bytes per seed
 /// (the first `lambda / 8` bytes of each block). Used for the left/right children
 /// (tweak = index of the left child) and for the leaf commitments (tweak = 2 * leaf index).
-fn two_blocks_many(e: &Ext, out: &mut [u8], salt: &[u8; 32], seeds: &[u8], tweak: impl Fn(usize) -> u64, n: usize) {
+fn two_blocks_many(
+    e: &Ext,
+    out: &mut [u8],
+    salt: &[u8; 32],
+    seeds: &[u8],
+    tweak: impl Fn(usize) -> u64,
+    n: usize,
+) {
     let c = &e.cipher;
     let (bl, lb, rkb) = (c.block, e.lb, c.rk_bytes());
     let mut keys = vec![0u8; n * bl];
@@ -139,7 +146,12 @@ fn two_blocks_many(e: &Ext, out: &mut [u8], salt: &[u8; 32], seeds: &[u8], tweak
     for i in 0..n {
         let t = tweak(i);
         tweak_block(e, &mut blocks[2 * i * bl..(2 * i + 1) * bl], salt, t);
-        tweak_block(e, &mut blocks[(2 * i + 1) * bl..(2 * i + 2) * bl], salt, t + 1);
+        tweak_block(
+            e,
+            &mut blocks[(2 * i + 1) * bl..(2 * i + 2) * bl],
+            salt,
+            t + 1,
+        );
     }
     c.encrypt_many(&mut blocks, |b| &rks[(b / 2) * rkb..(b / 2 + 1) * rkb]);
     for i in 0..2 * n {
@@ -153,7 +165,12 @@ fn two_blocks_many(e: &Ext, out: &mut [u8], salt: &[u8; 32], seeds: &[u8], tweak
 /// Expands the whole tree in `seeds` (node `i` at `seeds[i * lb ..]`, root = node 1) in
 /// breadth-first order. `patch(seeds, next)` is called after each batch, when all nodes with
 /// index `< next` have been written.
-fn expand_tree(e: &Ext, ggm_salt: &[u8; 32], seeds: &mut [u8], mut patch: impl FnMut(&mut [u8], usize)) {
+fn expand_tree(
+    e: &Ext,
+    ggm_salt: &[u8; 32],
+    seeds: &mut [u8],
+    mut patch: impl FnMut(&mut [u8], usize),
+) {
     let lb = e.lb;
     let total_leaves = e.tau << e.kappa;
     let mut p = 1usize;
@@ -162,7 +179,14 @@ fn expand_tree(e: &Ext, ggm_salt: &[u8; 32], seeds: &mut [u8], mut patch: impl F
         let c = p.min(16).min(total_leaves - p);
         {
             let (parents, _) = seeds.split_at(2 * p * lb);
-            two_blocks_many(e, &mut children, ggm_salt, &parents[p * lb..(p + c) * lb], |i| 2 * (p + i) as u64, c);
+            two_blocks_many(
+                e,
+                &mut children,
+                ggm_salt,
+                &parents[p * lb..(p + c) * lb],
+                |i| 2 * (p + i) as u64,
+                c,
+            );
         }
         seeds[2 * p * lb..2 * (p + c) * lb].copy_from_slice(&children[..2 * c * lb]);
         p += c;
@@ -208,8 +232,10 @@ fn expand_leaves(
     for i in 0..n {
         let base = i * per * bl;
         commits[2 * i * lb..(2 * i + 1) * lb].copy_from_slice(&blocks[base..base + lb]);
-        commits[(2 * i + 1) * lb..(2 * i + 2) * lb].copy_from_slice(&blocks[base + bl..base + bl + lb]);
-        rs[i * e.lslice..(i + 1) * e.lslice].copy_from_slice(&blocks[base + 2 * bl..base + per * bl]);
+        commits[(2 * i + 1) * lb..(2 * i + 2) * lb]
+            .copy_from_slice(&blocks[base + bl..base + bl + lb]);
+        rs[i * e.lslice..(i + 1) * e.lslice]
+            .copy_from_slice(&blocks[base + 2 * bl..base + per * bl]);
     }
     memzero(&mut keys);
     memzero(&mut rks);
@@ -239,7 +265,11 @@ fn commits_hash(e: &Ext, xofs: &mut [Xof], global_salt: &[u8]) -> Vec<u8> {
 
 /// Prover: generates the mid-size VOLE pairs from the GGM tree.
 /// Returns (commitment hash, u: tau x lslice bytes, v: tau x kappa x lslice bytes).
-pub(crate) fn prover_generate(e: &Ext, global_salt: &[u8], root_seed: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+pub(crate) fn prover_generate(
+    e: &Ext,
+    global_salt: &[u8],
+    root_seed: &[u8],
+) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let (lb, tau, kappa, ls) = (e.lb, e.tau, e.kappa, e.lslice);
     let total_leaves = tau << kappa;
     let nleaves = 1usize << kappa;
@@ -265,11 +295,24 @@ pub(crate) fn prover_generate(e: &Ext, global_salt: &[u8], root_seed: &[u8]) -> 
     while done < total_leaves {
         let n = (total_leaves - done).min(LEAF_CHUNK);
         let first = total_leaves + done;
-        expand_leaves(e, &ggm_salt, &vole_salt, &seeds[first * lb..(first + n) * lb], first, n, &mut commits, &mut rs);
+        expand_leaves(
+            e,
+            &ggm_salt,
+            &vole_salt,
+            &seeds[first * lb..(first + n) * lb],
+            first,
+            n,
+            &mut commits,
+            &mut rs,
+        );
         for k in 0..n {
             let idx = done + k;
             let (l, i) = (idx / tau, idx % tau);
-            let loc = if l + 1 < nleaves { (l + 1).trailing_zeros() as usize } else { kappa - 1 };
+            let loc = if l + 1 < nleaves {
+                (l + 1).trailing_zeros() as usize
+            } else {
+                kappa - 1
+            };
             xofs[i].absorb(&commits[2 * k * lb..(2 * k + 2) * lb]);
             // u_i ^= r ; v_i[loc] ^= u_i
             xor_into(&mut u[i * ls..(i + 1) * ls], &rs[k * ls..(k + 1) * ls]);
@@ -320,7 +363,11 @@ pub(crate) fn open_sibling_path(
             node_actions[istart + 1] = HIDDEN_LEFT;
             istart += 2;
         } else {
-            node_actions[istart] = if first & 1 == 1 { HIDDEN_RIGHT_SIBLING_LEFT } else { HIDDEN_LEFT_SIBLING_RIGHT };
+            node_actions[istart] = if first & 1 == 1 {
+                HIDDEN_RIGHT_SIBLING_LEFT
+            } else {
+                HIDDEN_LEFT_SIBLING_RIGHT
+            };
             istart += 1;
         }
         node_indexes[iend] = first >> 1;
@@ -331,7 +378,11 @@ pub(crate) fn open_sibling_path(
         if first == 1 {
             break;
         }
-        node_actions[istart] = if first & 1 == 1 { HIDDEN_RIGHT_SIBLING_LEFT } else { HIDDEN_LEFT_SIBLING_RIGHT };
+        node_actions[istart] = if first & 1 == 1 {
+            HIDDEN_RIGHT_SIBLING_LEFT
+        } else {
+            HIDDEN_LEFT_SIBLING_RIGHT
+        };
         istart += 1;
         node_indexes[iend] = first >> 1;
         iend += 1;
@@ -374,7 +425,14 @@ pub(crate) fn open_sibling_path(
     for i in 0..tau {
         let j = tau - i - 1;
         let node = node_indexes[j] as u64;
-        two_blocks_many(e, &mut commits[i * 2 * lb..(i + 1) * 2 * lb], &ggm_salt, &seeds[j * lb..(j + 1) * lb], |_| node << 1, 1);
+        two_blocks_many(
+            e,
+            &mut commits[i * 2 * lb..(i + 1) * 2 * lb],
+            &ggm_salt,
+            &seeds[j * lb..(j + 1) * lb],
+            |_| node << 1,
+            1,
+        );
     }
     memzero(&mut seeds);
     memzero(&mut lr);
@@ -427,7 +485,8 @@ pub(crate) fn verifier_open(
     expand_tree(e, &ggm_salt, &mut seeds, |seeds, next| {
         while (sib[next_sib] as usize) < next {
             let node = sib[next_sib] as usize;
-            seeds[node * lb..(node + 1) * lb].copy_from_slice(&sibling_seeds[(next_sib - 1) * lb..next_sib * lb]);
+            seeds[node * lb..(node + 1) * lb]
+                .copy_from_slice(&sibling_seeds[(next_sib - 1) * lb..next_sib * lb]);
             next_sib -= 1;
         }
     });
@@ -447,11 +506,24 @@ pub(crate) fn verifier_open(
     while done < total_leaves {
         let n = (total_leaves - done).min(LEAF_CHUNK);
         let first = total_leaves + done;
-        expand_leaves(e, &ggm_salt, &vole_salt, &seeds[first * lb..(first + n) * lb], first, n, &mut commits, &mut rs);
+        expand_leaves(
+            e,
+            &ggm_salt,
+            &vole_salt,
+            &seeds[first * lb..(first + n) * lb],
+            first,
+            n,
+            &mut commits,
+            &mut rs,
+        );
         for k in 0..n {
             let idx = done + k;
             let (l, i) = (idx / tau, idx % tau);
-            let loc = if l + 1 < nleaves { (l + 1).trailing_zeros() as usize } else { kappa - 1 };
+            let loc = if l + 1 < nleaves {
+                (l + 1).trailing_zeros() as usize
+            } else {
+                kappa - 1
+            };
             let row = (i * kappa + loc) * ls;
             if next_hidden < tau && (first + k) as u32 == hidden[next_hidden] {
                 xofs[i].absorb(&hidden_commits[next_hidden * 2 * lb..(next_hidden + 1) * 2 * lb]);
@@ -585,7 +657,13 @@ pub(crate) struct ProofOfWork {
 
 impl ProofOfWork {
     pub fn new(e: &Ext, h_piop: &[u8]) -> Self {
-        let mut s = ProofOfWork { e: *e, h_piop: h_piop[..2 * e.lb].to_vec(), p: [[0; 32]; 2], rk: Vec::new(), mask_w: 0 };
+        let mut s = ProofOfWork {
+            e: *e,
+            h_piop: h_piop[..2 * e.lb].to_vec(),
+            p: [[0; 32]; 2],
+            rk: Vec::new(),
+            mask_w: 0,
+        };
         if e.p.cipher_pow {
             let bl = e.cipher.block;
             let mut buf = vec![0u8; 4 * bl]; // p0, p1, k0, k1
@@ -620,14 +698,18 @@ impl ProofOfWork {
                 c[k * bl..(k + 1) * bl].copy_from_slice(&self.p[k][..bl]);
             }
             let rk = &self.rk;
-            e.cipher.encrypt_many(&mut c[..2 * bl], |b| &rk[b * rkb..(b + 1) * rkb]);
+            e.cipher
+                .encrypt_many(&mut c[..2 * bl], |b| &rk[b * rkb..(b + 1) * rkb]);
             let c0 = u64::from_le_bytes(c[..8].try_into().unwrap());
             let c1 = u64::from_le_bytes(c[bl..bl + 8].try_into().unwrap());
             if (c0 ^ c1) & self.mask_w != 0 {
                 return None;
             }
             let mut d = vec![0u8; out_bytes];
-            e.hash(&[&[PROOFOW_H1_PREFIX], &self.h_piop, &ctr4, &c[..2 * bl]], &mut d);
+            e.hash(
+                &[&[PROOFOW_H1_PREFIX], &self.h_piop, &ctr4, &c[..2 * bl]],
+                &mut d,
+            );
             Some(d)
         } else {
             let w = e.p.proofow_w;

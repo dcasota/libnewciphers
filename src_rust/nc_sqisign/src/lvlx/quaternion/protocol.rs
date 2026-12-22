@@ -55,7 +55,8 @@ pub fn quat_response_element(
         ibz_sub(&mut bound, &c, &IBZ_CONST_ONE);
         ibz_set_bound(&mut bound, e + 1);
 
-        let _ok = quat_lattice_sample_from_ball(resp_quat, Some(&mut *norm), &prod, &bound, prng_domain);
+        let _ok =
+            quat_lattice_sample_from_ball(resp_quat, Some(&mut *norm), &prod, &bound, prng_domain);
         ibz_set_bound(norm, e + 1);
     }
 }

@@ -19,7 +19,10 @@ const HASHES: [(&str, HashId); 9] = [
 ];
 const DIGEST: [usize; 9] = [28, 32, 48, 64, 32, 28, 32, 48, 64];
 const BLOCK: [usize; 9] = [64, 64, 128, 128, 128, 144, 136, 104, 72];
-const XOFS: [(&str, HashId); 2] = [("SHAKE128", HashId::Shake128), ("SHAKE256", HashId::Shake256)];
+const XOFS: [(&str, HashId); 2] = [
+    ("SHAKE128", HashId::Shake128),
+    ("SHAKE256", HashId::Shake256),
+];
 
 /// The typed one-shot function of each identifier (so that both API levels are exercised).
 fn typed(id: HashId, m: &[u8]) -> Vec<u8> {
@@ -50,7 +53,11 @@ fn typed_xof(id: HashId, outlen: usize, m: &[u8]) -> Vec<u8> {
 /// "Name = value" lines of a CAVP file; bracketed headers "[Name = value]" are returned the
 /// same way. Comments, blank lines and headers without '=' are skipped.
 fn fields(name: &str) -> Vec<(String, String)> {
-    let path = format!("{}/../../tests/kat/hash/{}", env!("CARGO_MANIFEST_DIR"), name);
+    let path = format!(
+        "{}/../../tests/kat/hash/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        name
+    );
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot open {path}: {e}"));
     let mut out = Vec::new();
     for line in text.lines() {
@@ -72,7 +79,12 @@ fn inc_hash(id: HashId, m: &[u8], step: usize) -> Vec<u8> {
     let mut h = Hash::new(id);
     let mut off = 0;
     while off < m.len() {
-        let n = if step == 0 { 1 + (off * 7 + 3) % 61 } else { step }.min(m.len() - off);
+        let n = if step == 0 {
+            1 + (off * 7 + 3) % 61
+        } else {
+            step
+        }
+        .min(m.len() - off);
         h.update(&m[off..off + n]).unwrap();
         off += n;
     }
@@ -116,12 +128,20 @@ fn run_msg_file(name: &str, id: HashId, dlen: usize, expect: usize) {
                 let md = hex::decode(&v);
                 assert_eq!(md.len(), dlen, "{name}: digest length");
                 assert_eq!(typed(id, &msg), md, "{name} vector {n}: typed one-shot");
-                assert_eq!(hash_digest(id, &msg).unwrap(), md, "{name} vector {n}: by id");
+                assert_eq!(
+                    hash_digest(id, &msg).unwrap(),
+                    md,
+                    "{name} vector {n}: by id"
+                );
                 let mut buf = [0u8; HASH_MAX_BYTES];
                 assert_eq!(hash_digest_into(id, &mut buf, &msg).unwrap(), dlen);
                 assert_eq!(&buf[..dlen], &md[..], "{name} vector {n}: into");
                 assert_eq!(inc_hash(id, &msg, 0), md, "{name} vector {n}: incremental");
-                assert_eq!(inc_hash(id, &msg, 1 + n % 200), md, "{name} vector {n}: incremental");
+                assert_eq!(
+                    inc_hash(id, &msg, 1 + n % 200),
+                    md,
+                    "{name} vector {n}: incremental"
+                );
             }
             _ => {}
         }
@@ -197,9 +217,21 @@ fn run_shake_file(name: &str, id: HashId, expect: usize) {
                 n += 1;
                 let want = hex::decode(&v);
                 assert_eq!(want.len() * 8, outbits, "{name}: Outputlen");
-                assert_eq!(typed_xof(id, want.len(), &msg), want, "{name} vector {n}: typed");
-                assert_eq!(hash_xof(id, want.len(), &msg).unwrap(), want, "{name} vector {n}: by id");
-                assert_eq!(inc_xof(id, want.len(), &msg, n), want, "{name} vector {n}: incremental");
+                assert_eq!(
+                    typed_xof(id, want.len(), &msg),
+                    want,
+                    "{name} vector {n}: typed"
+                );
+                assert_eq!(
+                    hash_xof(id, want.len(), &msg).unwrap(),
+                    want,
+                    "{name} vector {n}: by id"
+                );
+                assert_eq!(
+                    inc_xof(id, want.len(), &msg, n),
+                    want,
+                    "{name} vector {n}: incremental"
+                );
             }
             _ => {}
         }
@@ -271,12 +303,20 @@ fn million_a() {
         if k == "Alg" {
             alg = v;
         } else if k == "MD" {
-            let (i, (_, id)) = HASHES.iter().enumerate().find(|(_, (name, _))| *name == alg).expect("known name");
+            let (i, (_, id)) = HASHES
+                .iter()
+                .enumerate()
+                .find(|(_, (name, _))| *name == alg)
+                .expect("known name");
             let want = hex::decode(&v);
             assert_eq!(want.len(), DIGEST[i]);
             assert_eq!(typed(*id, &big), want, "million a: {alg} one-shot");
             assert_eq!(inc_hash(*id, &big, 0), want, "million a: {alg} incremental");
-            assert_eq!(inc_hash(*id, &big, 1000), want, "million a: {alg} incremental (1000)");
+            assert_eq!(
+                inc_hash(*id, &big, 1000),
+                want,
+                "million a: {alg} incremental (1000)"
+            );
             n += 1;
         }
     }
@@ -286,17 +326,23 @@ fn million_a() {
 #[test]
 fn incremental_equals_one_shot_at_block_boundaries() {
     const STEPS: [usize; 34] = [
-        1, 2, 3, 5, 7, 8, 9, 16, 31, 32, 33, 63, 64, 65, 71, 72, 73, 103, 104, 105, 127, 128, 129, 135, 136, 137,
-        143, 144, 145, 167, 168, 169, 200, 257,
+        1, 2, 3, 5, 7, 8, 9, 16, 31, 32, 33, 63, 64, 65, 71, 72, 73, 103, 104, 105, 127, 128, 129,
+        135, 136, 137, 143, 144, 145, 167, 168, 169, 200, 257,
     ];
-    let big: Vec<u8> = (0..600usize).map(|i| (i * 131 + (i >> 8) * 7 + 5) as u8).collect();
+    let big: Vec<u8> = (0..600usize)
+        .map(|i| (i * 131 + (i >> 8) * 7 + 5) as u8)
+        .collect();
     for (i, (name, id)) in HASHES.iter().enumerate() {
         let blk = BLOCK[i];
         for n in 0..=3usize {
             for len in (n * blk).saturating_sub(20)..=n * blk + 20 {
                 let a = typed(*id, &big[..len]);
                 for s in STEPS {
-                    assert_eq!(inc_hash(*id, &big[..len], s), a, "{name} len {len} step {s}");
+                    assert_eq!(
+                        inc_hash(*id, &big[..len], s),
+                        a,
+                        "{name} len {len} step {s}"
+                    );
                 }
             }
         }
@@ -307,9 +353,17 @@ fn incremental_equals_one_shot_at_block_boundaries() {
             for len in (n * blk).saturating_sub(9)..=n * blk + 9 {
                 let a = typed_xof(id, 700, &big[..len]);
                 for s in 0..40 {
-                    assert_eq!(inc_xof(id, 700, &big[..len], s), a, "{name} len {len} step {s}");
+                    assert_eq!(
+                        inc_xof(id, 700, &big[..len], s),
+                        a,
+                        "{name} len {len} step {s}"
+                    );
                 }
-                assert_eq!(typed_xof(id, blk + 1, &big[..len]), a[..blk + 1], "{name}: prefix");
+                assert_eq!(
+                    typed_xof(id, blk + 1, &big[..len]),
+                    a[..blk + 1],
+                    "{name}: prefix"
+                );
             }
         }
     }
@@ -326,8 +380,14 @@ fn lookups_and_identifiers() {
         assert_eq!(HashId::from_u32(i as u32 + 1), Some(*id));
         assert_eq!(*id as u32, i as u32 + 1);
     }
-    assert_eq!((HashId::Shake128.digest_len(), HashId::Shake128.block_len()), (0, 168));
-    assert_eq!((HashId::Shake256.digest_len(), HashId::Shake256.block_len()), (0, 136));
+    assert_eq!(
+        (HashId::Shake128.digest_len(), HashId::Shake128.block_len()),
+        (0, 168)
+    );
+    assert_eq!(
+        (HashId::Shake256.digest_len(), HashId::Shake256.block_len()),
+        (0, 136)
+    );
     assert!(HashId::Shake128.is_xof() && HashId::Shake256.is_xof());
     assert_eq!(HashId::from_u32(10), Some(HashId::Shake128));
     assert_eq!(HashId::from_u32(11), Some(HashId::Shake256));
@@ -335,10 +395,24 @@ fn lookups_and_identifiers() {
     assert_eq!(HashId::from_u32(12), None);
     assert_eq!(HashId::ALL.len(), 11);
     assert_eq!(
-        (HASH_SHA224_BYTES, HASH_SHA256_BYTES, HASH_SHA384_BYTES, HASH_SHA512_BYTES, HASH_SHA512_256_BYTES),
+        (
+            HASH_SHA224_BYTES,
+            HASH_SHA256_BYTES,
+            HASH_SHA384_BYTES,
+            HASH_SHA512_BYTES,
+            HASH_SHA512_256_BYTES
+        ),
         (28, 32, 48, 64, 32)
     );
-    assert_eq!((HASH_SHA3_224_BYTES, HASH_SHA3_256_BYTES, HASH_SHA3_384_BYTES, HASH_SHA3_512_BYTES), (28, 32, 48, 64));
+    assert_eq!(
+        (
+            HASH_SHA3_224_BYTES,
+            HASH_SHA3_256_BYTES,
+            HASH_SHA3_384_BYTES,
+            HASH_SHA3_512_BYTES
+        ),
+        (28, 32, 48, 64)
+    );
 }
 
 #[test]
@@ -346,11 +420,23 @@ fn state_machine_and_errors() {
     let buf: Vec<u8> = (0..300usize).map(|i| (i + 1) as u8).collect();
 
     // wrong kind of identifier
-    assert_eq!(hash_digest(HashId::Shake128, &buf), Err(NcError::Unsupported));
-    assert_eq!(hash_xof(HashId::Sha256, 32, &buf), Err(NcError::Unsupported));
+    assert_eq!(
+        hash_digest(HashId::Shake128, &buf),
+        Err(NcError::Unsupported)
+    );
+    assert_eq!(
+        hash_xof(HashId::Sha256, 32, &buf),
+        Err(NcError::Unsupported)
+    );
     let mut small = [0u8; 31];
-    assert_eq!(hash_digest_into(HashId::Sha256, &mut small, &buf), Err(NcError::InvalidLength));
-    assert_eq!(hash_xof(HashId::Shake256, 0, &buf).unwrap(), Vec::<u8>::new());
+    assert_eq!(
+        hash_digest_into(HashId::Sha256, &mut small, &buf),
+        Err(NcError::InvalidLength)
+    );
+    assert_eq!(
+        hash_xof(HashId::Shake256, 0, &buf).unwrap(),
+        Vec::<u8>::new()
+    );
     assert_eq!(hash_digest(HashId::Sha256, &[]).unwrap(), hash_sha256(&[]));
 
     // hash: update / final, then the state is unusable
@@ -381,7 +467,10 @@ fn state_machine_and_errors() {
     let mut o = [0u8; 100];
     s.squeeze(&mut o[..30]).unwrap();
     s.squeeze(&mut o[30..]).unwrap();
-    assert_eq!(o.to_vec(), hash_xof(HashId::Shake256, 100, &buf[..50]).unwrap());
+    assert_eq!(
+        o.to_vec(),
+        hash_xof(HashId::Shake256, 100, &buf[..50]).unwrap()
+    );
     s.clear();
     assert_eq!(s.squeeze(&mut o), Err(NcError::InvalidInput));
     assert_eq!(s.update(&buf), Err(NcError::InvalidInput));
@@ -433,5 +522,8 @@ fn typed_incremental_types_are_exported() {
     let mut o = [0u8; 50];
     d.squeeze(&mut o);
     assert_eq!(o.to_vec(), hash_xof(HashId::Shake256, 50, m).unwrap());
-    assert_eq!((Sha512_256::BLOCK_BYTES, Sha512_256::OUTPUT_BYTES), (128, 32));
+    assert_eq!(
+        (Sha512_256::BLOCK_BYTES, Sha512_256::OUTPUT_BYTES),
+        (128, 32)
+    );
 }

@@ -42,16 +42,27 @@ impl RsTables {
             generator[0] = gf_mul(generator[0], root);
         }
         let alpha_ij_pow = (0..2 * p.t)
-            .map(|i| (0..p.n1 - 1).map(|j| gf_exp[((i + 1) * (j + 1)) % GF_MUL_ORDER]).collect())
+            .map(|i| {
+                (0..p.n1 - 1)
+                    .map(|j| gf_exp[((i + 1) * (j + 1)) % GF_MUL_ORDER])
+                    .collect()
+            })
             .collect();
         let eval_alpha_pow = (0..p.k)
             .map(|i| {
                 let pos = p.n1 - p.k + i;
                 let e_beta = (GF_MUL_ORDER - pos % GF_MUL_ORDER) % GF_MUL_ORDER;
-                (1..=p.t).map(|j| gf_exp[(e_beta * j) % GF_MUL_ORDER] as u8).collect()
+                (1..=p.t)
+                    .map(|j| gf_exp[(e_beta * j) % GF_MUL_ORDER] as u8)
+                    .collect()
             })
             .collect();
-        RsTables { gf_exp, generator, alpha_ij_pow, eval_alpha_pow }
+        RsTables {
+            gf_exp,
+            generator,
+            alpha_ij_pow,
+            eval_alpha_pow,
+        }
     }
 }
 
@@ -143,7 +154,8 @@ fn compute_error_locator_polynomial(p: &Params, sigma: &mut [u16], syndrome: &[u
 
         deg_sigma ^= promote_mask & (deg_x_sigma_rho ^ deg_sigma);
         for i in (1..=t).rev() {
-            x_sigma_rho[i] = (promote_mask & sigma_mu[i - 1]) ^ (!promote_mask & x_sigma_rho[i - 1]);
+            x_sigma_rho[i] =
+                (promote_mask & sigma_mu[i - 1]) ^ (!promote_mask & x_sigma_rho[i - 1]);
         }
         deg_sigma_rho ^= promote_mask & (deg_sigma_mu ^ deg_sigma_rho);
         rho ^= promote_mask & (mu16 ^ rho);
@@ -202,7 +214,14 @@ fn batch_inverse(p: &Params, inv: &mut [u8], a: &[u8]) {
 }
 
 /// Forney: computes the error values at the message positions and corrects them under masks.
-fn correct_errors(p: &Params, message: &mut [u8], cdw: &[u8], syndromes: &[u16], sigma: &[u16], error_positions: &[u8]) {
+fn correct_errors(
+    p: &Params,
+    message: &mut [u8],
+    cdw: &[u8],
+    syndromes: &[u16],
+    sigma: &[u16],
+    error_positions: &[u8],
+) {
     let (t, k) = (p.t, p.k);
     let tab = &tables(p).eval_alpha_pow;
 

@@ -19,7 +19,11 @@ fn kat_path() -> String {
         "p664_17" => "PQCsignKAT_549_SQIsign_p664_17.rsp",
         other => panic!("unknown variant {other}"),
     };
-    format!("{}/../../tests/kat/sqisign/{}", env!("CARGO_MANIFEST_DIR"), name)
+    format!(
+        "{}/../../tests/kat/sqisign/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        name
+    )
 }
 
 fn parse_rsp(text: &str) -> Vec<KatVector> {
@@ -27,14 +31,23 @@ fn parse_rsp(text: &str) -> Vec<KatVector> {
     let mut cur: Option<KatVector> = None;
     for line in text.lines() {
         let line = line.trim();
-        let Some((key, val)) = line.split_once(" = ") else { continue };
+        let Some((key, val)) = line.split_once(" = ") else {
+            continue;
+        };
         let hex = |v: &str| nc_common::hex::decode(v);
         match key {
             "count" => {
                 if let Some(v) = cur.take() {
                     out.push(v);
                 }
-                cur = Some(KatVector { count: val.parse().unwrap(), seed: vec![], msg: vec![], pk: vec![], sk: vec![], sm: vec![] });
+                cur = Some(KatVector {
+                    count: val.parse().unwrap(),
+                    seed: vec![],
+                    msg: vec![],
+                    pk: vec![],
+                    sk: vec![],
+                    sm: vec![],
+                });
             }
             "seed" => cur.as_mut().unwrap().seed = hex(val),
             "msg" => cur.as_mut().unwrap().msg = hex(val),
@@ -68,10 +81,20 @@ fn kat_all_vectors_verify() {
         assert_eq!(v.sm.len(), SIGNATURE_BYTES + v.msg.len());
         let (sig, msg) = v.sm.split_at(SIGNATURE_BYTES);
         assert_eq!(msg, &v.msg[..]);
-        assert!(sqisign_verify(sig, msg, &v.pk), "{} KAT {} does not verify", VARIANT, v.count);
+        assert!(
+            sqisign_verify(sig, msg, &v.pk),
+            "{} KAT {} does not verify",
+            VARIANT,
+            v.count
+        );
         assert_eq!(sqisign_open(&v.sm, &v.pk).as_deref(), Some(&v.msg[..]));
     }
-    println!("{}: {} KAT vectors verified in {:?}", VARIANT, kats.len(), start.elapsed());
+    println!(
+        "{}: {} KAT vectors verified in {:?}",
+        VARIANT,
+        kats.len(),
+        start.elapsed()
+    );
 }
 
 #[test]
@@ -87,12 +110,21 @@ fn kat_tampering_is_rejected() {
         // some flips of the top bits of the entries, because they do not change the kernel of the 2-dim isogeny.
         for i in (vi..SIGNATURE_BYTES).step_by(step) {
             let m0 = FP2_ENCODED_BYTES;
-            if i >= m0 && i < m0 + 4 * RESPONSE_BYTES && (i - m0) % RESPONSE_BYTES == RESPONSE_BYTES - 1 {
+            if i >= m0
+                && i < m0 + 4 * RESPONSE_BYTES
+                && (i - m0) % RESPONSE_BYTES == RESPONSE_BYTES - 1
+            {
                 continue;
             }
             let mut s = sig.to_vec();
             s[i] ^= 1 << (i % 8);
-            assert!(!sqisign_verify(&s, msg, &v.pk), "{} KAT {}: flipped signature byte {} accepted", VARIANT, v.count, i);
+            assert!(
+                !sqisign_verify(&s, msg, &v.pk),
+                "{} KAT {}: flipped signature byte {} accepted",
+                VARIANT,
+                v.count,
+                i
+            );
         }
         // message
         for i in [0usize, msg.len() / 2, msg.len() - 1] {
@@ -103,10 +135,23 @@ fn kat_tampering_is_rejected() {
         assert!(!sqisign_verify(sig, &msg[..msg.len() - 1], &v.pk));
         assert!(!sqisign_verify(sig, &[], &v.pk));
         // public key: a few positions spread over the encoding plus the hint byte
-        for i in [0usize, 1, PUBLICKEY_BYTES / 3, PUBLICKEY_BYTES / 2, PUBLICKEY_BYTES - 2, PUBLICKEY_BYTES - 1] {
+        for i in [
+            0usize,
+            1,
+            PUBLICKEY_BYTES / 3,
+            PUBLICKEY_BYTES / 2,
+            PUBLICKEY_BYTES - 2,
+            PUBLICKEY_BYTES - 1,
+        ] {
             let mut p = v.pk.clone();
             p[i] ^= 0x04;
-            assert!(!sqisign_verify(sig, msg, &p), "{} KAT {}: flipped public key byte {} accepted", VARIANT, v.count, i);
+            assert!(
+                !sqisign_verify(sig, msg, &p),
+                "{} KAT {}: flipped public key byte {} accepted",
+                VARIANT,
+                v.count,
+                i
+            );
         }
         // wrong lengths
         assert!(!sqisign_verify(&sig[..SIGNATURE_BYTES - 1], msg, &v.pk));
@@ -175,7 +220,10 @@ fn non_canonical_encodings_are_rejected() {
         let (mut ea, mut eb) = (vec![0u8; PUBLICKEY_BYTES], vec![0u8; PUBLICKEY_BYTES]);
         public_key_to_bytes(&mut ea, &a);
         public_key_to_bytes(&mut eb, &b);
-        assert_eq!(ea, eb, "the unchecked decoder maps a non-canonical coordinate to 0");
+        assert_eq!(
+            ea, eb,
+            "the unchecked decoder maps a non-canonical coordinate to 0"
+        );
         // signature
         let mut enc = sig.to_vec();
         enc[range].fill(0xff);

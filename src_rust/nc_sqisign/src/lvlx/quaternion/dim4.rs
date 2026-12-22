@@ -26,7 +26,9 @@ pub fn ibz_mat_4x4_mul(res: &mut IbzMat4x4, a: &IbzMat4x4, b: &IbzMat4x4) {
 
 /// C `ibz_vec_4_set`.
 pub fn ibz_vec_4_set(vec: &mut IbzVec4, coord0: i32, coord1: i32, coord2: i32, coord3: i32) {
-    debug_assert!(coord0 != i32::MIN && coord1 != i32::MIN && coord2 != i32::MIN && coord3 != i32::MIN);
+    debug_assert!(
+        coord0 != i32::MIN && coord1 != i32::MIN && coord2 != i32::MIN && coord3 != i32::MIN
+    );
     ibz_set(&mut vec.v[0], coord0 as i64, 32);
     ibz_set(&mut vec.v[1], coord1 as i64, 32);
     ibz_set(&mut vec.v[2], coord2 as i64, 32);
@@ -41,7 +43,13 @@ pub fn ibz_vec_4_copy(copy: &mut IbzVec4, copied: &IbzVec4) {
 }
 
 /// C `ibz_vec_4_copy_ibz`.
-pub fn ibz_vec_4_copy_ibz(res: &mut IbzVec4, coord0: &Ibz, coord1: &Ibz, coord2: &Ibz, coord3: &Ibz) {
+pub fn ibz_vec_4_copy_ibz(
+    res: &mut IbzVec4,
+    coord0: &Ibz,
+    coord1: &Ibz,
+    coord2: &Ibz,
+    coord3: &Ibz,
+) {
     ibz_copy(&mut res.v[0], coord0);
     ibz_copy(&mut res.v[1], coord1);
     ibz_copy(&mut res.v[2], coord2);
@@ -188,7 +196,15 @@ pub fn ibz_mat_4x4_scalar_div(quot: &mut IbzMat4x4, scalar: &Ibz, mat: &IbzMat4x
 // 4x4 inversion helper functions
 
 /// C `ibz_mat_4x4_inv_make_coeff_pmp`.
-pub fn ibz_mat_4x4_inv_make_coeff_pmp(coeff: &mut Ibz, a1: &Ibz, a2: &Ibz, b1: &Ibz, b2: &Ibz, c1: &Ibz, c2: &Ibz) {
+pub fn ibz_mat_4x4_inv_make_coeff_pmp(
+    coeff: &mut Ibz,
+    a1: &Ibz,
+    a2: &Ibz,
+    b1: &Ibz,
+    b2: &Ibz,
+    c1: &Ibz,
+    c2: &Ibz,
+) {
     let mut prod = QB_IBZ_INIT;
     let mut sum = QB_IBZ_INIT;
     ibz_mul(&mut sum, a1, a2);
@@ -199,7 +215,15 @@ pub fn ibz_mat_4x4_inv_make_coeff_pmp(coeff: &mut Ibz, a1: &Ibz, a2: &Ibz, b1: &
 }
 
 /// C `ibz_mat_4x4_inv_make_coeff_mpm`.
-pub fn ibz_mat_4x4_inv_make_coeff_mpm(coeff: &mut Ibz, a1: &Ibz, a2: &Ibz, b1: &Ibz, b2: &Ibz, c1: &Ibz, c2: &Ibz) {
+pub fn ibz_mat_4x4_inv_make_coeff_mpm(
+    coeff: &mut Ibz,
+    a1: &Ibz,
+    a2: &Ibz,
+    b1: &Ibz,
+    b2: &Ibz,
+    c1: &Ibz,
+    c2: &Ibz,
+) {
     let mut prod = QB_IBZ_INIT;
     let mut sum = QB_IBZ_INIT;
     ibz_mul(&mut sum, b1, b2);
@@ -212,7 +236,11 @@ pub fn ibz_mat_4x4_inv_make_coeff_mpm(coeff: &mut Ibz, a1: &Ibz, a2: &Ibz, b1: &
 /// C `ibz_mat_4x4_inv_with_det_as_denom`. `inv` and `det` may be `None` (C: `NULL`).
 ///
 /// Method from https://www.geometrictools.com/Documentation/LaplaceExpansionTheorem.pdf
-pub fn ibz_mat_4x4_inv_with_det_as_denom(inv: Option<&mut IbzMat4x4>, det: Option<&mut Ibz>, mat: &IbzMat4x4) -> i32 {
+pub fn ibz_mat_4x4_inv_with_det_as_denom(
+    inv: Option<&mut IbzMat4x4>,
+    det: Option<&mut Ibz>,
+    mat: &IbzMat4x4,
+) -> i32 {
     let mut prod = QB_IBZ_INIT;
     let mut work_det = QB_IBZ_INIT;
     let mut work = IbzMat4x4::default();
@@ -221,15 +249,51 @@ pub fn ibz_mat_4x4_inv_with_det_as_denom(inv: Option<&mut IbzMat4x4>, det: Optio
 
     // compute some 2x2 minors, store them in s and c
     for i in 0..3 {
-        ibz_mat_2x2_det_from_ibz(&mut s[i], &mat.m[0][0], &mat.m[0][i + 1], &mat.m[1][0], &mat.m[1][i + 1]);
-        ibz_mat_2x2_det_from_ibz(&mut c[i], &mat.m[2][0], &mat.m[2][i + 1], &mat.m[3][0], &mat.m[3][i + 1]);
+        ibz_mat_2x2_det_from_ibz(
+            &mut s[i],
+            &mat.m[0][0],
+            &mat.m[0][i + 1],
+            &mat.m[1][0],
+            &mat.m[1][i + 1],
+        );
+        ibz_mat_2x2_det_from_ibz(
+            &mut c[i],
+            &mat.m[2][0],
+            &mat.m[2][i + 1],
+            &mat.m[3][0],
+            &mat.m[3][i + 1],
+        );
     }
     for i in 0..2 {
-        ibz_mat_2x2_det_from_ibz(&mut s[3 + i], &mat.m[0][1], &mat.m[0][2 + i], &mat.m[1][1], &mat.m[1][2 + i]);
-        ibz_mat_2x2_det_from_ibz(&mut c[3 + i], &mat.m[2][1], &mat.m[2][2 + i], &mat.m[3][1], &mat.m[3][2 + i]);
+        ibz_mat_2x2_det_from_ibz(
+            &mut s[3 + i],
+            &mat.m[0][1],
+            &mat.m[0][2 + i],
+            &mat.m[1][1],
+            &mat.m[1][2 + i],
+        );
+        ibz_mat_2x2_det_from_ibz(
+            &mut c[3 + i],
+            &mat.m[2][1],
+            &mat.m[2][2 + i],
+            &mat.m[3][1],
+            &mat.m[3][2 + i],
+        );
     }
-    ibz_mat_2x2_det_from_ibz(&mut s[5], &mat.m[0][2], &mat.m[0][3], &mat.m[1][2], &mat.m[1][3]);
-    ibz_mat_2x2_det_from_ibz(&mut c[5], &mat.m[2][2], &mat.m[2][3], &mat.m[3][2], &mat.m[3][3]);
+    ibz_mat_2x2_det_from_ibz(
+        &mut s[5],
+        &mat.m[0][2],
+        &mat.m[0][3],
+        &mat.m[1][2],
+        &mat.m[1][3],
+    );
+    ibz_mat_2x2_det_from_ibz(
+        &mut c[5],
+        &mat.m[2][2],
+        &mat.m[2][3],
+        &mat.m[3][2],
+        &mat.m[3][3],
+    );
 
     // compute det
     ibz_set(&mut work_det, 0, 0);
