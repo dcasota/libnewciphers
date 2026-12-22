@@ -5,11 +5,39 @@
  * 3. SHAKE128 / SHAKE256 ShortMsg, LongMsg, VariableOut and Monte Carlo files
  * 4. One million 'a' (FIPS 180 example; SHA-3 values from the Keccak team KATs)
  * 5. Incremental with many chunk sizes equals one-shot, at lengths around every block size
- * 6. Context copy, wiping, in-place use, argument and state checks */
+ * 6. Context copy, wiping, in-place use, argument and state checks
+ * 7. The SHA-224 / SHA-256 compression: 1. to 6. run on the compression the library selects
+ *    and, where that is the hardware one (SHA-NI / ARMv8 SHA-256 instructions), again with its
+ *    CPU features removed by the test mask of nc_cpu (the portable code); then a differential
+ *    test of the two on random and edge-length inputs, including contexts that change from one
+ *    compression to the other between two calls.  The selection is printed, so that a CI log
+ *    shows what ran on each platform.
+ *
+ *   test_hash            all of the above
+ *   test_hash cpu-env    puts NC_CPU_DISABLE=sha_ni,sha2 into its own environment before the first
+ *                        call into the library: the portable compression must be selected, and
+ *                        every vector must still pass
+ *   test_hash bench      running times of SHA-256 on both compressions (fails only on a wrong
+ *                        result, never because of a time) */
+#if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE 1 /* setenv(), clock_gettime() */
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#if defined(_WIN32)
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#endif
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+#include <cpuid.h>
+#endif
 #include "nc_hash.h"
+#include "nc_cpu.h"           /* private (nc_common): CPU features and their test mask */
+#include "nc_hash_internal.h" /* private: which SHA-256 compression is selected */
 
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
@@ -495,12 +523,14 @@ static void run_api(void)
     printf("  API checks done\n");
 }
 
-int main(void)
+/* 1. to 6. */
+static void suite(const char *label)
 {
     static const int SHORT[9] = {65, 65, 129, 129, 129, 145, 137, 105, 73};
     static const int LONG[9] = {17, 17, 33, 33, 33, 26, 26, 26, 26};
     int i;
 
+    printf("---- SHA-256 compression: %s\n", label);
     for (i = 0; i < 9; i++) {
         run_msg_file(&HASHES[i], DIGEST[i], "ShortMsg", SHORT[i]);
         run_msg_file(&HASHES[i], DIGEST[i], "LongMsg", LONG[i]);
@@ -517,6 +547,264 @@ int main(void)
     run_million_a();
     run_boundaries();
     run_api();
+}
+
+/* ---- 7. hardware and portable SHA-224 / SHA-256 compression ---- */
+static uint64_t prng_state = 0x9e3779b97f4a7c15ULL;
+static uint64_t prng_next(void)
+{
+    uint64_t x = prng_state; /* xorshift64*, test data only */
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    prng_state = x;
+    return x * 0x2545f4914f6cdd1dULL;
+}
+static void prng_fill(uint8_t *p, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) p[i] = (uint8_t)(prng_next() >> 56);
+}
+
+/* path 0: the library's selection (the hardware compression), 1: portable (features masked) */
+static void select_path(uint32_t need, int path)
+{
+    nc_cpu_internal_set_mask(path ? need : 0);
+}
+
+/* One message, both compressions, one-shot and incremental with random chunks; in the mixed
+ * run every call picks one of the two at random, so a context changes compression between
+ * calls. Returns the number of mismatches. */
+static int diff_one(nc_hash_id id, uint32_t need, const uint8_t *in, size_t len)
+{
+    uint8_t ref[32], hw[32], inc[32];
+    const size_t dl = nc_hash_digest_len(id);
+    nc_hash_ctx c;
+    size_t off;
+    int bad = 0, r;
+
+    select_path(need, 1);
+    r = nc_hash_digest(id, ref, in, len);
+    select_path(need, 0);
+    r |= nc_hash_digest(id, hw, in, len);
+    if (r || memcmp(ref, hw, dl)) bad++;
+    for (int mixed = 0; mixed < 2; mixed++) {
+        select_path(need, 0);
+        r = nc_hash_init(&c, id);
+        off = 0;
+        while (off < len) {
+            size_t n = (size_t)(prng_next() % 300);
+            if (n > len - off) n = len - off;
+            if (mixed) select_path(need, (int)(prng_next() & 1));
+            r |= nc_hash_update(&c, in + off, n);
+            off += n;
+        }
+        if (mixed) select_path(need, (int)(prng_next() & 1));
+        r |= nc_hash_final(&c, inc);
+        if (r || memcmp(ref, inc, dl)) bad++;
+    }
+    select_path(need, 0);
+    return bad;
+}
+
+static void differential(uint32_t need)
+{
+    static const size_t EDGE[] = {0, 1, 3, 4, 31, 32, 33, 55, 56, 57, 63, 64, 65, 111, 112, 119, 120, 121,
+                                  127, 128, 129, 183, 184, 191, 192, 193, 255, 256, 257, 1023, 1024, 1025,
+                                  4095, 4096, 4097, 16383, 16384, 16385};
+    static const nc_hash_id IDS[2] = {NC_HASH_SHA224, NC_HASH_SHA256};
+    size_t len, e;
+    int a, k, bad = 0, cases = 0;
+
+    printf("---- differential test, hardware against portable SHA-224 / SHA-256\n");
+    prng_fill(big, sizeof big);
+    for (a = 0; a < 2; a++) {
+        for (len = 0; len <= 300; len++, cases++) bad += diff_one(IDS[a], need, big, len);
+        for (e = 0; e < sizeof EDGE / sizeof EDGE[0]; e++, cases++) {
+            bad += diff_one(IDS[a], need, big + 1, EDGE[e]);     /* odd address */
+            memset(msg, a ? 0xff : 0x00, EDGE[e]);              /* all-zero / all-one input */
+            bad += diff_one(IDS[a], need, msg, EDGE[e]);
+        }
+        for (k = 0; k < 200; k++, cases++) {
+            len = (size_t)(prng_next() % 20000);
+            prng_fill(msg, len);
+            bad += diff_one(IDS[a], need, msg, len);
+        }
+        cases++;
+        bad += diff_one(IDS[a], need, big, sizeof big);
+    }
+    CHECK(bad == 0, "differential: %d mismatches between hardware and portable SHA-224 / SHA-256", bad);
+    printf("  hardware == portable       %d messages, each one-shot, incremental and mixed\n", cases);
+}
+
+/* ---- running times ---- */
+static double now_s(void)
+{
+#if defined(_WIN32)
+    LARGE_INTEGER f, c;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart / (double)f.QuadPart;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#endif
+}
+
+/* What the processor calls itself, for the record (best effort, test code only). */
+static void print_cpu_model(void)
+{
+    char name[256] = "";
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+    unsigned r[12], i;
+    if (__get_cpuid_max(0x80000000u, NULL) >= 0x80000004u) {
+        for (i = 0; i < 3; i++) __cpuid(0x80000002u + i, r[4 * i], r[4 * i + 1], r[4 * i + 2], r[4 * i + 3]);
+        memcpy(name, r, 48);
+        name[48] = '\0';
+    }
+#elif defined(__APPLE__)
+    size_t n = sizeof name - 1;
+    if (sysctlbyname("machdep.cpu.brand_string", name, &n, NULL, 0) != 0) name[0] = '\0';
+#elif defined(__linux__)
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    char ln[256];
+    size_t len = 0;
+    if (f != NULL) {
+        while (fgets(ln, sizeof ln, f) != NULL && len < sizeof name - 80) {
+            if (!strncmp(ln, "CPU implementer", 15) || !strncmp(ln, "CPU part", 8) ||
+                !strncmp(ln, "CPU variant", 11) || !strncmp(ln, "CPU revision", 12)) {
+                char *nl = strchr(ln, '\n');
+                int w;
+                if (nl != NULL) *nl = '\0';
+                w = snprintf(name + len, sizeof name - len, "%s%s", len ? "; " : "", ln);
+                if (w > 0) len += (size_t)w;
+            }
+            if (!strncmp(ln, "CPU revision", 12)) break;
+        }
+        fclose(f);
+    }
+#elif defined(_WIN32)
+    DWORD n = GetEnvironmentVariableA("PROCESSOR_IDENTIFIER", name, (DWORD)sizeof name);
+    if (n == 0 || n >= sizeof name) name[0] = '\0';
+#endif
+    printf("processor: %s\n", name[0] ? name : "(not known to this program)");
+}
+
+#define BENCH_BATCHES 15
+static int cmp_double(const void *x, const void *y)
+{
+    double a = *(const double *)x, b = *(const double *)y;
+    return (a > b) - (a < b);
+}
+/* Seconds per SHA-256 of len bytes: the median of 15 batches of at least 10 ms each. */
+static double bench_one(size_t len, uint8_t out[32])
+{
+    double t[BENCH_BATCHES], t0, dt;
+    long n = 1, k;
+    int b, rc = 0;
+    for (;;) {
+        t0 = now_s();
+        for (k = 0; k < n; k++) rc |= nc_hash_sha256(out, big, len);
+        dt = now_s() - t0;
+        if (dt >= 0.01 || n >= (1L << 24)) break;
+        n *= 2;
+    }
+    for (b = 0; b < BENCH_BATCHES; b++) {
+        t0 = now_s();
+        for (k = 0; k < n; k++) rc |= nc_hash_sha256(out, big, len);
+        t[b] = (now_s() - t0) / (double)n;
+    }
+    CHECK(rc == 0, "bench: nc_hash_sha256 failed");
+    qsort(t, BENCH_BATCHES, sizeof t[0], cmp_double);
+    return t[BENCH_BATCHES / 2];
+}
+
+static void bench(int have_hw, uint32_t need)
+{
+    static const size_t LEN[] = {32, 64, 1024, 16384, 1000000};
+    double us[2][sizeof LEN / sizeof LEN[0]];
+    uint8_t d[2][sizeof LEN / sizeof LEN[0]][32];
+    size_t i;
+    int path;
+    print_cpu_model();
+    printf("method: nc_hash_sha256() one-shot; wall-clock time per call, median of %d batches of at "
+           "least 10 ms each\n", BENCH_BATCHES);
+    prng_fill(big, sizeof big);
+    for (path = have_hw ? 0 : 1; path < 2; path++) {
+        select_path(need, path);
+        CHECK(nc_hash_internal_sha256_hw_selected() == (path == 0), "bench: wrong compression selected");
+        for (i = 0; i < sizeof LEN / sizeof LEN[0]; i++) us[path][i] = bench_one(LEN[i], d[path][i]) * 1e6;
+    }
+    select_path(need, 0);
+    printf("%-10s %14s %14s %12s %12s %9s\n", "bytes", "hardware us", "portable us", "hw MB/s", "port MB/s",
+           "speed-up");
+    for (i = 0; i < sizeof LEN / sizeof LEN[0]; i++) {
+        if (have_hw) {
+            CHECK(!memcmp(d[0][i], d[1][i], 32), "bench: the two compressions disagree at %u bytes", (unsigned)LEN[i]);
+            printf("%-10u %14.3f %14.3f %12.1f %12.1f %8.2fx\n", (unsigned)LEN[i], us[0][i], us[1][i],
+                   (double)LEN[i] / us[0][i], (double)LEN[i] / us[1][i], us[1][i] / us[0][i]);
+        } else {
+            printf("%-10u %14s %14.3f %12s %12.1f %9s\n", (unsigned)LEN[i], "-", us[1][i], "-",
+                   (double)LEN[i] / us[1][i], "-");
+        }
+    }
+}
+
+int main(int argc, char **argv)
+{
+    const char *mode = argc > 1 ? argv[1] : "";
+    int cpu_env = !strcmp(mode, "cpu-env"), selected;
+    uint32_t need;
+    char cpu[256];
+
+    if (cpu_env) { /* before the first call into the library: the variable is read once */
+#if defined(_WIN32)
+        CHECK(SetEnvironmentVariableA("NC_CPU_DISABLE", "sha_ni,sha2") != 0, "cannot set NC_CPU_DISABLE");
+#else
+        CHECK(setenv("NC_CPU_DISABLE", "sha_ni,sha2", 1) == 0, "cannot set NC_CPU_DISABLE");
+#endif
+    } else if (*mode != '\0' && strcmp(mode, "bench") != 0) {
+        fprintf(stderr, "usage: test_hash [cpu-env | bench]\n");
+        return 2;
+    }
+    need = nc_hash_internal_sha256_hw_need();
+    selected = nc_hash_internal_sha256_hw_selected();
+    nc_cpu_features(cpu, sizeof cpu);
+    printf("cpu features in use: %s\n", cpu[0] ? cpu : "(none)");
+    printf("hardware SHA-256 compression: %s; %s\n", nc_hash_internal_sha256_hw_name(),
+           need == 0  ? "not part of this library"
+           : selected ? "selected (the CPU has every feature it needs)"
+                      : "NOT selected (a feature it needs is missing or switched off)");
+
+    if (!strcmp(mode, "bench")) {
+        bench(selected, need);
+        if (fails) { printf("nc_hash: %d FAILURES\n", fails); return 1; }
+        return 0;
+    }
+
+    /* the selection follows the test mask and NC_CPU_DISABLE */
+    CHECK(need != 0 || !selected, "selected, but no hardware compression in this build");
+    if (need != 0) {
+        uint32_t prev = nc_cpu_internal_set_mask(need);
+        CHECK(!nc_hash_internal_sha256_hw_selected(), "the test mask did not select the portable compression");
+        nc_cpu_internal_set_mask(prev);
+        CHECK(nc_hash_internal_sha256_hw_selected() == selected, "the selection did not come back");
+    }
+    if (cpu_env && nc_cpu_internal_env_mode() == 1)
+        CHECK(!selected, "NC_CPU_DISABLE=sha_ni,sha2 did not select the portable compression");
+
+    if (selected) {
+        uint32_t prev;
+        suite(nc_hash_internal_sha256_hw_name());
+        prev = nc_cpu_internal_set_mask(need);
+        suite("portable (hardware features masked)");
+        nc_cpu_internal_set_mask(prev);
+        differential(need);
+    } else {
+        suite(cpu_env ? "portable (NC_CPU_DISABLE)" : "portable");
+        printf("hardware SHA-256 compression: NOT TESTED in this run\n");
+    }
 
     if (fails) { printf("nc_hash: %d FAILURES\n", fails); return 1; }
     printf("nc_hash: all tests passed\n");

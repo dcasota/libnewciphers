@@ -65,6 +65,11 @@
  *   kdf_hmac              nc_kdf HMAC for every hash: secret key (short, block-sized, longer than
  *                         a block) and secret message; verify with a right and a wrong tag
  *   kdf_hkdf              nc_kdf HKDF extract / expand / one call: secret IKM and PRK
+ *                         (these three force the portable SHA-224 / SHA-256 compression)
+ *   hash_hw, kdf_hmac_hw, kdf_hkdf_hw
+ *                         the same on the hardware SHA-224 / SHA-256 compression of nc_hash
+ *                         (SHA-NI / ARMv8 SHA-256 instructions); exit code 2 if this machine
+ *                         cannot run it
  *   hpke_x25519, hpke_p256, hpke_mlkem_768, hpke_xwing, hpke_mlkem1024_p384
  *                         nc_hpke with DHKEM(X25519), DHKEM(P-256), ML-KEM-768, MLKEM768-X25519
  *                         (X-Wing) and MLKEM1024-P384 (the KEM of the default suite of nc_keys):
@@ -757,8 +762,38 @@ static int run_aead(const char *t) {
  * info, and the verdict of a tag verification (the return value of nc_kdf_hmac_verify /
  * nc_kdf_hmac_final_verify; a MAC is useless if the verifier may not act on it). The verdict is
  * declassified here, in the harness, not in the library: the library computes it without a
- * branch and only returns it. Returns -1 for a target name that is not one of the three. */
+ * branch and only returns it. Returns -1 for a target name that is not one of the three.
+ *
+ * SHA-224 / SHA-256 compression: nc_hash chooses per call between the portable code and the
+ * hardware compression (SHA-NI on x86-64, the ARMv8 SHA-256 instructions on AArch64) by the CPU
+ * feature set of nc_common. "hash", "kdf_hmac" and "kdf_hkdf" remove the hardware features with
+ * the test mask (the portable code, the same code as before the hardware compression existed);
+ * "hash_hw", "kdf_hmac_hw" and "kdf_hkdf_hw" run the same steps on the hardware compression and
+ * end with exit code 2 if this machine cannot run it (memcheck must then model SHA256RNDS2 /
+ * SHA256H; a target that uses SHA-256 elsewhere - hpke_*, keys, hybrid_* - runs whatever the
+ * library selects). The two functions are private test entry points of the library
+ * (src/hash/nc_hash_internal.h), declared here because that header is not on this program's
+ * include path. */
+uint32_t nc_hash_internal_sha256_hw_need(void);
+int nc_hash_internal_sha256_hw_selected(void);
 static int run_hashkdf(const char *t) {
+    char base[16];
+    size_t tl = strlen(t);
+    if (tl > 3 && tl < sizeof base && !strcmp(t + tl - 3, "_hw")) {
+        memcpy(base, t, tl - 3);
+        base[tl - 3] = '\0';
+        if (strcmp(base, "hash") && strcmp(base, "kdf_hmac") && strcmp(base, "kdf_hkdf")) return -1;
+        if (!nc_hash_internal_sha256_hw_selected()) {
+            fprintf(stderr, "no nc_hash hardware SHA-256 compression on this machine (or it is switched off)\n");
+            return 2;
+        }
+        t = base;
+        fprintf(stderr, "[ct] nc_hash SHA-256 compression: hardware\n");
+    } else {
+        nc_cpu_internal_set_mask(nc_hash_internal_sha256_hw_need());
+        if (nc_hash_internal_sha256_hw_selected()) return 2;
+        fprintf(stderr, "[ct] nc_hash SHA-256 compression: portable\n");
+    }
     static const nc_hash_id IDS[9] = {NC_HASH_SHA224, NC_HASH_SHA256, NC_HASH_SHA384, NC_HASH_SHA512,
                                       NC_HASH_SHA512_256, NC_HASH_SHA3_224, NC_HASH_SHA3_256,
                                       NC_HASH_SHA3_384, NC_HASH_SHA3_512};
@@ -1382,13 +1417,16 @@ static const char *mldsa_select(const char *t, char *buf, size_t buflen) {
 
 /* The targets built on ML-KEM or ML-DSA (hybrid_*, hpke_mlkem_768, hpke_xwing,
  * hpke_mlkem1024_p384, keys, keys_env) run whatever build the library selects. They print it, in
- * the lines of the mlkem / mldsa targets, so that a log says which code a "clean" refers to
+ * the lines of the mlkem / mldsa targets (and the SHA-256 compression of nc_hash, which they all
+ * use), so that a log says which code a "clean" refers to
  * (NC_CPU_DISABLE changes the selection, and so does the CPU that Valgrind presents). */
 static void report_builds(int with_mldsa) {
     fprintf(stderr, "[ct] nc_mlkem build: %s (selected by the library)\n",
             nc_mlkem_internal_native_selected() ? "native" : "portable");
     if (with_mldsa)
         fprintf(stderr, "[ct] ML-DSA build: %s (selected by the library)\n", nc_mldsa_internal_backend_name());
+    fprintf(stderr, "[ct] nc_hash SHA-256 compression: %s (selected by the library)\n",
+            nc_hash_internal_sha256_hw_selected() ? "hardware" : "portable");
 }
 
 int main(int argc, char **argv) {
@@ -1413,7 +1451,7 @@ int main(int argc, char **argv) {
         printf("hpke_x25519\nhpke_p256\nhpke_mlkem_768\nhpke_xwing\nhpke_mlkem1024_p384\n");
         for (size_t i = 0; i < sizeof ECDHS / sizeof *ECDHS; i++) printf("%s\n", ECDHS[i].name);
         for (size_t i = 0; i < sizeof HYBRIDS / sizeof *HYBRIDS; i++) printf("%s\n", HYBRIDS[i].name);
-        printf("hash\nkdf_hmac\nkdf_hkdf\n");
+        printf("hash\nkdf_hmac\nkdf_hkdf\nhash_hw\nkdf_hmac_hw\nkdf_hkdf_hw\n");
         for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++) printf("%s\n", HQCS[i].name);
         for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++) printf("%s\n", MLKEMS[i].name);
         for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++) printf("%s_native\n", MLKEMS[i].name);
@@ -1447,7 +1485,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], ECDHS[i].name)) return run_ecdh(&ECDHS[i]);
     for (size_t i = 0; i < sizeof HYBRIDS / sizeof *HYBRIDS; i++)
         if (!strcmp(argv[1], HYBRIDS[i].name)) { report_builds(0); return run_hybrid(&HYBRIDS[i]); }
-    if (!strcmp(argv[1], "hash") || !strncmp(argv[1], "kdf_", 4)) {
+    if (!strncmp(argv[1], "hash", 4) || !strncmp(argv[1], "kdf_", 4)) {
         int hk = run_hashkdf(argv[1]);
         if (hk >= 0) return hk;
     }

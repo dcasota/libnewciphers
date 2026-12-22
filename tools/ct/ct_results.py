@@ -12,7 +12,8 @@
 #     does not have it (exit code 2 with one of the messages in NOT_AVAILABLE below: the
 #     _sse2 and _avx2 targets of FAEST on arm64, the _hw targets of nc_aead on a processor
 #     without AES instructions, the _native targets of ML-KEM and ML-DSA on a processor
-#     without the instructions of the native build). Such a target is listed as "not available here" and counted
+#     without the instructions of the native build, the _hw targets of nc_hash on a processor
+#     without SHA-256 instructions). Such a target is listed as "not available here" and counted
 #     separately: nothing was measured for it, and the table says so,
 #   - shows no instruction that Valgrind could not execute, and
 #   - has 0 contexts, or is listed in KNOWN below.
@@ -37,6 +38,7 @@ NOT_AVAILABLE = (
     "no nc_aead hardware backend",
     "no nc_mlkem native build on this machine",
     "no native ML-DSA build selected on this machine",
+    "no nc_hash hardware SHA-256 compression on this machine",
 )
 
 report_only = sys.argv[1:] == ["--report-only"]
