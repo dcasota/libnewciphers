@@ -3,7 +3,8 @@
 This page says what has been verified, what has not, and what cannot be fixed. It is the single
 place for these facts; the README and the scheme pages give the details and link back here.
 
-Status as of 2026-12-19. The sixteen schemes were last audited at commit `42ab79c` (the
+Status as of 2026-12-19, with later additions up to 2026-12-22 that carry their own date or
+run. The sixteen schemes were last audited at commit `42ab79c` (the
 production-readiness audit). Eight libraries (`nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`,
 `nc_ecdh`, `nc_hybrid`, `nc_hpke`, `nc_keys`) and two TLS integrations were added after that
 commit; for them this page describes the source tree of 2026-12-19.
@@ -253,14 +254,17 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   Not covered: the FAEST "s" sets of levels 3 and 5, SDitH categories 3 and 5, SQIsign levels 3
   and 5, SLH-DSA beyond the 128f sets, and most of the multivariate variants.
 - **FAEST was replaced after these measurements** (faest-ref 3.1.0, 2026-12-20), and what was
-  measured before does not describe the new code. Measured again, on x86-64 only: Valgrind
-  with GCC 12.5 in normal and strict mode and with the release compiler (zig 0.17.1) in
-  normal mode, for the implementation the library selects (AES-NI with AVX2, AVX2 fields) and
-  for the forced SSE2 and portable ones. Not measured: anything on ARM, where the library now
-  runs ARMv8 AES and NEON code; the opt-in VAES code; the audit of the markings; an
-  independent review of the one new and the moved markings; and, with the release compiler,
-  the AVX2 field arithmetic of the FAEST-192 sets, where Valgrind 3.20 stops at an
-  instruction it does not know. dudect: see [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md),
+  measured before does not describe the new code. Measured again on x86-64: Valgrind with GCC
+  12.5 in normal and strict mode and with the release compiler (zig 0.17.1) in normal mode,
+  for the implementation the library selects (AES-NI with AVX2, AVX2 fields) and for the
+  forced SSE2 and portable ones; Valgrind 3.20 stops at an instruction of the AVX2 field
+  arithmetic of the FAEST-192 sets, and Valgrind 3.28.1 (run 50958713973 of `ct-evidence`)
+  ran those two targets too, so all 23 FAEST targets are clean on x86-64. On ARM, from the
+  same run on shared runners: Valgrind 3.28.1 in normal mode on a Neoverse-N2 with zig 0.17.1
+  and GCC 13.3 (15 FAEST targets, 0 contexts) and `faest_128f_sign` in dudect at 400 samples
+  (`docs/CT_EVIDENCE.md`, sections 1a, 5e and 8e). Not measured: the strict mode and more
+  samples on ARM, the opt-in VAES code, the audit of the markings, an independent review of
+  the one new and the moved markings. dudect: see [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md),
   section 8.
 - **dudect** (statistical timing measurement) with MinGW GCC was repeated after the audit for
   14 of the then 27 targets only, with small sample sizes and on a machine that was running
@@ -360,22 +364,26 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   and ECDH multiply secret values with the processor's multiply instruction. Valgrind does not
   model its latency. The assumption holds for the x86-64 and ARMv8-A processors whose vendors
   list the instruction as data-independent. On AArch64 the library sets the DIT bit for the
-  duration of every public function where the system reports the feature (next item); on x86
+  duration of every public function where the system reports the feature (the Arm DIT item
+  above); on x86
   it does not set DOITM, which only the operating system can. It does not hold on some small or old cores (for example with the 32-bit
   field code on a core with an early-terminating multiplier). For GHASH,
   `-DNC_AEAD_GHASH_BITWISE=ON` avoids multiplications; for the others there is no workaround.
-- **ML-KEM's native build (mlkem-native's assembly, on by default since 2026-12-20) has timing
-  evidence on x86_64 only.** On x86_64: Valgrind 3.20 in normal mode with GCC 12.5 and clang
-  22.1 (0 contexts on the three `mlkem*_native` targets and on every target that contains
-  ML-KEM), strict mode with GCC 12.5 (all contexts in the rejection sampling of the public matrix
-  A in key generation), and dudect with clang 22.1 on one developer machine
-  (`docs/CT_EVIDENCE.md`, section 9). **On AArch64 (linux-arm64, macos-arm64, windows-arm64) the
-  Neon kernels have no timing measurement of their own**: neither Valgrind nor dudect has run on
-  an ARM processor in this repository (the arm64 evidence workflow is an open pull request). There
-  the constant-time claim rests on upstream's HOL Light proofs and upstream's own Valgrind runs
-  on arm64 Linux, which this repository cites and does not repeat. `NC_CPU_DISABLE=asimd` (or
-  `-DNC_MLKEM_NATIVE=OFF`) selects the portable build, whose evidence is that of the sections
-  above (also measured on x86_64 only).
+- **ML-KEM's native build (mlkem-native's assembly, on by default since 2026-12-20): timing
+  evidence on x86_64, and on arm64 from shared runners only.** On x86_64: Valgrind 3.20 in
+  normal mode with GCC 12.5 and clang 22.1 (0 contexts on the three `mlkem*_native` targets and
+  on every target that contains ML-KEM), strict mode with GCC 12.5 (all contexts in the
+  rejection sampling of the public matrix A in key generation), and dudect with clang 22.1 on
+  one developer machine (`docs/CT_EVIDENCE.md`, section 9). On AArch64, since run 50981586864
+  of `ct-evidence`: Valgrind 3.28.1 in normal mode on one linux-arm64 runner (Neoverse-N2) with
+  zig 0.17.1 and GCC 13.3 (0 contexts on the three `mlkem*_native` targets) and dudect with the
+  Neon build selected on the arm64 runners (`docs/CT_EVIDENCE.md`, sections 1a and 5e; for the
+  flags the harness itself produces see [Release binaries](#release-binaries)). Not done on
+  AArch64: the strict mode, Valgrind on macOS or Windows, any run on a dedicated machine. Beyond
+  that the constant-time claim rests on upstream's HOL Light proofs and upstream's own Valgrind
+  runs on arm64 Linux, which this repository cites and does not repeat. `NC_CPU_DISABLE=asimd`
+  (or `-DNC_MLKEM_NATIVE=OFF`) selects the portable build, whose evidence is that of the
+  sections above.
 - **Optimisation barriers need GCC or clang.** The masks of `nc_aead`, `nc_x25519`,
   `nc_ecdh` and `nc_hybrid` pass through an empty `asm` statement; with another compiler the
   barrier is empty.
@@ -462,8 +470,9 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   FAEST's upstream code (faest-ref 3.1.0) selects AES-NI / AVX2 code on x86-64 and ARMv8 AES /
   NEON code on AArch64 at run time; it is upstream's reference implementation, not its
   optimised one. That accelerated code is recent (October to December 2026), is not formally
-  verified, and has constant-time evidence from Valgrind on x86-64 only, none on ARM
-  ([`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md), section 8). Upstream's AVX-512, GFNI and
+  verified, and has constant-time evidence from Valgrind on x86-64 and, since run 50958713973,
+  from Valgrind and a short dudect run on shared arm64 runners
+  ([`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md), sections 8 and 1a). Upstream's AVX-512, GFNI and
   (by default) VAES code is not compiled. On a processor without AES instructions FAEST falls
   back to a C AES that is slower by two orders of magnitude (Windows: to the AES of the
   operating system). Signing now refuses a secret key that breaks the key-generation rule;
@@ -521,16 +530,20 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
     formats, not upstream's tool.
   - The C around the assembly (both builds as compiled here, the selection, the CPU detection,
     the Windows calling-convention glue) is not covered by the proofs; it is covered by the
-    tests (every vector on both builds, a differential test) and, on x86-64, by Valgrind and
-    dudect.
+    tests (every vector on both builds, a differential test) and by Valgrind and dudect
+    (x86-64; AArch64 on shared runners, see below).
   - Valgrind does not check the two secret rejection samplers of the native build
     (`rej_uniform_eta2` / `_eta4`): upstream marks their whole SHAKE256 input block public
     before the assembly runs. That their timing depends only on the accept/reject pattern is
     upstream's proof claim, not something measured here. In the portable build only the
     per-nibble reject bit is marked public.
-  - **No timing evidence of any kind for the AArch64 code** (Linux, macOS, Windows): Valgrind
-    and dudect ran on x86-64 only. For AArch64 there is upstream's proof claim and the
-    functional tests on the GitHub arm64 runners, nothing else.
+  - **Timing evidence for the AArch64 code comes from shared runners only.** Since run
+    50981586864 of `ct-evidence`: Valgrind 3.28.1 in normal mode on one linux-arm64 runner
+    (Neoverse-N2) with zig 0.17.1 and GCC 13.3, 0 contexts on the six `mldsa*_native` targets,
+    and dudect for ML-DSA-65 signing with the Neon code on a Neoverse-N2, the M1 and a Cobalt
+    100 (nothing flagged at 2,000 and 10,000 measurements; `docs/CT_EVIDENCE.md`, sections 1a
+    and 5e). Not done: the strict mode, Valgrind on macOS or Windows, a dedicated machine, dudect
+    for ML-DSA-44 and -87, key generation or verification.
   - A processor without AVX2 or POPCNT, and an operating system that does not save the YMM
     registers, were not available: that the portable build is then selected was tested by
     masking the features (`mldsa_cpu_env`, the test mask), not on such hardware.
@@ -588,8 +601,11 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 - **`NC_AEAD_GHASH_BITWISE` is off by default,** see the multiplier assumption under
   [Timing side channels](#timing-side-channels-what-the-evidence-covers): the option covers
   GHASH only, and Poly1305, X25519 and ECDH have no such switch.
-- **Platforms:** Windows with MinGW-w64 and Linux were built and tested. The macOS and BSD
-  random-number paths were compiled and run on Linux only. MSVC is not supported.
+- **Platforms:** Windows with MinGW-w64 and Linux were built and tested. macOS x86_64 and
+  arm64 were built and tested only on GitHub's runners in the release workflow, where the
+  complete C suite runs natively (for example dry run 51157830109) and with it the
+  `arc4random_buf` path of `nc_randombytes`. No BSD system was used; that path was otherwise
+  compiled and run on Linux only. MSVC is not supported.
 - **On macOS the export table rests on symbol visibility, not on a linker export list.**
   `libnewciphers` (`-DNC_BUILD_SHARED=ON`) exports exactly the 761 functions of
   `include/nc_*.h` on every platform (list `src/common/nc_exports.txt`; checked in CI on
@@ -642,10 +658,13 @@ has the details and the sources.
   can change it during a signature, and both compressions give the same result. slhdsa-c's
   SHA-512 (the 192 and 256 sets) and the SHAKE sets have no hardware acceleration; nor does the
   Rust port of SLH-DSA.
-- **dudect flags SLH-DSA-SHA2-128f signing on Neoverse-N2 runners**, portable and hardware
-  compression alike, primed passes included (max|t| up to 21.39 portable and 9.57 hardware with
-  5,000 samples), while the null control with one key is clean and the control with two fixed
-  keys is flagged too: the signing time depends on the key. A counted cause (`docs/CT_EVIDENCE.md`,
+- **dudect flags SLH-DSA-SHA2-128f signing on the arm64 runners of Linux and Windows**: the
+  linux-arm64 runners (Neoverse-N2) and the windows-arm64 runners (the Windows registry names
+  "Cobalt 100" in run 51116837741 and "Cobalt 200" in run 51116814208), portable and hardware
+  compression alike, primed passes included (max|t| with 5,000 samples up to 21.39 portable and
+  9.57 hardware on a Neoverse-N2, 7.11 and 6.59 on the Cobalt 200), while the null control with
+  one key is clean and the control with two fixed keys is flagged too (up to 10.65 on the Cobalt
+  200): the signing time depends on the key. A counted cause (`docs/CT_EVIDENCE.md`,
   section 13): the number of WOTS+ chain steps, and so of SHA-256 compressions, depends on the
   values signed in the hypertree, which verification recomputes from the signature; a time that
   depends on them reveals nothing beyond the signature. Not shown: that this effect is the whole
@@ -713,7 +732,10 @@ has the details and the sources.
   Intel macOS runner; code that needs `dit` can be executed on the macOS arm64 runner only.
   Why the Linux arm64 runner reports no `dit` was not investigated (the answer is the
   kernel's `AT_HWCAP`; the test now also compares it with `/proc/cpuinfo`).
-- The hardware backend is simple, not tuned (about half a GB/s on the loaded test machine).
+- The hardware GCM runs eight blocks per pass with an aggregated GHASH (since 2026-12-22):
+  2868 to 3816 MB/s for AES-128-GCM encryption of 64 KiB on the six release runners (dry run
+  50998932951, `src/aead/README.md`, "Speed"). Every call still expands the AES key with the
+  portable schedule, so short messages gain little.
 - Not tested: a message at the exact upper length limits (64 GiB and more); only the
   rejection of the limit plus one is tested, on 64-bit hosts.
 
@@ -872,7 +894,8 @@ What this does not solve:
   [Release binaries](#release-binaries)). On the development machine the linux-arm64 library
   was not run from Python. The linux-arm64 and the two macOS libraries were run from Python
   only in the dry runs of the release workflow on GitHub runners (the jobs passed), and so
-  was the windows-arm64 library, in one run (50612059382, 2026-12-20).
+  was the windows-arm64 library, first in run 50612059382 (2026-12-20) and in every dry run
+  since (for example 51157830109).
 - **No Valgrind run through the binding.** The timing evidence was gathered on the static C
   library. Through Python, timing was measured for two operations only (ML-KEM-768
   decapsulation and ML-DSA-44 signing); nothing was detected.
@@ -917,8 +940,10 @@ What this does not solve:
 - **Platforms the Rust port was run on.** It was developed and tested on Windows 11
   (x86_64-pc-windows-gnu) only, and was not compiled on any other system before v0.1.0 was
   published. The pull-request checks now run `cargo test --workspace --release` on Linux
-  x86_64 with Rust 1.83.0 and 1.100.1 ([`docs/CI.md`](docs/CI.md)); 717 tests pass there, the
-  same number as on Windows. Not run: macOS, any arm64 system, any 32-bit target.
+  x86_64 with Rust 1.83.0 and 1.100.1 ([`docs/CI.md`](docs/CI.md)); 717 tests passed there
+  when they were added, the same number as on Windows, and 738 passed (12 ignored, 83 groups)
+  with both versions in CI run 51157804350 of 2026-12-22. Not run: macOS, any arm64 system,
+  any 32-bit target.
 - **The crate `nc_sqisign` of v0.1.0 does not compile on Linux,** and by the same rule not on
   macOS (macOS was not run). Its `lib.rs` loaded the files of each level through
   `#[path = "../..."]` inside an inline module, which the compiler resolves through a
@@ -1052,8 +1077,9 @@ and the certificate validation. Details and the exact versions tested:
 - **Needs Rust 1.85 or newer:** it does not build with 1.83 (a dependency needs edition
   2024) and builds with 1.85, which its `Cargo.toml` declares. Versions between were not
   tried.
-- **Tested on one platform:** x86_64-pc-windows-gnu with Rust 1.97, against rustls with ring
-  and against OpenSSL 3.5.8. Not tested: early data, stateless tickets, ECH, certificate
+- **Tested on two platforms:** developed on x86_64-pc-windows-gnu with Rust 1.97, against
+  rustls with ring and against OpenSSL 3.5.8; the pull-request checks run its default tests on
+  Linux x86_64 with Rust 1.100.1 and 1.85.0 ([`docs/CI.md`](docs/CI.md)). Not tested: early data, stateless tickets, ECH, certificate
   revocation, memory exhaustion, the combination with aws-lc-rs.
 - The six OpenSSL interoperability tests are opt-in and are not part of the 49 tests of the
   default run; they passed with OpenSSL 3.5.8 on 2026-12-19 as recorded in the page of the
@@ -1197,18 +1223,21 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
   GitHub runner. macos-x86_64 and macos-arm64: only on GitHub runners. On the runners the
   build jobs passed (C suite, on the two arm64 platforms without `faest`, and the Python
   native suites), and the separate FAEST job passed on both arm64 platforms. windows-x86_64 has
-  also passed on a GitHub runner (run 50591644513). windows-arm64: only on a GitHub runner
-  (`windows-11-arm`, run 50612059382 of 2026-12-20, commit `5069204`): complete C suite of 37
-  tests and both Python native suites passed; that one run is all the execution this
-  platform has had. The build record
-  next to each download says which tests ran on it.
+  also passed on a GitHub runner (run 50591644513). windows-arm64: only on GitHub runners
+  (`windows-11-arm`), first in run 50612059382 of 2026-12-20 (commit `5069204`: complete C
+  suite of 37 tests and both Python native suites passed), and in every dry run since. Since
+  dry run 50639132881 `faest` is part of the complete suite on all six platforms and the
+  separate job is gone; in dry run 51157830109 the complete suite had 53 to 56 tests per
+  platform, all passed natively. The build record next to each download says which tests ran
+  on it.
 - **FAEST was replaced after the snapshot this section describes** (faest-ref 3.1.0 instead
   of 3.0.0, 2026-12-20). What the bullets above say about Valgrind and dudect on the
   zig-built binaries was measured with the old FAEST code; for FAEST it no longer describes
   what is in the library. Re-measured for the new code: Valgrind on a zig-built Linux
   library for the 23 FAEST targets (normal mode: 21 clean; two, FAEST-192f with the AVX2
   field arithmetic, could not be executed by Valgrind 3.20, see
-  [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md), section 8), and the complete test suite on
+  [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md), section 8; with Valgrind 3.28.1 on the runners,
+  run 50958713973, all 23 are clean), and the complete test suite on
   all six runners (below). Not re-measured: dudect on the zig-built binaries.
 - **FAEST and hardware AES.** With faest-ref 3.0.0 FAEST had no accelerated AES for ARM and
   ran a bit-level C AES on arm64 Linux and arm64 macOS (one signature 0.75 s to 47 s), and
@@ -1224,12 +1253,13 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
 - **`nc_aead` on arm64 processors without AES instructions** falls back to the portable code;
   that selection was not executed (the portable code itself is tested on every platform that
   was run).
-- **The release workflow** (`.github/workflows/release.yml`) has run twice as a dry run that
-  publishes nothing (commits `2d6e3b9` and `cc7e61f`, 2026-12-19 and 2026-12-20). The four
-  Linux and macOS build jobs passed in both runs; both Windows jobs failed before the build
-  started, on two defects of the download script that are fixed since (see above for the
-  state of Windows). No release has been published by it. The procedure, the runs and what
-  was tried by hand are in [`docs/RELEASING.md`](docs/RELEASING.md).
+- **The release workflow** (`.github/workflows/release.yml`) first ran as a dry run that
+  publishes nothing on commits `2d6e3b9` and `cc7e61f` (2026-12-19 and 2026-12-20): the four
+  Linux and macOS build jobs passed, both Windows jobs failed before the build started, on two
+  defects of the download script that are fixed since (see above for the state of Windows). It
+  published v0.1.0 on 2026-12-20 (run 50622813334) and has run as a dry run many times since.
+  The procedure, the runs and what was tried by hand are in
+  [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Static analysis
 
@@ -1272,8 +1302,9 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
 - **Python with `NC_FULL_KAT=1` after the new packages were added:** the comparison of the
   native backend with the pure port over all 115 signature sets and all 6 KEM sets was made
   before the eight packages were added and not repeated since.
-- **`nc_aead`:** no message at the exact upper length limits; no run on real ARM hardware; no
-  run on a processor without the AES instructions with the hardware backend enabled.
+- **`nc_aead`:** no message at the exact upper length limits; on ARM hardware only on
+  GitHub's arm64 runners (CI and release workflow), none on a dedicated machine; no run on a
+  processor without the AES instructions with the hardware backend enabled.
 - **Valgrind on the tree with the new libraries:** with GCC 12.5 and clang 22.1 only the then 22
   new targets were run; the 55 targets of the sixteen schemes were not run again with these
   compilers. All 77 targets were run with zig 0.17.1 in normal mode on commit `cc7e61f` (see
@@ -1288,4 +1319,3 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
 - **BearSSL notice for `nc_aead`:** no BearSSL file was copied, but the S-box program and the
   multiplication formula coincide with BearSSL's; adding its MIT notice as
   `src/aead/LICENSE-bearssl` would be the conservative choice (`src/aead/README.md`).
-- **Repository visibility:** private at the moment.

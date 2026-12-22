@@ -3372,8 +3372,25 @@ the opposite of a harness effect, which `_null` would show. Valgrind in the same
 per job, 0 not acceptable, `slhdsa_sha2_128f` and `slhdsa_sha2_128f_hw` 0 contexts where they
 ran (as above).
 
-Two x86-64 jobs of the same run had finished when this was written (the windows-arm64 and the two
-macOS jobs had not; they are not reported here), passes 1 / 2 / 3 / 4:
+The windows-arm64 job of the same run (job 157866607268; processor "Cobalt 200", the name the
+Windows registry gives in its "Machine" step, line 224 of `gh run view --log` of that job; the
+run of the table above had a Cobalt 100 behind that label), passes 1 / 2 (primed) / 3 / 4
+(unprimed):
+
+| Target | portable compression | hardware compression |
+|---|---|---|
+| `_sign` | **7.11** / **6.63** / **5.86** / 3.40 | **6.35** / **6.59** / **6.27** / **6.42** |
+| `_sign_null` (one key) | 0.90 / 1.05 / 1.31 / 1.05 | 2.03 / 1.97 / 1.87 / 1.49 |
+| `_sign_fix2` (key A, key B) | **10.65** / **8.46** / **8.57** / **7.32** | **8.05** / **9.01** / **8.80** / **5.70** |
+
+(runs 1 to 3 at 200 samples: at most 3.40; the ML-KEM null controls of the same job: primed at
+most 3.33, unprimed 8.77 to 16.69.) The same picture as on the Neoverse-N2: the control with one
+key is clean, the control with two keys is flagged on both compressions, primed passes included,
+which is the key-dependent signing time counted above (WOTS+ chain lengths that verification
+recomputes from the signature).
+
+Two x86-64 jobs of the same run had finished when this was written (the two macOS jobs had not
+and are not reported here; windows-arm64 is above), passes 1 / 2 / 3 / 4:
 
 | Platform (processor) | `_sign` | `_sign_null` | `_sign_fix2` | `_sign_hw` | `_sign_hw_null` | `_sign_hw_fix2` |
 |---|---|---|---|---|---|---|
