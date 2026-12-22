@@ -49,6 +49,10 @@
 #                  'ml*,hqc' or '!faest' (run_tests.py --filter; not a regular expression)
 #   NC_TESTS_LATER 1 = build and package now, run the C tests afterwards with "build.sh test"
 #   NC_REQUIRE_TOOLS 1 = fail if llvm-nm/llvm-readobj/llvm-objdump are missing (check_dist.py)
+#   NC_REQUIRE_DISASM_AUDIT  ON (default) = the configuration fails if the ctest hash_hw_disasm
+#                  (tools/ct/disasm_audit.py: machine-code audit of the hardware SHA-256
+#                  compression) cannot be registered for lack of Python 3 or llvm-objdump / objdump;
+#                  OFF = it is left out with a note
 #   NC_REQUIRE_EXPORT_CHECK 1 = fail if no tool can list the exports of the shared C library
 #                  (llvm-readobj/objdump for Windows, nm/llvm-nm for Linux and macOS), which
 #                  check_dist.py compares with src/common/nc_exports.txt
@@ -299,7 +303,8 @@ configure_and_build() {
   remove_tree "$b"
   local cfg=(-S "$(npath "$SRC")" -B "$(npath "$b")" -G Ninja
     "-DCMAKE_TOOLCHAIN_FILE=$tc" "-DNC_RELEASE_PLATFORM=$p" "-DNC_ZIG=$ZIG"
-    -DCMAKE_BUILD_TYPE=Release -DNC_BUILD_SHARED=ON "-DNC_PACKAGE_SUFFIX=$p")
+    -DCMAKE_BUILD_TYPE=Release -DNC_BUILD_SHARED=ON "-DNC_PACKAGE_SUFFIX=$p"
+    "-DNC_HASH_REQUIRE_DISASM_AUDIT=${NC_REQUIRE_DISASM_AUDIT:-ON}")
   if [ -n "$EMULATOR" ]; then cfg+=("-DCMAKE_CROSSCOMPILING_EMULATOR=$EMULATOR"); fi
   cmake "${cfg[@]}"
 
