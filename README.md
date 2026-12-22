@@ -1028,7 +1028,7 @@ Four defaults are deliberately not the most defensive setting. Each has a reason
 | `NC_AEAD_HWACCEL` (hardware AES, chosen at run time) | on | It meets the four conditions of `docs/CONVENTIONS.md` for an accelerated path, see [Security notes](#security-notes). The portable code stays the fallback |
 | `NC_FAEST_HWACCEL` (FAEST: hardware AES and SIMD field arithmetic, chosen at run time) | on | The same four conditions, with two stated gaps: no timing evidence on ARM, and one AVX2 path that Valgrind 3.20 cannot execute when the library is built with the release compiler (`docs/CONVENTIONS.md`, `src/faest/README.md`). Without it FAEST is slower by two orders of magnitude on every processor |
 | `NC_MLKEM_NATIVE` (mlkem-native's x86_64 AVX2 / AArch64 Neon assembly, chosen at run time) | on | It meets the same four conditions, and the assembly is what upstream proves in HOL Light (`src/mlkem/README.md`). What it does not have yet: timing measurements of its own on an ARM processor. `NC_CPU_DISABLE=avx2,asimd` or `-DNC_MLKEM_NATIVE=OFF` gives the portable code, which carries all the earlier evidence |
-| `NC_MLDSA_NATIVE` (mldsa-native assembly for ML-DSA, chosen at run time) | on | The same four conditions; the AArch64 half has no timing measurement of its own yet (`LIMITATIONS.md`). The portable code stays the fallback |
+| `NC_MLDSA_NATIVE` (mldsa-native assembly for ML-DSA, chosen at run time) | on | The same four conditions; the AArch64 half was measured on shared arm64 runners only (Valgrind and dudect, `docs/CT_EVIDENCE.md` sections 1a and 5e; `LIMITATIONS.md`). The portable code stays the fallback |
 
 What the defaults do not do for you:
 
