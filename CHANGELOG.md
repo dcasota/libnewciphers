@@ -9,6 +9,19 @@ The full list of commits is on the release page of each version.
 
 ### Added
 
+- **SHA-224 and SHA-256 use the processor's SHA instructions where it has them.** `nc_hash`
+  (and with it HMAC and HKDF with these hashes in `nc_kdf`, and `nc_hpke`, `nc_keys`, the
+  hybrids and the Python native backend wherever they hash with SHA-256) now has a second
+  compression function with SHA-NI (with SSSE3 and SSE4.1) on x86-64 and the ARMv8 SHA-256
+  instructions on AArch64. Every call chooses it at run time when the processor reports the
+  instructions; otherwise the unchanged portable code runs. Results are bit-identical (every
+  NIST vector on both, differential test). Measured on
+  the GitHub runners for 1 MB: about 5.6x to 6x on the Intel Xeon runners and the Linux and
+  Windows arm64 runners, 10x on the Apple M1 runner; less for short messages (`src/hash/README.md`, "Performance"). The
+  Intel macOS runner has no SHA-NI and keeps the portable code. Off at run time with
+  `NC_CPU_DISABLE=sha_ni,sha2`, off at build time with `-DNC_HASH_HWACCEL=OFF`. SHA-384,
+  SHA-512, SHA-3 and SHAKE are unchanged. The Rust port and the pure-Python backend are
+  unchanged.
 - Tests: further external conformance suites run in the C, Rust and Python test suites. Project
   Wycheproof (commit `cb2308fa39a7451e03405ef4796d62dc9924d82d`, Apache-2.0): the twelve HPKE
   files (367 tests: X25519 and ML-KEM-512/768/1024, base mode; encapsulation-key validation,

@@ -500,7 +500,7 @@ NIST CTR_DRBG of the known-answer files.
 #### CPU features
 
 Code that uses instruction-set extensions (today: AES-GCM and AES key wrap in `nc_aead`, and
-ML-KEM in `nc_mlkem` with everything built on it, and ML-DSA) is chosen at run time. One module of the library asks the processor and the operating system
+ML-KEM in `nc_mlkem` with everything built on it, ML-DSA, and SHA-224 / SHA-256 in `nc_hash`) is chosen at run time. One module of the library asks the processor and the operating system
 once per process which extensions exist and may be used: CPUID and XGETBV on x86-64 (AVX and
 AVX2 only if the operating system saves the YMM registers), `getauxval` on Linux,
 `sysctlbyname` on macOS and `IsProcessorFeaturePresent` on Windows for AArch64. On a machine
@@ -530,6 +530,7 @@ that list, for testing and for installations that must not use a certain instruc
 ```sh
 NC_CPU_DISABLE=aes ./app            # AES-GCM and AES key wrap run the portable code
 NC_CPU_DISABLE=avx2,asimd ./app     # ML-KEM (and the hybrids, HPKE, nc_keys) run the portable build
+NC_CPU_DISABLE=sha_ni,sha2 ./app    # SHA-224 / SHA-256 (and HMAC, HKDF with them) run the portable code
 NC_CPU_DISABLE=avx2,sha_ni ./app    # several features
 NC_CPU_DISABLE=all ./app            # portable code only
 ```
@@ -590,9 +591,10 @@ The full run takes about 15 minutes. What each test checks against is in [Tests]
 - `nc_memzero()` wipes secrets in a way the compiler cannot remove.
 - The library shares no mutable state between threads, so different threads can use it at the
   same time.
-- `nc_aead` uses hardware AES where the processor has it, and `nc_mlkem` upstream's
-  AVX2 or Neon assembly, both chosen at run time; everything else except FAEST is portable C
-  (see [Security notes](#security-notes)). `NC_CPU_DISABLE=aes` and `NC_CPU_DISABLE=avx2,asimd`
+- `nc_aead` uses hardware AES where the processor has it, `nc_mlkem` upstream's
+  AVX2 or Neon assembly, and `nc_hash` the SHA-256 instructions, all chosen at run time;
+  everything else except FAEST and ML-DSA is portable C (see [Security notes](#security-notes)).
+  `NC_CPU_DISABLE=aes`, `NC_CPU_DISABLE=avx2,asimd` and `NC_CPU_DISABLE=sha_ni,sha2`
   in the environment select the portable code at run time (see [CPU features](#cpu-features)).
 - The measurements were made with GCC and clang builds; the compiler of the release binaries
   was measured once and less thoroughly (see [`LIMITATIONS.md`](LIMITATIONS.md), section
@@ -1032,6 +1034,7 @@ Four defaults are deliberately not the most defensive setting. Each has a reason
 | `NC_FAEST_HWACCEL` (FAEST: hardware AES and SIMD field arithmetic, chosen at run time) | on | The same four conditions, with two stated gaps: no timing evidence on ARM, and one AVX2 path that Valgrind 3.20 cannot execute when the library is built with the release compiler (`docs/CONVENTIONS.md`, `src/faest/README.md`). Without it FAEST is slower by two orders of magnitude on every processor |
 | `NC_MLKEM_NATIVE` (mlkem-native's x86_64 AVX2 / AArch64 Neon assembly, chosen at run time) | on | It meets the same four conditions, and the assembly is what upstream proves in HOL Light (`src/mlkem/README.md`). What it does not have yet: timing measurements of its own on an ARM processor. `NC_CPU_DISABLE=avx2,asimd` or `-DNC_MLKEM_NATIVE=OFF` gives the portable code, which carries all the earlier evidence |
 | `NC_MLDSA_NATIVE` (mldsa-native assembly for ML-DSA, chosen at run time) | on | The same four conditions; the AArch64 half was measured on shared arm64 runners only (Valgrind and dudect, `docs/CT_EVIDENCE.md` sections 1a and 5e; `LIMITATIONS.md`). The portable code stays the fallback |
+| `NC_HASH_HWACCEL` (hardware SHA-224 / SHA-256 compression, chosen at run time) | on | The same four conditions, with one stated gap: the SHA-NI code (x86-64) cannot run under Valgrind, so its timing evidence is dudect only (`src/hash/README.md`, `LIMITATIONS.md`). `NC_CPU_DISABLE=sha_ni,sha2` or `-DNC_HASH_HWACCEL=OFF` gives the portable code, which carries all the earlier evidence |
 
 What the defaults do not do for you:
 
@@ -1061,6 +1064,7 @@ What the defaults do not do for you:
 | `-DNC_AEAD_HWACCEL=OFF` | `ON` | `nc_aead`: leave out the hardware backends for AES-GCM and AES key wrap (AES-NI with PCLMULQDQ on x86-64, ARMv8 Cryptography Extensions on AArch64; GCC and clang only). With the option on, the backend is chosen at run time, only on a processor that reports the instructions, and the binary still runs on processors without them. `OFF` gives portable code only. Why it is on by default: [Security notes](#security-notes) |
 | `-DNC_MLKEM_NATIVE=OFF` | `ON` | `nc_mlkem`: leave out the native build (mlkem-native's assembly for x86_64 with AVX2, BMI2 and POPCNT, and for AArch64 with Neon; GCC and clang only). With the option on, the native build is chosen per operation at run time, only on a processor that reports every feature it needs, and the binary still runs everywhere. `OFF` gives the portable C build only. Why it is on by default: [Defaults](#defaults) and `src/mlkem/README.md` |
 | `-DNC_MLDSA_NATIVE=OFF` | `ON` | ML-DSA: leave out mldsa-native's x86-64 AVX2 and AArch64 Neon assembly (GCC and clang only). With the option on, it runs only where the processor reports the features (AVX2 and POPCNT; Advanced SIMD), each operation chooses at run time, and the portable C stays the fallback. `OFF` gives portable code only. Details: `src/mldsa/README.md` |
+| `-DNC_HASH_HWACCEL=OFF` | `ON` | `nc_hash`: leave out the hardware SHA-224 / SHA-256 compression (SHA-NI with SSSE3 and SSE4.1 on x86-64, the ARMv8 SHA-256 instructions on AArch64; GCC and clang only). With the option on, each call chooses it at run time, only on a processor that reports the instructions, and the binary still runs everywhere. `OFF` gives portable code only. Details: `src/hash/README.md` |
 | `-DNC_AEAD_GHASH_BITWISE=ON` | `OFF` | `nc_aead`: portable GHASH bit by bit, without any multiplication instruction, for processors whose multiplier is not constant-time. Slower. Does not affect a hardware backend that is enabled and present. Why it is off by default: [Defaults](#defaults) |
 | `-DNC_FAEST_HWACCEL=OFF` | `ON` | `nc_faest`: leave out upstream's accelerated code (AES-NI and AVX2 on x86-64, ARMv8 AES and NEON on AArch64; GCC and clang only). With the option on, the code is chosen at run time and the binary still runs on processors without the instructions. `OFF` gives the portable code only, which is slower by two orders of magnitude where it has to use the C AES. See `src/faest/README.md`, "Backends" |
 | `-DNC_FAEST_VAES=ON` | `OFF` | `nc_faest`: also build upstream's 256-bit VAES code for x86-64. Off because it has no constant-time evidence: Valgrind 3.20 cannot execute it (`src/faest/README.md`) |
@@ -1287,7 +1291,7 @@ processor. `docs/CT_EVIDENCE.md`, sections 1a and 5e, has the numbers;
   Rijndael-256 is this library's own experiment.
 - **Rijndael-256 has no official test vectors yet.**
 - **Portable code.** No mandatory CPU extensions, so most of the library is slower than the
-  optimised upstream versions. Four exceptions use CPU extensions when the processor has
+  optimised upstream versions. Five exceptions use CPU extensions when the processor has
   them, chosen at run time, with the portable code as the fallback: FAEST, whose upstream code
   has AES-NI and AVX2 code for x86-64 and ARMv8 AES and NEON code for AArch64
   (`-DNC_FAEST_HWACCEL=OFF` builds without it); `nc_aead`, which uses AES-NI with PCLMULQDQ or
@@ -1295,8 +1299,11 @@ processor. `docs/CT_EVIDENCE.md`, sections 1a and 5e, has the numbers;
   `-DNC_AEAD_HWACCEL=OFF` or run with `NC_CPU_DISABLE=aes`; `nc_mlkem` (and with it the
   hybrids, HPKE and `nc_keys`), which runs mlkem-native's x86_64 AVX2 or AArch64 Neon
   assembly unless built with `-DNC_MLKEM_NATIVE=OFF` or run with `NC_CPU_DISABLE=avx2,asimd`;
-  and ML-DSA, which runs mldsa-native's x86-64 AVX2 (with POPCNT) or AArch64 Neon assembly
-  unless built with `-DNC_MLDSA_NATIVE=OFF` or run with `NC_CPU_DISABLE=avx2` / `asimd` (see
+  ML-DSA, which runs mldsa-native's x86-64 AVX2 (with POPCNT) or AArch64 Neon assembly
+  unless built with `-DNC_MLDSA_NATIVE=OFF` or run with `NC_CPU_DISABLE=avx2` / `asimd`; and
+  `nc_hash`, whose SHA-224 / SHA-256 compression uses SHA-NI or the ARMv8 SHA-256
+  instructions unless built with `-DNC_HASH_HWACCEL=OFF` or run with
+  `NC_CPU_DISABLE=sha_ni,sha2` (see
   [CPU features](#cpu-features); the variable switches FAEST's accelerated code off as well).
   The assembly of ML-KEM and ML-DSA is the only assembly in the library; upstream proves it in
   HOL Light, and the tests check that the built routines are the proved bytes
