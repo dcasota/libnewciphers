@@ -173,8 +173,10 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   machine. A runner is a virtual machine on a shared host, and the processor it gets
   changes from job to job (Neoverse-N2 and Neoverse-V3 for the same label in these runs).
 - **Valgrind on arm64: clean with the release compiler, six findings with GCC.** With zig
-  0.17.1 the result is the x86_64 result: 0 contexts on 76 of 77 targets, SQIsign as the
-  known exception (8,289 contexts). With GCC 13.3 on arm64, `aead_aes_gcm`, `hqc_1`, `hqc_3`,
+  0.17.1 the result is the x86_64 result: 0 contexts on every target but SQIsign, the
+  known exception (8,289 contexts): 76 of 77 targets before the FAEST update and 87 of 96
+  after it, where the other eight are x86 implementations of FAEST that an arm64 processor
+  cannot run. The ARMv8 AES and NEON code of FAEST 3.1.0 is among the clean targets. With GCC 13.3 on arm64, `aead_aes_gcm`, `hqc_1`, `hqc_3`,
   `hqc_5`, `sdith_cat1_fast` and `sdith_cat1_short` have findings that GCC 13.3 on x86_64
   and zig on both architectures do not have. In the machine code all of them are one
   pattern: GCC runs a loop on a variable that contains a secret (a block counter derived
@@ -1065,8 +1067,14 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
     others, with values such as 33.3 and 1.86 for the same target in two runs on identical
     input. On one of the two processors behind that label (EPYC 9V45) the null controls show
     it to be the defect of the previous item: the null control is flagged like its target,
-    and `prime=1` removes both. On the other (EPYC 7763) the flags also hit encryption
-    targets and stayed with `prime=1`, and no null control has run there.
+    and `prime=1` removes both. **On the other (EPYC 7763) it is not that defect:** in the
+    one run with null controls there (50958713973), ChaCha20-Poly1305 encryption was
+    flagged in all four passes of 100,000 measurements (|t| 7.4 to 30.9), AES-GCM encryption
+    in all four (5.0 to 6.2) and key wrap in two, with and without `prime=1`, while the
+    null controls of the same targets stayed below 2.4. No other machine shows this, and
+    Valgrind reports no secret-dependent branch or address in that code. Whether these
+    functions have a running time that depends on key or plaintext on that processor, or
+    the measurement has a second defect there, is not known.
 - **What was executed where.** linux-x86_64: complete C suite and Python native suites on the
   development machine and on a GitHub runner. windows-x86_64: complete C suite and Python
   native suites on the development machine, with binaries cross-built on Linux. linux-arm64:
