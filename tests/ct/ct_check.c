@@ -1355,6 +1355,17 @@ static const char *mldsa_select(const char *t, char *buf, size_t buflen) {
     return t;
 }
 
+/* The targets built on ML-KEM or ML-DSA (hybrid_*, hpke_mlkem_768, hpke_xwing,
+ * hpke_mlkem1024_p384, keys, keys_env) run whatever build the library selects. They print it, in
+ * the lines of the mlkem / mldsa targets, so that a log says which code a "clean" refers to
+ * (NC_CPU_DISABLE changes the selection, and so does the CPU that Valgrind presents). */
+static void report_builds(int with_mldsa) {
+    fprintf(stderr, "[ct] nc_mlkem build: %s (selected by the library)\n",
+            nc_mlkem_internal_native_selected() ? "native" : "portable");
+    if (with_mldsa)
+        fprintf(stderr, "[ct] ML-DSA build: %s (selected by the library)\n", nc_mldsa_internal_backend_name());
+}
+
 int main(int argc, char **argv) {
     static const char *SYM[] = {"ascon_aead128", "ascon_aead128_ex", "ascon_hash256", "ascon_hash_inc",
                                 "rijndael256", "hctr2_aes256",
@@ -1395,8 +1406,8 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof MLDSAXS / sizeof *MLDSAXS; i++)
         if (!strcmp(argv[1], MLDSAXS[i].name)) return run_mldsa_ext(&MLDSAXS[i]);
     if (!strcmp(argv[1], "faest_128f_ext")) return run_faest_ext();
-    if (!strcmp(argv[1], "keys")) return run_keys();
-    if (!strcmp(argv[1], "keys_env")) return run_keys_env();
+    if (!strcmp(argv[1], "keys")) { report_builds(1); return run_keys(); }
+    if (!strcmp(argv[1], "keys_env")) { report_builds(1); return run_keys_env(); }
     if (!strncmp(argv[1], "aead_", 5)) {
         int ae = run_aead(argv[1]);
         if (ae >= 0) return ae;
@@ -1404,13 +1415,13 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "x25519")) return run_x25519();
     if (!strcmp(argv[1], "hpke_x25519")) return run_hpke(NC_HPKE_KEM_DHKEM_X25519_HKDF_SHA256, NC_HPKE_AEAD_CHACHA20_POLY1305);
     if (!strcmp(argv[1], "hpke_p256")) return run_hpke(NC_HPKE_KEM_DHKEM_P256_HKDF_SHA256, NC_HPKE_AEAD_AES_128_GCM);
-    if (!strcmp(argv[1], "hpke_mlkem_768")) return run_hpke(NC_HPKE_KEM_MLKEM_768, NC_HPKE_AEAD_AES_256_GCM);
-    if (!strcmp(argv[1], "hpke_xwing")) return run_hpke(NC_HPKE_KEM_MLKEM768_X25519, NC_HPKE_AEAD_CHACHA20_POLY1305);
-    if (!strcmp(argv[1], "hpke_mlkem1024_p384")) return run_hpke(NC_HPKE_KEM_MLKEM1024_P384, NC_HPKE_AEAD_AES_256_GCM);
+    if (!strcmp(argv[1], "hpke_mlkem_768")) { report_builds(0); return run_hpke(NC_HPKE_KEM_MLKEM_768, NC_HPKE_AEAD_AES_256_GCM); }
+    if (!strcmp(argv[1], "hpke_xwing")) { report_builds(0); return run_hpke(NC_HPKE_KEM_MLKEM768_X25519, NC_HPKE_AEAD_CHACHA20_POLY1305); }
+    if (!strcmp(argv[1], "hpke_mlkem1024_p384")) { report_builds(0); return run_hpke(NC_HPKE_KEM_MLKEM1024_P384, NC_HPKE_AEAD_AES_256_GCM); }
     for (size_t i = 0; i < sizeof ECDHS / sizeof *ECDHS; i++)
         if (!strcmp(argv[1], ECDHS[i].name)) return run_ecdh(&ECDHS[i]);
     for (size_t i = 0; i < sizeof HYBRIDS / sizeof *HYBRIDS; i++)
-        if (!strcmp(argv[1], HYBRIDS[i].name)) return run_hybrid(&HYBRIDS[i]);
+        if (!strcmp(argv[1], HYBRIDS[i].name)) { report_builds(0); return run_hybrid(&HYBRIDS[i]); }
     if (!strcmp(argv[1], "hash") || !strncmp(argv[1], "kdf_", 4)) {
         int hk = run_hashkdf(argv[1]);
         if (hk >= 0) return hk;
