@@ -123,9 +123,23 @@ targets `hash`, `kdf_hmac` and `kdf_hkdf` now force it with the test mask of `nc
 block, the chaining value and the round constants, at offsets given by the block counter and
 the round number; no branch depends on data. The rest of each call (buffering, padding,
 length counter) is the portable code above. Whether the instructions themselves take a time
-that depends on their operands is a property of the processor; the measurements below are the
-evidence for the processors that were measured.
+that depends on their operands is a property of the processor. Intel lists `SHA256RNDS2`,
+`SHA256MSG1`, `SHA256MSG2` and the other instructions of this code as having data operand
+independent timing; on Ice Lake and later this holds when the operating system has set the
+mode bit DOITM, which the library cannot set or see (`docs/CT_EVIDENCE.md`, section 11, with
+the sources). For the ARMv8 instructions this README states no such guarantee. The
+measurements below are the evidence for the processors that were measured.
 
+- Machine-code audit, ctest `hash_hw_disasm` (`tools/ct/disasm_audit.py`): disassembles
+  `sha256_hw_blocks` (kept out of line for this) in the built library and fails if a
+  conditional branch, a conditional move or select, or a memory address depends on a value
+  loaded from memory, or on an instruction it does not understand. In the built code the only
+  branches are the loop on the block count (and a loop counter over the round groups where the
+  compiler keeps that loop), and every address is the input, state or `K256` pointer or the
+  stack pointer plus a constant or a counter. It runs in every C job of `ci` and in the six
+  release builds, for both instruction sets wherever they are compiled, and before each audit
+  it checks that eleven built-in negative controls are rejected. It reads the instructions,
+  not their timing (see below).
 - `ct_check` targets `hash_hw`, `kdf_hmac_hw` and `kdf_hkdf_hw`: the same steps as `hash`,
   `kdf_hmac` and `kdf_hkdf` on the hardware compression (exit code 2 where the machine cannot
   run it).
@@ -139,13 +153,13 @@ Results (`docs/CT_EVIDENCE.md`, section 11; `ct-evidence` run 50998368515 on com
 - Valgrind 3.28.1, normal mode, on linux-arm64 with zig 0.17.1 and with GCC 13.3: 0 contexts on
   all six targets, the `_hw` ones on the ARMv8 SHA-256 instructions. On linux-x86_64 (zig and
   GCC 13.3) `hash`, `kdf_hmac`, `kdf_hkdf` have 0 contexts, and the `_hw` targets are "not
-  available here": under memcheck the program does not see SHA-NI. **The SHA-NI code has no
-  Valgrind result.**
+  available here": under memcheck the program does not see SHA-NI. For the SHA-NI
+  code the machine-code audit takes the place of memcheck.
 - dudect, release compiler, three runs at the level `normal` on each of the six release
   platforms: no SHA-256 target above the threshold of 4.5 (largest max|t| 3.46, on the Intel
   macOS runner, which has no SHA-NI and measured the portable code in its `_hw` rows; largest on
-  the hardware compression 3.14, windows-x86_64). This is the only timing evidence for the
-  SHA-NI code, and it comes from one kind of processor (Intel Xeon Platinum 8573C).
+  the hardware compression 3.14, windows-x86_64). For the SHA-NI code these are measurements on Intel Xeon server processors of the GitHub
+  runners only.
 - Strict and audit modes were not run for the new targets.
 
 ## Tests
@@ -176,5 +190,10 @@ trimming rule):
   portable compression must be selected.
 - `hash_bench`: running times of `nc_hash_sha256()` on both compressions (fails only on a
   wrong result).
+- `hash_hw_disasm`: machine-code audit of the hardware compression in `libnc_hash.a`
+  (`tools/ct/disasm_audit.py`, see "Constant time"). Registered for GCC and clang builds for
+  x86-64 and AArch64 when Python 3 and llvm-objdump or objdump are found;
+  `-DNC_HASH_REQUIRE_DISASM_AUDIT=ON` (set by CI and the release build) makes their absence an
+  error.
 
 Tools: `tools/prep_vectors.py` (copies and trims the CAVP files), `tools/million_a.py`.

@@ -22,6 +22,11 @@ The full list of commits is on the release page of each version.
   `NC_CPU_DISABLE=sha_ni,sha2`, off at build time with `-DNC_HASH_HWACCEL=OFF`. SHA-384,
   SHA-512, SHA-3 and SHAKE are unchanged. The Rust port and the pure-Python backend are
   unchanged.
+  Constant time: Valgrind and dudect for the ARMv8 code, dudect for the SHA-NI code (which does
+  not run under Valgrind), and for both a new machine-code audit, ctest `hash_hw_disasm`
+  (`tools/ct/disasm_audit.py`), in every C CI job and release build: it fails if a branch or a
+  memory address of the compiled compression depends on loaded data
+  (`docs/CT_EVIDENCE.md`, section 11).
 - Tests: further external conformance suites run in the C, Rust and Python test suites. Project
   Wycheproof (commit `cb2308fa39a7451e03405ef4796d62dc9924d82d`, Apache-2.0): the twelve HPKE
   files (367 tests: X25519 and ML-KEM-512/768/1024, base mode; encapsulation-key validation,

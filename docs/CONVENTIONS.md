@@ -89,10 +89,13 @@ Do NOT edit the root CMakeLists.txt, include/nc_common.h, src/common/*, or other
   `nc_hash_sha256_hw.h`) is ON by default under the same rule: every `nc_hash_update` /
   `nc_hash_final` asks `nc_cpu_has()` once, the portable compression stays the fallback,
   `test_hash` runs every vector on both and compares them, and `ct_check` / `ct_dudect` have
-  `_hw` targets. Stated gap, as for `NC_FAEST_HWACCEL`: the `_hw` targets of `ct_check` execute
-  the AArch64 code only; under Valgrind the program does not see SHA-NI, so the x86-64 code has
-  dudect evidence and no Valgrind result (`src/hash/README.md`, `LIMITATIONS.md`,
-  `docs/CT_EVIDENCE.md` section 11).
+  `_hw` targets. The `_hw` targets of `ct_check` execute the
+  AArch64 code only: under Valgrind the program does not see SHA-NI. For the x86-64 code the
+  ctest `hash_hw_disasm` (`tools/ct/disasm_audit.py`) takes the place of memcheck: it
+  disassembles the compression in the built library and fails on a branch, conditional move or
+  address that depends on loaded data; CI and the release build configure with
+  `NC_HASH_REQUIRE_DISASM_AUDIT=ON`, so it cannot be skipped there (`src/hash/README.md`,
+  `LIMITATIONS.md`, `docs/CT_EVIDENCE.md` section 11).
 - Build & test in your own dir: `cmake -S . -B build-<scheme> -G Ninja -DNC_ONLY=<scheme> && cmake --build build-<scheme> && ctest --test-dir build-<scheme> --output-on-failure`
   - `NC_ONLY` takes one scheme or a semicolon list (`-DNC_ONLY="mlkem;mldsa"`); an unknown name is a
     configuration error. `NC_EXCLUDE` (semicolon list) skips schemes. A scheme that another one needs
