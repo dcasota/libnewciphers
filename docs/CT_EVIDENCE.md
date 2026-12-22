@@ -255,7 +255,9 @@ contexts on arm64, 9,459 and 14,404 on x86_64, the same six GCC findings with th
 context counts), on a Neoverse-N2 (zig) and a Neoverse-V3 (GCC), an EPYC 9V74 and an EPYC
 9V45. `aead_aes_gcm_hw` and `aead_aes_kw_hw` still end with exit code 0 on arm64, so the
 hardware backend is still the one that runs under memcheck with the new detection. The
-instruction probe printed the same on the Neoverse-V3 as on the Neoverse-N2. The zig rows repeat, for the first time on arm64, the
+instruction probe printed the same on the Neoverse-V3 as on the Neoverse-N2. Run 50660430535
+(`5b1ed03` merged into `a35433d`) gave the same table a third time, on two Neoverse-N2, a
+Xeon 6975P-C (GCC) and an EPYC 9V74 (zig). The zig rows repeat, for the first time on arm64, the
 result of section 5a (9,491 contexts for SQIsign there, with Valgrind 3.20). GCC 13.3 on
 x86_64 was not measured after the audit until now (section 1 has GCC 12.5; 13.4 and 15.2 are
 carried over): it is clean on 76 targets as well.
@@ -828,7 +830,7 @@ run 50640696661 (the machines are in the table further down):
 
 | Platform | Time source chosen | Frequency reported | Measured step | One reading | Alternatives, as measured on the runner |
 |---|---|---|---|---|---|
-| `linux-arm64` | `cntvct_el0`, read as `isb; mrs; isb` | `cntfrq_el0` = 1,000,000,000 | 8 ns: the counter is scaled to 1 GHz and advances in steps of 8 | 34.5 ns | `pmccntr_el0` (cycle counter) at EL0: SIGILL. `perf_event_open` for the cycle counter: refused for a normal user (the runner has `perf_event_paranoid` = 4 and `perf_user_access` = 0), available to root. `clock_gettime(CLOCK_MONOTONIC_RAW)`: the same counter behind a function call (clocksource `arch_sys_counter`), same step, 35.9 ns per reading |
+| `linux-arm64` | `cntvct_el0`, read as `isb; mrs; isb` | `cntfrq_el0` = 1,000,000,000 | 8 ns: the counter is scaled to 1 GHz and advances in steps of 8 (Neoverse-N2; 4 ns on the Neoverse-V3 of run 50660430535) | 34.5 ns | `pmccntr_el0` (cycle counter) at EL0: SIGILL. `perf_event_open` for the cycle counter: refused for a normal user (the runner has `perf_event_paranoid` = 4 and `perf_user_access` = 0), available to root. `clock_gettime(CLOCK_MONOTONIC_RAW)`: the same counter behind a function call (clocksource `arch_sys_counter`), same step, 35.9 ns per reading |
 | `macos-arm64` | `mach_absolute_time()`, in its own ticks | 24,000,000 (`mach_timebase_info` 125/3) | 1 tick = 41.67 ns | 14.6 ns; 65 % of consecutive readings are equal | `mrs cntvct_el0` at EL0: readable, the same 24 MHz counter (`cntfrq_el0` = 24,000,000). `pmccntr_el0`: SIGILL. `clock_gettime(CLOCK_UPTIME_RAW)`: the same counter converted to nanoseconds, smallest step 41 ns, 27.6 ns per reading |
 | `windows-arm64` | `QueryPerformanceCounter()` | `QueryPerformanceFrequency` = 10,000,000 | 1 tick = 100 ns | 29.3 ns; 73 % of consecutive readings are equal | `mrs cntvct_el0` at EL0: readable (`cntfrq_el0` = 1,000,000,000). `mrs pmccntr_el0` at EL0: readable and counting |
 | x86_64, all three | `rdtscp` between two `lfence` | not determined (ticks of the time-stamp counter) | 1 or 2 ticks | 49 to 87 ticks | not probed |
@@ -968,9 +970,15 @@ builds the head commit merged into the base branch; the last column names that b
 | 50636325336 | `c8bd6c8` | base `169e56f` | 73 | the ML-KEM and UOV null controls; a third pass and a third run with the first form of priming, on arm64 only | stopped by the next push before the `windows-arm64` job had finished |
 | 50640696661 | `5019d5e` | base `169e56f` | 73 | priming in its final form, on all six platforms | complete; **the tables of this section** |
 | 50648117602 | `740731f` | base `364b38a` (`main` with the CPU detection module, which `nc_aead` uses) | 78 | null controls for the symmetric targets | complete; see "The repetition on the current `main`" |
+| 50660430535 | `5b1ed03` | base `a35433d` | 78 | nothing in the harness; analysis passes at the level `thorough`; other arm64 processors | complete; see "A third complete run, on other arm64 processors" |
 
 (One more run, 50633140142, started no job: the workflow file of commit `0116b3d` had a
 duplicated key and GitHub rejected it; the next commit removed it.)
+
+The head commits are named as they were when the runs were made. The branch was rebased onto
+`main` afterwards, to keep the history linear, so the same commits now have other
+identifiers, with the same subjects in the same order; the run pages on GitHub keep the
+identifiers of the table.
 
 #### The machines of run 50640696661
 
@@ -1348,7 +1356,10 @@ Reported as they are; none of these was explained away, and none was confirmed a
    flags are from primed runs. Both targets use a fresh key pair per sample, and section 5d
    names this scheme as one where a public-data effect is possible (signing re-expands
    public matrices by rejection sampling; q = 7 has the highest rejection rate). No variant
-   isolates it, and 400 samples on a shared machine do not decide it.
+   isolates it, and 400 samples on a shared machine do not decide it. Run 50660430535 added
+   flags on two more arm64 processors (Neoverse-V3: `qruov_q7_sign` 8.99, `qruov_sign` 4.84
+   and, with priming, 6.99; Cobalt 200: `qruov_sign` 5.76) and none elsewhere; see "A third
+   complete run" below.
 3. **Symmetric targets of `nc_aead` and `nc_kdf` on the Windows x86_64 runner.** The label
    `windows-2022` ran `ct_dudect all normal` nine times in the four workflow runs (twice in
    each of the first three, three times in the fourth, the last of them with priming). A
@@ -1501,6 +1512,95 @@ What the repetition adds:
   any log), and the comparison of the two runs is machine against machine of the same
   label, not tree against tree.
 
+##### A third complete run, on other arm64 processors
+
+Run 50660430535 (`5b1ed03` merged into `main` at `a35433d`) ran the same 78 targets once
+more. Its analysis passes use the level `thorough`, as every pull-request run of the
+workflow does since then: 50,000 samples for the ML-KEM targets, 5,000 for the HPKE, hybrid
+and UOV targets, 100,000 for the symmetric ones, a tenth of the two runs above. GitHub
+assigned other arm64 processors than before to two of the three arm64 jobs:
+
+| Platform | Runner label and image | CPU as reported | System | Pinned |
+|---|---|---|---|---|
+| `linux-arm64` | `ubuntu-24.04-arm`, 20261213.212.1 | Neoverse-V3, 4 CPUs | Ubuntu 24.04.5, Linux 7.0.0-1020-azure | `taskset -c 2` |
+| `macos-arm64` | `macos-15`, 20261215.0602.1 | Apple M1 (Virtual), 3 CPUs | macOS 15.8.3 | no |
+| `windows-arm64` | `windows-11-arm`, 20261213.244.1 | Cobalt 200, 4 cores | Windows 11 Enterprise 10.0.26200 | no |
+| `linux-x86_64` | `ubuntu-24.04`, 20261129.29.1 | INTEL(R) XEON(R) PLATINUM 8573C, 4 CPUs | Ubuntu 24.04.5, Linux 7.0.0-1020-azure | `taskset -c 2` |
+| `windows-x86_64` | `windows-2022`, 20261213.394.1 | AMD EPYC 9V74 80-Core Processor, 4 logical processors | Windows Server 2022 Datacenter 10.0.20348 | no |
+| `macos-x86_64` | `macos-15-intel`, 20261215.0925.1 | Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz, 4 CPUs | macOS 15.8.3 | no |
+
+On the Neoverse-V3 `cntvct_el0` advances in steps of 4 ns (gcd of the steps of 1,000,000
+reads; 39.1 ns per read), not 8 ns as on the Neoverse-N2: the step belongs to the machine,
+not to the label, and the harness measures it at every start. The other time sources read
+as before (`mach_absolute_time` 41.67 ns, 16.0 ns per read; `QueryPerformanceCounter`
+100 ns, 38.2 ns per read on the Cobalt 200).
+
+The targets other than the eleven public-data targets at the level `normal`:
+
+| Platform | Run 1 | Run 2 | Run 3 (`prime=1`) |
+|---|---|---|---|
+| `linux-arm64` | 3 flagged: `qruov_q7_sign` 8.99, `mlkem_768_decaps_secret` 5.18, `qruov_sign` 4.84 | 2 flagged: `mlkem_1024_decaps_null` 6.39, `mlkem_1024_decaps_secret_rej` 6.26 | 1 flagged: `qruov_sign` 6.99 |
+| `macos-arm64` | none; largest 3.22 | none; largest 2.91 | none; largest 3.13 |
+| `windows-arm64` | 1 flagged: `qruov_sign` 5.76 | none; largest 3.80 | none; largest 3.20 |
+| `linux-x86_64` | none; largest 3.20 | none; largest 3.36 | none; largest 2.82 |
+| `windows-x86_64` | none; largest 3.10 | none; largest 3.33 | 1 flagged: `aead_aes_gcm_reject_hw` 8.13 |
+| `macos-x86_64` | none; largest 3.19 | none; largest 2.71 | none; largest 3.00 |
+
+The public-data targets are flagged in these runs with seven exceptions, six of them at
+1,000 samples: `hpke_mlkem1024_p384_open` 2.78 (M1, run 3), 3.16 and 2.34 (Core i7, runs 1
+and 2); its public-only control 4.45 (Xeon, run 3) and 4.05 (EPYC 9V74, run 2);
+`hpke_mlkem_768_open` 4.37 and, at 10,000 samples, `mlkem_768_decaps` 2.60 (both EPYC 9V74,
+run 3). The six of them that the analysis passes contain are flagged on all six machines
+in all four passes (5.88 to 517).
+
+The analysis targets at the level `thorough` (largest max|t| of the group; passes 1 / 2
+unprimed, passes 3 / 4 with `prime=1`):
+
+| Platform | the two ML-KEM null controls, unprimed | primed | the 13 ML-KEM targets without a public difference, unprimed | primed | `uov_ip_sign_null`, unprimed | primed | `uov_ip_sign`, unprimed | primed |
+|---|---|---|---|---|---|---|---|---|
+| `linux-arm64` | **9.42** / **7.81** | 2.05 / 1.93 | **9.38** / **10.20** | 2.60 / 2.30 | 2.50 / 2.81 | 1.99 / 2.88 | 2.52 / **9.28** | 1.75 / 0.98 |
+| `macos-arm64` | 2.92 / 2.47 | 1.19 / 3.84 | 1.94 / 2.28 | 2.18 / 2.36 | 1.46 / 1.00 | 1.53 / 2.08 | 0.74 / 1.80 | 1.51 / 2.75 |
+| `windows-arm64` | **5.17** / 3.43 | 1.96 / 0.93 | **6.83** / **4.61** | 2.78 / 2.42 | 2.03 / **6.66** | 1.40 / 1.82 | 3.64 / 4.13 | 0.85 / 3.81 |
+| `linux-x86_64` | 1.32 / 1.54 | 2.17 / 1.22 | 2.50 / 2.94 | 2.64 / 3.29 | 1.41 / 2.70 | 2.01 / 1.58 | 1.47 / 2.34 | 1.19 / 1.32 |
+| `windows-x86_64` | 2.30 / 2.67 | 1.39 / 1.89 | 3.07 / 2.46 | 2.59 / 2.07 | 2.07 / 1.72 | 1.33 / 1.38 | 2.06 / 2.05 | 1.06 / 1.47 |
+| `macos-x86_64` | 1.39 / 1.44 | 2.41 / 1.16 | 2.73 / 3.17 | 2.83 / 2.15 | 1.81 / 1.19 | 1.54 / 2.08 | 1.66 / 1.25 | 1.30 / 2.02 |
+
+The six symmetric targets and their five null controls, 100,000 samples, four passes on six
+machines: none of the 264 values is above the threshold; the largest is 4.20
+(`aead_aes_kw_wrap`, pass 1 on the Neoverse-V3), the largest of a null control 3.18.
+
+What this run adds, and what it does not:
+
+- **The harness artefact is not a property of the Neoverse-N2 alone.** The Neoverse-V3 and
+  the Cobalt 200 flag the ML-KEM null controls without priming as well (9.42 and 7.81; 5.17
+  in one pass), and the secret-only targets next to them. With priming both null controls
+  and all 13 targets are below the threshold on all six machines (largest 3.84 for a null
+  control, 3.29 for a target), which makes three runs in which that holds, with the one
+  value of 4.62 in the second.
+- **UOV with priming is below the threshold on these two arm64 processors** (null control
+  at most 2.88, target at most 3.81), at 5,000 samples. Without priming the target is
+  flagged once on the Neoverse-V3 (9.28) and the null control once on the Cobalt 200 (6.66).
+  This is not the same test as in the two runs above, where both were flagged with priming
+  on the Neoverse-N2 at 50,000 samples: the processor differs and the sample count is a
+  tenth. Item 1 of "What is not resolved" stays open for the Neoverse-N2.
+- **QR-UOV is flagged again, and on other processors than before.** On the Neoverse-V3:
+  `qruov_q7_sign` 8.99, 3.58 and 2.67 in the three runs, `qruov_sign` 4.84, 2.71 and 6.99
+  (the last with priming). On the Cobalt 200: `qruov_sign` 5.76, 3.03 and 1.34. On the M1
+  and the three x86_64 machines neither is above 2.86. With this run the flags of these two
+  targets come from all four arm64 server processors seen (Neoverse-N2, Cobalt 100,
+  Neoverse-V3, Cobalt 200) and from no other machine; 8.99 is the largest value so far. Item 2 stays open, and this run makes it less
+  likely to be chance. There is still no variant that separates a key-dependent time from
+  the public-data effect section 5d expects for this scheme, and no QR-UOV null control.
+- **One new flag on the Windows x86_64 runner:** `aead_aes_gcm_reject_hw` 8.13 in the primed
+  run on the EPYC 9V74 (1.26 and 1.85 in the two unprimed runs of the same job;
+  `aead_aes_gcm_decrypt_hw` 3.74 in the same run). The same run of the same job is the one
+  in which two public-data targets were not flagged, one of them `mlkem_768_decaps` at
+  10,000 samples. The target is one of those of
+  item 3 (flagged in 4 of 9 runs on the EPYC 7763). It has no null control of its own and
+  was not in the analysis passes; `aead_aes_gcm_reject`, the same test on the portable
+  backend, is at 2.24, 1.42, 3.66 and 2.71 there. Reported, not explained.
+- **Memcheck** gave the table of section 1a once more, number for number.
+
 ##### What this says about the library, and what it does not
 
 What it says:
@@ -1532,7 +1632,7 @@ What it does not say:
   machine; no arm64 run on dedicated hardware exists, and the three open items above can
   only be settled on one.
 - Nothing about small effects. On the Neoverse-N2 runners the harness has an artefact of
-  its own of about one counter step; on arm64 in general the counter has steps of 8 to
+  its own of about one counter step; on arm64 in general the counter has steps of 4 to
   100 ns; and the sample counts of the level `normal` are small.
 - Nothing about the dudect numbers of sections 5a to 5d beyond what they said: they were
   measured without null controls. On the development machine the secret-only targets were
@@ -2035,8 +2135,8 @@ request 2 was not merged when this was measured).
 | arm64: any measurement on a dedicated machine | not done. Valgrind and dudect ran on shared GitHub-hosted runners only (sections 1a, 5e) |
 | Instructions Valgrind 3.28.1 cannot execute on arm64 | RAX1, XAR, BCAX (SHA-3 extension) and reads and writes of the DIT bit raise SIGILL; `HWCAP_SHA3` and `HWCAP_DIT` are hidden from the program. Code that uses them cannot get memcheck evidence (section 1a) |
 | dudect: class-dependent pool reads in the harness | **open, with a workaround.** `prep()` reads pool entry 0 for class 0 and one of 16 others for class 1. Null controls (identical input in both classes) are flagged on some machines: up to 71 on a Neoverse-N2 at 500,000 samples. The option `prime=1` removes the effect for the ML-KEM targets on all six machines measured, not for UOV on the Neoverse-N2. The default is unchanged, and no number of sections 5a to 5d was measured with a null control (section 5e) |
-| `uov_ip_sign` in dudect on the Neoverse-N2 runners | **not resolved.** Flagged with and without priming; its null control is flagged as well. Mixed target (fresh key pair per sample), no secret-only variant. Not flagged with priming on the other four machines (section 5e) |
-| `qruov_q7_sign`, `qruov_sign` in dudect on the Linux arm64 runner | **not resolved.** Each flagged in 2 of 10 runs at 400 samples (4.56 to 5.98); mixed targets of a scheme with a possible public-data effect; no isolating variant (section 5e) |
+| `uov_ip_sign` in dudect on the Neoverse-N2 runners | **not resolved.** Flagged with and without priming; its null control is flagged as well. Mixed target (fresh key pair per sample), no secret-only variant. Not flagged with priming on the other four machines, nor on a Neoverse-V3 and a Cobalt 200 at a tenth of the samples (section 5e) |
+| `qruov_q7_sign`, `qruov_sign` in dudect on the arm64 server processors | **not resolved.** Flagged in a minority of the runs at 400 samples on the Neoverse-N2, Cobalt 100, Neoverse-V3 and Cobalt 200 runners (4.56 to 8.99, three of the flags in primed runs) and on no other machine; mixed targets of a scheme with a possible public-data effect; no isolating variant (section 5e) |
 | Symmetric targets of `nc_aead` and `nc_kdf` in dudect on the Windows x86_64 runner | **partly resolved.** Flagged in some of the runs on the label `windows-2022` and not in others (table in section 5e). On the EPYC 9V45 machine of run 50648117602 the null control `aead_aes_gcm_decrypt_null` is flagged as strongly as the decryption targets and priming removes both: the harness artefact of the row above. On the EPYC 7763 machines of the other runs the flags also hit encryption targets and stayed with priming, and no null control has run on that processor |
 | Parameter sets not run under Valgrind | FAEST 192s / 256s / EM-192s / EM-256s (the level-3 and level-5 "f" sets were added on 2026-12-20, section 8), SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
 | Valgrind does not model variable-latency instructions | division/modulo on secrets reviewed per scheme |
