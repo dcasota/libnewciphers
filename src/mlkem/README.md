@@ -256,6 +256,14 @@ vectors were on `main`), all passed:
 selected build is not in the log, on the arm64 entry the test itself fails if Neon is not
 selected. The release dry run keeps the output of every test.)
 
+Again on 2026-12-22, after the rebase onto `main` with the Wycheproof vectors in `suite()`: the
+same CI jobs passed, and in the release dry run (zig 0.17.1) the log of `mlkem` on each of the
+six platforms shows the native build selected, ACVP and the 1533 Wycheproof tests passed on the
+native and on the portable build, the differential test identical and 21 of 21 kernels equal to
+the proved bytes; `mlkem_cpu_env` passed on the portable build on each. On windows-x86_64 the
+calling-convention check reported the negative control detected and every register preserved on
+both builds. Developer machine, MinGW-w64 GCC 13.2: the same.
+
 ### Constant time
 - Valgrind (x86_64, WSL, Valgrind 3.20, `-O2 -g`): `mlkem512_native`, `mlkem768_native`,
   `mlkem1024_native` and the nine targets that contain ML-KEM on the native build: 0 contexts,
