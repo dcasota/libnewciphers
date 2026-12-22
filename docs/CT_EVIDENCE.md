@@ -1,4 +1,4 @@
-# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 1a and 5e added 2026-12-20: arm64, and all six platforms on GitHub-hosted runners; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code; section 9 the same day for the native ML-KEM build and section 10 for the ML-DSA native backends; section 11 added 2026-12-22 for the hardware SHA-224 / SHA-256 compression)
+# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 1a and 5e added 2026-12-20: arm64, and all six platforms on GitHub-hosted runners; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code; section 9 the same day for the native ML-KEM build and section 10 for the ML-DSA native backends; section 11 added 2026-12-22 for the hardware SHA-224 / SHA-256 compression, section 12 the same day for Arm DIT and section 13 for the use of the hardware SHA-256 compression by the SHA2 sets of SLH-DSA)
 
 **FAEST:** the FAEST code was replaced on 2026-12-20 (faest-ref 3.1.0). Everything that sections
 1 to 6 say about FAEST was measured on the code before that and is superseded by section 8,
@@ -638,7 +638,8 @@ classes reject or both accept, and eight null controls (two for ML-KEM, one for 
 for the symmetric targets of `nc_aead` and `nc_kdf`). That made 78; the four `_native` targets of ML-DSA (section 10) made 82, six targets that came with the
 hardware code of `nc_aead` and `nc_hash` (`aead_aes_gcm_encrypt_long_hw`, `aead_aes_gcm_decrypt_long_hw`, `hash_sha256`,
 `hash_sha256_hw`, `kdf_hmac_sha256_hw`, `kdf_hkdf_sha256_hw`) made 88, and five
-two-fixed-values controls (section 5e) were added on 2026-12-22. **The harness has 93 targets** (the
+two-fixed-values controls (section 5e) were added on 2026-12-22, making 93; SLH-DSA-SHA2-128f signing on the hardware SHA-256
+compression and four controls for the two SLH-DSA targets (section 13) made 98. **The harness has 98 targets** (the
 entries of the table `TARGETS` in `tests/ct/dudect.c`; `ct_dudect list` prints them). Where
 this file says 62, it describes a run of the harness of commit `cc7e61f`; where it says 66,
 70 or 73, one of the runs of section 5e, which lists the count of each. A target prepares 17 secrets, one fixed (class 0) and a pool of 16 random ones
@@ -3215,6 +3216,195 @@ wrappers then only read it (2.89 ns).
 the M1; whether timing differs with the bit set (no dudect run compares DIT on and off);
 a build with a compiler other than GCC or clang for AArch64 (not built there). On x86
 nothing is done: Intel's DOITM and its counterparts are controls of the operating system.
+
+## 13. SLH-DSA SHA2 sets on the hardware SHA-256 compression (2026-12-22)
+
+Since this change the SHA-256 of slhdsa-c (`src/slhdsa/upstream/sha2_256.c`, every SHA-256
+compression of the SHA2 sets, the WOTS+ chains included) calls the hardware compression of
+`nc_hash` where `nc_hash` selects it: `nc_hash_internal_sha256_hw_compress()` runs
+`sha256_hw_blocks`, the function of section 11, and returns 0 where there is no hardware
+compression; then slhdsa-c's portable code runs (`src/slhdsa/README.md`, "Hardware SHA-256
+compression"). Around the call slhdsa-c's state (big-endian words) is turned into native words
+in place and back; the only branch is on the CPU feature set. The SHA-512 of the 192 and 256 sets
+and the SHAKE sets are unchanged.
+
+`ct_check`: `slhdsa_sha2_128f` now forces the portable compression with the CPU test mask, so it
+keeps measuring the code of sections 1 and 1a; `slhdsa_sha2_128f_hw` runs the same steps (keygen,
+sign, verify) on the hardware compression and prints `[ct] nc_hash SHA-256 compression: hardware
+(slhdsa-c's SHA-256)`, or ends with exit code 2 and "no nc_hash hardware SHA-256 compression on
+this machine" (counted as "not available here"). dudect: `slhdsa_sha2_128f_sign` forces the
+portable compression, `slhdsa_sha2_128f_sign_hw` keeps the selection (where there is none it says
+so and measures the portable code again); both were added to the analysis passes.
+
+Run: `ct-evidence` [51093547093](https://github.com/dcasota/libnewciphers/actions/runs/51093547093)
+(pull request run on commit `474405e`, this change on `main` `06da4da`; level `normal`, analysis
+passes at `thorough`; runs 1 and 2 and passes 1 and 2 prime the pool, run 3 and passes 3 and 4 do
+not).
+
+**Valgrind 3.28.1, normal mode, `-O2 -g`** (109 targets in each job):
+
+| Job | `slhdsa_sha2_128f` | `slhdsa_sha2_128f_hw` | whole job |
+|---|---|---|---|
+| linux-arm64, zig 0.17.1 | 0 | 0 | 100 with 0 contexts, 1 known residual (SQIsign), 8 not available (FAEST x86 targets), 0 not acceptable |
+| linux-arm64, GCC 13.3 | 0 | 0 | the same |
+| linux-x86_64, zig 0.17.1 | 0 | not available | 104 with 0 contexts, 1 known residual, 4 not available, 0 not acceptable |
+| linux-x86_64, GCC 13.3 | 0 | not available | the same |
+
+(numbers: contexts, with exit code 0.) On arm64 SLH-DSA-SHA2-128f ran under memcheck on the
+ARMv8 SHA-256 instructions (the log says `hardware (slhdsa-c's SHA-256)`), with 0 contexts. On
+x86-64 memcheck does not see SHA-NI (section 11), so the `_hw` target is "not available here";
+the SHA-NI code has the machine-code audit of section 11 instead, and the ctest
+`slhdsa_hw_disasm` (below) shows that slhdsa-c has no SHA-256 instruction of its own.
+
+**dudect, binaries of the release compiler (zig 0.17.1)**: max|t| of runs 1 / 2 / 3 at the level
+`normal` (200 samples each: the target divisor is 200) and of the analysis passes 1 / 2 / 3 / 4 at
+`thorough` (500 samples each); threshold 4.5. Processors as the jobs printed them: Intel Xeon
+6975P-C (linux-x86_64), Intel Xeon Platinum 8370C (windows-x86_64), Intel Core i7-8700B
+(macos-x86_64, no SHA-NI), Neoverse-V3 (linux-arm64), Apple M1 (Virtual) (macos-arm64); the
+windows-arm64 job named only a virtual machine.
+
+| Platform | `slhdsa_sha2_128f_sign` runs | passes | `slhdsa_sha2_128f_sign_hw` runs | passes |
+|---|---|---|---|---|
+| linux-x86_64 | 2.03 / 3.30 / 0.65 | 1.27 / 1.46 / 0.69 / 1.41 | 1.68 / 0.68 / 1.65 | 0.89 / 1.17 / 0.78 / 2.12 |
+| windows-x86_64 | 1.30 / 1.63 / 2.26 | 2.06 / 2.18 / 1.37 / 1.10 | 0.89 / 1.10 / 0.83 | 1.76 / 1.96 / 1.13 / 2.03 |
+| macos-x86_64 (no SHA-NI: portable in both) | 2.00 / 1.62 / 0.78 | 1.13 / 2.17 / 1.87 / 1.91 | 0.47 / 0.93 / 1.69 | 2.19 / 1.16 / 1.91 / 2.40 |
+| linux-arm64 | 0.69 / 1.48 / 1.85 | 3.20 / 3.95 / 2.90 / 4.13 | 1.72 / 1.18 / 1.05 | 2.77 / 2.89 / **4.71** / 3.01 |
+| windows-arm64 | 2.39 / 1.64 / 1.91 | 1.35 / 2.29 / 1.93 / 3.13 | 1.31 / 2.44 / 1.52 | 1.26 / 1.50 / 1.83 / 2.44 |
+| macos-arm64 | 1.15 / 1.21 / 0.60 | 1.66 / 0.94 / 1.79 / 1.51 | 0.66 / 2.50 / 1.34 | 1.84 / 1.08 / 1.12 / 1.97 |
+
+**The flag of this run:** `slhdsa_sha2_128f_sign_hw` on linux-arm64 in pass 3 (500 samples, the
+unprimed loop) with max|t| = 4.71, "suspicious - rerun with more samples". In its other three
+passes and its three runs the target stayed at 1.05 to 3.01; its portable counterpart reached 3.95
+and 4.13 (passes 2 and 4). The two null controls of ML-KEM were flagged in every unprimed
+measurement of this job and in none of the primed ones (`mlkem_768_decaps_null` 6.29, 8.07, 9.14;
+`mlkem_1024_decaps_null` 9.26, 15.63, 18.62; primed at most 2.47).
+
+**More samples: both SLH-DSA targets flagged on a Neoverse-N2.** Run
+[51101331169](https://github.com/dcasota/libnewciphers/actions/runs/51101331169) ("Run workflow"
+on `474405e`, analysis passes at `extreme`: 5,000 samples per SLH-DSA target per pass). Its jobs for
+linux-x86_64 (AMD EPYC 9V45), windows-x86_64 (Intel Xeon Platinum 8573C) and linux-arm64
+(Neoverse-N2) finished; the other three were cancelled to free the runner group for the run below.
+On both x86-64 runners both targets stayed at or below 2.60. On the Neoverse-N2:
+
+| Target | runs 1 / 2 / 3 (200 samples) | passes 1 / 2 (primed) | passes 3 / 4 (unprimed) |
+|---|---|---|---|
+| `slhdsa_sha2_128f_sign` | 1.40 / 0.98 / 3.30 | **20.14** / **12.01** | **19.34** / **21.39** |
+| `slhdsa_sha2_128f_sign_hw` | 1.30 / 1.10 / 1.60 | **9.57** / **8.17** | **9.29** / **9.03** |
+| `mlkem_768_decaps_null` | 0.90 / 1.43 / **13.48** | 2.29 / 1.01 | **78.24** / **88.62** |
+| `mlkem_1024_decaps_null` | 1.38 / 0.47 / **10.83** | 1.41 / 3.22 | **69.88** / **121.99** |
+
+So both SLH-DSA targets were flagged in the primed passes too, where the null controls were clean:
+not the pattern of the measurement loop. The portable code (unchanged slhdsa-c code, which no
+earlier run had measured with more than 200 samples) more than the hardware compression.
+
+The pull-request run on the rebased commit `10a9483`,
+[51107136523](https://github.com/dcasota/libnewciphers/actions/runs/51107136523) (passes at
+`thorough`), had a Neoverse-V3 as linux-arm64: there both targets stayed below the threshold
+(portable at most 4.17, hardware at most 3.79), and on the other five platforms at most 3.39
+(windows-arm64, portable, pass 2).
+
+**Controls added, and what they show.** Commit `e5c327b` adds four controls
+(`tests/ct/dudect.c`, above `slhdsa_pool_from`), built as those of section 5e: `_null` signs with
+one key in both classes, `_fix2` with key A in class 0 and one other key B in class 1 (both repeat
+one key); `slhdsa_sha2_128f_sign_null`, `_fix2`, `_hw_null`, `_hw_fix2`. Pull-request run
+[51116837741](https://github.com/dcasota/libnewciphers/actions/runs/51116837741) (commit
+`e5c327b` on `main` `92137a1`; level `normal`, passes at `thorough`, 500 samples), max|t| of
+passes 1 / 2 / 3 / 4:
+
+| Platform (processor) | `_sign` | `_sign_null` | `_sign_fix2` | `_sign_hw` | `_sign_hw_null` | `_sign_hw_fix2` |
+|---|---|---|---|---|---|---|
+| linux-x86_64 (AMD EPYC 7763) | 1.85 / 2.11 / 2.17 / 3.26 | 1.63 / 2.83 / 1.31 / 1.57 | 3.16 / 3.42 / 3.10 / 3.84 | 0.73 / 2.80 / 3.12 / 2.93 | 1.82 / 1.64 / 0.63 / 1.15 | 1.90 / 2.08 / 3.34 / 2.17 |
+| windows-x86_64 (AMD EPYC 7763) | 4.20 / 0.70 / 1.66 / 1.72 | 2.12 / 2.19 / 2.82 / 1.87 | 1.80 / 1.97 / 1.34 / 2.62 | 2.77 / 3.48 / 1.77 / 0.88 | 0.77 / 1.73 / 1.41 / 1.53 | 1.10 / 1.75 / **4.61** / 2.09 |
+| macos-x86_64 (Intel Core i7-8700B, portable in all) | 1.52 / 2.61 / 2.00 / 1.77 | 1.76 / 1.01 / 0.95 / 1.22 | 1.13 / 0.85 / 0.68 / 0.83 | 1.17 / 0.92 / 2.25 / 1.57 | 0.89 / 1.70 / 1.26 / 1.83 | 1.08 / 2.06 / 1.38 / 1.87 |
+| linux-arm64 (Neoverse-N2) | **5.98** / **4.76** / **5.68** / **6.97** | 2.93 / 1.55 / 2.12 / 1.15 | **6.45** / **5.25** / 4.46 / **6.49** | 2.99 / 1.70 / 2.79 / 2.90 | 1.04 / 0.51 / 1.61 / 1.82 | 3.39 / 4.03 / **4.90** / 3.26 |
+| windows-arm64 (Cobalt 100) | 4.19 / **4.74** / 2.81 / 4.05 | 2.18 / 1.83 / 2.27 / 1.21 | 4.14 / **5.62** / **7.12** / **5.46** | 1.85 / 1.52 / 1.91 / 1.70 | 1.24 / 0.98 / 2.54 / 2.30 | 2.98 / 2.44 / 2.72 / 2.69 |
+| macos-arm64 (Apple M1 (Virtual)) | 1.02 / 2.50 / 2.36 / 1.30 | 2.29 / 0.83 / 0.75 / 1.38 | 1.78 / 2.01 / 2.14 / 1.53 | 1.22 / 1.15 / 0.49 / 0.99 | 1.83 / 1.39 / 1.20 / 1.06 | 1.67 / 1.33 / 2.05 / 1.14 |
+
+In the runs at `normal` (200 samples) one value was above 4.5: `_sign_fix2` 5.28 (run 2,
+windows-arm64). The SLH-DSA null controls are clean everywhere; `_fix2` is flagged where the target is
+(the two Neoverse-N2 processors, linux-arm64 and the Cobalt 100 of windows-arm64), and the
+hardware `_fix2` in two single unprimed passes (4.90, 4.61). By the rule of section 5e (`_fix2`
+flagged as well) this indicates that the time of SLH-DSA-SHA2-128f signing depends on the key, on
+the portable as on the hardware compression.
+
+**A cause, checked by counting.** WOTS+ signing (FIPS 205, Algorithm 7) runs each of the 35
+chains of a layer for as many F steps as the base-16 digit of the value signed there (the FORS
+public key at layer 0, the root of the tree below at the others), plus the checksum digits; so the
+number of SHA-256 compressions of one signature depends on these values. With one key, the upper
+layers of the hypertree have few trees and so few values, and their contribution differs from key
+to key. Counted with a copy of slhdsa-c whose `sha2_256_compress` increments a counter (MinGW-w64
+GCC 13.2, development machine, not in the tree; hedged signing of one fixed 32-byte message,
+SLH-DSA-SHA2-128f), the mean number of compressions per signature and the Welch t of the counts
+between the groups, 250 signatures per group (2,500 in brackets):
+
+| Classes, as in the dudect targets | means | t |
+|---|---|---|
+| key A against key A, other randomness (`_null`) | 106,530.4 / 106,530.9 | -0.39 (0.59) |
+| key A against key B (`_fix2`) | 106,531.9 / 106,510.5 | 13.14 (38.22) |
+| key A against a third key | 106,529.7 / 106,498.2 | 13.69 (50.02) |
+| key A against a pool of 16 keys (the target) | 106,530.8 / 106,519.2 | 5.38 (17.74) |
+
+The count, which involves no time measurement, separates the classes as dudect did: not at all
+for `_null`, clearly for `_fix2` and the target. The difference is 10 to 35 of about 106,500
+compressions (0.01 % to 0.03 %). Every value that sets a chain length is public: verification
+recomputes each of them from the signature and the public key (Algorithm 8, `wots_pk_from_sig`),
+so a time that depends only on them tells nothing that the signature does not. What this does not
+show: that the measured time differences consist of this effect alone (their size was not
+compared with the count); why only the Neoverse-N2 runners show it (a quieter time source there
+is a guess, not a measurement).
+
+**The controls with 5,000 samples.** Run
+[51116814208](https://github.com/dcasota/libnewciphers/actions/runs/51116814208) ("Run workflow"
+on `e5c327b`, analysis passes at `extreme`), linux-arm64 again on a Neoverse-N2, max|t| of
+passes 1 / 2 (primed) / 3 / 4 (unprimed):
+
+| Target | portable compression | hardware compression |
+|---|---|---|
+| `_sign` | **15.66** / **16.41** / **15.74** / **18.73** | **9.13** / **6.36** / **7.16** / **8.19** |
+| `_sign_null` (one key) | 1.30 / 2.13 / 1.10 / 1.09 | 2.45 / 2.17 / 1.44 / 1.61 |
+| `_sign_fix2` (key A, key B) | **22.14** / **19.09** / **21.56** / **17.14** | **11.49** / **12.14** / **11.12** / **8.51** |
+
+(runs 1 to 3 at 200 samples: at most 3.73; the ML-KEM null controls of the same job: primed at
+most 1.75, unprimed 19.28 to 32.11.) With one key there is nothing to detect in 5,000 samples;
+with two keys the difference is larger than with the pool of 16. This is what the count predicts
+(a fixed key against another fixed key differs more than a fixed key against the mean of 16), and
+the opposite of a harness effect, which `_null` would show. Valgrind in the same run: 109 targets
+per job, 0 not acceptable, `slhdsa_sha2_128f` and `slhdsa_sha2_128f_hw` 0 contexts where they
+ran (as above).
+
+Two x86-64 jobs of the same run had finished when this was written (the windows-arm64 and the two
+macOS jobs had not; they are not reported here), passes 1 / 2 / 3 / 4:
+
+| Platform (processor) | `_sign` | `_sign_null` | `_sign_fix2` | `_sign_hw` | `_sign_hw_null` | `_sign_hw_fix2` |
+|---|---|---|---|---|---|---|
+| linux-x86_64 (Intel Xeon Platinum 8573C) | 1.41 / 0.48 / 1.72 / 2.04 | 1.57 / 1.19 / 1.63 / 2.20 | 2.30 / 1.17 / 0.95 / 1.60 | 1.47 / 1.04 / 1.79 / 1.15 | 1.55 / 1.68 / 1.50 / 1.96 | 1.00 / 1.52 / 2.86 / 1.72 |
+| windows-x86_64 (AMD EPYC 7763) | 1.53 / 4.29 / 2.74 / 2.94 | 1.11 / 1.39 / 1.06 / 1.61 | **4.92** / 4.35 / 4.21 / **4.80** | 3.50 / 1.53 / 0.88 / 2.11 | 0.97 / 1.72 / 1.90 / 1.82 | 2.86 / **18.89** / 2.27 / 3.46 |
+
+On the Xeon nothing is near the threshold with 5,000 samples, although the counted effect is a
+property of the algorithm and so present there too: dudect does not resolve it on that runner.
+On the EPYC 7763 under Windows `_fix2` is just above the threshold in two passes and near it in
+the other two, the null control clean; `_sign_hw_fix2` has one value of 18.89 in a primed pass
+between 2.27 and 3.46 in the others, unexplained. On that runner the null control of ML-KEM was
+flagged in a primed pass as well (`mlkem_768_decaps_null` 6.07; unprimed up to 22.88).
+
+**Machine-code checks.** `hash_hw_disasm` (section 11) audits `sha256_hw_blocks`, which is now
+also the hardware compression of SLH-DSA; it passed in the six builds of the release dry runs
+[51093572674](https://github.com/dcasota/libnewciphers/actions/runs/51093572674) (commit
+`474405e`) and [51107119165](https://github.com/dcasota/libnewciphers/actions/runs/51107119165)
+(commit `10a9483`), with the same counts in both (x86-64 ELF and Mach-O 190 instructions, COFF
+213, AArch64 ELF and COFF 140, Mach-O 138, each with two conditional branches on the block count). The new ctest
+`slhdsa_hw_disasm` (`tools/ct/disasm_audit.py --absent`) disassembles `libnc_slhdsa.a` and fails
+if any SHA-256 instruction (SHA256RNDS2 / MSG1 / MSG2, SHA256H / H2 / SU0 / SU1) occurs in it,
+if an instruction is not decoded, or if `nc_slhdsa_sha2_256_compress` is not found; so there is
+no second, unaudited hardware compression. It passed in the same builds and in the four C jobs of
+`ci` run [51093546830](https://github.com/dcasota/libnewciphers/actions/runs/51093546830). Run
+with `libnc_hash.a` as the file, it fails as it should (checked locally, MinGW GCC 13.2).
+
+What this section does not show: the timing of the SHA instructions themselves (section 11); a
+Valgrind run of the SHA-NI path (not possible); strict and audit modes for the new targets (not
+run); the SHA2 sets other than 128f under Valgrind or dudect (they run the same compression
+function, with SHA-512 portable as before); that the key dependence of the signing time found
+above consists only of the counted cause.
 
 ## Residual leakage (known, documented)
 

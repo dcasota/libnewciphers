@@ -35,7 +35,8 @@ tuned for speed.
 
 `nc_hash_sha256_hw.h` has a second implementation of the SHA-256 compression function (used by
 SHA-224 and SHA-256, and with them by HMAC and HKDF with these hashes in `nc_kdf`, and by
-`nc_hpke`, `nc_keys` and the hybrids wherever they hash with SHA-256):
+`nc_hpke`, `nc_keys` and the hybrids wherever they hash with SHA-256; since 2026-12-22 also by
+the SHA-256 of slhdsa-c in `src/slhdsa`, see below):
 
 | Architecture | Instructions | Needs (`nc_cpu.h`) |
 |---|---|---|
@@ -62,6 +63,12 @@ SHA-224 and SHA-256, and with them by HMAC and HKDF with these hashes in `nc_kdf
 
 The selection is reported by the private test entry points of `nc_hash_internal.h`
 (`nc_hash_internal_sha256_hw_need`, `_selected`, `_name`); they are not part of the public API.
+**SLH-DSA** has its own SHA-256 code (vendored slhdsa-c, `src/slhdsa/upstream/sha2_256.c`). Its
+compression function calls `nc_hash_internal_sha256_hw_compress()` (same header, not exported):
+if the hardware compression is selected, that runs `sha256_hw_blocks`, the same function as
+`nc_hash` itself, and returns 1; otherwise it returns 0 and slhdsa-c's portable code runs. So
+there is one hardware SHA-256 compression in the library, and the audit below covers it
+(`src/slhdsa/README.md`, "Hardware SHA-256 compression").
 
 ### Performance
 
