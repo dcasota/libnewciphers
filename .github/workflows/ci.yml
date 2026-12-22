@@ -135,6 +135,25 @@ jobs:
           if [ -n "$NC_EXCLUDE" ]; then args+=(-E "$NC_EXCLUDE"); fi
           ctest "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/ctest.log"
 
+      # The export table of the shared library must be exactly the public functions of
+      # include/nc_*.h (src/common/nc_exports.txt, written by gen_bindings.py). Windows: the
+      # objdump of the MinGW installation that holds the compiler; Linux: nm of binutils.
+      - name: Exports of the shared library
+        run: |
+          case "$RUNNER_OS" in
+            Windows)
+              libs=("$RUNNER_TEMP/build/libnewciphers.dll")
+              tool="$(dirname "$(command -v "$NC_CC")")/objdump.exe" ;;
+            *)
+              libs=("$RUNNER_TEMP"/build/libnewciphers.so.*.*.*)
+              tool="$(command -v nm)" ;;
+          esac
+          if [ "${#libs[@]}" -ne 1 ] || [ ! -f "${libs[0]}" ]; then
+            echo "::error::shared library not found: ${libs[*]}"; exit 1
+          fi
+          "$tool" --version | head -n 1
+          python tools/release/check_exports.py --tool "$tool" "${libs[0]}" 2>&1 | tee "$RUNNER_TEMP/exports.log"
+
       - name: Summary
         if: always()
         run: |
@@ -149,6 +168,9 @@ jobs:
             if [ -f "$RUNNER_TEMP/ctest.log" ]; then
               echo "- $(grep -E 'tests passed|tests failed' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
               echo "- $(grep -E '^Total Test time' "$RUNNER_TEMP/ctest.log" | tail -n 1)"
+            fi
+            if [ -f "$RUNNER_TEMP/exports.log" ]; then
+              echo "- exports: $(tail -n 1 "$RUNNER_TEMP/exports.log")"
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
 

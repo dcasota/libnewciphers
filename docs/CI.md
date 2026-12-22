@@ -123,14 +123,15 @@ Why the dependencies are what they are:
 - A path the mapping does not know runs everything. A path may only be mapped to "no job"
   when no job can be affected by it.
 
-`tools/release/` and `tools/ct/` are executed by no job here. When a pull request changes
-them, the page of the run says so; start the workflow `release` by hand on the branch (a dry
-run, [`RELEASING.md`](RELEASING.md)). A pull request that changes `tests/ct/`, `tools/ct/`
-or `.github/workflows/ct-evidence.yml` also starts the separate workflow `ct-evidence`,
-which runs the constant-time checks on runners of the release platforms; what it does and
-what its results mean is in [`CT_EVIDENCE.md`](CT_EVIDENCE.md), sections 1a and 5e. It is
-not part of **PR CI result**, and one of its jobs is expected to fail at present (section
-1a).
+`tools/release/` and `tools/ct/` are executed by no job here, with one exception:
+`tools/release/check_exports.py` runs in the jobs of the C library, so a change of it runs
+them. When a pull request changes them, the page of the run says so; start the workflow
+`release` by hand on the branch (a dry run, [`RELEASING.md`](RELEASING.md)). A pull request
+that changes `src/`, `tests/ct/`, `tools/ct/` or `.github/workflows/ct-evidence.yml` also
+starts the separate workflow `ct-evidence`, which runs the constant-time checks on runners of
+the release platforms; what it does and what its results mean is in
+[`CT_EVIDENCE.md`](CT_EVIDENCE.md), sections 1a and 5e. It is not part of **PR CI result**,
+and one of its jobs is expected to fail at present (section 1a).
 
 ## Which pull requests can go through together
 
@@ -171,6 +172,10 @@ runner images; the job writes their versions on the page of the run. The ML-KEM 
 vector on the native (assembly) build and on the portable build of `nc_mlkem` where the runner's
 processor has AVX2 or Neon; `ctest` shows a test's output only when it fails, so the log of a
 passing job does not say which builds ran (the release dry run keeps every test's output).
+After the tests, `tools/release/check_exports.py` compares the export table of the shared
+library with `src/common/nc_exports.txt`, the public functions of `include/nc_*.h`: it fails on
+any exported name that is not in the list and on any listed function that is not exported
+(Windows: `objdump -p` of the MinGW installation of the compiler; Linux: `nm -D` of binutils).
 
 Does not cover:
 
@@ -283,8 +288,9 @@ Covers:
   `src_python/newciphers/__init__.py` and every `src_rust/nc_*/Cargo.toml`; every action in
   every workflow pinned to a full commit id with a version comment; no workflow uses the
   event `pull_request_target`;
-- `src_python/native/gen_bindings.py --check`: the committed binding is what the generator
-  derives from the C headers (same API hash).
+- `src_python/native/gen_bindings.py --check`: the committed binding and the export list of
+  the shared library (`src/common/nc_exports.txt`) are what the generator derives from the C
+  headers (same API hash).
 
 Does not cover: the two shell scripts that do not pass `shellcheck` today (see below);
 formatting of C, Python or Rust code; spelling; links in the documentation.

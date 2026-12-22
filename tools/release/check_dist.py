@@ -18,10 +18,17 @@ Always checked (pure Python):
     CPU architecture of the platform (ELF / PE-COFF / Mach-O headers are read directly);
   * macOS libraries: see below.
 
+The export table of the C shared library is compared with src/common/nc_exports.txt, the list of
+public functions (tools/release/check_exports.py): exactly that list on Windows and Linux; on
+macOS every listed function and nothing outside nc_* (the dylib has no export list, see
+CMakeLists.txt). It needs one tool that lists exports (llvm-readobj or objdump for PE, nm or
+llvm-nm for ELF and Mach-O, so the nm of Xcode suffices on macOS). Without one the check is
+reported as skipped, or fails with --require-export-check.
+
 Checked when the LLVM binutils are on PATH (llvm-nm, llvm-readobj, llvm-objdump, any version
 suffix; "zig" ships none of them). Without them these checks are reported as skipped, or fail
 with --require-tools:
-  * the shared library exports only nc_* symbols, the Python library only its three nc_native_*;
+  * the Python library exports only its three nc_native_* functions (macOS: and nc_* symbols);
   * no external symbol of a static library lacks the nc_ prefix;
   * dynamic dependencies are the system C library only (Linux: libc/libm and the loader, with
     no glibc symbol version above the 2.28 target; Windows: system DLLs; macOS: libSystem);
@@ -41,6 +48,9 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_exports  # noqa: E402
 
 GLIBC_TARGET = (2, 28)
 
@@ -275,7 +285,22 @@ def check_macho(machine, path, label, own_id, version):
                                       if info["signed"] else "absent (allowed on x86_64)"))
 
 
-def check_shared(tools, fmt, machine, path, label, own_id, expect_exports=None, version=None):
+def check_public_exports(path, label, public, required):
+    """The export table of the C shared library against the public functions (check_exports.py)."""
+    try:
+        good, lines = check_exports.check(path, public)
+    except check_exports.CheckError as e:
+        msg = "%s: export table NOT checked: %s" % (label, e)
+        if required:
+            err(msg)
+        else:
+            note(msg)
+        return
+    for line in lines:
+        (ok if good else err)(line)
+
+
+def check_shared(tools, fmt, machine, path, label, own_id, expect_exports=None, version=None, public=None):
     with open(path, "rb") as fh:
         kind = object_kind(fh.read(4096))
     if kind != (fmt, machine):
@@ -284,9 +309,13 @@ def check_shared(tools, fmt, machine, path, label, own_id, expect_exports=None, 
     ok("%s: %s image for machine %#x" % (label, fmt, machine))
     if fmt == "macho":
         check_macho(machine, path, label, own_id, version)
+    if public is not None:
+        check_public_exports(path, label, public["names"], public["required"])
     if not tools:
         return
-    syms = exported_symbols(tools, fmt, path)
+    # The C library's export table is compared by check_public_exports() above; this is the
+    # Python library's.
+    syms = exported_symbols(tools, fmt, path) if expect_exports is not None else None
     if expect_exports is not None and fmt == "macho":
         # zig's Mach-O linker cannot restrict the export table (src_python/native/native.cmake)
         extra = sorted(s for s in syms - expect_exports if not s.startswith("nc_"))
@@ -300,14 +329,6 @@ def check_shared(tools, fmt, machine, path, label, own_id, expect_exports=None, 
             err("%s exports %s, expected exactly %s" % (label, sorted(syms)[:8], sorted(expect_exports)))
         else:
             ok("%s exports exactly %s" % (label, ", ".join(sorted(syms))))
-    else:
-        bad = sorted(s for s in syms if not s.startswith("nc_"))
-        if bad:
-            err("%s exports %d symbols without the nc_ prefix: %s" % (label, len(bad), " ".join(bad[:8])))
-        elif len(syms) < 100:
-            err("%s exports only %d symbols" % (label, len(syms)))
-        else:
-            ok("%s exports %d symbols, all nc_*" % (label, len(syms)))
     if fmt != "macho":
         deps = needed_libs(tools, fmt, path)
         bad = [d for d in deps if not dependency_ok(fmt, d, machine)]
@@ -431,7 +452,7 @@ def check_license_dir(root, label):
         ok("%s: LICENSE, LIMITATIONS.md and all %d third-party licence files of the index" % (label, len(listed)))
 
 
-def check_c_archive(tools, platform, ver, top, names_tgz, names_zip):
+def check_c_archive(tools, platform, ver, top, names_tgz, names_zip, public=None):
     fmt, machine, shared_rel, implib_rel, _ = PLATFORMS[platform]
     major = ver.split(".")[0]
     # zip cannot hold symbolic links portably: compare the regular files only
@@ -481,7 +502,7 @@ def check_c_archive(tools, platform, ver, top, names_tgz, names_zip):
         err("shared library %s is missing" % shared_rel.format(ver=ver))
     else:
         own = {"elf": None, "pe": None, "macho": "@rpath/libnewciphers.%s.dylib" % major}[fmt]
-        check_shared(tools, fmt, machine, shared, os.path.basename(shared), own, version=ver)
+        check_shared(tools, fmt, machine, shared, os.path.basename(shared), own, version=ver, public=public)
     if implib_rel:
         p = inside(top, *implib_rel.split("/"))
         if not os.path.isfile(p):
@@ -557,6 +578,10 @@ def main(argv=None):
                          "tgz, zip and native are replaced and, without --keep, removed at the end")
     ap.add_argument("--keep", action="store_true", help="keep the unpacked archives")
     ap.add_argument("--require-tools", action="store_true", help="fail if the LLVM binutils are not available")
+    ap.add_argument("--require-export-check", action="store_true",
+                    help="fail if the export table of the C shared library cannot be listed")
+    ap.add_argument("--exports-list", default=check_exports.DEFAULT_LIST,
+                    help="the public functions (default: %(default)s)")
     a = ap.parse_args(argv)
 
     p, ver = a.platform, a.version
@@ -568,6 +593,11 @@ def main(argv=None):
     work = os.path.realpath(a.work) if a.work else inside(dist, ".check-" + p)
     tools = {"nm": find_tool("llvm-nm"), "readobj": find_tool("llvm-readobj"), "objdump": find_tool("llvm-objdump")}
     print("check_dist: %s %s" % (p, ver))
+    try:
+        public = {"names": check_exports.read_list(a.exports_list), "required": a.require_export_check}
+    except (check_exports.CheckError, OSError) as e:
+        err("export list: %s" % e)
+        return 1
     if not all(tools.values()):
         msg = "llvm-nm / llvm-readobj / llvm-objdump not all found: symbol, dependency and signature checks SKIPPED"
         if a.require_tools:
@@ -600,7 +630,8 @@ def main(argv=None):
             if not os.path.isdir(top):
                 err("the archive does not unpack into the single directory %s/" % base)
                 continue
-            check_c_archive(tools if label == "tar.gz" else None, p, ver, top, names_tgz, names_zip)
+            first = label == "tar.gz"   # the zip holds the same files (compared above)
+            check_c_archive(tools if first else None, p, ver, top, names_tgz, names_zip, public if first else None)
 
         print(" " + os.path.basename(nat))
         unpack(nat, subdirs[2])

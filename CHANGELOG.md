@@ -55,6 +55,16 @@ The full list of commits is on the release page of each version.
 
 ### Changed
 
+- **The shared library exports only the public API on Windows and Linux.** `libnewciphers.dll`
+  and `libnewciphers.so` (`-DNC_BUILD_SHARED=ON`, the release archives) export exactly the 761
+  functions declared in `include/nc_*.h`. Before, they exported every external symbol of the
+  static libraries, internal helpers included (the Windows x86-64 DLL of the release dry run
+  listed 8006 names). The list is `src/common/nc_exports.txt`; `gen_bindings.py` writes it from
+  the same parse of the headers that gives the API hash of the Python binding, which is
+  unchanged. A program that called an undeclared `nc_*` function through the shared library no
+  longer links; the static libraries are unchanged. macOS is unchanged: zig's Mach-O linker
+  cannot restrict the export table (see `LIMITATIONS.md`). The unexported version string
+  `nc_common_shared_version` is no longer in the export table.
 - **`NC_CPU_DISABLE` now applies to FAEST.** FAEST's accelerated code (AES-NI, AVX2 and
   PCLMULQDQ on x86-64, ARMv8 AES and NEON on AArch64) is selected through the shared CPU
   feature module like every other accelerated path; before, FAEST had a detection of its own

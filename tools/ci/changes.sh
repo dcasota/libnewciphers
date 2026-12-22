@@ -28,6 +28,8 @@
 #   integrations/openssl-provider/        OpenSSL provider
 #   .github/ tools/ci/                    everything (the checks themselves changed)
 #   *.md docs/ LICENSE .gitignore .gitattributes    no job (the hygiene job always runs)
+#   tools/release/check_exports.py        C library (its jobs check the exports of the shared
+#                                         library with it); and the release dry run, as below
 #   tools/release/ tools/ct/              no job of this workflow: these are exercised by the
 #                                         dry run of the release workflow and by the manual
 #                                         constant-time runs; the summary says so
@@ -54,6 +56,7 @@ else
       integrations/rustls/*)           rustls=true ;;
       src_python/*|tools/keys/*)       python=true ;;
       integrations/openssl-provider/*) provider=true ;;
+      tools/release/check_exports.py)  c=true; release_only+=("$f") ;;
       tools/release/*|tools/ct/*)      release_only+=("$f") ;;
       *)                               unknown+=("$f") ;;
     esac

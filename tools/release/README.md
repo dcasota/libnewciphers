@@ -44,8 +44,13 @@ library headers and start-up code of every target). No SDK, sysroot or cross-bin
   On Windows: Git Bash (Git for Windows); CMake, Ninja and Python as native Windows programs.
 - zig 0.17.1 (`NC_ZIG`, or `zig` on `PATH`).
 - Optional: `llvm-nm`, `llvm-readobj`, `llvm-objdump` (any LLVM version) on `PATH`. With them
-  `check_dist.py` also checks exported symbols, dependencies, glibc symbol versions and macOS
-  code signatures of every platform's binaries; without them it says that it skipped that.
+  `check_dist.py` also checks the exports of the Python library, dependencies, glibc symbol
+  versions and macOS code signatures of every platform's binaries; without them it says that
+  it skipped that.
+- For the export table of the shared C library one tool suffices: `llvm-readobj` or `objdump`
+  (Windows binaries), `llvm-nm` or `nm` (Linux; macOS with the `nm` of Xcode). Without one,
+  `check_dist.py` skips that check and says so; `NC_REQUIRE_EXPORT_CHECK=1` (set by the
+  release workflow) makes that an error.
 - Only for running the `linux-arm64` tests on another architecture: `qemu-aarch64` (user mode)
   and an arm64 glibc, see below.
 - About 1 GB of disk per platform for the build trees (`NC_CLEAN=1` deletes them after
@@ -252,7 +257,10 @@ one static library per scheme, the shared library under the platform's name, the
 and the licence directory are present, and every licence the index lists exists; the CMake
 package contains no absolute path and every library it names is in the archive; every object of
 every static library and every shared library is ELF, PE/COFF or Mach-O for the right CPU.
-With the LLVM tools: the shared library exports only `nc_*` symbols; the Python library exports
+The export table of the shared library is compared with `src/common/nc_exports.txt`
+(`check_exports.py`): on Windows and Linux it must be exactly the public functions of
+`include/nc_*.h`; on macOS (`nm -gU`) it must contain all of them and nothing outside `nc_*`,
+and the number of the other `nc_*` symbols is printed. With the LLVM tools: the Python library exports
 exactly `nc_native_functions`, `nc_native_constants` and `nc_native_api_hash`; external symbols
 of the static libraries start with `nc_` (on Windows also `.refptr.nc_*`, the compiler's
 indirection cells for those symbols); dependencies are the system C library only; macOS
@@ -311,15 +319,21 @@ A library that passes all of this can still crash on its first call. Only a run 
   fallback is the AES of the operating system (CNG) instead.
 - **Windows:** zig's MinGW target links the Universal C run time (`api-ms-win-crt-*.dll`),
   `KERNEL32.dll` and `bcrypt.dll`; the MinGW GCC build of the developers links `msvcrt.dll`.
-  `-Wl,--strip-debug` also keeps zig from writing a `.pdb` and its path into the DLLs. lld exports
-  every external symbol of a DLL without `__declspec(dllexport)`, including three of zig's
-  C start-up symbols; `src/common/nc_shared.c` removes them with a linker directive.
+  `-Wl,--strip-debug` also keeps zig from writing a `.pdb` and its path into the DLLs. Without an
+  export list lld exports every external symbol of a DLL that has no `__declspec(dllexport)`,
+  three of zig's C start-up symbols (`_CRT_INIT`, `atexit`, `__mingw_module_is_dll`) included;
+  `libnewciphers.dll` is linked with a module-definition file generated from
+  `src/common/nc_exports.txt` and exports the public functions only. A name in that file that
+  the libraries do not define stops the link (lld: "undefined symbol"; GNU ld: "cannot export").
 - **macOS:** no Apple SDK is involved; `CMAKE_OSX_*` are emptied by the toolchain file.
   zig's Mach-O linker differs from Apple's in four ways that the toolchain files handle or
   that `check_dist.py` tolerates: it ignores `-current_version` / `-compatibility_version`
   unless they are passed with `-Wl,` (`zig-rules-override.cmake`); its default compatibility
   version is 1.0.0, not 0.0.0 (set explicitly); it has no `install_name_tool`, so libraries
-  are linked with their final install name `@rpath/...`; and it has no `-exported_symbol`,
-  so `newciphers_native.dylib` exports the `nc_*` functions next to its three entry points,
+  are linked with their final install name `@rpath/...`; and it has no `-exported_symbol`
+  (it accepts `-exported_symbols_list` and ignores it, and rejects `-unexported_symbol` and
+  `-unexported_symbols_list`; tried with 0.17.1 on 2026-12-22), so `libnewciphers.dylib`
+  exports every external `nc_*` symbol of the static libraries, not only the public functions,
+  and `newciphers_native.dylib` exports the `nc_*` functions next to its three entry points,
   and every dylib exports the linker symbols `__mh_dylib_header` and `___dso_handle`.
   arm64 dylibs carry the ad-hoc signature zig writes; nothing is notarised.

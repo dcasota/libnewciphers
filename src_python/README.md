@@ -133,7 +133,9 @@ How the pieces fit:
 - `native/gen_bindings.py` reads `../include/nc_*.h` (through `cc -E`) and derives, for every
   public function, the role and length of each parameter. Lengths that a prototype cannot express
   are stated in `native/rules.py`; a buffer without a known length stops the generator. It writes
-  `newciphers/_native/_spec.py` (committed) and `nc_native_exports.c` (in the build directory).
+  `newciphers/_native/_spec.py` (committed), `nc_native_exports.c` (in the build directory) and,
+  from the same parse, `../src/common/nc_exports.txt` (committed), the export list of the shared C
+  library.
   Besides buffers and integers it understands: functions that return a size, a yes/no answer,
   an enum or a row of a constant table; output buffers whose length is given by a size function
   of the library itself (`nc_hash_digest_len(id)`, `nc_hpke_kem_npk(kem)`: the binding calls it

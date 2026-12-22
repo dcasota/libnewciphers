@@ -273,3 +273,14 @@ SKIP_MACROS = {
 # Functions of nc_common.h: bound by hand in newciphers/_native/_lib.py, not through the table
 # of scheme functions.
 COMMON_FUNCTIONS = ("nc_randombytes", "nc_randombytes_set_hook", "nc_memzero", "nc_cpu_features")
+
+# The export list of the shared library (src/common/nc_exports.txt) names, for every public
+# function, the CMake target that must be part of the build for the function to exist: nc_common
+# for the functions of nc_common.h, nc_<scheme> for those of nc_<scheme>.h, and the targets
+# below for functions that live in a library of their own. The import checks of src/keys are
+# built only when their scheme is (src/keys/CMakeLists.txt); a build with -DNC_ONLY or
+# -DNC_EXCLUDE leaves the function out of the export list when the target does not exist.
+# A wrong entry here cannot hide a function in a full build: every target exists there.
+EXPORT_TARGETS = (
+    (r"nc_keys_(mlkem|mldsa|slhdsa)_import", r"nc_keys_\1"),
+)
