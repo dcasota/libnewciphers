@@ -40,7 +40,7 @@ tree with 24 libraries (the sixteen schemes and the eight libraries named above)
 
 | Run | Result |
 |---|---|
-| C, whole tree in one build with `-DNC_BUILD_SHARED=ON` (Ninja, 1681 build steps), `ctest` | 0 compiler warnings, 37 of 37 tests passed (including `all_link` and, against the shared library alone, `all_link_shared`) |
+| C, whole tree in one build with `-DNC_BUILD_SHARED=ON` (Ninja, 1681 build steps), `ctest` | 0 compiler warnings, 37 of 37 tests passed (including `all_link` and, against the shared library alone, `all_link_shared`). Repeated on 2026-12-20 after the update of FAEST to faest-ref 3.1.0, on the branch before the CPU feature module was merged into it (1710 build steps): 0 compiler warnings, 37 of 37 tests passed; and after that merge (1713 build steps): 0 compiler warnings, 41 of 41 tests passed |
 | Rust, whole workspace, `cargo test --workspace --release` | all 77 test binaries and doc-test groups ok: 717 tests passed, 0 failed, 12 ignored, 0 compiler warnings. `cargo +1.83 check --workspace` succeeds |
 | Rust, `integrations/rustls`, `cargo test --release`, with the fail-closed defaults | all ok: 49 passed, 7 ignored (the six opt-in OpenSSL interoperability tests and one documentation example that is not compiled, see [TLS integrations](#tls-integrations)) |
 | Python native library, built from this tree | 0 build warnings; `gen_bindings.py --check`: up to date, 757 functions, API hash `17597e900f6e8a3d`. Since the CPU feature module (`nc_cpu_features()` in the export table, generator version 3) the hash is `9f434633ba05603a`, still 757 functions; the other rows of this table were not all repeated for that change, see the next row |
@@ -75,6 +75,16 @@ machine:
 
 Not repeated on 2026-12-20 on the development machine: `integrations/rustls` (run by the
 pull-request checks), the other Valgrind targets, dudect, Snyk and `cargo audit`.
+
+After the update of FAEST to faest-ref 3.1.0 (2026-12-20) only the C row above was repeated
+as a whole. Of the others: Rust, only the crate `nc_faest` (`cargo test -p nc_faest --release`:
+56 tests passed, 12 ignored, no compiler warning); Python, `tests.test_faest` with the pure
+backend (35 tests passed), and the two native suites on the six GitHub runners of the release
+workflow (run 50639132881). The whole Rust workspace, the whole Python suites, the
+`gen_bindings.py --check` and the static analysis were not run again on the development
+machine. In the ports the update changed two things: FAEST signing refuses a malformed secret
+key (`src_rust/nc_faest/src/faest.rs`, `src_python/newciphers/faest/__init__.py`, and their
+tests), and the parser of the Python table cross-check reads the new source layout.
 
 Carried over from the audit of the sixteen schemes (commit `42ab79c`), not repeated on the
 tree with the new libraries:
@@ -156,8 +166,18 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 - **Compilers:** after the audit, only GCC 12.5 and clang 22 were measured. GCC 13 and GCC 15
   were measured before the audit and not again.
 - **Parameter sets:** Valgrind covers one or two parameter sets per scheme, not all of them.
-  Not covered: FAEST 192 and 256, SDitH categories 3 and 5, SQIsign levels 3 and 5, SLH-DSA
-  beyond the 128f sets, and most of the multivariate variants.
+  Not covered: the FAEST "s" sets of levels 3 and 5, SDitH categories 3 and 5, SQIsign levels 3
+  and 5, SLH-DSA beyond the 128f sets, and most of the multivariate variants.
+- **FAEST was replaced after these measurements** (faest-ref 3.1.0, 2026-12-20), and what was
+  measured before does not describe the new code. Measured again, on x86-64 only: Valgrind
+  with GCC 12.5 in normal and strict mode and with the release compiler (zig 0.17.1) in
+  normal mode, for the implementation the library selects (AES-NI with AVX2, AVX2 fields) and
+  for the forced SSE2 and portable ones. Not measured: anything on ARM, where the library now
+  runs ARMv8 AES and NEON code; the opt-in VAES code; the audit of the markings; an
+  independent review of the one new and the moved markings; and, with the release compiler,
+  the AVX2 field arithmetic of the FAEST-192 sets, where Valgrind 3.20 stops at an
+  instruction it does not know. dudect: see [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md),
+  section 8.
 - **dudect** (statistical timing measurement) with MinGW GCC was repeated after the audit for
   14 of the then 27 targets only, with small sample sizes and on a machine that was running
   other jobs. The other 13 targets were measured before the audit. All 62 targets of the
@@ -267,17 +287,29 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 - **SQIsign key generation has no self-test.** A faulty key would only show at the first
   signature, which then returns an error.
 - **Stack and heap needs.** MAYO-5 needs a thread stack of at least 512 KB, HQC-5 about
-  210 KB and SQIsign level 5 about 256 KB. SDitH allocates up to 4 MB and FAEST up to 14 MB
+  210 KB and SQIsign level 5 about 256 KB. SDitH allocates up to 4 MB and FAEST up to 13 MB
   per signature.
-- **FAEST:** a few local variables of the upstream code are not wiped from the stack. Heap
-  memory is wiped. FAEST's upstream code uses AES-NI and AVX2 by itself when the processor
-  has them; everything else is portable C and slower than the optimised upstream versions.
-- **FAEST does not use the shared CPU detection.** Its upstream code (`src/faest/upstream/cpu.c`)
-  reads CPUID itself, or calls `__builtin_cpu_supports` with GCC on Linux. It does not check
-  that the operating system saves the YMM registers (no XGETBV check) before it selects its
-  AVX2 code, it caches the answer in a plain variable, and it ignores `NC_CPU_DISABLE` and
-  the test mask. `nc_cpu_features()` says nothing about what FAEST uses. This is the state
-  before the shared module existed, left unchanged.
+- **FAEST:** local variables of the upstream code are not wiped from the stack, except the
+  buffers upstream clears itself (round keys, the unpacked key, `rho`). Heap memory is wiped.
+  FAEST's upstream code (faest-ref 3.1.0) selects AES-NI / AVX2 code on x86-64 and ARMv8 AES /
+  NEON code on AArch64 at run time; it is upstream's reference implementation, not its
+  optimised one. That accelerated code is recent (October to December 2026), is not formally
+  verified, and has constant-time evidence from Valgrind on x86-64 only, none on ARM
+  ([`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md), section 8). Upstream's AVX-512, GFNI and
+  (by default) VAES code is not compiled. On a processor without AES instructions FAEST falls
+  back to a C AES that is slower by two orders of magnitude (Windows: to the AES of the
+  operating system). Signing now refuses a secret key that breaks the key-generation rule;
+  before the update it returned success and a signature that does not verify.
+- **FAEST does not use the shared CPU detection.** Its upstream code
+  (`src/faest/upstream/cpu.c`, faest-ref 3.1.0 with marked local changes) reads CPUID itself,
+  with the XGETBV check that the operating system saves the YMM registers, and asks
+  `getauxval` or `IsProcessorFeaturePresent` on AArch64 (on macOS it takes NEON and AES as
+  present). It caches the answer in an atomic word (`InitOnceExecuteOnce` on Windows). It
+  never calls `__builtin_cpu_supports`. It ignores `NC_CPU_DISABLE` and the test mask of
+  `nc_cpu`; it has a test selector of its own (`src/faest/nc_faest_internal.h`), which is not
+  reachable from the environment. `nc_cpu_features()` says nothing about what FAEST uses.
+  Moving FAEST to the shared module is open: the update to faest-ref 3.1.0 was made while
+  the module was being written, and kept upstream's mechanism.
 - **CPU feature detection (`src/common/nc_cpu.c`), what it does not do.**
   - It is implemented for GCC and clang on x86-64 and on AArch64 Linux, macOS and Windows.
     With another compiler, on 32-bit x86, on any other architecture and on any other AArch64
@@ -831,16 +863,25 @@ and the FAEST times were made on the tree of 2026-12-19, 15:38 CET.
   tests and both Python native suites passed; that one run is all the execution this
   platform has had. The build record
   next to each download says which tests ran on it.
-- **FAEST without hardware AES.** The FAEST code has AES-NI code for x86 and no accelerated
-  AES for ARM. On arm64 Linux and arm64 macOS it runs a bit-level generic AES: by a
-  measurement of the same code on x86_64 (tree of 2026-12-19, 15:38 CET; the FAEST sources
-  have not changed since), one signature or verification takes 0.75 s (FAEST-128f) to 47 s
-  (FAEST-256s) instead of 0.04 s to 0.27 s. On arm64 Windows it uses the AES of the operating
-  system. The release workflow therefore keeps the test `faest` out of the blocking test run
-  on linux-arm64 and macos-arm64 and runs it in a separate job that does not block the
-  release; the binaries of these two platforms can be published without a completed FAEST
-  test. In the two dry runs that job passed, in 76 to 77 minutes on linux-arm64 and 89 to 93
-  minutes on macos-arm64.
+- **FAEST was replaced after the snapshot this section describes** (faest-ref 3.1.0 instead
+  of 3.0.0, 2026-12-20). What the bullets above say about Valgrind and dudect on the
+  zig-built binaries was measured with the old FAEST code; for FAEST it no longer describes
+  what is in the library. Re-measured for the new code: Valgrind on a zig-built Linux
+  library for the 23 FAEST targets (normal mode: 21 clean; two, FAEST-192f with the AVX2
+  field arithmetic, could not be executed by Valgrind 3.20, see
+  [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md), section 8), and the complete test suite on
+  all six runners (below). Not re-measured: dudect on the zig-built binaries.
+- **FAEST and hardware AES.** With faest-ref 3.0.0 FAEST had no accelerated AES for ARM and
+  ran a bit-level C AES on arm64 Linux and arm64 macOS (one signature 0.75 s to 47 s), and
+  its test ran in a separate job that did not block a release. With faest-ref 3.1.0 the
+  library selects ARMv8 AES and NEON code on arm64 and AES-NI and AVX2 code on x86-64 at run
+  time. In dry run 50639132881 (commit `d26bb0d`) the test `faest`, now part of the blocking suite on
+  every platform, passed on all six runners (linux-x86_64 56.6 s, linux-arm64 65.8 s, windows-x86_64 40.4 s, windows-arm64 69.8 s, macos-x86_64 92.5 s, macos-arm64 93.2 s) and printed the selection
+  `fields=neon aes=armv8-aes simd=neon` on the three arm64 runners and
+  `fields=avx2 aes=aesni+avx2 simd=avx2` on the three x86_64 runners. That is one run per
+  platform on GitHub's machines; a different processor can select differently, and a
+  processor without AES instructions gets the slow C AES (Windows: the AES of the operating
+  system), which the test forces on every run.
 - **`nc_aead` on arm64 processors without AES instructions** falls back to the portable code;
   that selection was not executed (the portable code itself is tested on every platform that
   was run).

@@ -23,7 +23,7 @@ excluded. "Active" = compiled into the default build with `NC_CT_TESTING`.
 
 | Group | Scheme | Active sites | Where |
 |---|---|---|---|
-| A | FAEST | 73 | 12 parameter files × 6 (`:42`, `:46`, `:51`, `:65`, `:84`, `:98`) + `faest_impl.c:469` |
+| A | FAEST | 85 | 12 parameter files × 7 (`:64`, `:74`, `:99`, `:108`, `:118`, `:134`, `:151`) + `faest_impl.c:484`; recounted on 2026-12-20 after the update to faest-ref 3.1.0, see below |
 | A | MQOM | 6 | `crypto_sign.c:70/73`, `keygen.c:178`, `sign.c:189`, `sign_memopt.c:360`, `sign_pre.c:326` |
 | A | SDitH | 5 | `rsd.c:69`, `sdith_signature.c:355/382/428/492` |
 | A | SNOVA | 5 | `nc_snova_api.c:29/55/56/64`, `upstream/snova_opt.c:1276` |
@@ -44,12 +44,13 @@ excluded. "Active" = compiled into the default build with `NC_CT_TESTING`.
 | new | `nc_keys` | 4 | `nc_keys_pem.c:63/243`, `nc_keys_check_util.h:19`, `nc_keys_envelope.c:49` |
 | new | `nc_hash`, `nc_kdf`, `nc_x25519`, `nc_hybrid` | 0 | no markings |
 
-**Group A + B: 134 active sites** (A 93, B 41). **With the three FIPS schemes: 166.**
-**With the 16 sites of the libraries added after the audit: 182.**
-(165 and 181 until 2026-12-20, when the one site `nc_mldsa.c:98` was added.)
-Counted per distinct value rather than per line, FAEST's 72 per-file sites are 6 values (the same
-six lines in each of the 12 generated parameter files), which gives 68 distinct markings in
-groups A + B. The 16 new sites are 14 distinct values: in `ecdh_curve.inc` the bits `valid` and
+**Group A + B: 146 active sites** (A 105, B 41). **With the three FIPS schemes: 178.**
+**With the 16 sites of the libraries added after the audit: 194.**
+(134, 93, 165 and 181 until 2026-12-20. On that day the one site `nc_mldsa.c:98` was added,
+and the update of FAEST to faest-ref 3.1.0 added 12 sites.)
+Counted per distinct value rather than per line, FAEST's 84 per-file sites are 7 values (the same
+seven lines in each of the 12 generated parameter files), which gives 69 distinct markings in
+groups A + B (72 sites as 6 values, and 68, before the FAEST update). The 16 new sites are 14 distinct values: in `ecdh_curve.inc` the bits `valid` and
 `finite` are each marked in two functions.
 
 The numbers of the sixteen schemes were counted on 2026-12-18. The search was repeated on
@@ -74,8 +75,8 @@ and the constant-time re-measurement that followed it added two more values in F
 
 | New site | Value | Covered by |
 |---|---|---|
-| `src/faest/upstream/faest_<ps>.c:84` (12 files) | `malformed`: the OWF key violates the key-generation rule (result 1 of `validate_keypair`) | `group_A.md` addendum 2 |
-| `src/faest/upstream/faest_<ps>.c:98` (12 files) | `differ`: 1-bit result of the constant-time comparison of the recomputed public key with `pk` (result 2 of `validate_keypair`) | `group_A.md` addendum 2 |
+| `src/faest/upstream/faest_<ps>.c:84` (12 files; `:134` since faest-ref 3.1.0) | `malformed`: the OWF key violates the key-generation rule (first verdict of `validate_keypair`) | `group_A.md` addendum 2 |
+| `src/faest/upstream/faest_<ps>.c:98` (12 files; `:151` since faest-ref 3.1.0) | `differ`: 1-bit result of the constant-time comparison of the recomputed public key with `pk` (second verdict of `validate_keypair`) | `group_A.md` addendum 2 |
 | `src/ascon/nc_ascon.c:247` | 1-bit tag verdict of `nc_ascon_aead128_decrypt_ex` | `group_B.md` addendum 2, #48 |
 | `src/hqc/upstream/ref/vector.c:177` | exit flag of the sampler's completion loop | `group_B.md` addendum 2, #47 |
 | `src/sqisign/.../signature/ref/lvlx/keygen.c:47` | `found` after the bounded keygen loop | `group_B.md` addendum 2, #43 |
@@ -170,3 +171,26 @@ character and not one verdict per call. The argument rests on the statement that
 are fixed by algorithm and form (`src/keys/README.md`, "Constant time and secrets"). During
 development the body of the `keys` target was also run with the markings ignored; the only
 reports were at the two sites of `nc_keys_pem.c`, as documented there.
+
+## FAEST after the update to faest-ref 3.1.0 (2026-12-20)
+
+The vendored FAEST sources were replaced (`src/faest/README.md`). The markings are the same
+values as before plus one; their places and their authors changed. The reviews in
+`docs/ct_review/group_A.md` were written for the 3.0.0 sources; the table below maps them. The
+mapping and the one new value were written by the agent that made the update and are **not
+independently reviewed**.
+
+| Site now (12 files each) | Value | In 3.0.0 | Marked by | Change |
+|---|---|---|---|---|
+| `faest_<ps>.c:64` | `status`: the OWF key of the secret key breaks the key-generation rule (both low bits set), in `internal_unpack_private_key()`, i.e. in every signature | - | upstream 3.1.0 | **new value.** Signing now refuses such a key and returns an error instead of a signature that does not verify (upstream issue 41). The bit is the same rule that key generation and `validate_keypair` already reveal: constant "valid" for every generated key, so it says nothing about a key that key generation produced. For a key from elsewhere it reveals, through the error return, that the key is malformed, which is the purpose of the check |
+| `faest_<ps>.c:74` | OWF output recomputed from the secret key (= second half of the public key) | `:65` | upstream | unchanged |
+| `faest_<ps>.c:99` | restart flag of key generation: the candidate OWF key that is thrown away had both low bits set | `:42` (`done`) | **libnewciphers** (was upstream) | upstream 3.1.0 computes the flag in `faest_validate_owf_key()` and branches on it in the key-generation loop without a marking; the marking was put back. The flag is computed with `faest_timingsafe_bcmp()` on one masked byte and a logical NOT |
+| `faest_<ps>.c:108` | OWF input (= first half of the public key) | `:46` | upstream | unchanged |
+| `faest_<ps>.c:118` | the public key | `:51` | upstream | unchanged |
+| `faest_<ps>.c:134` | `malformed`, first verdict of `validate_keypair` | `:84` | libnewciphers | now the return value of `faest_validate_owf_key()` instead of two `ptr_get_bit()` calls; same bit |
+| `faest_<ps>.c:151` | `differ`, second verdict of `validate_keypair` | `:98` | libnewciphers | unchanged |
+| `faest_impl.c:484` (one site) | `chall_3` for each grinding counter | `:469` | upstream | unchanged |
+
+`faest_declassify()` is still routed through `NC_CT_DECLASSIFY` (`upstream/macros.h`, marked
+change), so strict mode and audit mode see all of these. What was run under Valgrind after the
+update is in `docs/CT_EVIDENCE.md`, section "FAEST after the update to faest-ref 3.1.0".

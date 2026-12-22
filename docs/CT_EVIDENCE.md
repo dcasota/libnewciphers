@@ -1,4 +1,8 @@
-# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since)
+# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code)
+
+**FAEST:** the FAEST code was replaced on 2026-12-20 (faest-ref 3.1.0). Everything that sections
+1 to 6 say about FAEST was measured on the code before that and is superseded by section 8,
+which also lists what was not measured again.
 
 Passing test vectors only shows that the maths is correct. This file collects the **independent
 lines of evidence** that the library does not leak secrets through timing, and says what each
@@ -455,7 +459,9 @@ Not done with this compiler: strict mode and `ct_audit`; dudect on a quiet machi
 all targets at the level `thorough`. **There is no timing measurement of any kind on arm64**
 (Linux, Windows, macOS) and none on macOS x86_64.
 
-FAEST on arm64, as far as it is known without such a machine: the upstream code has AES-NI and
+**The next paragraph and its table describe faest-ref 3.0.0 and are superseded (section 8):
+since 2026-12-20 the library has ARMv8 AES and NEON code and selected it on all three arm64
+runners.** FAEST on arm64, as far as it is known without such a machine: the upstream code has AES-NI and
 AVX2 code for x86 and no accelerated AES for ARM, so linux-arm64 and macos-arm64 run its
 bit-level generic AES (windows-arm64 uses the AES of the operating system). The same generic
 code, measured on x86_64, per signature and per verification:
@@ -685,6 +691,127 @@ Not done for this marking: `ct_audit`, dudect, a second compiler, the independen
 The Rust and Python ports have the same check; neither is measured (the Python port is not
 constant time at all).
 
+## 8. FAEST after the update to faest-ref 3.1.0 (2026-12-20)
+
+The FAEST sources were replaced on 2026-12-20 (`src/faest/README.md`): upstream's 3.1.0 has
+new field arithmetic (SSE2, AVX2 with PCLMULQDQ, NEON, a portable one), new AES code (ARMv8
+AES, AES-NI for the EM-192/256 one-way function), an error path, and a different structure.
+**Every FAEST number in sections 1 to 6 was measured on the faest-ref 3.0.0 code and does not
+describe the code that is in the library now.** That concerns:
+
+- section 1: the targets `faest_128s`, `faest_128f`, `faest_em_128s`, `faest_128f_ext` (clean
+  with GCC 12.5 and clang 22.1) and the finding about `validate_keypair`;
+- section 2: the strict-mode rows "FAEST-128f / 128s / EM-128s, 20 each" and "`_ext`, 24";
+- section 3: the audit values of `faest_128f.c:84` / `:98` (the two values exist unchanged, at
+  `:134` / `:151`; the audit was not run again);
+- section 5a: the four FAEST targets among the 77 that were run on a zig-built library, the
+  dudect result of `faest_128f_sign` on the zig-built binaries, and the table "FAEST on arm64",
+  which describes a library without any ARM code;
+- sections 5c and 5d: the dudect rows that name FAEST.
+
+What was measured on the new code is below. Everything was run on one machine (Core
+i9-13905H, WSL2, Valgrind 3.20.0) on 2026-12-20, with the tree of the branch `faest-update`.
+
+### 8a. Which code a target runs
+
+The library selects its implementation at run time, so "the target is clean" is a statement
+about the implementation that was selected in that process. Each FAEST target now prints it,
+and three suffixes force one (`tests/ct/ct_check.c`, which lists 96 targets now, 23 of them
+FAEST; it listed 77 with 4 FAEST targets):
+
+| Targets | Implementation in the log | What it is |
+|---|---|---|
+| plain names (`faest_128s`, `faest_128f`, `faest_em_128s`, `faest_em_128f`, `faest_192f`, `faest_256f`, `faest_em_192f`, `faest_em_256f`, `faest_128f_ext`) and `_avx2` (`faest_128f_avx2`, `faest_192f_avx2`, `faest_256f_avx2`, `faest_em_256f_avx2`) | `fields=avx2 aes=aesni+avx2 simd=avx2` | the library's own selection under Valgrind on this machine, and the selection of the three x86_64 release runners: AES-NI with AVX2, AVX2 helpers, AVX2 + PCLMULQDQ field arithmetic |
+| `_sse2` (`faest_128f_sse2`, `faest_192f_sse2`, `faest_256f_sse2`, `faest_em_256f_sse2`) | `fields=sse2 aes=aesni simd=sse2` | what an x86-64 processor with AES-NI and without AVX2 runs |
+| `_portable` (`faest_128f_portable`, `faest_128f_ext_portable`, `faest_em_128f_portable`, `faest_192f_portable`, `faest_256f_portable`, `faest_em_256f_portable`) | `fields=u64 aes=c simd=c` | no instruction set extension at all: upstream's C AES, C helpers, 64-bit-word field arithmetic; also the code of a build with `-DNC_FAEST_HWACCEL=OFF` |
+
+Valgrind 3.20 presents a processor **without VAES**: natively the same machine has it. This is
+why upstream's VAES code is not compiled by default (`NC_FAEST_VAES`, `src/faest/README.md`):
+it cannot be reached under Valgrind, so it could not get a target.
+
+### 8b. Valgrind, normal mode
+
+| Compiler | Targets | Result |
+|---|---|---|
+| GCC 12.5.0, `-O2 -g` (`tools/ct/ct_build.sh`, `ct_run.sh`) | the 23 FAEST targets of 8a | **23 of 23: 0 errors from 0 contexts**, each with `ct_check` exit code 0 |
+| zig 0.17.1 (clang 22.1.8), `-O2 -g` (`tools/release/build.sh ct linux-x86_64`) | the same 23 | **21 clean** (0 errors from 0 contexts, exit code 0). **`faest_192f` and `faest_192f_avx2` did not run to their end:** Valgrind 3.20 stops at an instruction it does not know, `vmovq %xmm11, %xmm0` in VEX encoding (bytes `C5 79 D6 D8`), which clang emits in `bf576_mul_192_inplace` (`fields_avx2.c:466`), reached from the level-3 leaf hash. A limit of the tool, not a finding; but the AVX2 field arithmetic of the FAEST-192 sets, as the release compiler builds it, therefore has **no Valgrind result**. On the same build `faest_192f_sse2` and `faest_192f_portable` are clean, and so is `faest_em_192f` with the AVX2 implementation; with GCC `faest_192f` is clean with all three implementations |
+
+The log of a target that Valgrind stops in this way still ends with "ERROR SUMMARY: 0 errors from 0
+contexts"; only the exit code (132) shows that the program was killed. Until 2026-12-20
+`tools/ct/ct_run.sh` and `tools/ct/summarize.py` looked at the summary line alone and would have
+counted such a target as clean. They now report every target whose `ct_check` exit code is not 0 as
+not valid, and `ct_run.sh` exits with code 4. **Whether one of the earlier runs in this document
+contains such a false "clean" was not checked**: the logs of those runs were not examined for
+this, and this document does not record their exit codes.
+
+New against sections 1 and 6: 19 targets, among them the first Valgrind runs of FAEST at
+levels 3 and 5 and of the EM sets at levels 3 and 5 (`192f`, `256f`, `em_192f`, `em_256f`: the
+AES-192/256 key schedules and the Rijndael-192/256 one-way functions), `em_128f`, and the
+portable code as a target of its own (before, the C AES was what every non-Windows run
+used; now it is a fallback that needs a forced selection to be seen).
+
+### 8c. Valgrind, strict mode (all markings ignored)
+
+GCC 12.5.0, 20 of the 23 targets (the three forced variants of `faest_192f` were not run in
+strict mode):
+
+| Target | Contexts |
+|---|---|
+| `faest_128s`, `faest_128f`, `faest_em_128s`, `faest_em_128f`, `faest_192f`, `faest_256f`, `faest_em_192f`, and every `_portable` / `_sse2` / `_avx2` variant of `128f`, `em_128f`, `256f` | 25 each |
+| `faest_em_256f` and its `_portable` / `_sse2` / `_avx2` variants | 24 each |
+| `faest_128f_ext`, `faest_128f_ext_portable` | 30 each |
+
+(3.0.0: 20 and 24.) The reporting frames, the same list for every implementation of a set:
+
+| Where | Which marked value it depends on |
+|---|---|
+| `faest_<ps>.c:89`, key generation loop | restart flag of key generation |
+| `faest_<ps>.c:65`, `internal_unpack_private_key()` | key-rule verdict of signing (new in 3.1.0) |
+| `faest_impl.c:487`, grinding loop | `chall_3` |
+| `bavc.c:415`, `:418`, `:420`, `:441` (`bavc_open`), `bavc.c:129` (`pos_in_tree`), `memmove` called from `faest_mempcpy` | positions derived from `chall_3` |
+| `faest_<ps>.c:135`, `:152` (`_ext` targets only) | the two verdicts of `validate_keypair` |
+
+No report is in the AES code (C, AES-NI, AES-NI with AVX2), in the field arithmetic of any
+backend, in the PRG, the VOLE or the hash code: with every marking ignored, the three
+implementations of a parameter set have the same number of contexts at the same places.
+`faest_em_256f` has one context fewer than the other sets with the same list of reporting
+source lines; a context is a distinct call stack, and which stack is missing was not analysed.
+
+### 8d. dudect
+
+The one FAEST target of the harness, `faest_128f_sign`, on the native Windows binary (MinGW
+GCC 13.2, `Release`, the library's own selection `fields=avx2 aes=aesni+avx2 simd=avx2`),
+process pinned to one core of the Core i9-13905H, while a compiler job was running on other
+cores:
+
+| Level | Measurements | max \|t\| | Verdict of the harness |
+|---|---|---|---|
+| `normal` | 400 | 1.48 | no evidence of leak |
+| `thorough` | 2,000 | 1.81 | no evidence of leak |
+| `extreme` | 20,000 | 0.50 | no evidence of leak |
+
+One run per level. The median time per signature in these runs was 7.0 to 13.1 million
+cycles; the spread shows how loaded the machine was. The forced implementations (`_sse2`,
+`_portable`) have no dudect target, and there is no measurement on ARM (the harness reads
+the x86 time-stamp counter).
+
+### 8e. Not measured for the new FAEST code
+
+- **ARM.** The ARMv8 AES code and the NEON helpers and field arithmetic have no Valgrind run
+  and no timing measurement. They were executed on three arm64 runners (Linux, macOS,
+  Windows; known answers only, release dry run 50639132881).
+- **VAES** (opt-in) and upstream's AVX-512 and GFNI code (not compiled): nothing.
+- **Windows CNG** as the AES fallback: Valgrind runs on Linux only. Known answers only.
+- **Parameter sets:** `192s`, `256s`, `em_192s`, `em_256s` under Valgrind (same code as the
+  `f` sets, other parameters and tables).
+- **Compilers:** clang 22.1 of the distribution, GCC 13, GCC 15, MinGW GCC under Valgrind:
+  not run for the new code. With zig: strict mode, and the two targets named in 8b.
+- **`ct_audit`** (audit mode: values of the markings over many keys): not run again. The
+  one marked value that is new (key-rule verdict of signing) has not been through it.
+- **Independent review:** the new and the moved markings are not reviewed by a second
+  reader (`docs/CT_DECLASSIFICATIONS.md`).
+- **dudect** on the zig-built binaries, at the level `thorough`, or on a quiet machine.
+
 ## Residual leakage (known, documented)
 
 | Item | Status |
@@ -703,6 +830,6 @@ constant time at all).
 | The libraries added after the audit: Valgrind with other compilers than GCC 12.5, clang 22.1 and zig 0.17.1 | not measured |
 | The 55 targets of the sixteen schemes on the tree with the new libraries | not run again with GCC 12.5 or clang 22.1; the numbers of sections 1–3 describe the tree before the libraries were added. All 77 targets were run with zig 0.17.1 in normal mode on commit `cc7e61f` (section 5a) |
 | Multiplier timing in portable GHASH, Poly1305, X25519, ECDH | assumed constant-time; true for the x86-64 and ARMv8-A processors whose vendors say so, not for some small or old cores; `-DNC_AEAD_GHASH_BITWISE=ON` removes the assumption for GHASH only |
-| Parameter sets not run under Valgrind | FAEST 192/256, SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
+| Parameter sets not run under Valgrind | FAEST 192s / 256s / EM-192s / EM-256s (the level-3 and level-5 "f" sets were added on 2026-12-20, section 8), SDitH cat 3/5, SQIsign lvl3/5, most SLH-DSA sets, and the variants of UOV / SNOVA / MQOM / QR-UOV / MAYO not listed in section 1: same source, other parameters |
 | Valgrind does not model variable-latency instructions | division/modulo on secrets reviewed per scheme |
 | Power / EM side channels | out of scope |
