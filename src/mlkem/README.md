@@ -230,18 +230,18 @@ unchanged. A deliberately non-conforming function (it zeroes xmm6, xmm15, rsi, r
 be reported, so the check is shown to see a violation. Results are under "Equivalence".
 
 ### Equivalence (both builds, every vector)
-`test_mlkem` runs the round trips, the tamper tests and all 240 ACVP vectors first on the native
+`test_mlkem` runs the round trips, the tamper tests, all 240 ACVP vectors and the 1533 applicable
+Project Wycheproof tests (of 1725 in 12 files; section "Tests" below) first on the native
 build (where the CPU selects it) and then on the portable build (native features removed with
 the test mask), runs a differential test (50 pseudo-random inputs per parameter set: key
 generation from a seed, encapsulation with a given m, decapsulation of the valid, a modified and
 an unrelated ciphertext, `check_pk` and encapsulation with random and valid keys, `check_sk`
 with a modified H(ek); every output byte and return code of the two builds compared, with every
 byte buffer at an odd address), and checks the kernels' machine code against the proofs (above).
-`mlkem_cpu_env` runs it with `NC_CPU_DISABLE=avx2,asimd` and requires the portable build. The
-Wycheproof vectors are not on `main` yet (open pull request #6); when they come, the function
-that runs them belongs into `suite()` so that they run on both builds as well.
+`mlkem_cpu_env` runs it with `NC_CPU_DISABLE=avx2,asimd` and requires the portable build.
 
-Where it ran, 2026-12-20, all passed:
+Where it ran, 2026-12-20 (ACVP vectors, round trips, differential test; before the Wycheproof
+vectors were on `main`), all passed:
 
 | Platform | Compiler | Native build in the binary | Kernels = proved bytes |
 |---|---|---|---|
