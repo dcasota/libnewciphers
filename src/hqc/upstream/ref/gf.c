@@ -115,7 +115,12 @@ void gf_carryless_mul(uint8_t *c, uint8_t a, uint8_t b) {
     uint16_t tmp1 = a & 3;
 
     for (int i = 0; i < 4; i++) {
-        uint32_t tmp2 = tmp1 - i;
+        // libnewciphers: tmp1 passes an optimisation barrier in every iteration. Without it GCC 13 -O2
+        // for AArch64 runs this loop on the secret-derived value tmp1 - i and ends it by comparing that
+        // value with tmp1 - 4: the same four iterations, but a jump on secret-derived operands.
+        uint32_t CT_VOLATILE s1 = tmp1;
+        CT_OPAQUE(s1);
+        uint32_t tmp2 = s1 - i;
         uint16_t CT_VOLATILE select_mask = (uint16_t)(-(1 - ((tmp2 | -tmp2) >> 31)));
         CT_OPAQUE(select_mask);
         g ^= (u[i] & select_mask);
@@ -128,7 +133,9 @@ void gf_carryless_mul(uint8_t *c, uint8_t a, uint8_t b) {
         g = 0;
         uint16_t tmp3 = (a >> i) & 3;
         for (int j = 0; j < 4; ++j) {
-            uint32_t tmp2 = tmp3 - j;
+            uint32_t CT_VOLATILE s3 = tmp3;  // libnewciphers: as above
+            CT_OPAQUE(s3);
+            uint32_t tmp2 = s3 - j;
             uint16_t CT_VOLATILE select_mask = (uint16_t)(-(1 - ((tmp2 | -tmp2) >> 31)));
             CT_OPAQUE(select_mask);
             g ^= (u[j] & select_mask);

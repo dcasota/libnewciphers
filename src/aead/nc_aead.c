@@ -207,10 +207,17 @@ static void aead_gcm_ctr32(const aead_gcm *g, const uint8_t j0[16], uint32_t ctr
          * nb and incremented c, GCC 12 -O2 expressed the loop exit as "c != c0 + nb" on the
          * counter itself, which is derived from H when the IV is not 96 bits long: the outcome
          * depends on nb alone, but it is a jump on secret-derived operands (reported by the
-         * Valgrind check, target aead_aes_gcm). */
+         * Valgrind check, target aead_aes_gcm).
+         * GCC 13 -O2 for AArch64 did the same to this loop of four: it replaced b by the
+         * induction variable cb = c + b and ended the loop with "cb != c + 4". The counter
+         * therefore passes an optimisation barrier in every iteration: the compiler no longer
+         * knows that cs is the same value each time, cannot run the loop on it, and b, which
+         * is public, stays the loop counter. The barrier emits no instruction. */
         for (b = 0; b < 4; b++) {
             uint8_t *p = ks + 16 * b;
-            uint32_t cb = c + (uint32_t)b;
+            uint32_t cs = c, cb;
+            AEAD_CT_OPAQUE(cs);
+            cb = cs + (uint32_t)b;
             memcpy(p, j0, 12);
             p[12] = (uint8_t)(cb >> 24); p[13] = (uint8_t)(cb >> 16); p[14] = (uint8_t)(cb >> 8); p[15] = (uint8_t)cb;
         }
