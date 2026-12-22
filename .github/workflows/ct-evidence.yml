@@ -310,6 +310,8 @@ jobs:
         mldsa_65_sign_ctx_det_native
         aead_aes_gcm_encrypt_null aead_aes_gcm_decrypt_null aead_chacha20_poly1305_encrypt_null
         aead_aes_kw_wrap_null kdf_hkdf_sha256_null
+        aead_aes_gcm_encrypt_fix2 aead_aes_gcm_decrypt_fix2 aead_chacha20_poly1305_encrypt_fix2
+        aead_aes_kw_wrap_fix2 kdf_hkdf_sha256_fix2
         aead_aes_gcm_encrypt aead_aes_gcm_decrypt aead_aes_gcm_reject
         aead_chacha20_poly1305_encrypt aead_aes_kw_wrap kdf_hkdf_sha256
         hash_sha256 hash_sha256_hw kdf_hmac_sha256 kdf_hmac_sha256_hw kdf_hkdf_sha256_hw
@@ -364,6 +366,24 @@ jobs:
           echo "DUDECT=$DUDECT" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/dudect-logs"
           echo "targets: $("$DUDECT" list | wc -l)"
+
+      # Arm DIT entry wrappers (src/common/nc_dit.h, tests/test_dit.c), in the tree that was
+      # just built with the release compiler. They run here because this is the workflow that
+      # has all three arm64 systems on a pull request, and the macOS one is the only runner
+      # that reports DIT: there the test executes the instructions and checks the bit inside
+      # every wrapper; on the other two it checks what the wrappers call and return. The last
+      # lines are the measured cost of a wrapper. Unlike the timing statistics below, this is
+      # a functional test, and its failure fails the job.
+      - name: Arm DIT wrappers
+        if: endsWith(matrix.platform, '-arm64')
+        run: |
+          cmake --build "$RUNNER_TEMP/dudect" --parallel 4 --target test_dit_wrappers test_dit_lib
+          ext=""
+          case "$PLATFORM" in windows-*) ext=".exe" ;; esac
+          {
+            "$RUNNER_TEMP/dudect/test_dit_wrappers$ext"
+            "$RUNNER_TEMP/dudect/test_dit_lib$ext" bench
+          } 2>&1 | tee "$RUNNER_TEMP/dudect-logs/dit.txt"
 
       # Name, frequency and measured granularity of the time source; on arm64 also which of
       # the other time sources this machine offers. Information only.
@@ -441,6 +461,14 @@ jobs:
             echo '```'
             cat timer.txt 2>/dev/null || echo "no time-source report"
             echo '```'
+            if [ -f dit.txt ]; then
+              echo
+              echo "Arm DIT entry wrappers (tests/test_dit.c):"
+              echo
+              echo '```'
+              cat dit.txt
+              echo '```'
+            fi
             echo
             runs="run1=run1.txt run2=run2.txt"
             if [ -f run3.txt ]; then runs="$runs run3=run3.txt"; fi
