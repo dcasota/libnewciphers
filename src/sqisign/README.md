@@ -34,7 +34,8 @@ Public header: `include/nc_sqisign.h` (`nc_sqisign_<ps>_keypair/sign/verify`, de
 - Upstream's CMake is replaced by `CMakeLists.txt` here, which mirrors upstream's `ref` source lists and
   compiles each parameter set as its own OBJECT library merged into the single static `nc_sqisign`.
 - `upstream/include/sqisign_namespace.h` (patched, marked `libnewciphers:`): symbol prefix `sqisign_` ->
-  `nc_sqisign_`, and `SQISIGN_API` no longer expands to `__declspec(dllexport)` on Windows. Builds define
+  `nc_sqisign_`, and `SQISIGN_API` expands to nothing (upstream: `__declspec(dllexport)` on Windows, default visibility elsewhere,
+  which would put upstream's API into the export table of a Mach-O shared library). Builds define
   `SQISIGN_NAMESPACE_GENERIC_AS_VARIANT`, so every upstream symbol becomes `nc_sqisign_<variant>_ref_*`.
 - `nc_sqisign_namespace.h` (force-included) namespaces the symbols upstream's header does not cover
   (Keccak/SHA-3/SHAKE in `fips202.c`, timing helpers in `tools.c`, `randombytes*`).

@@ -543,17 +543,19 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   GHASH only, and Poly1305, X25519 and ECDH have no such switch.
 - **Platforms:** Windows with MinGW-w64 and Linux were built and tested. The macOS and BSD
   random-number paths were compiled and run on Linux only. MSVC is not supported.
-- **The shared library on macOS exports more than the public API.** On Windows and Linux
+- **On macOS the export table rests on symbol visibility, not on a linker export list.**
   `libnewciphers` (`-DNC_BUILD_SHARED=ON`) exports exactly the 761 functions of
-  `include/nc_*.h` (list `src/common/nc_exports.txt`; checked in CI and in the release dry
-  run). The dylib is linked without an export list: zig's Mach-O linker, the release
-  toolchain, accepts `-exported_symbols_list` and ignores it. It exports every external
-  `nc_*` symbol of the static libraries, internal helpers of the vendored code included; with
-  the two-level namespace of macOS they cannot interpose symbols of the application, but a
-  program can link against them, and they are not part of the API. The release check
-  (`nm -gU`) requires every public function and nothing outside `nc_*`. The symbols that the
-  sources mark hidden (ML-KEM and ML-DSA native code) are not exported. Release dry run
-  50984289019: 7164 other `nc_*` symbols on macos-x86_64 and 7095 on macos-arm64.
+  `include/nc_*.h` on every platform (list `src/common/nc_exports.txt`; checked in CI on
+  Windows and Linux and in the release dry run on all six platforms). zig's Mach-O linker, the
+  release toolchain, ignores `-exported_symbols_list`, so the dylib is restricted by the
+  compiler instead: the C objects are compiled with `-fvisibility=hidden` and a generated
+  header gives the listed functions default visibility (`CMakeLists.txt`). Two things this
+  does not cover by construction, and which only the check of the built library (`nm -gU`,
+  exact match) catches: a global symbol of assembly code that is not marked
+  `.private_extern` (today only ML-KEM and ML-DSA have assembly, and they mark it), and a
+  source file that is compiled with `-fvisibility=default` (`src/sqisign/nc_sqisign_api.c`,
+  which defines nothing else non-static). CI has no macOS job; the release dry run is the only
+  run that builds the dylib.
 
 ## Classical primitives, hybrids, HPKE and key management
 

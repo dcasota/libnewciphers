@@ -19,9 +19,7 @@ Always checked (pure Python):
   * macOS libraries: see below.
 
 The export table of the C shared library is compared with src/common/nc_exports.txt, the list of
-public functions (tools/release/check_exports.py): exactly that list on Windows and Linux; on
-macOS every listed function and nothing outside nc_* (the dylib has no export list, see
-CMakeLists.txt). It needs one tool that lists exports (llvm-readobj or objdump for PE, nm or
+public functions (tools/release/check_exports.py): exactly that list on every platform. It needs one tool that lists exports (llvm-readobj or objdump for PE, nm or
 llvm-nm for ELF and Mach-O, so the nm of Xcode suffices on macOS). Without one the check is
 reported as skipped, or fails with --require-export-check.
 

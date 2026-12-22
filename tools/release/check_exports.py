@@ -12,9 +12,10 @@ taken from --tool, otherwise found on PATH:
   ELF      nm -D --defined-only (llvm-nm or GNU nm)
   Mach-O   nm -gU (llvm-nm or the nm of Xcode)
 
-PE and ELF: the export table must be exactly the list. Mach-O: every listed function must be
-exported and every other exported name must start with nc_ (the library is linked without an
-export list there, see CMakeLists.txt); the number of these other names is reported.
+On every format the export table must be exactly the list (Mach-O: apart from the two symbols
+that the linker adds to every dylib, _mh_dylib_header and __dso_handle). The list becomes the
+export table through a module-definition file (PE), a version script (ELF) and symbol visibility
+(Mach-O), see CMakeLists.txt.
 Exit status: 0 = passed, 1 = failed, 2 = the check could not be made (no tool, unreadable file).
 tools/release/check_dist.py runs the same comparison on the release archives.
 """
@@ -145,16 +146,6 @@ def compare(fmt, exports, public):
     missing = sorted(public - exports)
     extra = sorted(exports - public)
     lines = []
-    if fmt == "macho":
-        foreign = [s for s in extra if not s.startswith("nc_")]
-        if missing:
-            lines.append("%d public functions are not exported: %s" % (len(missing), " ".join(missing[:20])))
-        if foreign:
-            lines.append("%d exported names without the nc_ prefix: %s" % (len(foreign), " ".join(foreign[:20])))
-        if missing or foreign:
-            return False, lines
-        return True, ["all %d public functions exported, and %d other nc_* symbols (Mach-O: no export list)"
-                      % (len(public), len(extra))]
     if missing:
         lines.append("%d public functions are not exported: %s" % (len(missing), " ".join(missing[:20])))
     if extra:

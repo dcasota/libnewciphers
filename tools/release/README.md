@@ -258,9 +258,9 @@ and the licence directory are present, and every licence the index lists exists;
 package contains no absolute path and every library it names is in the archive; every object of
 every static library and every shared library is ELF, PE/COFF or Mach-O for the right CPU.
 The export table of the shared library is compared with `src/common/nc_exports.txt`
-(`check_exports.py`): on Windows and Linux it must be exactly the public functions of
-`include/nc_*.h`; on macOS (`nm -gU`) it must contain all of them and nothing outside `nc_*`,
-and the number of the other `nc_*` symbols is printed. With the LLVM tools: the Python library exports
+(`check_exports.py`): it must be exactly the public functions of `include/nc_*.h` on every
+platform (macOS: `nm -gU`, apart from the linker symbols
+`__mh_dylib_header` and `___dso_handle`). With the LLVM tools: the Python library exports
 exactly `nc_native_functions`, `nc_native_constants` and `nc_native_api_hash`; external symbols
 of the static libraries start with `nc_` (on Windows also `.refptr.nc_*`, the compiler's
 indirection cells for those symbols); dependencies are the system C library only; macOS
@@ -332,8 +332,12 @@ A library that passes all of this can still crash on its first call. Only a run 
   version is 1.0.0, not 0.0.0 (set explicitly); it has no `install_name_tool`, so libraries
   are linked with their final install name `@rpath/...`; and it has no `-exported_symbol`
   (it accepts `-exported_symbols_list` and ignores it, and rejects `-unexported_symbol` and
-  `-unexported_symbols_list`; tried with 0.17.1 on 2026-12-22), so `libnewciphers.dylib`
-  exports every external `nc_*` symbol of the static libraries, not only the public functions,
-  and `newciphers_native.dylib` exports the `nc_*` functions next to its three entry points,
-  and every dylib exports the linker symbols `__mh_dylib_header` and `___dso_handle`.
+  `-unexported_symbols_list`; tried with 0.17.1 on 2026-12-22). `libnewciphers.dylib` is
+  therefore restricted by the compiler: its C objects are compiled with `-fvisibility=hidden`
+  and force-include `nc_exports_visibility.h`, which `CMakeLists.txt` generates from
+  `src/common/nc_exports.txt` and which declares each public function again with default
+  visibility (the assembly of ML-KEM and ML-DSA marks its symbols `.private_extern`); it
+  exports the public functions only. `newciphers_native.dylib` (built without
+  `NC_BUILD_SHARED`) still exports the `nc_*` functions next to its three entry points, and
+  every dylib exports the linker symbols `__mh_dylib_header` and `___dso_handle`.
   arm64 dylibs carry the ad-hoc signature zig writes; nothing is notarised.
