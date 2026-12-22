@@ -405,7 +405,7 @@ plus the return value derived from them — no finding outside the declassified 
 These targets force the portable build since the native backends exist.
 
 **Native build** (`ct_check mldsa<nn>_native`, `mldsa<nn>_ext_native`; full record in
-`docs/CT_EVIDENCE.md` section 8). Two more upstream markings are active there:
+`docs/CT_EVIDENCE.md` section 9). Two more upstream markings are active there:
 
 | Site | Value | Justification |
 |------|-------|---------------|
