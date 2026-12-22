@@ -37,19 +37,44 @@ The full list of commits is on the release page of each version.
 - **RFC 9180 conformance matrix of HPKE, `docs/conformance/hpke.md`.** Every normative
   statement of RFC 9180 sections 4 to 10 (105 candidates: BCP 14 keywords, stated input
   limits, the pseudocode that raises) is either a row with the enforcing code and the tests in
-  C, Rust and Python and a verdict (45 rows: 29 conformant, 1 deviation recorded, 8 caller
-  duties documented, 7 findings) or a row that says why it asks nothing of the library (60).
-  No MUST of RFC 9180 is violated. The findings, open for a decision and not changed in the
-  library: the PSK is required to have 32 bytes, not the recommended Nh (the RFC's own vectors
-  use 32-byte PSKs with HKDF-SHA512); the recommended 64-byte input limit for interoperability
-  is not applied and not mentioned; the SHA-256 input limit of `ikmE` is checked by
-  `nc_hpke_kem_encap_derand` only in Python, and no test reaches a SHA-256 input limit; two
-  caller duties (no reuse of `ikm`, ordering information in the associated data) are not
-  documented. Built with the new project skill `spec-conformance-audit`
+  C, Rust and Python and a verdict (45 rows: 30 conformant, 5 deviations recorded, 10 caller
+  duties documented) or a row that says why it asks nothing of the library (60). No MUST of
+  RFC 9180 is violated; the five findings of the first audit are resolved (see "Changed").
+  Built with the new project skill `spec-conformance-audit`
   (`.claude/skills/spec-conformance-audit/`); `tools/ci/check-tree.sh` checks the matrix
   (check 5): it fails when a line it cites changes. (PR #28)
 
+### Changed
+
+- **HPKE: the findings of the RFC 9180 conformance audit are resolved**
+  (`docs/conformance/hpke.md`, "Resolved findings").
+  - The SHA-256 input limit of `ikm` (2^61 - 84 bytes, RFC 9180 table 4) is checked in the one
+    function every DHKEM derivation goes through, in C and Rust as in Python. So
+    `nc_hpke_kem_encap_derand` (Rust `kem_encap_derand`) now also refuses a longer `ikmE` with
+    `NC_HPKE_ERR_FAIL`; no real input is that long. New C test: one byte above each HKDF-SHA256
+    limit of table 4 is refused, without the memory.
+  - Rust `derive_key_pair` no longer applies that SHA-256 limit to the ML-KEM and hybrid KEMs:
+    they derive with SHAKE256 (draft-ietf-hpke-pq-05 sections 3 and 4), as C and Python
+    already did.
+  - Documented as decisions, with the RFC text quoted, in the C header, the Rust and Python API
+    documentation and `src/hpke/README.md`: the PSK minimum stays 32 bytes for every KDF, not
+    the recommended Nh (the RFC's own vectors use 32-byte PSKs with HKDF-SHA512); the
+    RECOMMENDED 64-byte limit for psk, psk_id, info and exporter_context is not imposed, and
+    callers that must interoperate with implementations applying it keep their values within
+    64 bytes. Documented caller duties: an `ikm` must not be reused (RFC 9180 section 9.2.3),
+    and the information that orders the messages belongs in the associated data (section 9.7.1).
+    (PR #31)
+
 ### Fixed
+
+- **HPKE (C): three error paths left an output unwiped**, against the rule "on every failure all
+  outputs are zeroed" (`src/hpke/README.md`): `nc_hpke_setup_sender` and
+  `nc_hpke_setup_sender_derand` with a known KEM but an unknown KDF or AEAD did not zero `enc`;
+  `nc_hpke_context_seal` with a NULL context, or a NULL `aad` or `pt` with a non-zero length,
+  did not zero `ct`; `nc_hpke_kdf_derive` with a NULL `ikm` and a non-zero length did not zero
+  `out`. All three now zero the output; `ct` is left alone only when it is NULL or
+  `ptlen + 16` does not fit a `size_t`. Rust and Python return their outputs and were not
+  affected. Found by the api-misuse-and-parity audit. (PR #31)
 
 - ML-DSA: `nc_mldsa_<ps>_keypair_internal` with a NULL seed `xi`, and `keypair` /
   `keypair_internal` with only one of `pk`, `sk` NULL, returned an error without zeroing the

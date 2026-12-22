@@ -11,6 +11,7 @@
  *  5. negative tests: tampering, wrong suite / mode / key / info / PSK, PSK rules, lengths,
  *     NULL, invalid keys and enc, roles, sequence-number limit, failed open, RNG failure
  *  6. a run on a thread with a small stack */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1101,6 +1102,117 @@ static void test_ikm_length(void)
     printf("ikm length: DeriveKeyPair below Nsk refused for every KEM; ikmE below Nsk (DHKEM) or not Nrandom bytes (other KEMs) refused\n");
 }
 
+/* ------------------------------------------------------------------ input limits
+ * RFC 9180 section 7.2.1, table 4, HKDF-SHA256: psk <= 2^61 - 88, psk_id <= 2^61 - 93,
+ * info <= 2^61 - 91, exporter_context <= 2^61 - 120, ikm <= 2^61 - 84 bytes. Every limit is
+ * compared before a byte of the input is read, so one byte above it is refused with a small
+ * buffer and a large length: no memory is needed and none outside the buffer is touched
+ * (AddressSanitizer would report it). Only where size_t can hold the lengths. The limits at
+ * HKDF-SHA384 and -SHA512 are beyond 2^64. */
+static void test_input_limits(void)
+{
+#if SIZE_MAX >= 0xFFFFFFFFFFFFFFFFu
+    static uint8_t buf[64], pk[NC_HPKE_MAX_NPK], sk[NC_HPKE_MAX_NSK], enc[NC_HPKE_MAX_NENC], out[32];
+    uint8_t ss[NC_HPKE_MAX_NSECRET];
+    const size_t top = (size_t)1 << 61;
+    const size_t psk1 = top - 88 + 1, pskid1 = top - 93 + 1, info1 = top - 91 + 1;
+    const size_t expctx1 = top - 120 + 1, ikm1 = top - 84 + 1;
+    nc_hpke_ctx cx;
+    nc_hpke_suite su;
+    size_t ki;
+    int n = 0;
+
+    memset(buf, 0x5a, sizeof buf);
+    for (ki = 0; ki < NKEMS; ki++) {
+        const keys_t *k = &KEYS[ki];
+        uint16_t kem = KEMS[ki];
+        if (kem != 0x0010 && kem != 0x0020) continue;   /* the DHKEMs with HKDF-SHA256 */
+        su.kem = kem; su.kdf = NC_HPKE_KDF_HKDF_SHA256; su.aead = NC_HPKE_AEAD_AES_128_GCM;
+        memset(pk, 0x33, sizeof pk); memset(sk, 0x33, sizeof sk);
+        CHECK(nc_hpke_derive_key_pair(kem, pk, sk, buf, ikm1) == NC_HPKE_ERR_FAIL
+              && all_zero(pk, k->npk) && all_zero(sk, k->nsk), "DeriveKeyPair %04x, ikm of 2^61 - 83 bytes", kem);
+        CHECK(nc_hpke_kem_encap_derand(kem, ss, enc, k->pk, k->npk, NULL, 0, buf, ikm1) == NC_HPKE_ERR_FAIL,
+              "Encap %04x, ikmE of 2^61 - 83 bytes", kem);
+        CHECK(nc_hpke_kem_encap_derand(kem, ss, enc, k->pk, k->npk, k->skS, k->nsk, buf, ikm1) == NC_HPKE_ERR_FAIL,
+              "AuthEncap %04x, ikmE of 2^61 - 83 bytes", kem);
+        CHECK(nc_hpke_setup_sender_derand(&cx, enc, &su, NC_HPKE_MODE_BASE, k->pk, k->npk, NULL, 0, NULL, 0, NULL, 0,
+                                          NULL, 0, buf, ikm1) == NC_HPKE_ERR_FAIL && cx.role == 0,
+              "SetupBaseS %04x, ikmE of 2^61 - 83 bytes", kem);
+        CHECK(nc_hpke_setup_sender(&cx, enc, &su, NC_HPKE_MODE_BASE, k->pk, k->npk, buf, info1, NULL, 0, NULL, 0,
+                                   NULL, 0) == NC_HPKE_ERR_FAIL && cx.role == 0, "SetupBaseS %04x, info of 2^61 - 90 bytes", kem);
+        CHECK(nc_hpke_setup_receiver(&cx, &su, NC_HPKE_MODE_BASE, k->pk, k->nenc, k->sk, k->nsk, buf, info1, NULL, 0,
+                                     NULL, 0, NULL, 0) == NC_HPKE_ERR_FAIL && cx.role == 0,
+              "SetupBaseR %04x, info of 2^61 - 90 bytes", kem);
+        CHECK(nc_hpke_setup_sender(&cx, enc, &su, NC_HPKE_MODE_PSK, k->pk, k->npk, NULL, 0, buf, psk1, PSK_ID,
+                                   sizeof PSK_ID, NULL, 0) == NC_HPKE_ERR_FAIL && cx.role == 0,
+              "SetupPSKS %04x, psk of 2^61 - 87 bytes", kem);
+        CHECK(nc_hpke_setup_sender(&cx, enc, &su, NC_HPKE_MODE_PSK, k->pk, k->npk, NULL, 0, PSK, sizeof PSK, buf,
+                                   pskid1, NULL, 0) == NC_HPKE_ERR_FAIL && cx.role == 0,
+              "SetupPSKS %04x, psk_id of 2^61 - 92 bytes", kem);
+        CHECK(nc_hpke_setup_sender(&cx, enc, &su, NC_HPKE_MODE_BASE, k->pk, k->npk, NULL, 0, NULL, 0, NULL, 0,
+                                   NULL, 0) == 0, "SetupBaseS %04x", kem);
+        memset(out, 0x33, sizeof out);
+        CHECK(nc_hpke_context_export(&cx, out, sizeof out, buf, expctx1) == NC_HPKE_ERR_FAIL
+              && all_zero(out, sizeof out), "Export %04x, exporter_context of 2^61 - 119 bytes", kem);
+        CHECK(nc_hpke_context_export(&cx, out, sizeof out, buf, sizeof buf) == 0, "Export %04x", kem);
+        nc_hpke_context_clear(&cx);
+        n++;
+    }
+    CHECK(n == 2, "two DHKEMs with HKDF-SHA256");
+    printf("input limits: one byte above every HKDF-SHA256 limit of RFC 9180 table 4 refused (P-256, X25519)\n");
+#else
+    printf("input limits: skipped, size_t cannot hold 2^61\n");
+#endif
+}
+
+/* ------------------------------------------------------------------ outputs wiped on failure
+ * src/hpke/README.md: "On every failure all outputs are zeroed". Three error paths that did not
+ * (found by the api-misuse-and-parity audit): setup with a known KEM but an unknown KDF or AEAD
+ * (enc), context_seal with a NULL context or aad (ct), kdf_derive with a NULL ikm (out). Each
+ * output is pre-filled with a non-zero pattern. */
+static void test_failure_wipes(void)
+{
+    static uint8_t enc[NC_HPKE_MAX_NENC], ct[5 + NC_HPKE_NT], out[32];
+    const keys_t *k = &KEYS[2];   /* DHKEM(X25519), Nenc = 32 */
+    nc_hpke_suite su;
+    nc_hpke_ctx cx;
+    int i;
+
+    CHECK(KEMS[2] == 0x0020 && k->nenc == 32, "KEYS[2] is X25519");
+    for (i = 0; i < 2; i++) {
+        su.kem = 0x0020;
+        su.kdf = i == 0 ? 0x00ff : NC_HPKE_KDF_HKDF_SHA256;          /* unknown KDF, or */
+        su.aead = i == 0 ? NC_HPKE_AEAD_AES_128_GCM : 0x00ff;        /* unknown AEAD */
+        memset(enc, 0x33, sizeof enc);
+        CHECK(nc_hpke_setup_sender(&cx, enc, &su, NC_HPKE_MODE_BASE, k->pk, k->npk, NULL, 0, NULL, 0, NULL, 0,
+                                   NULL, 0) == NC_HPKE_ERR_UNSUPPORTED && all_zero(enc, k->nenc)
+              && enc[k->nenc] == 0x33, "SetupBaseS, unknown %s: enc wiped", i == 0 ? "KDF" : "AEAD");
+        memset(enc, 0x33, sizeof enc);
+        CHECK(nc_hpke_setup_sender_derand(&cx, enc, &su, NC_HPKE_MODE_BASE, k->pk, k->npk, NULL, 0, NULL, 0, NULL, 0,
+                                          NULL, 0, PSK, 32) == NC_HPKE_ERR_UNSUPPORTED && all_zero(enc, k->nenc),
+              "SetupBaseS derand, unknown %s: enc wiped", i == 0 ? "KDF" : "AEAD");
+    }
+    su.kem = 0x0020; su.kdf = NC_HPKE_KDF_HKDF_SHA256; su.aead = NC_HPKE_AEAD_AES_128_GCM;
+    memset(ct, 0x33, sizeof ct);
+    CHECK(nc_hpke_context_seal(NULL, NULL, 0, INFO, 5, ct) == NC_HPKE_ERR_FAIL && all_zero(ct, sizeof ct),
+          "Seal without context: ct wiped");
+    CHECK(nc_hpke_setup_sender(&cx, enc, &su, NC_HPKE_MODE_BASE, k->pk, k->npk, NULL, 0, NULL, 0, NULL, 0,
+                               NULL, 0) == 0, "SetupBaseS");
+    memset(ct, 0x33, sizeof ct);
+    CHECK(nc_hpke_context_seal(&cx, NULL, 3, INFO, 5, ct) == NC_HPKE_ERR_FAIL && all_zero(ct, sizeof ct)
+          && cx.seq == 0, "Seal with aad NULL and length 3: ct wiped, no nonce used");
+    memset(ct, 0x33, sizeof ct);
+    CHECK(nc_hpke_context_seal(&cx, AAD, sizeof AAD, NULL, 5, ct) == NC_HPKE_ERR_FAIL && all_zero(ct, sizeof ct),
+          "Seal with pt NULL and length 5: ct wiped");
+    CHECK(nc_hpke_context_seal(&cx, AAD, sizeof AAD, INFO, 5, ct) == 0 && cx.seq == 1, "Seal");
+    nc_hpke_context_clear(&cx);
+    memset(out, 0x33, sizeof out);
+    CHECK(nc_hpke_kdf_derive(NC_HPKE_KDF_SHAKE256, out, sizeof out, NULL, 5) == NC_HPKE_ERR_FAIL && all_zero(out, sizeof out),
+          "Derive (SHAKE256) with ikm NULL and length 5: out wiped");
+    CHECK(nc_hpke_kdf_derive(NC_HPKE_KDF_SHAKE256, out, sizeof out, INFO, 5) == 0 && !all_zero(out, sizeof out), "Derive (SHAKE256)");
+    printf("failure wipes: enc of setup with an unknown KDF or AEAD, ct of seal, out of kdf_derive\n");
+}
+
 /* ------------------------------------------------------------------ empty plaintext
  * A plaintext of length zero is a valid message (RFC 9180 section 5.2 has no minimum): the
  * ciphertext is the 16-byte tag, and it authenticates aad, key and sequence number. */
@@ -1519,6 +1631,8 @@ int main(void)
     test_invalid_keys();
     test_xwing_cross();
     test_ikm_length();
+    test_input_limits();
+    test_failure_wipes();
     test_empty_plaintext();
     test_rng();
     CHECK(small_stack() == 0, "small-stack thread could not be started");

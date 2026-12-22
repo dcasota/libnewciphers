@@ -20,7 +20,7 @@ encrypts any number of messages under a counter nonce.
 | Section 6.1: single-shot Seal / Open, four modes | implemented |
 | Section 6.2: single-shot export (SendExport / ReceiveExport) | not a function of its own: `setup_*` followed by `context_export` |
 | Section 7.1: GenerateKeyPair, DeriveKeyPair (rejection sampling with counter; the bit mask is 0xFF for P-256 and P-384), Serialize / Deserialize, input validation of 7.1.4 | implemented |
-| Section 7.2.1: input length limits | checked for HKDF-SHA256 (2^61 - x); the SHA-384/512 limits exceed any `size_t` |
+| Section 7.2.1: input length limits | checked for HKDF-SHA256 (2^61 - x); the SHA-384/512 limits exceed any `size_t`; the RECOMMENDED 64 bytes are not imposed (see "Limits") |
 | DHKEM(P-256, HKDF-SHA256) 0x0010, DHKEM(P-384, HKDF-SHA384) 0x0011, DHKEM(X25519, HKDF-SHA256) 0x0020 | implemented |
 | DHKEM(P-521, HKDF-SHA512) 0x0012 | **not implemented** (the library has no P-521: no post-quantum hybrid uses it) |
 | DHKEM(X448, HKDF-SHA512) 0x0021 | **not implemented** (the library has no X448) |
@@ -186,7 +186,12 @@ application).
   modes (VerifyPSKInputs). A PSK shorter than 32 bytes is refused (`NC_HPKE_MIN_PSKBYTES`): the
   RFC demands at least 32 bytes of entropy (sections 5.1.2, 9.5), which a shorter string cannot
   have. The library cannot measure entropy: **a password is not a PSK** - the PSK mode allows an
-  offline dictionary attack on a guessable value. RFC 9180 recommends Nh bytes or more.
+  offline dictionary attack on a guessable value. RFC 9180 section 9.5 adds that the PSK
+  "SHOULD be of length Nh bytes or longer. Using a PSK longer than 32 bytes but shorter than Nh
+  bytes is permitted." **Decision:** the minimum is 32 bytes for every KDF, not Nh. 32 bytes of
+  entropy (256 bits) meet the security level of every suite here, and the RFC's own test vectors
+  use 32-byte PSKs with HKDF-SHA512 (Nh = 64), which a minimum of Nh would refuse. Use Nh bytes
+  (`nc_hpke_kdf_nh`) where you can.
 - **`ikm` of DeriveKeyPair has at least Nsk bytes, for every KEM** (32 for P-256, X25519 and
   the hybrid KEMs, 48 for P-384, 64 for ML-KEM). RFC 9180 section 7.1.3 says: "For a given
   KEM, the ikm parameter given to DeriveKeyPair() SHOULD have length at least Nsk, and SHOULD
@@ -203,6 +208,11 @@ application).
   ephemeral key pair. For the other KEMs `ikmE` has exactly `nc_hpke_kem_nrandom(kem)` bytes.
   The entropy cannot be checked: `ikm` must come from a random bit generator or a key
   derivation, not from a password.
+- `ikm` and `ikmE` of the DHKEMs with HKDF-SHA256 have at most 2^61 - 84 bytes (RFC 9180
+  table 4), checked in the one function every DHKEM derivation goes through, before a byte is
+  read. The ML-KEM and hybrid KEMs derive with SHAKE256 (draft-ietf-hpke-pq-05 sections 3
+  and 4), which has no input limit. The other HKDF-SHA256 limits of table 4 (psk, psk_id, info,
+  exporter_context) are checked before the input is read as well.
 - One-stage KDFs: `psk`, `psk_id`, `info` at most 65535 bytes each, exported values at most
   65535 bytes. HKDF: exported values at most 255 * Nh bytes.
 - Public keys are validated (section 7.1.4): P-256/384 points with full validation in
@@ -220,8 +230,10 @@ application).
   successful `Open`), and it means a forged or damaged message cannot desynchronise the stream.
   It also means the application decides when to give up; an attacker gets one forgery attempt
   per call, each bounded by the forgery probability of the AEAD (16-byte tag).
-- On every failure all outputs are zeroed; a context whose setup failed is wiped and refuses
-  every call. `nc_hpke_context_clear` wipes a context.
+- On every failure all outputs are zeroed whose length the call can know (`enc` as soon as the
+  KEM is known, `ct` of `nc_hpke_context_seal` unless `ptlen + 16` overflows a `size_t`); a
+  context whose setup failed is wiped and refuses every call. `nc_hpke_context_clear` wipes a
+  context. In Rust and Python the outputs are return values, so a failed call returns none.
 
 ## Limits (caller's responsibility)
 
@@ -231,6 +243,19 @@ application).
 - **Deterministic setup** (`nc_hpke_setup_sender_derand`, `nc_hpke_kem_encap_derand`) is for
   known-answer tests and callers with their own approved RBG. A repeated `ikmE` repeats the
   key and the nonces.
+- **Do not reuse `ikm`.** RFC 9180 section 9.2.3: "An ikm input to DeriveKeyPair() (Section
+  7.1.3) MUST NOT be reused elsewhere, in particular not with DeriveKeyPair() of a different
+  KEM." Use an `ikm` for one key pair of one KEM only.
+- **Put the message order into the associated data.** RFC 9180 section 9.7.1: "Whatever
+  information is used to determine the ordering of HPKE-encrypted messages SHOULD be included
+  in the associated data passed to ContextS.Seal() and ContextR.Open()." Pass the message
+  number (or whatever orders the messages) as `aad`, on both sides.
+- **64-byte inputs for interoperability.** RFC 9180 section 7.2.1: "The RECOMMENDED limit for
+  these values is 64 bytes. This would enable interoperability with implementations that
+  statically allocate memory for these inputs to avoid memory allocations." The library does
+  not impose 64 bytes: it accepts every length up to the limits of table 4, so that it can talk
+  to every peer that uses longer values. If you must interoperate with implementations that
+  apply that limit, keep `psk`, `psk_id`, `info` and `exporter_context` within 64 bytes.
 - **AEAD usage limits.** The context refuses only at 2^64 - 1 messages. The limits of the AEAD
   itself are lower: one AES-GCM message is at most 2^36 - 32 bytes, one ChaCha20-Poly1305
   message at most (2^32 - 1) * 64 bytes (enforced by `nc_aead`), and the security bounds of both

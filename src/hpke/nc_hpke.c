@@ -374,7 +374,11 @@ int nc_hpke_kdf_derive(uint16_t kdf, uint8_t *out, size_t outlen, const uint8_t 
     const kdf_desc *d = kdf_find(kdf);
     xof_ctx x;
     int r;
-    if ((out == NULL && outlen != 0) || (ikm == NULL && ikmlen != 0)) return NC_HPKE_ERR_FAIL;
+    if (out == NULL && outlen != 0) return NC_HPKE_ERR_FAIL;
+    if (ikm == NULL && ikmlen != 0) {
+        if (out != NULL) nc_memzero(out, outlen);
+        return NC_HPKE_ERR_FAIL;
+    }
     if (d == NULL || d->xof == X_NONE) {
         if (out != NULL) nc_memzero(out, outlen);
         return NC_HPKE_ERR_UNSUPPORTED;
@@ -510,9 +514,12 @@ static int mlkem_check_pk(int m, const uint8_t *pk)
  * have length at least Nsk, and SHOULD have at least Nsk bytes of entropy." This library makes
  * the length part a requirement for the DHKEMs: ikm shorter than Nsk is NC_HPKE_ERR_FAIL (an
  * empty ikm would give a fixed key pair that anyone can compute). The entropy cannot be
- * checked. Every DHKEM derivation comes through here: nc_hpke_derive_key_pair,
- * nc_hpke_generate_key_pair (always Nsk random bytes) and the deterministic encapsulation,
- * whose ikmE is the ikm of the ephemeral key pair. */
+ * checked. The upper limit of RFC 9180 table 4 (ikm <= 2^61 - 84 bytes for HKDF-SHA256) is
+ * checked here too, before ikm is read. Every DHKEM derivation comes through here, so both
+ * rules hold on every path: nc_hpke_derive_key_pair, nc_hpke_generate_key_pair (always Nsk
+ * random bytes), nc_hpke_kem_encap_derand and the setup functions, whose ikmE is the ikm of
+ * the ephemeral key pair. The ML-KEM and hybrid KEMs derive with SHAKE256 (draft-ietf-hpke-pq-05
+ * sections 3 and 4), which has no input limit. */
 static int dhkem_derive(const kem_desc *k, uint8_t *pk, uint8_t *sk, const uint8_t *ikm, size_t ikmlen)
 {
     uint8_t sid[5], prk[NC_HASH_MAX_BYTES], ctr;
@@ -522,7 +529,7 @@ static int dhkem_derive(const kem_desc *k, uint8_t *pk, uint8_t *sk, const uint8
     unsigned counter;
     int r;
 
-    if (ikmlen < k->nsk) {
+    if (ikmlen < k->nsk || (h == NC_HASH_SHA256 && (uint64_t)ikmlen > SHA256_MAX_IKM)) {
         nc_memzero(sk, k->nsk);
         nc_memzero(pk, k->npk);
         return NC_HPKE_ERR_FAIL;
@@ -841,7 +848,6 @@ int nc_hpke_derive_key_pair(uint16_t kem, uint8_t *pk, uint8_t *sk, const uint8_
         return NC_HPKE_ERR_FAIL;
     }
     if (ikm == NULL && ikmlen != 0) r = NC_HPKE_ERR_FAIL;
-    else if (k->hash == NC_HASH_SHA256 && (uint64_t)ikmlen > SHA256_MAX_IKM) r = NC_HPKE_ERR_FAIL;
     else if (k->kind == K_DH) r = dhkem_derive(k, pk, sk, ikm, ikmlen);
     else {
         r = pq_derive_seed(k, sk, k->nsk, ikm, ikmlen);
@@ -1068,9 +1074,10 @@ static int setup_sender(nc_hpke_ctx *ctx, uint8_t *enc, const nc_hpke_suite *sui
     int r;
 
     if (ctx != NULL) nc_memzero(ctx, sizeof *ctx);
+    /* enc has Nenc bytes as soon as the KEM is known, also when the KDF or AEAD is not */
+    if (k != NULL && enc != NULL) nc_memzero(enc, k->nenc);
     if (k == NULL || d == NULL || aead_nk(suite->aead) == AEAD_UNKNOWN)
         return suite == NULL ? NC_HPKE_ERR_FAIL : NC_HPKE_ERR_UNSUPPORTED;
-    if (enc != NULL) nc_memzero(enc, k->nenc);
     if (ctx == NULL || enc == NULL || pkR == NULL) return NC_HPKE_ERR_FAIL;
     r = check_schedule_inputs(d, mode, info, infolen, psk, psklen, psk_id, psk_idlen);
     if (r != 0) return r;
@@ -1082,7 +1089,6 @@ static int setup_sender(nc_hpke_ctx *ctx, uint8_t *enc, const nc_hpke_suite *sui
     }
     if (derand) {
         if (ikmE == NULL && ikmElen != 0) return NC_HPKE_ERR_FAIL;
-        if (k->hash == NC_HASH_SHA256 && (uint64_t)ikmElen > SHA256_MAX_IKM) return NC_HPKE_ERR_FAIL;
     } else {
         /* validate the recipient key before randomness is drawn */
         if (pkRlen != k->npk || kem_validate_public(k, pkR) != 0) return NC_HPKE_ERR_KEY;
@@ -1181,10 +1187,11 @@ int nc_hpke_context_seal(nc_hpke_ctx *ctx, const uint8_t *aad, size_t aadlen,
     size_t nk;
     int r;
 
-    if (ct == NULL) return NC_HPKE_ERR_FAIL;
-    if (ctx == NULL || (aad == NULL && aadlen != 0) || (pt == NULL && ptlen != 0)
-        || ptlen > SIZE_MAX - NC_HPKE_NT) return NC_HPKE_ERR_FAIL; /* length of ct unknown: nothing to wipe */
-    if (ctx->role != NC_HPKE_ROLE_SENDER) r = NC_HPKE_ERR_FAIL;
+    /* ct has ptlen + NC_HPKE_NT bytes. That length is unknown only when ct is NULL or ptlen +
+     * NC_HPKE_NT does not fit a size_t; then nothing is wiped. In every other failure ct is. */
+    if (ct == NULL || ptlen > SIZE_MAX - NC_HPKE_NT) return NC_HPKE_ERR_FAIL;
+    if (ctx == NULL || (aad == NULL && aadlen != 0) || (pt == NULL && ptlen != 0)) r = NC_HPKE_ERR_FAIL;
+    else if (ctx->role != NC_HPKE_ROLE_SENDER) r = NC_HPKE_ERR_FAIL;
     else if (ctx->aead == NC_HPKE_AEAD_EXPORT_ONLY) r = NC_HPKE_ERR_UNSUPPORTED;
     else if (ctx->seq == UINT64_MAX) r = NC_HPKE_ERR_LIMIT;
     else {
