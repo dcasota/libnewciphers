@@ -7,7 +7,8 @@
 # and different secret inputs. SECURE means: for no value of the secrets and of the public
 # inputs (as the driver bounds them), on x86-64 resp. aarch64 machine code of this commit.
 # cargo-checkct (Ledger Donjon) builds the drivers, writes the BINSEC scripts and collects
-# the verdicts; tools/ct/binsec_results.py compares them with src_rust/ct_binsec/expected.txt.
+# the verdicts; src_rust/ct_binsec/binsec_results.py compares them with
+# src_rust/ct_binsec/expected.txt.
 # What is proven and what is not: docs/CT_EVIDENCE.md, section 14; the job: docs/CI.md.
 #
 # The job FAILS when an entry point does not have its expected result: a finding where none
@@ -19,15 +20,17 @@
 # and an analysis can end "unknown" when a new compiler emits an instruction BINSEC does not
 # decode, which is information for a person, not a reason to block a merge.
 #
-# Triggers: pull requests that change the Rust port, the checker or this file, and "Run
-# workflow" by hand. The event runs with a read-only token and without secrets, also for a
-# pull request from a fork; this workflow uses neither.
+# Triggers: pull requests that change the Rust port (the drivers and the checker are part
+# of src_rust/ct_binsec/) or this file, and "Run workflow" by hand. The event runs with a
+# read-only token and without secrets, also for a pull request from a fork; this workflow
+# uses neither.
 #
 # Pins (every tool is fixed by version and, where one exists, by commit or checksum):
 # - actions: full commit id with the release in a comment (tools/ci/check-tree.sh, check 3);
 # - opam packages: the opam-repository at OPAM_REPOSITORY_COMMIT (every package version and
-#   the SHA-256 / SHA-512 of every source archive are in that tree; opam refuses an archive
-#   whose checksum differs), with the versions below for the packages named;
+#   the checksum of every source archive are in that tree; opam refuses an archive whose
+#   checksum differs, also one from the opam.ocaml.org cache), with the versions below for
+#   the packages named;
 # - cargo-checkct: the commit CARGO_CHECKCT_COMMIT (checked after the fetch), built with its
 #   own Cargo.lock (--locked);
 # - Rust: RUST_TOOLCHAIN, which must be the channel of src_rust/ct_binsec/checkct/rust-toolchain.toml;
@@ -41,7 +44,6 @@ on:
   pull_request:
     paths:
       - "src_rust/**"
-      - "tools/ct/binsec_results.py"
       - ".github/workflows/ct-binsec.yml"
 
 permissions:
@@ -132,6 +134,12 @@ jobs:
           tar -xzf "$RUNNER_TEMP/opam-repository.tar.gz" -C "$repo" --strip-components=1
           test -f "$repo/packages/binsec/binsec.$BINSEC_VERSION/opam"
           opam init --bare --disable-sandboxing -n default "$repo"
+          # The source archives are fetched from the content-addressed cache of opam.ocaml.org
+          # first (as with the default repository), then from the URL of the opam file. Either
+          # way opam checks the checksum of the opam file. Without the cache, archives that
+          # their host regenerates (GitLab archives, menhir) fail the check.
+          opam option --global 'archive-mirrors=["https://opam.ocaml.org/cache"]'
+          opam option --global archive-mirrors
           opam switch create nc-binsec "ocaml-base-compiler.$OCAML_VERSION"
           opam install --switch=nc-binsec \
             "binsec.$BINSEC_VERSION" \
@@ -196,7 +204,7 @@ jobs:
 
       - name: Compare with the expected results
         run: |
-          python3 -I tools/ct/binsec_results.py \
+          python3 -I src_rust/ct_binsec/binsec_results.py \
             --log "$RUNNER_TEMP/checkct.log" \
             --expected src_rust/ct_binsec/expected.txt \
             --binary "src_rust/ct_binsec/checkct/target/$CARGO_BUILD_TARGET/release/nc_mldsa_ct" \

@@ -1,5 +1,5 @@
-# Expected BINSEC results of the drivers in checkct/ (checked by tools/ct/binsec_results.py
-# in .github/workflows/ct-binsec.yml). Every entry point that is not listed here must be
+# Expected BINSEC results of the drivers in checkct/ (checked by binsec_results.py in
+# .github/workflows/ct-binsec.yml). Every entry point that is not listed here must be
 # SECURE. A listed entry point must end INSECURE, and its first finding must lie in the named
 # function (the function or one of the functions inlined at the instruction, as addr2line
 # reports them). Anything else fails the job.

@@ -6,7 +6,7 @@
 //! secret for it, and a branch on such a value is a finding. The analysis of a path stops at
 //! the first finding. The key generation and signing probes are therefore expected to end
 //! INSECURE at a documented declassification point (src_rust/ct_binsec/expected.txt names
-//! the function, tools/ct/binsec_results.py checks it): everything the function executes
+//! the function, src_rust/ct_binsec/binsec_results.py checks it): everything the function executes
 //! before that point is proven free of secret-dependent branches, memory addresses and
 //! divisions, and a finding anywhere before it fails the job. components.rs covers what lies
 //! after it.

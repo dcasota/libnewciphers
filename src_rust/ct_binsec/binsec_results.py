@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks the result of `cargo-checkct run` against the expected results.
 
-    python3 -I tools/ct/binsec_results.py --log LOG --expected FILE --binary ELF [--target T]
+    python3 -I src_rust/ct_binsec/binsec_results.py --log LOG --expected FILE --binary ELF [--target T]
 
 LOG is the standard output of cargo-checkct (its "Summary:" table), FILE the list of
 expected results (src_rust/ct_binsec/expected.txt, format described there), ELF the analysed
