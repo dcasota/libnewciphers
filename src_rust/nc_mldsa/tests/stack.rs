@@ -17,13 +17,21 @@
 //!     cargo test -p nc_mldsa --test stack -- --include-ignored --nocapture
 //! ```
 //!
-//! STACK_MEASURED
+//! Measured in CI (run 52008856918, Linux x86_64, Rust 1.100.1 and 1.83.0) and on Windows x86_64
+//! (Rust 1.97.0, x86_64-pc-windows-gnu): the port keeps its polynomials on the heap, so in
+//! release every operation fits into the smallest thread stack std creates (on Linux
+//! PTHREAD_STACK_MIN, 16 KiB, plus the thread-local storage; the bisection cannot go below it).
+//! At opt-level 0 signing needs 26 KiB (Rust 1.100.1) and 27 KiB (Rust 1.83.0); key generation
+//! and verification still fit into the minimum. On Windows every operation fits into 64 KiB,
+//! the smallest reservation there, in both profiles. `STACK_LIMIT` = 64 KiB is 2.3 times the
+//! largest peak, and the smallest size Windows can give.
 
 use nc_common::NcError;
 use std::process::Command;
 
-/// The stack of the small-stack threads, chosen from the measured peaks with a margin.
-const STACK_LIMIT: usize = 1024 * 1024;
+/// The stack of the small-stack threads, chosen from the measured peaks with a margin (see the
+/// top of the file).
+const STACK_LIMIT: usize = 64 * 1024;
 
 type KeyPair = Result<(Vec<u8>, Vec<u8>), NcError>;
 type Sig = Result<Vec<u8>, NcError>;
@@ -184,7 +192,14 @@ fn measure_stack_peaks() {
                     lo = mid;
                 }
             }
-            println!("  {} {op:<7} {hi:>8}", p.name);
+            if hi == step {
+                println!(
+                    "  {} {op:<7} fits into the smallest stack std creates",
+                    p.name
+                );
+            } else {
+                println!("  {} {op:<7} {hi:>8}", p.name);
+            }
             assert!(
                 hi <= STACK_LIMIT,
                 "{} {op}: needs more than STACK_LIMIT",
