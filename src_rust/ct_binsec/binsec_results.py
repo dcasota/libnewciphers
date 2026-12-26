@@ -11,11 +11,16 @@ FILE: "<entry>@<arch>").
 Every entry point must have its expected status; an entry point not in FILE must be SECURE.
 For an expected INSECURE entry point the first finding must lie in the expected function:
 the address that BINSEC reports is looked up with addr2line (-f -i: the function and the
-functions inlined at that address) and one of them must contain the expected name.
+functions inlined at that address) and one of them must contain the expected name. An
+entry point expected "unknown" (target-specific lines only) may also be SECURE.
+
+For every finding and for every path BINSEC cut (an instruction it does not interpret) the
+script prints the functions at the address and the machine code around it (objdump), and
+for an entry point that ran out of time it says so.
 
 Prints one line per entry point, appends a table to $GITHUB_STEP_SUMMARY if that is set,
 and exits with 1 if a result is not the expected one (or if the log has no result at all).
-Uses only the standard library and the addr2line of binutils.
+Uses only the standard library and addr2line and objdump of binutils.
 """
 
 import argparse
@@ -28,6 +33,8 @@ STATUSES = ("secure", "insecure", "unknown", "error")
 ROW = re.compile(r"^  (\S+)\s+(\S+)\s+(\S+)\s+(" + "|".join(STATUSES) + r")\s*$")
 DETAIL = re.compile(r"^      (.*\S)\s*$")
 ADDR = re.compile(r"0x[0-9a-fA-F]+")
+BLOCK = re.compile(r"^Driver (\S+), target (\S+), entrypoint (\S+):$")
+CUT = re.compile(r"Cut path \d+ \((.*)\) @ (0x[0-9a-fA-F]+)")
 
 
 def read_expected(path):
@@ -69,6 +76,43 @@ def read_log(path):
     return rows
 
 
+def read_blocks(path):
+    """Per entry point (last path segment, target): the cut paths and whether time ran out."""
+    blocks = {}
+    key = None
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            m = BLOCK.match(line)
+            if m:
+                key = (m.group(3).rsplit("::", 1)[-1], m.group(2))
+                blocks[key] = {"cuts": [], "timeout": False}
+                continue
+            if key is None:
+                continue
+            m = CUT.search(line)
+            if m:
+                blocks[key]["cuts"].append((m.group(1), m.group(2)))
+            if "timeout has left" in line:
+                blocks[key]["timeout"] = True
+    return blocks
+
+
+def disasm(binary, addr, before=40, after=8):
+    """The instructions from about `before` bytes before addr to `after` bytes after it."""
+    a = int(addr, 16)
+    try:
+        out = subprocess.run(
+            ["objdump", "-d", "-C", "--no-show-raw-insn",
+             f"--start-address={max(a - before, 0):#x}", f"--stop-address={a + after:#x}", binary],
+            check=True, capture_output=True, text=True,
+        ).stdout.splitlines()
+    except (OSError, subprocess.CalledProcessError) as e:
+        return [f"(objdump failed: {e})"]
+    lines = [l for l in out if re.match(r"^\s+[0-9a-f]+:", l)]
+    return [("=> " if l.strip().startswith(f"{a:x}:") else "   ") + l.strip() for l in lines]
+
+
 def frames(binary, addr):
     """Function names at addr, innermost first, with file:line."""
     try:
@@ -92,6 +136,7 @@ def main():
 
     expected = read_expected(a.expected)
     rows = read_log(a.log)
+    blocks = read_blocks(a.log)
     if not rows:
         print(f"no results in {a.log} (did cargo-checkct build the drivers and run BINSEC?)")
         return 1
@@ -105,12 +150,14 @@ def main():
         arch = target.split("-", 1)[0]
         want, func = expected.get(f"{name}@{arch}", expected.get(name, ("secure", "-")))
         finding = ""
-        ok = status == want
+        code = []
+        ok = status == want or (want == "unknown" and status == "secure")
         if status == "insecure":
             m = ADDR.search(" ".join(details))
             if m:
                 fr = frames(a.binary, m.group(0))
-                finding = f"{m.group(0)}: " + " <- ".join(fr)
+                finding = f"{' '.join(details)}: " + " <- ".join(fr)
+                code = disasm(a.binary, m.group(0))
                 if want == "insecure" and func != "-":
                     ok = ok and any(func in f.split(" at ", 1)[0] for f in fr)
             else:
@@ -118,6 +165,12 @@ def main():
                 ok = False
         elif details:
             finding = " ".join(details)
+        blk = blocks.get((name, target), {"cuts": [], "timeout": False})
+        for reason, addr in blk["cuts"]:
+            finding += (" / " if finding else "") + f"path cut at {addr} ({reason}): " + " <- ".join(frames(a.binary, addr))
+            code += disasm(a.binary, addr, before=8, after=4)
+        if blk["timeout"] and status == "unknown":
+            finding += (" / " if finding else "") + "time limit reached with paths left"
         verdict = "ok  " if ok else "FAIL"
         if not ok:
             bad += 1
@@ -125,6 +178,8 @@ def main():
               + (f", first finding in {func}" if want == "insecure" else "") + ")")
         if finding:
             print(f"       {finding}")
+        for c in code:
+            print(f"         {c}")
         table.append(f"| `{name}` | {target} | {status} | {want}"
                      + (f" in `{func}`" if want == "insecure" else "")
                      + f" | {finding.replace('|', '/')} |")

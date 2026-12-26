@@ -1,10 +1,15 @@
 //! Secret and public inputs in the ranges the library produces or accepts. Every mapping is
 //! branch-free and division-free, so that the driver itself adds no finding; every value of
 //! the range is reachable, so that BINSEC considers all of them.
+//!
+//! The 0/1 masks go through `black_box`: without it rustc 1.100.1 compiles
+//! `x - 9 * ((8 - x) >> 31)` to a conditional branch on x86-64 (first run of the workflow,
+//! finding in `secret_eta_code`), which would be a finding of the driver, not of the library.
 
 use crate::harness::{PrivateRng, PublicRng};
 use crate::params::{Params, SEEDBYTES, TRBYTES};
 use crate::poly::{Poly, Q, ZERO};
+use core::hint::black_box;
 
 /// One secret byte.
 #[inline(always)]
@@ -17,10 +22,10 @@ pub fn secret_u8() -> u32 {
 pub fn secret_eta_code(eta: u32) -> u32 {
     if eta == 2 {
         let x = secret_u8() & 7; // 0..=7, 5..=7 folded onto 0..=2
-        x - 5 * (4u32.wrapping_sub(x) >> 31)
+        x - 5 * black_box(4u32.wrapping_sub(x) >> 31)
     } else {
         let x = secret_u8() & 15; // 0..=15, 9..=15 folded onto 0..=6
-        x - 9 * (8u32.wrapping_sub(x) >> 31)
+        x - 9 * black_box(8u32.wrapping_sub(x) >> 31)
     }
 }
 
@@ -38,7 +43,7 @@ pub fn secret_mod_q_poly() -> Poly {
     let mut a = ZERO;
     for c in a.iter_mut() {
         let x = (PrivateRng.next_u32() & 0x7f_ffff) as i32; // 0..2^23
-        *c = x - (Q & ((Q - 1 - x) >> 31)); // minus q if x >= q
+        *c = x - (Q & black_box((Q - 1 - x) >> 31)); // minus q if x >= q
     }
     a
 }
