@@ -1,0 +1,28 @@
+# Build configuration of the BINSEC drivers (cargo-checkct builds with `cargo build
+# --release` in this directory).
+#
+# The library crates use std, so the drivers cannot be the freestanding no_std binaries of
+# the cargo-checkct template. They are static musl executables instead: no dynamic loader,
+# no relocations (relocation-model=static), every address is the one in the file. BINSEC
+# starts each analysis at the entry point of a probe, never at the program's own start, so
+# the C library is not initialised; the probes do not use anything that needs it (no
+# thread-local storage, no system call, no RNG): memory comes from the bump allocator of
+# harness.rs.
+#
+# x86-64 is the default; the aarch64 job sets CARGO_BUILD_TARGET=aarch64-unknown-linux-musl,
+# which replaces build.target. --no-gc-sections keeps the .note.checkct descriptors, which
+# no code refers to.
+[build]
+target = "x86_64-unknown-linux-musl"
+
+[target.x86_64-unknown-linux-musl]
+rustflags = ["-C", "relocation-model=static", "-C", "target-feature=+crt-static", "-C", "link-arg=-Wl,--no-gc-sections"]
+
+[target.aarch64-unknown-linux-musl]
+rustflags = ["-C", "relocation-model=static", "-C", "target-feature=+crt-static", "-C", "link-arg=-Wl,--no-gc-sections"]
+
+# Host build scripts (build.rs of the driver) on an x86-64 runner. Naming the linker here also
+# stops cargo-checkct from substituting x86_64-linux-gnu-gcc, which it does for workspaces of
+# its older versions that configure no linker for this target.
+[target.x86_64-unknown-linux-gnu]
+linker = "cc"

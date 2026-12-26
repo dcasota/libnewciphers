@@ -1,0 +1,24 @@
+[package]
+name = "nc_mldsa_ct"
+version = "0.0.0"
+edition = "2021"
+description = "BINSEC drivers (cargo-checkct) of nc_mldsa. Not a library, not published."
+license = "Apache-2.0 OR ISC OR MIT"
+publish = false
+
+[[bin]]
+name = "nc_mldsa_ct"
+path = "src/main.rs"
+test = false
+bench = false
+doc = false
+
+[dependencies]
+# The public API, for the probes of whole functions (whole.rs).
+nc_mldsa = { path = "../../../nc_mldsa" }
+# poly.rs of nc_mldsa is compiled into the driver (components.rs) and imports these.
+nc_common = { path = "../../../nc_common" }
+
+[build-dependencies]
+# Makes the key and signature of the verification control on the build machine.
+nc_mldsa = { path = "../../../nc_mldsa" }

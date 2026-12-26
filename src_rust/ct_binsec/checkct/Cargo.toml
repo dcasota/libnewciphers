@@ -1,0 +1,19 @@
+# The cargo-checkct workspace of the Rust port: drivers that BINSEC analyses for
+# secret-dependent branches, memory addresses and divisions on the compiled machine code.
+# Run by .github/workflows/ct-binsec.yml; what it proves is in docs/CT_EVIDENCE.md,
+# section 14. This workspace is not part of the src_rust workspace (whose members are
+# nc_*): it is never built by `cargo test` / `cargo clippy` there, it is not published,
+# and the driver crate is the only place with `unsafe` code (the BINSEC hooks and the
+# allocator); the library crates keep `forbid(unsafe_code)`.
+[workspace]
+members = ["nc_mldsa_ct"]
+resolver = "2"
+
+# The release profile of src_rust/Cargo.toml (opt-level 3, one codegen unit), so that the
+# analysed code is compiled as the library is, plus what cargo-checkct needs: debug
+# information (for the addresses of the findings) and abort on panic.
+[profile.release]
+opt-level = 3
+codegen-units = 1
+debug = true
+panic = "abort"

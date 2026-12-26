@@ -1,0 +1,26 @@
+# Expected BINSEC results of the drivers in checkct/ (checked by tools/ct/binsec_results.py
+# in .github/workflows/ct-binsec.yml). Every entry point that is not listed here must be
+# SECURE. A listed entry point must end INSECURE, and its first finding must lie in the named
+# function (the function or one of the functions inlined at the instruction, as addr2line
+# reports them). Anything else fails the job.
+#
+# Each line: <entry point> <status> <function of the first finding> <reason>
+#
+# The reasons are the declassifications of the library: values that depend on a secret for
+# BINSEC (which cannot declassify) but that the library treats as public on purpose, with
+# the same argument as the C code (docs/CT_EVIDENCE.md, section 14).
+#
+#   poly_uniform    RejNTTPoly on rho: rho is SHAKE256 output of the secret seed, and it is
+#                   the public first field of the public key.
+#   poly_challenge  SampleInBall on c~: c~ is published in the signature, or it belongs to a
+#                   rejected attempt and depends on nothing but the discarded mask.
+
+whole_keygen_44    insecure  poly_uniform    rho-is-public
+whole_keygen_65    insecure  poly_uniform    rho-is-public
+whole_keygen_87    insecure  poly_uniform    rho-is-public
+whole_sign_det_44  insecure  poly_challenge  ctilde-is-public
+whole_sign_det_65  insecure  poly_challenge  ctilde-is-public
+whole_sign_det_87  insecure  poly_challenge  ctilde-is-public
+whole_sign_rnd_44  insecure  poly_challenge  ctilde-is-public
+whole_sign_rnd_65  insecure  poly_challenge  ctilde-is-public
+whole_sign_rnd_87  insecure  poly_challenge  ctilde-is-public
