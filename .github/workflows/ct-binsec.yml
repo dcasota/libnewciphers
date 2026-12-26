@@ -77,6 +77,9 @@ env:
   # it flags every multiplication with a secret operand.
   CHECKCT_TIMEOUT: "900"
   CHECKCT_CHECKS: control-flow,memory-access,dividend,divisor
+  # BINSEC analyses at a time. With 4 (one per processor) the x86-64 runner ran out of memory
+  # and lost contact with GitHub (run 52013448416, both attempts of the x86-64 job).
+  CHECKCT_JOBS: "2"
   CARGO_TERM_COLOR: never
 
 jobs:
@@ -219,7 +222,7 @@ jobs:
         run: |
           set +e
           cargo-checkct run --dir src_rust/ct_binsec --timeout "$CHECKCT_TIMEOUT" --checks "$CHECKCT_CHECKS" \
-            2>&1 | tee "$RUNNER_TEMP/checkct.log"
+            --jobs "$CHECKCT_JOBS" 2>&1 | tee "$RUNNER_TEMP/checkct.log"
           echo "cargo-checkct exit status: ${PIPESTATUS[0]} (compared with the expected results in the next step)"
 
       - name: Compare with the expected results
