@@ -82,7 +82,8 @@ env:
   # analysis three times (runs 52013448416 and 52020076119; GitHub: "lost communication",
   # "received a shutdown signal"), most likely because BINSEC took the memory of the runner
   # process. The limit (a cgroup of systemd) ends an analysis that needs more with an
-  # "error" (killed) instead; the runner keeps the rest.
+  # "error" (killed; OOMPolicy=continue keeps cargo-checkct and the other analyses going)
+  # instead, and the runner keeps its memory. Run 52024854399: binsec killed at 12 GiB.
   CHECKCT_JOBS: "1"
   CHECKCT_MEMORY_MAX: 12G
   CARGO_TERM_COLOR: never
@@ -234,7 +235,7 @@ jobs:
                 "$(ps -eo rss=,pcpu=,comm= --sort=-rss | head -n 3 | awk '{printf "%s %d MiB %s%%; ", $3, $1 / 1024, $2}')"
             done ) > "$RUNNER_TEMP/mem.log" 2>&1 &
           monitor=$!
-          sudo systemd-run --quiet --scope -p MemoryMax="$CHECKCT_MEMORY_MAX" -p MemorySwapMax=0 -- \
+          sudo systemd-run --quiet --scope -p MemoryMax="$CHECKCT_MEMORY_MAX" -p MemorySwapMax=0 -p OOMPolicy=continue -- \
             sudo -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" OPAMROOT="$OPAMROOT" \
               CARGO_BUILD_TARGET="$CARGO_BUILD_TARGET" CARGO_TERM_COLOR="$CARGO_TERM_COLOR" \
               GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" \
@@ -269,6 +270,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/keep"
           cp "$RUNNER_TEMP/checkct.log" "$RUNNER_TEMP/mem.log" "$RUNNER_TEMP/keep/" 2>/dev/null || true
           cp src_rust/ct_binsec/checkct/target/"$CARGO_BUILD_TARGET"/release/*.binsec "$RUNNER_TEMP/keep/" 2>/dev/null || true
+          cp src_rust/ct_binsec/checkct/target/"$CARGO_BUILD_TARGET"/release/nc_mldsa_ct "$RUNNER_TEMP/keep/" 2>/dev/null || true
 
       - name: Upload the log
         if: always()
