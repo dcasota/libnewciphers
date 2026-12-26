@@ -10,3 +10,4 @@ __pycache__/
 # Only the project skills are part of the repository.
 /.claude/*
 !/.claude/skills/
+src_rust/ct_binsec/checkct/target/
