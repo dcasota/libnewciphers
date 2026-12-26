@@ -230,7 +230,8 @@ jobs:
           set +e
           ( while sleep 60; do
               echo "$(date -u +%T) $(free -m | awk '/^Mem:/ {print $3 "/" $2 " MiB used"}')" \
-                "$(ps -eo rss=,comm= --sort=-rss | head -n 3 | awk '{printf "%s %d MiB; ", $2, $1 / 1024}')"
+                "disk $(df -m --output=avail / | tail -n 1) MiB free;" \
+                "$(ps -eo rss=,pcpu=,comm= --sort=-rss | head -n 3 | awk '{printf "%s %d MiB %s%%; ", $3, $1 / 1024, $2}')"
             done ) > "$RUNNER_TEMP/mem.log" 2>&1 &
           monitor=$!
           sudo systemd-run --quiet --scope -p MemoryMax="$CHECKCT_MEMORY_MAX" -p MemorySwapMax=0 -- \
@@ -252,6 +253,15 @@ jobs:
             --expected src_rust/ct_binsec/expected.txt \
             --binary "src_rust/ct_binsec/checkct/target/$CARGO_BUILD_TARGET/release/nc_mldsa_ct" \
             --target "$CARGO_BUILD_TARGET"
+
+      # What ended an analysis early, if anything did: the kernel (OOM killer, signals) and
+      # systemd (the scope of the analysis).
+      - name: Kernel and systemd messages
+        if: always()
+        run: |
+          sudo dmesg -T | tail -n 40 || true
+          sudo journalctl --no-pager -n 40 -p warning || true
+          df -m / "$RUNNER_TEMP" || true
 
       - name: Keep the log and the BINSEC scripts
         if: always()
