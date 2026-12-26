@@ -6,16 +6,38 @@
  * library where the native one is selected (nc_mldsa_internal.h). Keys, messages and signatures
  * are outside that stack. A stack overflow crashes the program, so the test fails.
  *
- * The test also measures the peak: before each operation the thread paints PAINT_BYTES of its
- * stack below its own frame with a pattern; after the operation it counts the bytes the
- * operation overwrote (the deepest overwritten byte). The peaks are printed. The test fails if
- * an operation overwrote the whole painted area, that is if less than STACK_RESERVE bytes of
- * the limit are left (thread start, thread-local storage, the guard pages of Windows).
+ * The test also measures the peak of each operation: the thread finds the bounds of its own stack
+ * (pthread_getattr_np on Linux, pthread_get_stackaddr_np on macOS, VirtualQuery on Windows),
+ * paints the part below its frame down to STACK_RESERVE bytes above the lowest address with a
+ * pattern before each operation, and afterwards finds the deepest byte the operation changed.
+ * The peaks are printed (elsewhere the bounds are unknown and only the limit is tested). The
+ * test fails if an operation changed the whole painted area, that is if less than STACK_RESERVE
+ * bytes of the stack were left (for thread start, thread-local storage and the guard pages of
+ * Windows).
  *
- * Measured peaks in bytes, the largest over the three parameter sets and both builds
- * (keypair / sign / verify):
- *   STACK_MEASURED
- * STACK_LIMIT is chosen from these with a margin: see its definition.
+ * Measured peaks in bytes, the largest over the three parameter sets (ML-DSA-87 in every case)
+ * and both builds, with STACK_LIMIT = 1 MiB; CI run 52010757948 (gcc and clang on Linux
+ * x86-64, gcc on Linux arm64, MinGW gcc on Windows x86-64, the default Release build and a Debug
+ * build of each; clang RelWithDebInfo with AddressSanitizer and with
+ * UndefinedBehaviorSanitizer):
+ *                                     keypair   sign   sign_ctx_deterministic   verify
+ *   Linux x86-64 gcc, Release          72967  113479          113255            75239
+ *   Linux x86-64 gcc, Debug            73055  113279          112991            75519
+ *   Linux x86-64 clang, Release        72775  113223          112935            75079
+ *   Linux x86-64 clang, Debug          73199  113391          113071            75727
+ *   Linux arm64 gcc, Release           72279  112855          112631            74583
+ *   Linux arm64 gcc, Debug             72727  112903          112599            75191
+ *   Windows x86-64 MinGW, Release      73647  113967          113743            75695
+ *   Windows x86-64 MinGW, Debug        73191  113383          113095            75655
+ *   Linux x86-64 clang, ASan           63311  112591          112495            73199
+ *   Linux x86-64 clang, UBSan          73263  113455          113167            75503
+ * MinGW gcc 13.2 on a Windows x86-64 workstation gave 113951 (Release) and 113391 (Debug) for
+ * sign. The peak is set by mldsa-native's arrays (the matrix A and the vectors of signing), not
+ * by the compiler: the largest peak, signing, differs by less than 1.3 % between all these
+ * builds. STACK_LIMIT = 192 KiB is
+ * 1.7 times the largest peak, 113967 bytes: about 78 KiB stay free, of which STACK_RESERVE is
+ * kept unpainted, so the painted area (some 158 KiB) is 1.4 times the peak. It is a multiple of
+ * 64 KiB, the granularity of a stack reservation on Windows.
  *
  * POSIX: pthread_attr_setstacksize. Windows: CreateThread with
  * STACK_SIZE_PARAM_IS_A_RESERVATION, so that the size is the whole reservation and not only the
@@ -43,7 +65,7 @@
 
 /* -DSTACK_LIMIT=<bytes> overrides it, to try another size */
 #ifndef STACK_LIMIT
-#define STACK_LIMIT ((size_t)1024 * 1024)
+#define STACK_LIMIT ((size_t)192 * 1024)
 #endif
 #define STACK_RESERVE ((size_t)32 * 1024)
 #define PAINT 0xA5

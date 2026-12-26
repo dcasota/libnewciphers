@@ -21,7 +21,7 @@ The full list of commits is on the release page of each version.
   build of each language. The stack tests (`tests/test_mldsa_stack.c`,
   `src_rust/nc_mldsa/tests/stack.rs`) run key generation, signing and verification on a thread
   with a small, fixed stack, chosen from measured peaks, in optimised and unoptimised builds;
-  CI prints the measured peaks (`docs/CI.md`). No library code changed. (PR #PRNUM)
+  CI prints the measured peaks (`docs/CI.md`). No library code changed. (PR #38)
 
 - **OpenSSL provider: ML-DSA external mu and CMS KEMRecipientInfo with ML-KEM keys**, with
   OpenSSL's parameter names and semantics. The signature parameter `mu` (ML-DSA only, as in
