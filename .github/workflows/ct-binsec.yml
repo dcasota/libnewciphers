@@ -77,9 +77,14 @@ env:
   # it flags every multiplication with a secret operand.
   CHECKCT_TIMEOUT: "900"
   CHECKCT_CHECKS: control-flow,memory-access,dividend,divisor
-  # BINSEC analyses at a time. With 4 (one per processor) the x86-64 runner ran out of memory
-  # and lost contact with GitHub (run 52013448416, both attempts of the x86-64 job).
-  CHECKCT_JOBS: "2"
+  # BINSEC analyses at a time, and the memory they may use together. With 4 and then 2
+  # analyses at a time and no limit, the x86-64 runner was shut down in the middle of the
+  # analysis three times (runs 52013448416 and 52020076119; GitHub: "lost communication",
+  # "received a shutdown signal"), most likely because BINSEC took the memory of the runner
+  # process. The limit (a cgroup of systemd) ends an analysis that needs more with an
+  # "error" (killed) instead; the runner keeps the rest.
+  CHECKCT_JOBS: "1"
+  CHECKCT_MEMORY_MAX: 12G
   CARGO_TERM_COLOR: never
 
 jobs:
@@ -218,12 +223,27 @@ jobs:
 
       # cargo-checkct exits with an error when an entry point is not SECURE, which some are
       # expected not to be; the next step decides.
+      # In a transient systemd scope with a memory limit, as the runner user; the memory in use
+      # is written to mem.log every minute (kept with the log).
       - name: Run BINSEC
         run: |
           set +e
-          cargo-checkct run --dir src_rust/ct_binsec --timeout "$CHECKCT_TIMEOUT" --checks "$CHECKCT_CHECKS" \
-            --jobs "$CHECKCT_JOBS" 2>&1 | tee "$RUNNER_TEMP/checkct.log"
-          echo "cargo-checkct exit status: ${PIPESTATUS[0]} (compared with the expected results in the next step)"
+          ( while sleep 60; do
+              echo "$(date -u +%T) $(free -m | awk '/^Mem:/ {print $3 "/" $2 " MiB used"}')" \
+                "$(ps -eo rss=,comm= --sort=-rss | head -n 3 | awk '{printf "%s %d MiB; ", $2, $1 / 1024}')"
+            done ) > "$RUNNER_TEMP/mem.log" 2>&1 &
+          monitor=$!
+          sudo systemd-run --quiet --scope -p MemoryMax="$CHECKCT_MEMORY_MAX" -p MemorySwapMax=0 -- \
+            sudo -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" OPAMROOT="$OPAMROOT" \
+              CARGO_BUILD_TARGET="$CARGO_BUILD_TARGET" CARGO_TERM_COLOR="$CARGO_TERM_COLOR" \
+              GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" \
+            cargo-checkct run --dir src_rust/ct_binsec --timeout "$CHECKCT_TIMEOUT" --checks "$CHECKCT_CHECKS" \
+              --jobs "$CHECKCT_JOBS" 2>&1 | tee "$RUNNER_TEMP/checkct.log"
+          status=${PIPESTATUS[0]}
+          kill "$monitor"
+          echo "memory in use, every minute:"
+          cat "$RUNNER_TEMP/mem.log"
+          echo "cargo-checkct exit status: $status (compared with the expected results in the next step)"
 
       - name: Compare with the expected results
         run: |
@@ -237,7 +257,7 @@ jobs:
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/keep"
-          cp "$RUNNER_TEMP/checkct.log" "$RUNNER_TEMP/keep/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/checkct.log" "$RUNNER_TEMP/mem.log" "$RUNNER_TEMP/keep/" 2>/dev/null || true
           cp src_rust/ct_binsec/checkct/target/"$CARGO_BUILD_TARGET"/release/*.binsec "$RUNNER_TEMP/keep/" 2>/dev/null || true
 
       - name: Upload the log
