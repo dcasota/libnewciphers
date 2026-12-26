@@ -20,6 +20,10 @@
  * POSIX: pthread_attr_setstacksize. Windows: CreateThread with
  * STACK_SIZE_PARAM_IS_A_RESERVATION, so that the size is the whole reservation and not only the
  * initially committed part. Elsewhere the test is skipped (exit code 77, ctest SKIP_RETURN_CODE). */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE   /* pthread_getattr_np */
+#endif
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,43 +46,70 @@
 #define STACK_LIMIT ((size_t)1024 * 1024)
 #endif
 #define STACK_RESERVE ((size_t)32 * 1024)
-#define PAINT_BYTES (STACK_LIMIT - STACK_RESERVE)
 #define PAINT 0xA5
 
 #if defined(__GNUC__) || defined(__clang__)
-/* not inlined (its frame must be the same for painting and for scanning) and not instrumented
- * by AddressSanitizer (no redzones in buf, no fake stack) */
+/* not inlined (each needs a frame of its own, below the caller's) and not instrumented by
+ * AddressSanitizer (they write and read stack memory that belongs to no live object) */
 #define PROBE_ATTR __attribute__((noinline, no_sanitize_address))
 #else
 #define PROBE_ATTR
 #endif
 
-/* probe_scan = 0: paints buf, returns 0. probe_scan = 1: returns the number of bytes at the top
- * of buf (towards the caller's frame; the stack grows downwards) that were overwritten since.
- * The mode is read from a volatile variable, not passed as an argument, so that the compiler
- * cannot make two specialised copies of the function with different frames. Scanning reads
- * what an earlier call (or the operation) left in that memory, on purpose. */
-static volatile int probe_scan;
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
-#pragma GCC diagnostic ignored "-Wuninitialized"
-#endif
-static PROBE_ATTR size_t probe(void) {
-    volatile unsigned char buf[PAINT_BYTES];
-    size_t i;
-    if (!probe_scan) {
-        for (i = 0; i < PAINT_BYTES; i++) buf[i] = PAINT;
-        return 0;
-    }
-    for (i = 0; i < PAINT_BYTES && buf[i] == PAINT; i++) continue;
-    return PAINT_BYTES - i;
+/* The painted area of the thread's stack: [paint_lo, paint_hi). paint_lo is STACK_RESERVE above
+ * the lowest address of the stack; paint_hi is set below the frame of the caller of paint(). */
+static unsigned char *paint_lo, *paint_hi;
+static int measured;   /* 1 if the stack bounds are known */
+static int exhausted;  /* operations that overwrote the whole painted area */
+
+/* An address in the frame of a function called from the caller: just below the caller's frame. */
+static PROBE_ATTR uintptr_t below_caller(void) {
+    volatile unsigned char here = 0;
+    uintptr_t a = (uintptr_t)&here;   /* only the number is used, after the frame is gone */
+    return a;
 }
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic pop
+
+/* The lowest address of the calling thread's stack, or NULL if unknown. */
+static unsigned char *thread_stack_lo(void) {
+#if defined(_WIN32)
+    MEMORY_BASIC_INFORMATION mbi;
+    volatile unsigned char here = 0;
+    if (VirtualQuery((const void *)&here, &mbi, sizeof mbi) == 0) return NULL;
+    return (unsigned char *)mbi.AllocationBase;   /* base of the stack reservation */
+#elif defined(__linux__)
+    pthread_attr_t at;
+    void *addr = NULL;
+    size_t size = 0;
+    if (pthread_getattr_np(pthread_self(), &at) != 0) return NULL;
+    if (pthread_attr_getstack(&at, &addr, &size) != 0) addr = NULL;
+    pthread_attr_destroy(&at);
+    return (unsigned char *)addr;
+#elif defined(__APPLE__)
+    pthread_t t = pthread_self();
+    return (unsigned char *)pthread_get_stackaddr_np(t) - pthread_get_stacksize_np(t);
+#else
+    return NULL;
 #endif
-static void paint(void) { probe_scan = 0; (void)probe(); }
-static size_t used(void) { probe_scan = 1; return probe(); }
+}
+
+/* Fills [paint_lo, paint_hi) with PAINT, from the top down (on Windows every page below the
+ * committed part of the stack is reached through the guard page, in order). paint_hi is 1 KiB
+ * below the frame of this function, below any red zone. */
+static PROBE_ATTR void paint(void) {
+    if (!measured) return;
+    paint_hi = (unsigned char *)(below_caller() - 1024);
+    for (volatile unsigned char *q = paint_hi; q > paint_lo;) *--q = PAINT;
+}
+
+/* The number of bytes from paint_hi down to the deepest byte that is no longer PAINT: the stack
+ * the operation since paint() used below the caller's frame (0 if not measured). */
+static PROBE_ATTR size_t used(void) {
+    volatile unsigned char *q = paint_lo;
+    if (!measured) return 0;
+    while (q < paint_hi && *q == PAINT) q++;
+    exhausted += q == paint_lo;   /* not even the lowest painted byte is left */
+    return (size_t)(paint_hi - (unsigned char *)q) + 1024;
+}
 
 typedef struct {
     const char *name;
@@ -95,8 +126,8 @@ typedef struct {
 static const ps_t sets[] = { PS(44), PS(65), PS(87) };
 #define NSETS (sizeof sets / sizeof sets[0])
 
-enum { OP_KEYGEN, OP_SIGN, OP_VERIFY, NOPS };
-static const char *const op_name[NOPS] = {"keypair", "sign", "verify"};
+enum { OP_KEYGEN, OP_SIGN, OP_SIGN_DET, OP_VERIFY, NOPS };
+static const char *const op_name[NOPS] = {"keypair", "sign", "sign_det", "verify"};
 
 /* outside the small stack */
 static uint8_t pk[NC_MLDSA_87_PUBLICKEYBYTES], sk[NC_MLDSA_87_SECRETKEYBYTES], sig[NC_MLDSA_87_BYTES];
@@ -126,7 +157,7 @@ static void run_set(int native, size_t si) {
     errors += r != 0;
 
     paint(); r = p->sign_ctx_det(sig, &siglen, msg, sizeof msg - 1, ctx, sizeof ctx - 1, sk);
-    record(&pp[OP_SIGN], used());
+    record(&pp[OP_SIGN_DET], used());
     errors += r != 0 || siglen != p->siglen;
     sig[p->siglen / 2] ^= 1;
     paint(); r = p->verify(sig, siglen, msg, sizeof msg - 1, pk); record(&pp[OP_VERIFY], used());
@@ -135,6 +166,9 @@ static void run_set(int native, size_t si) {
 
 /* the body of the small-stack thread */
 static void run_all(void) {
+    unsigned char *lo = thread_stack_lo();
+    measured = lo != NULL && (uintptr_t)lo + STACK_RESERVE + 4096 < below_caller();
+    if (measured) paint_lo = lo + STACK_RESERVE;
     for (int b = 0; b < nbuilds; b++) {
         int native = nbuilds == 2 && b == 0;   /* with one build, it is the portable one */
         if (nbuilds == 2) {
@@ -184,19 +218,26 @@ int main(void) {
     return 77;
 #else
     nbuilds = nc_mldsa_internal_native_selected() ? 2 : 1;
-    printf("thread stack %zu bytes, painted %zu bytes; builds: %s%s\n", (size_t)STACK_LIMIT, (size_t)PAINT_BYTES,
-           nc_mldsa_internal_backend_name(), nbuilds == 2 ? " and portable C" : "");
+    printf("thread stack %zu bytes; builds: %s%s\n", (size_t)STACK_LIMIT, nc_mldsa_internal_backend_name(),
+           nbuilds == 2 ? " and portable C" : "");
     if (run_on_small_stack() != 0) { printf("FAIL: could not run the thread\n"); return 1; }
     if (errors) { printf("FAIL: %d operations gave a wrong result\n", errors); fails++; }
+    if (!measured) printf("the stack bounds of the thread are unknown here: peaks not measured\n");
+    else printf("painted %zu bytes, from %zu bytes above the lowest address of the stack\n",
+                (size_t)(paint_hi - paint_lo), (size_t)STACK_RESERVE);
+    if (exhausted) {
+        printf("FAIL: %d operations overwrote the whole painted area (less than %zu bytes of the stack left)\n",
+               exhausted, (size_t)STACK_RESERVE);
+        fails++;
+    }
     for (int b = 0; b < nbuilds; b++)
         for (size_t i = 0; i < NSETS; i++)
             for (int o = 0; o < NOPS; o++) {
                 int native = nbuilds == 2 && b == 0;
                 size_t u = peak[native][i][o];
-                printf("%s %-7s %-8s peak stack %7zu bytes%s\n", sets[i].name, op_name[o],
-                       native ? "native" : "portable", u,
-                       u >= PAINT_BYTES ? "  FAIL: the whole painted area was used" : "");
-                fails += u >= PAINT_BYTES;
+                if (measured)
+                    printf("%s %-8s %-8s peak stack %7zu bytes\n", sets[i].name, op_name[o],
+                           native ? "native" : "portable", u);
             }
     printf(fails ? "FAILED\n" : "ALL OK\n");
     return fails ? 1 : 0;
