@@ -86,6 +86,7 @@ Reduced default runs:
 | C | `tests/test_x25519.c` | reads NC_FULL_KAT | x25519 |
 | Rust | `integrations/rustls/tests/openssl_interop.rs` | has #[ignore] tests | rustls |
 | Rust | `src_rust/nc_faest/tests/kat.rs` | has #[ignore] tests | faest |
+| Rust | `src_rust/nc_mldsa/tests/stack.rs` | has #[ignore] tests | - |
 | Rust | `src_rust/nc_qruov/tests/kat.rs` | reads NC_FULL_KAT | qruov |
 | Rust | `src_rust/nc_sqisign/tests/kat.rs` | reads NC_FULL_KAT | sqisign |
 | Rust | `src_rust/nc_x25519/tests/kat.rs` | reads NC_FULL_KAT | x25519 |
