@@ -35,8 +35,9 @@
 #   own Cargo.lock (--locked);
 # - Rust: RUST_TOOLCHAIN, which must be the channel of src_rust/ct_binsec/checkct/rust-toolchain.toml;
 #   rustup checks the SHA-256 of every component against the release manifest.
-# Not pinned: the runner image (GCC, binutils, the system libraries GMP and MPFR and the opam
-# 2 binary from the Ubuntu archive). The job prints their versions.
+# - opam: the release binary by SHA-256 (OPAM_VERSION).
+# Not pinned: the runner image (GCC, binutils, the system libraries GMP and MPFR from the
+# Ubuntu archive). The job prints their versions.
 name: ct-binsec
 
 on:
@@ -54,6 +55,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # opam itself: the release binary, checked against the SHA-256 that GitHub publishes for
+  # the release asset (ocaml/opam, release 2.6.1). Ubuntu 24.04's opam is 2.1.5, which
+  # opam-repository warns about (security fixes in 2.5.2).
+  OPAM_VERSION: 2.6.1
+  OPAM_SHA256_X64: b533d393a6967150d6ef41cb3d71e147e93ecbabeb59e921aa412c0ae79ebe3d
+  OPAM_SHA256_ARM64: 8b24ef2f3f44a31763f54878454fb52afa1f2db7e00abed58b8d4e7ee7e290a6
   # ocaml/opam-repository, master on 2026-12-26.
   OPAM_REPOSITORY_COMMIT: c3aacf3337902a4739fecb71607e5e7a524aca1d
   OCAML_VERSION: 5.4.1
@@ -107,6 +114,21 @@ jobs:
           echo "image=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
           echo "OPAMROOT=$HOME/.nc-binsec-opam" >> "$GITHUB_ENV"
 
+      - name: Install the pinned opam
+        run: |
+          case "$RUNNER_ARCH" in
+            X64) arch=x86_64; sha="$OPAM_SHA256_X64" ;;
+            ARM64) arch=arm64; sha="$OPAM_SHA256_ARM64" ;;
+            *) echo "::error::no opam binary pinned for $RUNNER_ARCH"; exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/opam-bin"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/opam-bin/opam" \
+            "https://github.com/ocaml/opam/releases/download/$OPAM_VERSION/opam-$OPAM_VERSION-$arch-linux"
+          echo "$sha  $RUNNER_TEMP/opam-bin/opam" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/opam-bin/opam"
+          echo "$RUNNER_TEMP/opam-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/opam-bin/opam" --version
+
       # The opam root with OCaml, BINSEC and Bitwuzla. The key holds every pin; a cache is
       # written only by a run of this repository and read back only by runs of the same
       # branch or of branches based on it.
@@ -115,7 +137,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nc-binsec-opam
-          key: nc-binsec-${{ runner.os }}-${{ runner.arch }}-${{ steps.machine.outputs.image }}-opam-${{ env.OPAM_REPOSITORY_COMMIT }}-ocaml-${{ env.OCAML_VERSION }}-binsec-${{ env.BINSEC_VERSION }}-unisim-${{ env.UNISIM_ARCHISEC_VERSION }}-bitwuzla-${{ env.BITWUZLA_CXX_VERSION }}
+          key: nc-binsec-${{ runner.os }}-${{ runner.arch }}-${{ steps.machine.outputs.image }}-opam-${{ env.OPAM_VERSION }}-${{ env.OPAM_REPOSITORY_COMMIT }}-ocaml-${{ env.OCAML_VERSION }}-binsec-${{ env.BINSEC_VERSION }}-unisim-${{ env.UNISIM_ARCHISEC_VERSION }}-bitwuzla-${{ env.BITWUZLA_CXX_VERSION }}
 
       - name: Install the pinned BINSEC
         if: steps.opam-cache.outputs.cache-hit != 'true'
@@ -125,7 +147,7 @@ jobs:
           OPAMCONFIRMLEVEL: unsafe-yes
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends opam libgmp-dev libmpfr-dev
+          sudo apt-get install -y -q --no-install-recommends libgmp-dev libmpfr-dev
           opam --version
           repo="$RUNNER_TEMP/opam-repository"
           mkdir -p "$repo"
@@ -133,13 +155,13 @@ jobs:
             "https://github.com/ocaml/opam-repository/archive/${OPAM_REPOSITORY_COMMIT}.tar.gz"
           tar -xzf "$RUNNER_TEMP/opam-repository.tar.gz" -C "$repo" --strip-components=1
           test -f "$repo/packages/binsec/binsec.$BINSEC_VERSION/opam"
+          # Source archives come from the content-addressed cache of opam.ocaml.org first, as
+          # with the default repository (whose served copy adds this line), then from the URL
+          # of the opam file; either way opam checks the checksum of the opam file. Without the
+          # cache, archives that their host regenerates (GitLab archives: menhir) fail the check.
+          printf 'archive-mirrors: "https://opam.ocaml.org/cache"\n' >> "$repo/repo"
+          cat "$repo/repo"
           opam init --bare --disable-sandboxing -n default "$repo"
-          # The source archives are fetched from the content-addressed cache of opam.ocaml.org
-          # first (as with the default repository), then from the URL of the opam file. Either
-          # way opam checks the checksum of the opam file. Without the cache, archives that
-          # their host regenerates (GitLab archives, menhir) fail the check.
-          opam option --global 'archive-mirrors=["https://opam.ocaml.org/cache"]'
-          opam option --global archive-mirrors
           opam switch create nc-binsec "ocaml-base-compiler.$OCAML_VERSION"
           opam install --switch=nc-binsec \
             "binsec.$BINSEC_VERSION" \
@@ -161,9 +183,7 @@ jobs:
           export PATH="$OPAMROOT/nc-binsec/bin:$PATH"
           binsec -version
           binsec -version | grep -q "^Binsec version $BINSEC_VERSION"
-          if command -v opam >/dev/null; then
-            opam list --switch=nc-binsec --columns=name,version binsec unisim_archisec bitwuzla-cxx ocaml
-          fi
+          opam list --switch=nc-binsec --columns=name,version binsec unisim_archisec bitwuzla-cxx ocaml
 
       - name: Install the pinned Rust toolchain of the drivers
         working-directory: src_rust/ct_binsec/checkct
