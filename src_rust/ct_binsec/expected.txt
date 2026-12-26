@@ -8,6 +8,8 @@
 # A line with @<arch> (the first part of the target triple) applies to that target only and
 # takes precedence. "unknown" is accepted as expected only in such lines, for instructions
 # BINSEC does not decode; a SECURE result is accepted there too (BINSEC improved).
+# "insecure|error" accepts either status: "error" is an analysis that the memory limit of
+# the workflow (CHECKCT_MEMORY_MAX) ended.
 #
 # The reasons are the declassifications of the library: values that depend on a secret for
 # BINSEC (which cannot declassify) but that the library treats as public on purpose, with
@@ -17,15 +19,19 @@
 #                   the public first field of the public key.
 #   poly_challenge  SampleInBall on c~: c~ is published in the signature, or it belongs to a
 #                   rejected attempt and depends on nothing but the discarded mask.
+#                   Deciding this branch needs a solver query through SHAKE256 of the secret
+#                   K (and rnd) and the matrix product; it sometimes takes more than the
+#                   memory limit (12 GiB; run 52024854399), hence "insecure|error". The code
+#                   after it is covered by sign_response_* (components.rs).
 
 whole_keygen_44    insecure  poly_uniform    rho-is-public
 whole_keygen_65    insecure  poly_uniform    rho-is-public
-whole_sign_det_44  insecure  poly_challenge  ctilde-is-public
-whole_sign_det_65  insecure  poly_challenge  ctilde-is-public
-whole_sign_det_87  insecure  poly_challenge  ctilde-is-public
-whole_sign_rnd_44  insecure  poly_challenge  ctilde-is-public
-whole_sign_rnd_65  insecure  poly_challenge  ctilde-is-public
-whole_sign_rnd_87  insecure  poly_challenge  ctilde-is-public
+whole_sign_det_44  insecure|error  poly_challenge  ctilde-is-public
+whole_sign_det_65  insecure|error  poly_challenge  ctilde-is-public
+whole_sign_det_87  insecure|error  poly_challenge  ctilde-is-public
+whole_sign_rnd_44  insecure|error  poly_challenge  ctilde-is-public
+whole_sign_rnd_65  insecure|error  poly_challenge  ctilde-is-public
+whole_sign_rnd_87  insecure|error  poly_challenge  ctilde-is-public
 
 # aarch64: BINSEC 0.11.3 with unisim_archisec 0.0.14 does not interpret two instructions that
 # rustc 1.100.1 emits for this code on aarch64-unknown-linux-musl, and stops the path there

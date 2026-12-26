@@ -12,7 +12,9 @@ Every entry point must have its expected status; an entry point not in FILE must
 For an expected INSECURE entry point the first finding must lie in the expected function:
 the address that BINSEC reports is looked up with addr2line (-f -i: the function and the
 functions inlined at that address) and one of them must contain the expected name. An
-entry point expected "unknown" (target-specific lines only) may also be SECURE.
+entry point expected "unknown" (target-specific lines only) may also be SECURE. A line may
+allow two statuses ("insecure|error"); "error" is what cargo-checkct reports for an
+analysis that the memory limit of the workflow ended.
 
 For every finding and for every path BINSEC cut (an instruction it does not interpret) the
 script prints the functions at the address and the machine code around it (objdump), and
@@ -45,9 +47,10 @@ def read_expected(path):
             if not line:
                 continue
             parts = line.split()
-            if len(parts) < 3 or parts[1] not in STATUSES:
-                sys.exit(f"{path}:{n}: expected '<entry> <status> <function|-> [reason]'")
-            exp[parts[0]] = (parts[1], parts[2])
+            want = tuple(parts[1].split("|")) if len(parts) >= 2 else ()
+            if len(parts) < 3 or not want or any(w not in STATUSES for w in want):
+                sys.exit(f"{path}:{n}: expected '<entry> <status>[|<status>] <function|-> [reason]'")
+            exp[parts[0]] = (want, parts[2])
     return exp
 
 
@@ -148,17 +151,17 @@ def main():
         name = entry.rsplit("::", 1)[-1]
         seen.add(name)
         arch = target.split("-", 1)[0]
-        want, func = expected.get(f"{name}@{arch}", expected.get(name, ("secure", "-")))
+        want, func = expected.get(f"{name}@{arch}", expected.get(name, (("secure",), "-")))
         finding = ""
         code = []
-        ok = status == want or (want == "unknown" and status == "secure")
+        ok = status in want or ("unknown" in want and status == "secure")
         if status == "insecure":
             m = ADDR.search(" ".join(details))
             if m:
                 fr = frames(a.binary, m.group(0))
                 finding = f"{' '.join(details)}: " + " <- ".join(fr)
                 code = disasm(a.binary, m.group(0))
-                if want == "insecure" and func != "-":
+                if "insecure" in want and func != "-":
                     ok = ok and any(func in f.split(" at ", 1)[0] for f in fr)
             else:
                 finding = "(no address in the report) " + " ".join(details)
@@ -171,17 +174,20 @@ def main():
             code += disasm(a.binary, addr, before=8, after=4)
         if blk["timeout"] and status == "unknown":
             finding += (" / " if finding else "") + "time limit reached with paths left"
+        if status == "error":
+            finding += (" / " if finding else "") + "analysis ended early (memory limit or tool error; see the log)"
         verdict = "ok  " if ok else "FAIL"
         if not ok:
             bad += 1
-        print(f"{verdict} {driver} {target} {name}: {status} (expected {want}"
-              + (f", first finding in {func}" if want == "insecure" else "") + ")")
+        wants = "|".join(want)
+        print(f"{verdict} {driver} {target} {name}: {status} (expected {wants}"
+              + (f", first finding in {func}" if "insecure" in want else "") + ")")
         if finding:
             print(f"       {finding}")
         for c in code:
             print(f"         {c}")
-        table.append(f"| `{name}` | {target} | {status} | {want}"
-                     + (f" in `{func}`" if want == "insecure" else "")
+        table.append(f"| `{name}` | {target} | {status} | {wants}"
+                     + (f" in `{func}`" if "insecure" in want else "")
                      + f" | {finding.replace('|', '/')} |")
 
     for name in sorted(k for k in expected if "@" not in k):
