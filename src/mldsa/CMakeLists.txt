@@ -46,6 +46,29 @@ if(NC_BUILD_TESTS)
   # program itself before its first call into the library): the automatic selection must then be
   # the portable build, and every vector must still pass.
   add_test(NAME mldsa_cpu_env COMMAND test_mldsa cpu-env WORKING_DIRECTORY ${NC_ROOT_DIR}/tests/kat/mldsa)
+  # The signing mask y = z - c*s1, recovered from signatures (tests/test_mldsa_mask.c): masks of
+  # different messages and of different rnd share no polynomial, and no mask polynomial has
+  # repeated or zero coefficients beyond chance. SampleInBall needs SHAKE256 from nc_hash
+  # (with -DNC_ONLY=mldsa pulled in here, as src/slhdsa does).
+  if(NOT TARGET nc_hash)
+    add_subdirectory(${NC_ROOT_DIR}/src/hash ${CMAKE_BINARY_DIR}/mldsa-hash)
+  endif()
+  add_executable(test_mldsa_mask ${NC_ROOT_DIR}/tests/test_mldsa_mask.c)
+  target_link_libraries(test_mldsa_mask PRIVATE nc_mldsa nc_hash)
+  target_include_directories(test_mldsa_mask PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NC_ROOT_DIR}/src/common)
+  add_test(NAME mldsa_mask COMMAND test_mldsa_mask)
+  # Key generation, signing and verification on a thread with a small, fixed stack, with the
+  # measured peak of each operation in the log (tests/test_mldsa_stack.c). Exit code 77: no
+  # threads with a chosen stack size on this platform.
+  add_executable(test_mldsa_stack ${NC_ROOT_DIR}/tests/test_mldsa_stack.c)
+  target_link_libraries(test_mldsa_stack PRIVATE nc_mldsa)
+  target_include_directories(test_mldsa_stack PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NC_ROOT_DIR}/src/common)
+  if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(test_mldsa_stack PRIVATE Threads::Threads)
+  endif()
+  add_test(NAME mldsa_stack COMMAND test_mldsa_stack)
+  set_tests_properties(mldsa_stack PROPERTIES SKIP_RETURN_CODE 77)
   # Running times of key generation, signing and verification on the native and the portable
   # build, with the processor name, for the log (tests/bench_mldsa.c). It fails only if an
   # operation fails, never because of a time.

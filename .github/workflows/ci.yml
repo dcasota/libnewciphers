@@ -136,6 +136,17 @@ jobs:
           if [ -n "$NC_EXCLUDE" ]; then args+=(-E "$NC_EXCLUDE"); fi
           ctest "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/ctest.log"
 
+      # The ML-DSA stack test (tests/test_mldsa_stack.c) with its output (the measured peaks):
+      # the one of the build above (Release), then once more in a Debug build (-O0), which can
+      # need more stack than the optimised one. Only nc_mldsa and the test program are built.
+      - name: ML-DSA stack test with measured peaks, Release and Debug build
+        if: ${{ !cancelled() }}
+        run: |
+          ctest --test-dir "$RUNNER_TEMP/build" --no-tests=error -V -R '^mldsa_stack$'
+          cmake -S . -B "$RUNNER_TEMP/build-debug" -G Ninja -DCMAKE_C_COMPILER="$NC_CC" -DCMAKE_BUILD_TYPE=Debug -DNC_ONLY=mldsa -DNC_WERROR=ON > "$RUNNER_TEMP/configure-debug.log"
+          cmake --build "$RUNNER_TEMP/build-debug" --target test_mldsa_stack
+          ctest --test-dir "$RUNNER_TEMP/build-debug" --output-on-failure --no-tests=error -V -R '^mldsa_stack$'
+
       # The export table of the shared library must be exactly the public functions of
       # include/nc_*.h (src/common/nc_exports.txt, written by gen_bindings.py). Windows: the
       # objdump of the MinGW installation that holds the compiler; Linux: nm of binutils.
@@ -245,6 +256,12 @@ jobs:
           esac
           ctest "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/ctest.log"
 
+      # The output of the ML-DSA stack test (the measured peaks under the sanitizer).
+      - name: ML-DSA stack test with measured peaks
+        if: ${{ !cancelled() && matrix.tests != 'slow' }}
+        run: |
+          ctest --test-dir "$RUNNER_TEMP/build" --no-tests=error -V -R '^mldsa_stack$'
+
       - name: Summary
         if: always()
         run: |
@@ -315,6 +332,15 @@ jobs:
         run: |
           cargo --version
           cargo test --workspace --release --locked 2>&1 | tee "$RUNNER_TEMP/cargo.log"
+
+      # The ML-DSA stack test (nc_mldsa/tests/stack.rs) with its ignored measurement of the
+      # peaks, at opt-level 0 and in release: optimised builds can hide temporaries.
+      - name: ML-DSA stack test with measured peaks, opt-level 0 and release
+        if: ${{ !cancelled() }}
+        working-directory: src_rust
+        run: |
+          CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test -p nc_mldsa --test stack --locked -- --include-ignored --nocapture --test-threads 1
+          cargo test -p nc_mldsa --test stack --release --locked -- --include-ignored --nocapture --test-threads 1
 
       # After the tests, so that a formatting error does not hide their result. Not formatted
       # on purpose: the fiat-crypto files (#[rustfmt::skip] on their module: byte-identical

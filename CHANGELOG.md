@@ -9,6 +9,20 @@ The full list of commits is on the release page of each version.
 
 ### Added
 
+- **ML-DSA: tests of the signing mask and of the stack use**, in C, Rust and Python, after
+  RustCrypto/signatures pull request 1567 and `ml-dsa/tests/stack.rs`. The mask tests
+  (`tests/test_mldsa_mask.c`, `src_rust/nc_mldsa/tests/mask.rs`,
+  `src_python/tests/test_mldsa_mask.py`) recover the mask y = z - c*s1 from signatures and the
+  secret key and check, for ML-DSA-44, -65 and -87, that the masks of 8 messages under one rnd
+  and of one message under 8 values of rnd share no polynomial, and that no mask polynomial has
+  4 or more equal coefficients at distance 1 or 2 or 4 or more zeros: the two bug classes of
+  D. J. Bernstein, "Exploiting ML-DSA bugs" (2026), which pass every sign-then-verify test but
+  give a forgery from two signatures. Each check was shown to fail on a deliberately broken
+  build of each language. The stack tests (`tests/test_mldsa_stack.c`,
+  `src_rust/nc_mldsa/tests/stack.rs`) run key generation, signing and verification on a thread
+  with a small, fixed stack, chosen from measured peaks, in optimised and unoptimised builds;
+  CI prints the measured peaks (`docs/CI.md`). No library code changed. (PR #PRNUM)
+
 - **OpenSSL provider: ML-DSA external mu and CMS KEMRecipientInfo with ML-KEM keys**, with
   OpenSSL's parameter names and semantics. The signature parameter `mu` (ML-DSA only, as in
   OpenSSL 3.5 and later) signs and verifies a 64-byte mu computed elsewhere (FIPS 204

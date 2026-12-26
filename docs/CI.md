@@ -190,6 +190,10 @@ After the tests, `tools/release/check_exports.py` compares the export table of t
 library with `src/common/nc_exports.txt`, the public functions of `include/nc_*.h`: it fails on
 any exported name that is not in the list and on any listed function that is not exported
 (Windows: `objdump -p` of the MinGW installation of the compiler; Linux: `nm -D` of binutils).
+The ctest `mldsa_stack` (key generation, signing and verification of ML-DSA on a thread with a
+small, fixed stack, `tests/test_mldsa_stack.c`) is part of the suite; a step after the tests
+prints its output, the measured stack peaks, and runs it once more in a Debug build (`-O0`) of
+`nc_mldsa` alone (`-DNC_ONLY=mldsa`), because an unoptimised build can need more stack.
 
 Does not cover:
 
@@ -229,6 +233,9 @@ Does not cover: MemorySanitizer and ThreadSanitizer; GCC's sanitizers; the Pytho
 library and the OpenSSL provider (their own code is not built with a sanitizer here); code
 paths the tests do not reach.
 
+The AddressSanitizer entry and the UndefinedBehaviorSanitizer entry of the other tests also
+print the output of the ctest `mldsa_stack`, the stack peaks of ML-DSA under the sanitizer.
+
 ### Rust port
 
 Covers: `cargo test --workspace --release --locked` in `src_rust`, that is every crate of
@@ -262,7 +269,11 @@ ones of `nc_sqisign` (`mp`: index loops and argument counts; `ec`, `hd`: `needle
 and argument counts; `verification`: `needless_return`), and `clippy::all` on generated
 or vendored code (fiat-crypto, the SQIsign field files).
 
-Does not cover: the ignored tests (the FAEST tests with all 100 records); `NC_FULL_KAT=1`;
+After the tests, both entries run the ML-DSA stack test `nc_mldsa/tests/stack.rs` with its
+ignored measurement (`measure_stack_peaks`, which bisects the thread stack size each operation
+needs and prints it), once at opt-level 0 and once in release.
+
+Does not cover: the other ignored tests (the FAEST tests with all 100 records); `NC_FULL_KAT=1`;
 cargo features that are off by default (clippy runs on the default features too); `cargo
 audit`; other targets than Linux x86_64; Rust versions between the two; timing.
 
