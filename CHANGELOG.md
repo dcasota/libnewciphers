@@ -114,7 +114,7 @@ The full list of commits is on the release page of each version.
   for overlapping buffers, and in the BINSEC driver). The masks in `decompose`, `poly_caddq`,
   `poly_chknorm` and MakeHint now pass through `nc_common::ct::value_barrier_u32` (a
   best-effort barrier). Outputs are unchanged (KATs, ACVP, Wycheproof, a new exhaustive test of
-  `decompose` against FIPS 204 Algorithm 36). (PR #39)
+  `decompose` against FIPS 204 Algorithm 36). (PR #40)
 - **HPKE (C): three error paths left an output unwiped**, against the rule "on every failure all
   outputs are zeroed" (`src/hpke/README.md`): `nc_hpke_setup_sender` and
   `nc_hpke_setup_sender_derand` with a known KEM but an unknown KDF or AEAD did not zero `enc`;
