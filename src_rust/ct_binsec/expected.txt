@@ -124,12 +124,15 @@ hqc_code_encode_1@aarch64  unknown  -  tbl-not-decoded
 #                     of that branch within the time limit (run 52080377655: one path, one
 #                     query running for 900 s, after 4,546 resp. 47,915 instructions, which
 #                     is the end of the tag computation): "unknown" is accepted as well (no
-#                     finding before the verdict). Ascon's was decided (2 s / 515 s).
+#                     finding before the verdict). Ascon's is decided on x86-64 (2 s); on
+#                     AArch64 it took 515 s in run 52080377655 and did not finish within
+#                     900 s in run 52094730737, so "unknown" is accepted there as well.
 aead_chacha20poly1305_open@x86_64   insecure|unknown  aead_chacha20_poly1305_decrypt_in_place  tag-verdict-is-public
 aead_chacha20poly1305_open@aarch64  insecure|unknown  aead_chacha20_poly1305_decrypt_in_place  tag-verdict-is-public
 aead_aes256gcm_open@x86_64          insecure|unknown  gcm::core                                tag-verdict-is-public
 aead_aes256gcm_open@aarch64         insecure|unknown  gcm::core                                tag-verdict-is-public
-ascon_aead128_decrypt       insecure  ascon_aead128_decrypt_ex                 tag-verdict-is-public
+ascon_aead128_decrypt@x86_64        insecure          ascon_aead128_decrypt_ex                 tag-verdict-is-public
+ascon_aead128_decrypt@aarch64       insecure|unknown  ascon_aead128_decrypt_ex                 tag-verdict-is-public
 
 [nc_kex_ct]
 #   poly_rej_uniform  X-Wing's decapsulation key is a seed that is expanded into the ML-KEM-768
