@@ -442,7 +442,7 @@ The job fails when an entry point does not have its expected result: a finding i
 point that is expected to be SECURE, a first finding outside the function `expected.txt`
 names, "unknown" (time limit, instruction not decoded) or "error", except where
 `expected.txt` allows it: "unknown" for the instructions that BINSEC 0.11.3 does not decode
-(`fmov d<n>, d<m>` and `tbl` on AArch64, `movmskps` in the verification control on x86-64;
+(`fmov d<n>, d<m>` and `tbl` on AArch64;
 `CT_EVIDENCE.md`, section 14) and "error" (memory
 limit) for the whole signing functions. cargo-checkct's own table
 is on the page of the run, followed by the table of the checker.
