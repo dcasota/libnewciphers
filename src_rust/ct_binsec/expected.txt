@@ -107,6 +107,15 @@ slhdsa_ht_sign_sha2_128f          insecure|error  chain             wots-chain-l
 #                     hqc_keygen_after_sampler_1 and hqc_decaps_after_sampler_1 (components.rs).
 hqc_whole_keygen_1   insecure|error  vect_generate_random_supports1  sampler-exit-flag-is-public
 hqc_whole_decaps_1   insecure|error  vect_generate_random_supports1  sampler-exit-flag-is-public
+# aarch64: two instructions BINSEC 0.11.3 does not interpret cut the path:
+#   ldaxr w0, [x2]  (885ffc40: load-acquire exclusive, in compiler-rt's __aarch64_cas4_acq,
+#                   the compare-and-swap of the OnceLock that computes the Reed-Solomon tables
+#                   on first use, reed_solomon.rs `tables`; public data, before any secret is
+#                   touched by the decoder)
+#   tbl             (in reed_muller_encode, as in [nc_mldsa_ct])
+hqc_code_decode_1@aarch64  unknown  -  ldaxr-not-decoded
+hqc_rs_decode_1@aarch64    unknown  -  ldaxr-not-decoded
+hqc_code_encode_1@aarch64  unknown  -  tbl-not-decoded
 
 [nc_sym_ct]
 #   the tag verdict   decryption returns accept or reject, which is public by definition; the
