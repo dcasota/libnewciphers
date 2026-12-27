@@ -1,0 +1,24 @@
+[package]
+name = "nc_kex_ct"
+version = "0.0.0"
+edition = "2021"
+description = "BINSEC drivers (cargo-checkct) of the key-exchange crates (nc_x25519, nc_hybrid X-Wing, nc_hpke). Not a library, not published."
+license = "Apache-2.0 OR ISC OR MIT"
+publish = false
+
+[[bin]]
+name = "nc_kex_ct"
+path = "src/main.rs"
+test = false
+bench = false
+doc = false
+
+[dependencies]
+# The public APIs only.
+nc_x25519 = { path = "../../../nc_x25519" }
+nc_hybrid = { path = "../../../nc_hybrid" }
+nc_hpke = { path = "../../../nc_hpke" }
+
+[build-dependencies]
+# Makes the fixed X-Wing public key of the encapsulation probe on the build machine.
+nc_hybrid = { path = "../../../nc_hybrid" }

@@ -1,5 +1,10 @@
 # Binary-level constant-time verification of the Rust port with BINSEC (cargo-checkct).
 #
+# One job per driver and platform (matrix): nc_mldsa_ct, nc_mlkem_ct, nc_slhdsa_ct, nc_hqc_ct,
+# nc_sym_ct (nc_aead, nc_ascon, nc_kdf, nc_rijndael256) and nc_kex_ct (nc_x25519, X-Wing of
+# nc_hybrid, the HPKE key schedule of nc_hpke). The job "tools" builds BINSEC once per platform
+# (or finds it in the cache) before the analysis jobs start, which restore it from the cache.
+#
 # BINSEC (CEA List) analyses the compiled machine code of the drivers in
 # src_rust/ct_binsec/checkct/ by relational symbolic execution: for every entry point it
 # explores all paths and asks a solver whether a branch condition, a memory address or the
@@ -9,7 +14,8 @@
 # cargo-checkct (Ledger Donjon) builds the drivers, writes the BINSEC scripts and collects
 # the verdicts; src_rust/ct_binsec/binsec_results.py compares them with
 # src_rust/ct_binsec/expected.txt.
-# What is proven and what is not: docs/CT_EVIDENCE.md, section 14; the job: docs/CI.md.
+# What is proven and what is not: docs/CT_EVIDENCE.md, sections 14 (ML-DSA) and 15 (the other
+# crates); the job: docs/CI.md.
 #
 # The job FAILS when an entry point does not have its expected result: a finding where none
 # is expected, a first finding outside the expected function, an entry point that BINSEC
@@ -84,15 +90,18 @@ env:
   # process. The limit (a cgroup of systemd) ends an analysis that needs more with an
   # "error" (killed; OOMPolicy=continue keeps cargo-checkct and the other analyses going)
   # instead, and the runner keeps its memory. Run 52024854399: binsec killed at 12 GiB.
+  # Each analysis job of the matrix runs on its own runner, so the limit holds per runner.
   CHECKCT_JOBS: "1"
   CHECKCT_MEMORY_MAX: 12G
   CARGO_TERM_COLOR: never
 
 jobs:
-  binsec:
-    name: BINSEC (cargo-checkct) / nc_mldsa, ${{ matrix.platform }}
+  # BINSEC, once per platform: from the cache, or built and saved to it. The analysis jobs
+  # start after it and restore the same cache entry.
+  tools:
+    name: BINSEC tools, ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 300
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -102,9 +111,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      # Replaces build.target of src_rust/ct_binsec/checkct/.cargo/config.toml.
-      CARGO_BUILD_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -188,6 +194,72 @@ jobs:
 
       - name: Versions of BINSEC and its plug-ins
         run: |
+          export PATH="$OPAMROOT/nc-binsec/bin:$PATH"
+          binsec -version
+          binsec -version | grep -q "^Binsec version $BINSEC_VERSION"
+
+  binsec:
+    name: BINSEC (cargo-checkct) / ${{ matrix.driver }}, ${{ matrix.platform }}
+    needs: tools
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [nc_mldsa_ct, nc_mlkem_ct, nc_slhdsa_ct, nc_hqc_ct, nc_sym_ct, nc_kex_ct]
+        platform: [linux-x86_64, linux-arm64]
+        include:
+          - { platform: linux-x86_64, os: ubuntu-24.04,     target: x86_64-unknown-linux-musl }
+          - { platform: linux-arm64,  os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Replaces build.target of src_rust/ct_binsec/checkct/.cargo/config.toml.
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+      DRIVER: ${{ matrix.driver }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Machine
+        id: machine
+        run: |
+          echo "runner image: ${ImageOS:-?} ${ImageVersion:-?}"
+          uname -a
+          sed -n 's/^PRETTY_NAME=//p' /etc/os-release
+          nproc
+          free -m
+          gcc --version | head -n 1
+          addr2line --version | head -n 1
+          echo "image=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "OPAMROOT=$HOME/.nc-binsec-opam" >> "$GITHUB_ENV"
+
+      - name: Install the pinned opam
+        run: |
+          case "$RUNNER_ARCH" in
+            X64) arch=x86_64; sha="$OPAM_SHA256_X64" ;;
+            ARM64) arch=arm64; sha="$OPAM_SHA256_ARM64" ;;
+            *) echo "::error::no opam binary pinned for $RUNNER_ARCH"; exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/opam-bin"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/opam-bin/opam" \
+            "https://github.com/ocaml/opam/releases/download/$OPAM_VERSION/opam-$OPAM_VERSION-$arch-linux"
+          echo "$sha  $RUNNER_TEMP/opam-bin/opam" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/opam-bin/opam"
+          echo "$RUNNER_TEMP/opam-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/opam-bin/opam" --version
+
+      - name: Restore the pinned BINSEC
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nc-binsec-opam
+          key: nc-binsec-${{ runner.os }}-${{ runner.arch }}-${{ steps.machine.outputs.image }}-opam-${{ env.OPAM_VERSION }}-${{ env.OPAM_REPOSITORY_COMMIT }}-ocaml-${{ env.OCAML_VERSION }}-binsec-${{ env.BINSEC_VERSION }}-unisim-${{ env.UNISIM_ARCHISEC_VERSION }}-bitwuzla-${{ env.BITWUZLA_CXX_VERSION }}
+          fail-on-cache-miss: true
+
+      - name: Versions of BINSEC and its plug-ins
+        run: |
           echo "$OPAMROOT/nc-binsec/bin" >> "$GITHUB_PATH"
           export PATH="$OPAMROOT/nc-binsec/bin:$PATH"
           binsec -version
@@ -213,14 +285,30 @@ jobs:
           cargo +"$RUST_TOOLCHAIN" install --locked --path "$src" --root "$RUNNER_TEMP/cargo-checkct"
           echo "$RUNNER_TEMP/cargo-checkct/bin" >> "$GITHUB_PATH"
 
+      # cargo-checkct builds and analyses the default members of the workspace: this job's
+      # driver only (the checkout is this job's own copy; Cargo.lock does not change).
+      - name: Select the driver of this job
+        working-directory: src_rust/ct_binsec/checkct
+        run: |
+          test -d "$DRIVER"
+          grep -q '^default-members = \[' Cargo.toml
+          sed -i "s/^default-members = \[.*\]\$/default-members = [\"$DRIVER\"]/" Cargo.toml
+          grep '^default-members = ' Cargo.toml
+          grep -q "^default-members = \[\"$DRIVER\"\]\$" Cargo.toml
+
       # The same build that cargo-checkct makes next, with --locked: fails if
       # src_rust/ct_binsec/checkct/Cargo.lock is not current.
-      - name: Build the drivers
+      - name: Build the driver
         working-directory: src_rust/ct_binsec/checkct
         run: |
           cargo build --release --locked
-          ls -l "target/$CARGO_BUILD_TARGET/release/nc_mldsa_ct"
-          file "target/$CARGO_BUILD_TARGET/release/nc_mldsa_ct" || true
+          bin="target/$CARGO_BUILD_TARGET/release/$DRIVER"
+          ls -l "$bin"
+          file "$bin" || true
+          # the sections BINSEC loads (those with content) and the largest zero-initialised
+          # statics, which it does not load
+          readelf -S -W "$bin" | grep -E ' \.(text|rodata|data|bss|tdata|tbss)' || true
+          nm -C -S --size-sort "$bin" | awk '$3 ~ /^[bB]$/' | tail -n 12 || true
 
       # cargo-checkct exits with an error when an entry point is not SECURE, which some are
       # expected not to be; the next step decides.
@@ -252,7 +340,8 @@ jobs:
           python3 -I src_rust/ct_binsec/binsec_results.py \
             --log "$RUNNER_TEMP/checkct.log" \
             --expected src_rust/ct_binsec/expected.txt \
-            --binary "src_rust/ct_binsec/checkct/target/$CARGO_BUILD_TARGET/release/nc_mldsa_ct" \
+            --driver "$DRIVER" \
+            --binary "src_rust/ct_binsec/checkct/target/$CARGO_BUILD_TARGET/release/$DRIVER" \
             --target "$CARGO_BUILD_TARGET"
 
       # What ended an analysis early, if anything did: the kernel (OOM killer, signals) and
@@ -270,12 +359,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/keep"
           cp "$RUNNER_TEMP/checkct.log" "$RUNNER_TEMP/mem.log" "$RUNNER_TEMP/keep/" 2>/dev/null || true
           cp src_rust/ct_binsec/checkct/target/"$CARGO_BUILD_TARGET"/release/*.binsec "$RUNNER_TEMP/keep/" 2>/dev/null || true
-          cp src_rust/ct_binsec/checkct/target/"$CARGO_BUILD_TARGET"/release/nc_mldsa_ct "$RUNNER_TEMP/keep/" 2>/dev/null || true
+          cp src_rust/ct_binsec/checkct/target/"$CARGO_BUILD_TARGET"/release/"$DRIVER" "$RUNNER_TEMP/keep/" 2>/dev/null || true
 
       - name: Upload the log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ct-binsec-${{ matrix.platform }}
+          name: ct-binsec-${{ matrix.driver }}-${{ matrix.platform }}
           path: ${{ runner.temp }}/keep
           if-no-files-found: ignore

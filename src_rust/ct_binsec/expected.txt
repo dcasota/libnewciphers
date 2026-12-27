@@ -1,8 +1,9 @@
 # Expected BINSEC results of the drivers in checkct/ (checked by binsec_results.py in
-# .github/workflows/ct-binsec.yml). Every entry point that is not listed here must be
-# SECURE. A listed entry point must end INSECURE, and its first finding must lie in the named
-# function (the function or one of the functions inlined at the instruction, as addr2line
-# reports them). Anything else fails the job.
+# .github/workflows/ct-binsec.yml). One section "[<driver>]" per driver; a job analyses one
+# driver and reads its section only. Every entry point that is not listed in its driver's
+# section must be SECURE. A listed entry point must end INSECURE, and its first finding must
+# lie in the named function (the function or one of the functions inlined at the instruction,
+# as addr2line reports them). Anything else fails the job.
 #
 # Each line: <entry point>[@<arch>] <status> <function of the first finding, or -> <reason>
 # A line with @<arch> (the first part of the target triple) applies to that target only and
@@ -23,6 +24,8 @@
 #                   K (and rnd) and the matrix product; it sometimes takes more than the
 #                   memory limit (12 GiB; run 52024854399), hence "insecure|error". The code
 #                   after it is covered by sign_response_* (components.rs).
+
+[nc_mldsa_ct]
 
 whole_keygen_44    insecure  poly_uniform    rho-is-public
 whole_keygen_65    insecure  poly_uniform    rho-is-public
@@ -53,3 +56,50 @@ whole_sign_det_87@aarch64  unknown  -  tbl-not-decoded
 whole_sign_rnd_44@aarch64  unknown  -  tbl-not-decoded
 whole_sign_rnd_65@aarch64  unknown  -  fmov-not-decoded
 whole_sign_rnd_87@aarch64  unknown  -  tbl-not-decoded
+
+# ---------------------------------------------------------------------------------------------
+# The other crates (docs/CT_EVIDENCE.md, section 15).
+
+[nc_mlkem_ct]
+#   poly_rej_uniform  SampleNTT on rho: rho is SHA3-512 output of the secret d, and it is the
+#                     public last field of the encapsulation key. The code after it is
+#                     covered by mlkem_keygen_pke_* (components.rs).
+mlkem_whole_keygen_512   insecure|error  poly_rej_uniform  rho-is-public
+mlkem_whole_keygen_768   insecure|error  poly_rej_uniform  rho-is-public
+mlkem_whole_keygen_1024  insecure|error  poly_rej_uniform  rho-is-public
+
+[nc_slhdsa_ct]
+#   fors_pk_from_sig  the hashing order of the FORS authentication paths follows the bits of
+#                     the FORS indices, which come from the message digest of the public
+#                     randomizer R (the first field of the signature) and which every verifier
+#                     recomputes. Everything before it (PRF_msg, H_msg, fors_sign with indices
+#                     that are secret for BINSEC) is covered by the whole-signing probes.
+#   chain             the loop bound of a WOTS+ chain (wots_sign, FIPS 205 Algorithm 7) is a
+#                     base-16 digit of the signed value: the FORS public key or the root of the
+#                     XMSS tree below, which verification recomputes from the signature
+#                     (Algorithm 8). This is the key-dependent signing time of
+#                     docs/CT_EVIDENCE.md, section 13; it reveals nothing the signature does
+#                     not. slhdsa_wots_sign_* runs the same function on a public value: SECURE.
+slhdsa_whole_sign_sha2_128f       insecure|error  fors_pk_from_sig  fors-indices-are-public
+slhdsa_whole_sign_shake_128f      insecure|error  fors_pk_from_sig  fors-indices-are-public
+slhdsa_wots_sign_root_sha2_128f   insecure        chain             wots-chain-length-is-public
+slhdsa_wots_sign_root_shake_128f  insecure        chain             wots-chain-length-is-public
+slhdsa_ht_sign_sha2_128f          insecure|error  chain             wots-chain-length-is-public
+
+[nc_hqc_ct]
+#   vect_generate_random_supports1  the exit flag of the completion loop of the rejection
+#                     sampler of x and y (vector.rs): 1 except with probability < 2^-256; the
+#                     library's only declassification. The code after the sampler is covered by
+#                     hqc_keygen_after_sampler_1 and hqc_decaps_after_sampler_1 (components.rs).
+hqc_whole_keygen_1   insecure|error  vect_generate_random_supports1  sampler-exit-flag-is-public
+hqc_whole_decaps_1   insecure|error  vect_generate_random_supports1  sampler-exit-flag-is-public
+
+[nc_sym_ct]
+#   the tag verdict   decryption returns accept or reject, which is public by definition; the
+#                     comparison itself is constant-time (nc_common::ct::ct_eq).
+aead_chacha20poly1305_open  insecure  aead_chacha20_poly1305_decrypt_in_place  tag-verdict-is-public
+aead_aes256gcm_open         insecure  gcm::core                                tag-verdict-is-public
+ascon_aead128_decrypt       insecure  ascon_aead128_decrypt_ex                 tag-verdict-is-public
+
+[nc_kex_ct]
+xwing_decaps  insecure|error  poly_rej_uniform  rho-is-public

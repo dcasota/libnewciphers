@@ -1,0 +1,24 @@
+[package]
+name = "nc_mlkem_ct"
+version = "0.0.0"
+edition = "2021"
+description = "BINSEC drivers (cargo-checkct) of nc_mlkem. Not a library, not published."
+license = "Apache-2.0 OR ISC OR MIT"
+publish = false
+
+[[bin]]
+name = "nc_mlkem_ct"
+path = "src/main.rs"
+test = false
+bench = false
+doc = false
+
+[dependencies]
+# The public API, for the probes of whole functions (whole.rs).
+nc_mlkem = { path = "../../../nc_mlkem" }
+# poly.rs of nc_mlkem is compiled into the driver (components.rs) and imports these.
+nc_common = { path = "../../../nc_common" }
+
+[build-dependencies]
+# Makes the fixed key pairs of the encapsulation and decapsulation probes on the build machine.
+nc_mlkem = { path = "../../../nc_mlkem" }

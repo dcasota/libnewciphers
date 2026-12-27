@@ -1,0 +1,26 @@
+[package]
+name = "nc_hqc_ct"
+version = "0.0.0"
+edition = "2021"
+description = "BINSEC drivers (cargo-checkct) of nc_hqc. Not a library, not published."
+license = "Apache-2.0 OR ISC OR MIT"
+publish = false
+
+[[bin]]
+name = "nc_hqc_ct"
+path = "src/main.rs"
+test = false
+bench = false
+doc = false
+
+[dependencies]
+# The public API, for the probe of the whole decapsulation (whole.rs).
+nc_hqc = { path = "../../../nc_hqc" }
+# The modules of nc_hqc are compiled into the driver (components.rs) and import these.
+nc_common = { path = "../../../nc_common" }
+
+[build-dependencies]
+# Makes the fixed public key of the encapsulation and decapsulation probes on the build
+# machine (keypair() with a fixed randombytes hook).
+nc_hqc = { path = "../../../nc_hqc" }
+nc_common = { path = "../../../nc_common" }
