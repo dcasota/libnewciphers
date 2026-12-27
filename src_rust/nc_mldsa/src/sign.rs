@@ -393,11 +393,12 @@ pub(crate) fn sign_mu(
                 // MakeHint without branches: 1 iff a0 > gamma2, a0 < -gamma2, or
                 // (a0 == -gamma2 and a1 != 0)
                 let (a0, a1) = (w0[i][j], w1[i][j]);
-                let gt = ((gamma2 - a0) >> 31) & 1;
+                // (the masks pass through the value barrier `mask`, see poly.rs)
+                let gt = mask(gamma2 - a0) & 1;
                 let d = a0 + gamma2;
-                let lt = (d >> 31) & 1;
-                let eq = 1 ^ (((d | d.wrapping_neg()) >> 31) & 1);
-                let nz = ((a1 | a1.wrapping_neg()) >> 31) & 1;
+                let lt = mask(d) & 1;
+                let eq = 1 ^ (mask(d | d.wrapping_neg()) & 1);
+                let nz = mask(a1 | a1.wrapping_neg()) & 1;
                 let bit = gt | lt | (eq & nz);
                 h[i][j] = bit;
                 nhints += bit as u32;

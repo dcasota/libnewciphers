@@ -107,6 +107,14 @@ The full list of commits is on the release page of each version.
 
 ### Fixed
 
+- **ML-DSA (Rust): sign masks of secret coefficients behind a value barrier.** rustc 1.100.1
+  compiled the wrap `a1 ^= ((43 - a1) >> 31) & a1` in `decompose` (ML-DSA-44) into a compare
+  and a conditional jump on a coefficient of the secret `w = A*y` wherever the loop was not
+  vectorised (found by BINSEC: in the scalar fallback of `sign_mu`, which the build selects only
+  for overlapping buffers, and in the BINSEC driver). The masks in `decompose`, `poly_caddq`,
+  `poly_chknorm` and MakeHint now pass through `nc_common::ct::value_barrier_u32` (a
+  best-effort barrier). Outputs are unchanged (KATs, ACVP, Wycheproof, a new exhaustive test of
+  `decompose` against FIPS 204 Algorithm 36). (PR #39)
 - **HPKE (C): three error paths left an output unwiped**, against the rule "on every failure all
   outputs are zeroed" (`src/hpke/README.md`): `nc_hpke_setup_sender` and
   `nc_hpke_setup_sender_derand` with a known KEM but an unknown KDF or AEAD did not zero `enc`;
