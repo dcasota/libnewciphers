@@ -148,6 +148,10 @@ error paths of the HPKE C functions (PR #31) and of the ML-DSA C key-pair functi
   ported (the MQOM entry of 0.1.1). `src/qruov/README.md` now names the pqov commit of
   `portable/aes128_4r_ffs.*` (established by content) and the upstream UTC date of the QR-UOV
   commit. (PR #29)
+- Release tooling: `tools/release/run_tests.py` accepts the ctest property `SKIP_RETURN_CODE`,
+  which the test `mldsa_stack` (PR #38) sets, and records such an exit as "skipped". A skipped
+  test counts as not passed, so a release still needs every test to run; before, the script
+  refused the property and every release build stopped before its tests. (PR #42)
 
 ## [0.1.1] - 2026-12-22
 

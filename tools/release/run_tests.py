@@ -55,15 +55,19 @@ def load_ctest(build_dir):
         if "command" not in t:
             sys.exit("run_tests.py: test '%s' has no command (was its executable not built?)" % t.get("name"))
         props = {p["name"]: p["value"] for p in t.get("properties", [])}
-        # A test passes here when its exit code is 0. Properties that change what "passed" means
-        # or how the test must be started are not implemented: stop instead of misjudging a test.
-        unknown = sorted(set(props) - {"WORKING_DIRECTORY", "TIMEOUT", "LABELS", "_BACKTRACE_TRIPLES"})
+        # A test passes here when its exit code is 0. SKIP_RETURN_CODE is recorded as "skipped",
+        # which is not "passed": the release needs every test to run. Other properties that
+        # change what "passed" means or how the test must be started are not implemented: stop
+        # instead of misjudging a test.
+        unknown = sorted(set(props) - {"WORKING_DIRECTORY", "TIMEOUT", "LABELS", "_BACKTRACE_TRIPLES",
+                                       "SKIP_RETURN_CODE"})
         if unknown:
             sys.exit("run_tests.py: test '%s' uses ctest properties this script does not implement: %s"
                      % (t["name"], ", ".join(unknown)))
         tests.append({"name": t["name"], "command": list(t["command"]),
                       "workdir": props.get("WORKING_DIRECTORY") or build_dir,
-                      "timeout": float(props.get("TIMEOUT", DEFAULT_TIMEOUT))})
+                      "timeout": float(props.get("TIMEOUT", DEFAULT_TIMEOUT)),
+                      "skip_code": int(props["SKIP_RETURN_CODE"]) if "SKIP_RETURN_CODE" in props else None})
     source_dir = None
     cache = inside(build_dir, "CMakeCache.txt")
     with open(cache, encoding="utf-8", errors="replace") as fh:
@@ -147,7 +151,7 @@ def export_bundle(build_dir, bundle, extra):
         else:
             wd = {"base": "bundle", "path": "bin"}
         manifest["tests"].append({"name": t["name"], "exe": take(exe), "args": t["command"][1:],
-                                  "workdir": wd, "timeout": t["timeout"]})
+                                  "workdir": wd, "timeout": t["timeout"], "skip_code": t["skip_code"]})
     # shared libraries next to the executables (Windows looks there first)
     for root, _dirs, files in os.walk(build_dir):
         if rel_inside(root, bindir) is not None:
@@ -179,6 +183,9 @@ def load_bundle(bundle, source_dir):
     try:
         for t in manifest["tests"]:
             name, args, where = t["name"], t["args"], t["workdir"]
+            skip_code = t.get("skip_code")
+            if not (skip_code is None or (isinstance(skip_code, int) and not isinstance(skip_code, bool))):
+                raise ValueError("test '%s': skip_code is not an integer" % name)
             if not (isinstance(name, str) and isinstance(t["exe"], str) and isinstance(where["path"], str)
                     and isinstance(args, list) and all(isinstance(x, str) for x in args)
                     and where["base"] in ("source", "bundle")):
@@ -194,7 +201,8 @@ def load_bundle(bundle, source_dir):
                 raise ValueError("test '%s': %s" % (name, e)) from None
             if not os.path.isdir(wd):
                 sys.exit("run_tests.py: working directory of test '%s' does not exist: %s" % (name, wd))
-            tests.append({"name": name, "command": [exe] + args, "workdir": wd, "timeout": float(t["timeout"])})
+            tests.append({"name": name, "command": [exe] + args, "workdir": wd, "timeout": float(t["timeout"]),
+                          "skip_code": skip_code})
     except (KeyError, TypeError, ValueError) as e:
         sys.exit("run_tests.py: manifest.json of the bundle is not usable: %s" % e)
     return tests
@@ -247,7 +255,12 @@ def run_all(tests, results_dir, jobs, scale, resume, pattern):
                 p = subprocess.run(t["command"], cwd=t["workdir"], stdin=subprocess.DEVNULL,
                                    stdout=out, stderr=subprocess.STDOUT, timeout=limit)
                 rc = p.returncode
-                status = "passed" if rc == 0 else "failed"
+                if rc == 0:
+                    status = "passed"
+                elif t["skip_code"] is not None and rc == t["skip_code"]:
+                    status = "skipped"
+                else:
+                    status = "failed"
             except subprocess.TimeoutExpired:
                 status = "timeout"
             except OSError as e:
