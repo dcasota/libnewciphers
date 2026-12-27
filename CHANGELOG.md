@@ -23,6 +23,16 @@ The full list of commits is on the release page of each version.
   with a small, fixed stack, chosen from measured peaks, in optimised and unoptimised builds;
   CI prints the measured peaks (`docs/CI.md`). No library code changed. (PR #38)
 
+- Development: binary-level constant-time verification of the Rust ML-DSA port with BINSEC
+  (through cargo-checkct), in the new workflow `ct-binsec.yml` on x86-64 and aarch64 Linux.
+  The drivers (`src_rust/ct_binsec/`, a separate workspace that is not built with the
+  library crates) analyse key generation from the seed, deterministic signing and signing
+  with `rnd` through the public API, the parts of both behind the library's deliberate
+  declassifications, and verification as a control. Results and their limits:
+  `docs/CT_EVIDENCE.md`, section 14. Its first finding, a branch on a secret coefficient in
+  the Rust `decompose` of ML-DSA-44, was fixed in PR #40. Not a required check; no change to
+  the library. (PR #37)
+
 - **OpenSSL provider: ML-DSA external mu and CMS KEMRecipientInfo with ML-KEM keys**, with
   OpenSSL's parameter names and semantics. The signature parameter `mu` (ML-DSA only, as in
   OpenSSL 3.5 and later) signs and verifies a 64-byte mu computed elsewhere (FIPS 204
