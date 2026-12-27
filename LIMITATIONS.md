@@ -3,7 +3,7 @@
 This page says what has been verified, what has not, and what cannot be fixed. It is the single
 place for these facts; the README and the scheme pages give the details and link back here.
 
-Status as of 2026-12-19, with later additions up to 2026-12-22 that carry their own date or
+Status as of 2026-12-19, with later additions up to 2026-12-27 that carry their own date or
 run. The sixteen schemes were last audited at commit `42ab79c` (the
 production-readiness audit). Eight libraries (`nc_hash`, `nc_kdf`, `nc_aead`, `nc_x25519`,
 `nc_ecdh`, `nc_hybrid`, `nc_hpke`, `nc_keys`) and two TLS integrations were added after that
@@ -384,6 +384,9 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   runs on arm64 Linux, which this repository cites and does not repeat. `NC_CPU_DISABLE=asimd`
   (or `-DNC_MLKEM_NATIVE=OFF`) selects the portable build, whose evidence is that of the
   sections above.
+- **The Rust port: BINSEC on `nc_mldsa` only.** No Valgrind, no dudect; the binary-level
+  analysis of the Rust ML-DSA port and its limits are in [Rust port](#rust-port) and
+  `docs/CT_EVIDENCE.md`, section 14.
 - **Optimisation barriers need GCC or clang.** The masks of `nc_aead`, `nc_x25519`,
   `nc_ecdh` and `nc_hybrid` pass through an empty `asm` statement; with another compiler the
   barrier is empty.
@@ -912,8 +915,15 @@ What this does not solve:
 
 ## Rust port
 
-- **Not checked with Valgrind or dudect.** The port keeps the constant-time structure of the
-  C code, but the compiler's output was never measured.
+- **Not checked with Valgrind or dudect, and only ML-DSA at the binary level.** The port
+  keeps the constant-time structure of the C code. Since 2026-12-27 the machine code of
+  `nc_mldsa` is analysed with BINSEC (workflow `ct-binsec.yml`, x86-64 and aarch64 Linux,
+  `docs/CT_EVIDENCE.md` section 14): on x86-64 key generation, signing up to SampleInBall
+  and the signing response are SECURE for all secret values, on the binary of that build;
+  aarch64 gives no SECURE result yet (instructions BINSEC does not decode cut the paths).
+  Its first finding, a branch on a secret coefficient in `decompose` of ML-DSA-44, is fixed
+  (value barriers, `std::hint::black_box`, which are best-effort; signing 2 to 5 % slower).
+  The other 24 crates have no timing evidence of any kind.
 - **Wiping is best-effort.** The port forbids `unsafe`, so it has no volatile writes and
   relies on `std::hint::black_box`. A proper fix needs the `zeroize` crate, which would be a
   second external dependency. This holds for the new crates as well: the compiler may leave
@@ -1017,7 +1027,7 @@ and the certificate validation. Details and the exact versions tested:
   X25519MLKEM768 reports 3 although both combine X25519 with ML-KEM-768. HQC and X-Wing are not final standards, and OpenSSL has no
   value to compare theirs with.
 - **ML-DSA external mu and CMS KEMRecipientInfo follow OpenSSL's own implementation**
-  (unreleased). The signature parameter `mu` (ML-DSA only) and the ML-KEM key parameters
+  (since 0.1.2). The signature parameter `mu` (ML-DSA only) and the ML-KEM key parameters
   `ri-type` and `kemri-kdf-alg` have OpenSSL's names, values and semantics as of OpenSSL 3.5
   (mu) and 3.6 (CMS), read from OpenSSL's source and manual pages at the release tags; the
   `evp` test compares them with OpenSSL's ML-DSA and ML-KEM (OpenSSL 3.5.10 and later for mu,
@@ -1080,7 +1090,8 @@ and the certificate validation. Details and the exact versions tested:
   is combined with another provider.
 - **ML-DSA in the TLS 1.3 handshake follows an Internet-Draft** (draft-ietf-tls-mldsa-06) and
   is provisional.
-- **Constant time not measured,** as for the whole Rust port, and wiping is best-effort.
+- **Constant time not measured** for the integration; of the Rust crates it uses only
+  `nc_mldsa` is analysed (BINSEC, [Rust port](#rust-port)). Wiping is best-effort.
   Record protection runs on the portable AES of the Rust port, without hardware AES (about
   30 to 38 MB/s for AES-256-GCM on the test machine).
 - **Needs Rust 1.85 or newer:** it does not build with 1.83 (a dependency needs edition
