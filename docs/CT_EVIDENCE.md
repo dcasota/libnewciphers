@@ -3669,7 +3669,7 @@ that branch, with its result as their input.
 | nc_aead | ChaCha20-Poly1305 seal, AES-256-GCM seal | SECURE | SECURE |
 | | ChaCha20-Poly1305 open, AES-256-GCM open | expected finding (tag verdict) or time limit | same |
 | nc_ascon | Ascon-AEAD128 encrypt | SECURE | SECURE |
-| | Ascon-AEAD128 decrypt | expected finding (tag verdict) | same |
+| | Ascon-AEAD128 decrypt | expected finding (tag verdict) | same, or time limit |
 | nc_kdf | HMAC-SHA-256, HMAC-SHA3-256, HKDF-SHA-256, HKDF-SHA-512 | SECURE | SECURE |
 | nc_rijndael256 | encrypt, decrypt | SECURE | SECURE |
 | nc_x25519 | scalarmult, public_from_private, scalarmult on a field element | SECURE | SECURE |
@@ -3712,8 +3712,10 @@ earlier runs).
 - ChaCha20-Poly1305 open, AES-256-GCM open and Ascon-AEAD128 decrypt: the tag verdict
   (`nc_ascon/src/lib.rs:389`, "public: only the final verdict (accept/reject) is
   declassified"; in nc_aead `chacha.rs:335` and `gcm.rs:247`). The caller learns the verdict
-  from the return value. Ascon reaches it within seconds. For ChaCha20-Poly1305 and GCM, the solver
-  query on that branch does not finish within 900 s, so the result is "unknown". The seal
+  from the return value. On x86-64, Ascon reaches it within seconds. On AArch64 the solver needed
+  515 s in one run and did not finish within 900 s in another. For ChaCha20-Poly1305 and GCM,
+  the solver query on that branch does not finish within 900 s. In those cases the result is
+  "unknown". The seal
   probes cover the same keystream and MAC code, SECURE.
 
 **Tool limits.**
