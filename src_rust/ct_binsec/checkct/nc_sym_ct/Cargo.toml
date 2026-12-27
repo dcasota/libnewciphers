@@ -1,0 +1,21 @@
+[package]
+name = "nc_sym_ct"
+version = "0.0.0"
+edition = "2021"
+description = "BINSEC drivers (cargo-checkct) of the symmetric crates (nc_aead, nc_ascon, nc_kdf, nc_rijndael256). Not a library, not published."
+license = "Apache-2.0 OR ISC OR MIT"
+publish = false
+
+[[bin]]
+name = "nc_sym_ct"
+path = "src/main.rs"
+test = false
+bench = false
+doc = false
+
+[dependencies]
+# The public APIs only.
+nc_aead = { path = "../../../nc_aead" }
+nc_ascon = { path = "../../../nc_ascon" }
+nc_kdf = { path = "../../../nc_kdf" }
+nc_rijndael256 = { path = "../../../nc_rijndael256" }

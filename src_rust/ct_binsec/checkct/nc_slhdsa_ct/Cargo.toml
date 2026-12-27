@@ -1,0 +1,21 @@
+[package]
+name = "nc_slhdsa_ct"
+version = "0.0.0"
+edition = "2021"
+description = "BINSEC drivers (cargo-checkct) of nc_slhdsa. Not a library, not published."
+license = "Apache-2.0 OR ISC OR MIT"
+publish = false
+
+[[bin]]
+name = "nc_slhdsa_ct"
+path = "src/main.rs"
+test = false
+bench = false
+doc = false
+
+[dependencies]
+# The public API, for the probes of whole functions (whole.rs).
+nc_slhdsa = { path = "../../../nc_slhdsa" }
+# hash.rs, sha512t.rs and slh.rs of nc_slhdsa are compiled into the driver (components.rs)
+# and import these.
+nc_common = { path = "../../../nc_common" }

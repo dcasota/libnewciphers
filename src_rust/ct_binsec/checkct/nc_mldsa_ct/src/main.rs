@@ -5,6 +5,7 @@
 //!
 //! The program itself does nothing: BINSEC starts at the probes, not at `main`.
 
+#[path = "../../common/harness.rs"]
 mod harness;
 mod params;
 #[allow(dead_code, unused_imports, clippy::all)]

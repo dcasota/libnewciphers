@@ -27,10 +27,94 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "nc_aead"
+version = "0.1.1"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
+name = "nc_ascon"
+version = "0.1.1"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
 name = "nc_common"
 version = "0.1.1"
 dependencies = [
  "getrandom",
+]
+
+[[package]]
+name = "nc_ecdh"
+version = "0.1.1"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
+name = "nc_hash"
+version = "0.1.1"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
+name = "nc_hpke"
+version = "0.1.1"
+dependencies = [
+ "nc_aead",
+ "nc_common",
+ "nc_ecdh",
+ "nc_hash",
+ "nc_kdf",
+ "nc_mlkem",
+ "nc_x25519",
+]
+
+[[package]]
+name = "nc_hqc"
+version = "0.1.1"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
+name = "nc_hqc_ct"
+version = "0.0.0"
+dependencies = [
+ "nc_common",
+ "nc_hqc",
+]
+
+[[package]]
+name = "nc_hybrid"
+version = "0.1.1"
+dependencies = [
+ "nc_common",
+ "nc_ecdh",
+ "nc_hash",
+ "nc_mlkem",
+ "nc_x25519",
+]
+
+[[package]]
+name = "nc_kdf"
+version = "0.1.1"
+dependencies = [
+ "nc_common",
+ "nc_hash",
+]
+
+[[package]]
+name = "nc_kex_ct"
+version = "0.0.0"
+dependencies = [
+ "nc_hpke",
+ "nc_hybrid",
+ "nc_x25519",
 ]
 
 [[package]]
@@ -46,6 +130,60 @@ version = "0.0.0"
 dependencies = [
  "nc_common",
  "nc_mldsa",
+]
+
+[[package]]
+name = "nc_mlkem"
+version = "0.1.1"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
+name = "nc_mlkem_ct"
+version = "0.0.0"
+dependencies = [
+ "nc_common",
+ "nc_mlkem",
+]
+
+[[package]]
+name = "nc_rijndael256"
+version = "0.1.1"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
+name = "nc_slhdsa"
+version = "0.1.1"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
+name = "nc_slhdsa_ct"
+version = "0.0.0"
+dependencies = [
+ "nc_common",
+ "nc_slhdsa",
+]
+
+[[package]]
+name = "nc_sym_ct"
+version = "0.0.0"
+dependencies = [
+ "nc_aead",
+ "nc_ascon",
+ "nc_kdf",
+ "nc_rijndael256",
+]
+
+[[package]]
+name = "nc_x25519"
+version = "0.1.1"
+dependencies = [
+ "nc_common",
 ]
 
 [[package]]

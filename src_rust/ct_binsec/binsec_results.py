@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Checks the result of `cargo-checkct run` against the expected results.
 
-    python3 -I src_rust/ct_binsec/binsec_results.py --log LOG --expected FILE --binary ELF [--target T]
+    python3 -I src_rust/ct_binsec/binsec_results.py --log LOG --expected FILE --driver NAME \
+        --binary ELF [--target T]
 
 LOG is the standard output of cargo-checkct (its "Summary:" table), FILE the list of
-expected results (src_rust/ct_binsec/expected.txt, format described there), ELF the analysed
-driver binary (with debug information), T its target triple (for target-specific lines of
-FILE: "<entry>@<arch>").
+expected results (src_rust/ct_binsec/expected.txt, format described there), NAME the driver
+whose results LOG holds (the section "[NAME]" of FILE applies; the workflow analyses one
+driver per job), ELF the analysed driver binary (with debug information), T its target
+triple (for target-specific lines of FILE: "<entry>@<arch>").
 
 Every entry point must have its expected status; an entry point not in FILE must be SECURE.
 For an expected INSECURE entry point the first finding must lie in the expected function:
@@ -39,18 +41,35 @@ BLOCK = re.compile(r"^Driver (\S+), target (\S+), entrypoint (\S+):$")
 CUT = re.compile(r"Cut path \d+ \((.*)\) @ (0x[0-9a-fA-F]+)")
 
 
-def read_expected(path):
+def read_expected(path, driver):
+    """The lines of the section "[driver]" of the file."""
     exp = {}
+    section = None
+    sections = set()
     with open(path, encoding="utf-8") as f:
         for n, line in enumerate(f, 1):
             line = line.split("#", 1)[0].strip()
             if not line:
                 continue
+            if line.startswith("[") and line.endswith("]"):
+                section = line[1:-1].strip()
+                if section in sections:
+                    sys.exit(f"{path}:{n}: section [{section}] appears twice")
+                sections.add(section)
+                continue
+            if section is None:
+                sys.exit(f"{path}:{n}: expected a section '[<driver>]' before the first entry")
+            if section != driver:
+                continue
             parts = line.split()
             want = tuple(parts[1].split("|")) if len(parts) >= 2 else ()
             if len(parts) < 3 or not want or any(w not in STATUSES for w in want):
                 sys.exit(f"{path}:{n}: expected '<entry> <status>[|<status>] <function|-> [reason]'")
+            if parts[0] in exp:
+                sys.exit(f"{path}:{n}: {parts[0]} is listed twice in [{section}]")
             exp[parts[0]] = (want, parts[2])
+    if driver not in sections:
+        sys.exit(f"{path}: no section [{driver}]")
     return exp
 
 
@@ -133,11 +152,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--log", required=True)
     ap.add_argument("--expected", required=True)
+    ap.add_argument("--driver", required=True)
     ap.add_argument("--binary", required=True)
     ap.add_argument("--target", default="")
     a = ap.parse_args()
 
-    expected = read_expected(a.expected)
+    expected = read_expected(a.expected, a.driver)
     rows = read_log(a.log)
     blocks = read_blocks(a.log)
     if not rows:
@@ -148,6 +168,10 @@ def main():
     seen = set()
     table = ["| entry point | target | status | expected | first finding |", "|---|---|---|---|---|"]
     for driver, target, entry, status, details in rows:
+        if driver != a.driver:
+            print(f"FAIL {driver} {target} {entry}: result of another driver than {a.driver}")
+            bad += 1
+            continue
         name = entry.rsplit("::", 1)[-1]
         seen.add(name)
         arch = target.split("-", 1)[0]
@@ -198,7 +222,7 @@ def main():
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
-            f.write(f"### BINSEC results against {a.expected} ({a.target or 'target'})\n\n")
+            f.write(f"### BINSEC results of {a.driver} against {a.expected} ({a.target or 'target'})\n\n")
             f.write("\n".join(table) + "\n\n")
             f.write(("All results as expected.\n" if bad == 0 else f"{bad} unexpected result(s).\n") + "\n")
     print(f"{len(rows)} entry points, {bad} unexpected")

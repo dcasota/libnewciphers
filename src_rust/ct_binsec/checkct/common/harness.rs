@@ -1,5 +1,7 @@
 //! What every BINSEC driver needs: the sources of secret and public values, the entry-point
 //! descriptors cargo-checkct looks for, and an allocator that works without the C library.
+//! Shared by all drivers of this workspace: each compiles it as its module `harness`
+//! (`#[path = "../../common/harness.rs"]` in its main.rs).
 //!
 //! The RNG hooks and the descriptor layout follow the driver template of cargo-checkct
 //! (<https://github.com/Ledger-Donjon/cargo-checkct>, commit
@@ -45,6 +47,8 @@ pub struct PublicRng;
 
 macro_rules! impl_rng {
     ($rng:ident, $rand:ident) => {
+        // not every driver uses every method
+        #[allow(dead_code)]
         impl $rng {
             #[inline(always)]
             pub fn next_u32(&mut self) -> u32 {
