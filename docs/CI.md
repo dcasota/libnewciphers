@@ -17,6 +17,7 @@ The workflow builds and publishes nothing. Releases are made by `release.yml`, s
 - [What each job covers and does not cover](#what-each-job-covers-and-does-not-cover)
 - [What no job covers](#what-no-job-covers)
 - [The workflow integration-hardening](#the-workflow-integration-hardening)
+- [The workflow ct-binsec](#the-workflow-ct-binsec)
 - [Known defects found by this workflow](#known-defects-found-by-this-workflow)
 - [Measured run](#measured-run)
 - [Security of the workflow](#security-of-the-workflow)
@@ -273,6 +274,10 @@ After the tests, both entries run the ML-DSA stack test `nc_mldsa/tests/stack.rs
 ignored measurement (`measure_stack_peaks`, which bisects the thread stack size each operation
 needs and prints it), once at opt-level 0 and once in release.
 
+The BINSEC drivers in `src_rust/ct_binsec/checkct` are a workspace of their own and not a
+member of `src_rust` (whose members are `nc_*`): this job neither builds, tests, formats nor
+lints them. The workflow `ct-binsec` builds them.
+
 Does not cover: the other ignored tests (the FAEST tests with all 100 records); `NC_FULL_KAT=1`;
 cargo features that are off by default (clippy runs on the default features too); `cargo
 audit`; other targets than Linux x86_64; Rust versions between the two; timing.
@@ -369,7 +374,8 @@ the documentation.
 - Timing side channels: Valgrind and dudect are not part of this workflow. They are run by
   hand or by the workflow `ct-evidence` (`.github/workflows/ct-evidence.yml`, started by
   hand, and by pull requests that change the library sources or the timing harness), see
-  [`CT_EVIDENCE.md`](CT_EVIDENCE.md).
+  [`CT_EVIDENCE.md`](CT_EVIDENCE.md). The BINSEC analysis of the Rust ML-DSA code is the
+  workflow `ct-binsec`, section [The workflow ct-binsec](#the-workflow-ct-binsec).
 - `tools/release/` and `tools/ct/` themselves.
 - Performance.
 - The OpenSSL provider against OpenSSL 3.0 to 3.4 built from source, with clang, and under
@@ -402,6 +408,61 @@ for AddressSanitizer + UndefinedBehaviorSanitizer leaves out `-fsanitize=functio
 OpenSSL 3.5.10 itself stops in its own `openssl version` with an indirect call through a
 wrong function type (`crypto/stack/stack.c:440`, `module_free`); the provider, the library
 and the tests keep the full `-fsanitize=undefined`. No ThreadSanitizer suppression is active.
+
+## The workflow ct-binsec
+
+`.github/workflows/ct-binsec.yml` verifies the machine code of the Rust ML-DSA port
+(`nc_mldsa`) with BINSEC: for every entry point of the drivers in
+`src_rust/ct_binsec/checkct/nc_mldsa_ct` it decides, for all values of the inputs marked
+secret, whether a branch, a memory address or the operand of a division depends on them.
+What the entry points are, what is proven and what is not:
+[`CT_EVIDENCE.md`](CT_EVIDENCE.md), section 14. It is **not a required check and must not
+become one**, and nothing in `ci.yml` or "PR CI result" depends on it: an analysis can end
+"unknown" when a new compiler emits an instruction BINSEC does not decode, which a person has
+to read, and the first run on a new runner image builds the tools for 30 to 40 minutes.
+
+When it runs: on pull requests that change `src_rust/**` (the library crates, the drivers and
+the checker `src_rust/ct_binsec/binsec_results.py`) or the workflow itself, and by hand
+(`workflow_dispatch`, once the file is on the default branch). Not on pushes, not on a
+schedule.
+
+| Step | What |
+|---|---|
+| matrix | `linux-x86_64` (`ubuntu-24.04`, target `x86_64-unknown-linux-musl`) and `linux-arm64` (`ubuntu-24.04-arm`, target `aarch64-unknown-linux-musl`) |
+| opam | the release binary of opam 2.6.1, checked against the SHA-256 GitHub publishes for the asset |
+| BINSEC | built with opam from the opam-repository at a fixed commit: OCaml 5.4.1, `binsec` 0.11.3, `unisim_archisec` 0.0.14 (the Arm / AArch64 decoder), `bitwuzla-cxx` 0.9.1 (the solver). opam checks the checksum of every source archive (from the opam files of that commit). The opam root is cached under a key that holds every pin and the runner image |
+| Rust | the channel of `src_rust/ct_binsec/checkct/rust-toolchain.toml` (1.100.1, the stable release of `ci.yml`) with the two musl targets, by rustup |
+| cargo-checkct | `Ledger-Donjon/cargo-checkct` at commit `07b8c87a650aaa132278ec3d78f5738177719233` (fetched by commit and compared after the fetch), built with its own `Cargo.lock` |
+| build | `cargo build --release --locked` of the drivers: fails when `src_rust/ct_binsec/checkct/Cargo.lock` is not current |
+| analysis | `cargo-checkct run --dir src_rust/ct_binsec --timeout 900 --checks control-flow,memory-access,dividend,divisor --jobs 1`, in a systemd scope with `MemoryMax=12G` and `OOMPolicy=continue`: one analysis at a time, and one that needs more memory is killed and reported as "error" (without the limit, the x86-64 runner was shut down three times). The memory in use is logged every minute; at the end the job prints the kernel and systemd messages (OOM kills) |
+| verdict | `src_rust/ct_binsec/binsec_results.py` compares every result with `src_rust/ct_binsec/expected.txt`; the BINSEC addresses of findings are looked up with `addr2line` (function, inlined functions, file and line) |
+| artifact | `ct-binsec-<platform>`: the log of cargo-checkct, the memory log, the BINSEC scripts it wrote and the analysed driver binary |
+
+The job fails when an entry point does not have its expected result: a finding in an entry
+point that is expected to be SECURE, a first finding outside the function `expected.txt`
+names, "unknown" (time limit, instruction not decoded) or "error", except where
+`expected.txt` allows it: "unknown" for the instructions that BINSEC 0.11.3 does not decode
+(`fmov d<n>, d<m>` and `tbl` on AArch64, `movmskps` in the verification control on x86-64;
+`CT_EVIDENCE.md`, section 14) and "error" (memory
+limit) for the whole signing functions. cargo-checkct's own table
+is on the page of the run, followed by the table of the checker.
+
+**How to read a failure.** The checker prints the address of the first finding and the
+functions at it, innermost first, with file and line. A finding in library code that is not a
+documented declassification is a constant-time defect of the Rust port; it is fixed in the
+library, not by adding a line to `expected.txt`. A line is added to `expected.txt` only for a
+value the library declassifies on purpose, with the argument in `CT_EVIDENCE.md`, section 14.
+"unknown" with "unsupported instruction" (or similar) on stderr in the log is a gap of BINSEC,
+not of the code: name the instruction in the pull request; do not raise the time limit for
+it.
+
+**Maintenance.** opam: `OPAM_VERSION` and the two SHA-256 (`gh api
+repos/ocaml/opam/releases/tags/<version> --jq '.assets[] | .name + " " + .digest'`). BINSEC,
+its plug-ins, OCaml: the versions in `env` and `OPAM_REPOSITORY_COMMIT` (a commit of
+`ocaml/opam-repository` that has them). cargo-checkct: `CARGO_CHECKCT_COMMIT`; read the
+changes of `src/run.rs` (the BINSEC options and the script template) and of the driver
+template, which `harness.rs` follows. Rust: the channel in `rust-toolchain.toml` and
+`RUST_TOOLCHAIN` together. Each change starts a new cache.
 
 ## Known defects found by this workflow
 
@@ -673,7 +734,8 @@ Branch protection of `main`:
 | Require signed commits | off | |
 | Require review from Code Owners | off | The repository has no `CODEOWNERS` file |
 
-Not required checks: the workflows `ct-evidence` and `release`. `ct-evidence` runs on a pull
+Not required checks: the workflows `ct-evidence`, `ct-binsec` (section [The workflow
+ct-binsec](#the-workflow-ct-binsec)) and `release`. `ct-evidence` runs on a pull
 request that changes `src/`, `tests/ct/`, `tools/ct/` or its own file (a change of `*.md` files
 only does not count), and when started by
 hand; it does **not** run on a push to `main`. After a merge that changes code which depends on

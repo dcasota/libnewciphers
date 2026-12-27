@@ -1,4 +1,4 @@
-# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 1a and 5e added 2026-12-20: arm64, and all six platforms on GitHub-hosted runners; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code; section 9 the same day for the native ML-KEM build and section 10 for the ML-DSA native backends; section 11 added 2026-12-22 for the hardware SHA-224 / SHA-256 compression, section 12 the same day for Arm DIT and section 13 for the use of the hardware SHA-256 compression by the SHA2 sets of SLH-DSA)
+# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 1a and 5e added 2026-12-20: arm64, and all six platforms on GitHub-hosted runners; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code; section 9 the same day for the native ML-KEM build and section 10 for the ML-DSA native backends; section 11 added 2026-12-22 for the hardware SHA-224 / SHA-256 compression, section 12 the same day for Arm DIT and section 13 for the use of the hardware SHA-256 compression by the SHA2 sets of SLH-DSA; section 14 added 2026-12-27: BINSEC on the Rust ML-DSA port)
 
 **FAEST:** the FAEST code was replaced on 2026-12-20 (faest-ref 3.1.0). Everything that sections
 1 to 6 say about FAEST was measured on the code before that and is superseded by section 8,
@@ -6,9 +6,11 @@ which also lists what was not measured again.
 
 Passing test vectors only shows that the maths is correct. This file collects the **independent
 lines of evidence** that the library does not leak secrets through timing, and says what each
-line can and cannot show. None of them is a formal proof (that would need tools such as
-Binsec/Rel or ct-verif). Together they cover different failure modes, and for line 5 none of them
-depends on the "this value is public" markings.
+line can and cannot show. Sections 1 to 13 are measurements and audits, not proofs. Section 14 is
+the one line of formal, binary-level evidence: BINSEC (relational symbolic execution) on the
+machine code of the Rust ML-DSA port, for all secret inputs. It does not cover the C library.
+Together they cover different failure modes, and for line 5 none of them depends on the "this
+value is public" markings.
 
 Tools: `tools/ct/` (Valgrind harness), `tests/ct/ct_check.c`, `tests/ct/ct_audit.c`, `tests/ct/dudect.c`;
 markings are switched centrally in `include/nc_ct.h` (modes normal / strict / audit). The
@@ -3422,6 +3424,144 @@ Valgrind run of the SHA-NI path (not possible); strict and audit modes for the n
 run); the SHA2 sets other than 128f under Valgrind or dudect (they run the same compression
 function, with SHA-512 portable as before); that the key dependence of the signing time found
 above consists only of the counted cause.
+
+## 14. BINSEC on the machine code of the Rust ML-DSA port (2026-12-26 / 27)
+
+**Tool.** BINSEC 0.11.3 (CEA, LGPL-2.1), its `-checkct` mode, called by `cargo-checkct`
+(Ledger-Donjon, Apache-2.0 OR MIT, commit `07b8c87a650aaa132278ec3d78f5738177719233`).
+The workflow is `.github/workflows/ct-binsec.yml` (described in [`CI.md`](CI.md), section "The
+workflow ct-binsec"). It is not a required check. BINSEC starts at an entry point of a driver
+(`src_rust/ct_binsec/checkct/nc_mldsa_ct`), a static musl binary that calls the library. It
+executes the machine code symbolically, with every input marked secret as a free value in two
+copies. For each conditional branch, memory address and operand of a division it asks the
+solver whether the two copies can differ. Checks: `control-flow,memory-access,dividend,divisor`.
+Time limit: 900 s per entry point. Memory limit: 12 GiB for the whole analysis, with one
+analysis at a time.
+
+**What a result means.** SECURE means that no branch, address or division operand depends on
+the secret inputs, for every value they can take, on every path from the entry point. This
+holds for the binary analysed: rustc 1.100.1, `opt-level 3`, `codegen-units 1`, target
+`x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`. Another compiler, other flags or
+other inlining make a different binary, and the result does not carry over to it. INSECURE
+gives the first finding only, because the analysis stops there (halt mode). UNKNOWN means a
+path was cut (the time limit ran out, or BINSEC met an instruction it does not decode). The
+part analysed before the cut has no finding, and the rest of the path was not analysed.
+
+**Entry points** (`expected.txt` next to the drivers holds the expected results):
+
+| entry point | secret | public | what runs |
+|---|---|---|---|
+| `whole_keygen_44/65` | seed | - | `nc_mldsa::keypair_internal` |
+| `whole_sign_det_44/65/87` | s1, s2, K, t0 | rho, tr, message | `sign_ctx_deterministic` (rnd = 0) |
+| `whole_sign_rnd_44/65/87` | s1, s2, K, t0, rnd | rho, tr, M' | `sign_internal` |
+| `keygen_t_44/65/87` | s1, s2 | rho | key generation after ExpandA (copy of `sign.rs` lines 120-166) |
+| `sign_response_44/65/87` | s1, s2, t0, y, w | c | signing after SampleInBall: Decompose, z, r0, c*t0, MakeHint (copy of `sign_mu`, lines 335-405, up to the rejection branches) |
+| `verify_control_44` | - | pk, signature, M' | `verify_internal` (a control: there is nothing secret) |
+
+The whole functions cannot end SECURE. They run into declassifications that the library makes
+on purpose, which BINSEC cannot model:
+- RejNTTPoly on rho in ExpandA (`poly_uniform`). rho is derived from the secret seed, but it is
+  the public first field of the public key.
+- SampleInBall on c~ (`poly_challenge`). c~ is published in the signature, or it belongs to a
+  rejected attempt and depends only on the discarded mask.
+
+The component entry points start after those points. They take the values that follow from
+them (A from a public rho, c public) as inputs, so the code after a declassification is
+analysed too.
+
+**Results** (run [52027353998](https://github.com/dcasota/libnewciphers/actions/runs/52027353998),
+commit `56cf094`):
+
+| entry point | x86-64 | aarch64 |
+|---|---|---|
+| `keygen_t_44/65/87` | SECURE | UNKNOWN (`fmov d6, d11`, `poly_invntt_tomont`) |
+| `sign_response_65/87` | SECURE | UNKNOWN (`fmov`) |
+| `sign_response_44` | **INSECURE: `decompose`, `poly.rs:170`** (below) | UNKNOWN (`fmov`) |
+| `whole_keygen_44/65` | INSECURE at `poly_uniform` (expected, rho) | INSECURE at `poly_uniform` (expected) |
+| `whole_sign_det/rnd_65/87` | INSECURE at `poly_challenge` (expected, c~) | UNKNOWN (`tbl`, `check_sk_range`) |
+| `whole_sign_det/rnd_44` | ERROR: killed at the memory limit (in earlier runs, INSECURE at `poly_challenge`) | UNKNOWN (`tbl`) |
+| `verify_control_44` | UNKNOWN (`movmskps`, `verify_mu`, `sign.rs:764`) | UNKNOWN (an AArch64 instruction above) |
+
+So on x86-64 the following are verified for all secret values. Key generation from the
+secret seed up to ExpandA, and from ExpandA on for every set. Signing (deterministic and with
+rnd) from the secret key through skDecode, the range check, ExpandMask, the product A*y,
+Decompose and the hash to SampleInBall, for ML-DSA-65 and -87. The response for ML-DSA-65 and
+-87, for the code as the driver compiles it.
+
+In whole key generation, ML-DSA-87 is not an entry point: the solver did not finish within
+900 s in run [52009991211](https://github.com/dcasota/libnewciphers/actions/runs/52009991211),
+whose result was UNKNOWN. The query that decides the branch in `poly_challenge` sometimes takes
+more than 12 GiB, because it goes through SHAKE256 of the secret K (and rnd) and the matrix
+product. When it does, the result is "error", and `expected.txt` allows it.
+
+**Finding: Decompose for ML-DSA-44 compiles to a secret-dependent branch.**
+`src_rust/nc_mldsa/src/poly.rs:170`, in `decompose`, branch `gamma2 == (Q - 1) / 88`:
+
+```rust
+a1 = (a1 * 11275 + (1 << 23)) >> 24;
+a1 ^= ((43 - a1) >> 31) & a1;     // line 170
+```
+
+rustc 1.100.1 (LLVM) recognises the mask as "a1 = 0 if a1 > 43" and emits a compare and a
+conditional jump on a1, which is derived from the secret w = A*y. In the driver
+(`sign_response_44`, where gamma2 is a constant):
+
+```
+4090ed: imul $0x2c0b,%edi,%edi
+4090f3: add  $0x800000,%edi
+4090f9: sar  $0x18,%edi
+4090fc: xor  %r10d,%r10d
+4090ff: cmp  $0x2c,%edi
+409102: jge  409107        <- control-flow leak reported by BINSEC
+409104: mov  %edi,%r10d
+```
+
+The library's own `nc_mldsa::sign::sign_mu` (sign.rs:345, the only call of `decompose` in
+signing) contains the same pattern, in the same binary (`objdump` of the artifact of the run):
+
+```
+41911b: imul $0x2c0b,%edx,%esi
+419121: add  $0x800000,%esi
+419127: sar  $0x18,%esi
+41912a: xor  %edx,%edx
+41912c: cmp  $0x2c,%esi
+41912f: jge  4190d3
+```
+
+There it is the scalar fallback of a vectorised loop. The loop is selected at `41904a` by a
+run-time overlap check of the w1 and w0 buffers (computed at `4189a7`-`4189b7`). For separate
+allocations the check selects the SSE2 loop (`pmuludq`, `pcmpgtd`, `pandn`), which has no
+branch on the data. That is why `whole_sign_*_44` got past Decompose in run
+[52009991211](https://github.com/dcasota/libnewciphers/actions/runs/52009991211) and stopped
+at `poly_challenge`.
+
+The binary that runs is therefore not affected in this build. The source, however, is
+constant-time only if the loop is vectorised. A build that does not vectorise it would branch
+on a secret coefficient of w, once for each of the k * 256 coefficients of every attempt:
+another target, `opt-level` 1 or "s", `-C target-cpu` choices, other inlining, or a future
+LLVM. ML-DSA-65 and -87 (gamma2 = (q-1)/32, `a1 &= 15`) are not affected. In verification,
+`use_hint` calls `decompose` on public data, which does not matter. This is a constant-time
+defect of the Rust port. It is reported and not fixed here, and `expected.txt` does not accept
+it. A fix would make the mask opaque to the optimiser, for example with `core::hint::black_box`
+on `(43 - a1) >> 31` or with the `nc_common` ct helpers. The fix belongs in a separate change,
+with a new run of this job.
+
+**Finding in the driver, fixed in the driver.** The driver's own generator of secret
+coefficients in [-4, 4] (`secrets.rs`) was compiled to a branch as well. It now uses
+`black_box` masks. This was not library code.
+
+**Instructions BINSEC does not decode** (the path is cut, and the result is "unknown"):
+`fmov d<n>, d<m>` (`1e604166`, AArch64, rustc uses an FP register as a spare register),
+`tbl v<n>.16b` (`4e020135`, AArch64 NEON permutation, in `check_sk_range`) and `movmskps` (x86-64,
+in `verify_mu`). On AArch64 this cuts every entry point except whole key generation, so
+AArch64 gives no SECURE result yet. It does give no finding before the cut, and the expected
+finding in key generation.
+
+**Not covered.** The C library (sections 1 to 13). The other Rust crates (follow-up). ML-DSA
+sign beyond the first rejection decision (the rejection branches are declassifications of
+the library, as in the C code). The pre-hash variants. Cortex-M and other targets. Power,
+electromagnetic and fault attacks. Timing differences of instructions whose operands are
+constant-time in this model (multiplication is not checked).
 
 ## Residual leakage (known, documented)
 

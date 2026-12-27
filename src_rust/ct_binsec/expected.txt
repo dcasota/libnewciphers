@@ -53,3 +53,8 @@ whole_sign_det_87@aarch64  unknown  -  tbl-not-decoded
 whole_sign_rnd_44@aarch64  unknown  -  tbl-not-decoded
 whole_sign_rnd_65@aarch64  unknown  -  fmov-not-decoded
 whole_sign_rnd_87@aarch64  unknown  -  tbl-not-decoded
+
+# x86-64: BINSEC 0.11.3 does not interpret movmskps (0f 50; "uninterpreted KO" in the log),
+# which rustc 1.100.1 emits in nc_mldsa::sign::verify_mu (sign.rs:764, the vectorised check
+# of the hint encoding). The control on public data stops there.
+verify_control_44@x86_64   unknown  -  movmskps-not-decoded
