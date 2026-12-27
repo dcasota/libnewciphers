@@ -7,6 +7,15 @@ The full list of commits is on the release page of each version.
 
 ## [Unreleased]
 
+### Added
+
+- The BINSEC constant-time job (ct-binsec) now also checks the machine code of the Rust
+  ML-KEM, SLH-DSA, HQC (by components), ChaCha20-Poly1305, AES-256-GCM, Ascon-AEAD128,
+  HMAC / HKDF, Rijndael-256, X25519, X-Wing and HPKE crates, in one job per driver and
+  platform. No leak of a secret was found. The deliberately public points are listed:
+  among them the SLH-DSA WOTS+ chain length and the AEAD tag verdict. They are recorded in
+  docs/CT_EVIDENCE.md section 15, with the crates that are not covered yet. (PR #43)
+
 ## [0.1.2] - 2026-12-27
 
 The pull request each entry comes from is named at its end. Security-relevant: a

@@ -3624,11 +3624,156 @@ On AArch64 this cuts every entry point except whole key generation, so
 AArch64 gives no SECURE result yet. It does give no finding before the cut, and the expected
 finding in key generation.
 
-**Not covered.** The C library (sections 1 to 13). The other Rust crates (follow-up). ML-DSA
+**Not covered.** The C library (sections 1 to 13). The other Rust crates (section 15). ML-DSA
 sign beyond the first rejection decision (the rejection branches are declassifications of
 the library, as in the C code). The pre-hash variants. Cortex-M and other targets. Power,
 electromagnetic and fault attacks. Timing differences of instructions whose operands are
 constant-time in this model (multiplication is not checked).
+
+## 15. BINSEC on the other Rust crates (2026-12-27)
+
+**Scope.** The same tool, pin, checks and limits as section 14, extended from ML-DSA to the
+Rust crates that handle secrets. Each crate group has its own driver in the unpublished
+workspace `src_rust/ct_binsec/checkct/`: `nc_mlkem_ct`, `nc_slhdsa_ct`, `nc_hqc_ct`,
+`nc_sym_ct` (AEAD, Ascon, KDF, Rijndael-256) and `nc_kex_ct` (X25519, X-Wing, HPKE). The
+workflow runs one job per driver and platform, 12 jobs. A `tools` job per platform builds
+BINSEC once and caches it. Each job still runs one analysis at a time under the 12 GiB
+limit. The expectations are in `src_rust/ct_binsec/expected.txt`, one section per driver.
+The checker (`binsec_results.py --driver`) fails a job on any result that is not listed.
+No library file was changed. Private functions of a crate are reached by compiling the
+crate's own source files into the driver (`#[path]`, or `include!` of a copy made by the
+build script, `common/include_private.rs`), the way the ML-DSA driver does it.
+
+**Inputs.** Secret: seeds and coins (keygen), the encapsulation message, secret keys, the
+implicit-rejection value z, plaintexts, AEAD and KDF keys, X25519 scalars. Public, and
+mostly concrete so that public branches do not multiply paths: rho and the matrix seed,
+public keys (the build scripts write the key of a fixed seed), ciphertexts, nonces,
+associated data, messages to sign. BINSEC has no declassification. A whole function
+therefore stops at its first deliberately public branch, and component probes start after
+that branch, with its result as their input.
+
+**Results (run [52088395165](https://github.com/dcasota/libnewciphers/actions/runs/52088395165), on the tree of commit `dbec492`, before the last expectation update; x86-64 / AArch64).**
+
+| Crate | Entry points | x86-64 | AArch64 |
+|---|---|---|---|
+| nc_mlkem | whole keygen 512/768/1024 | expected finding (rho) | same |
+| | keygen after the matrix (keygen_pke) 512/768/1024 | SECURE | unknown (`tbl`) |
+| | whole encaps (m secret, fixed pk) 512/768/1024 | SECURE | unknown (`tbl`) |
+| | whole decaps (dk, z secret; ct public, any value, so both the accept and the implicit-rejection path) 512/768/1024 | SECURE | unknown (`tbl`) |
+| nc_slhdsa | whole keygen SHA2/SHAKE-128f | SECURE | SECURE |
+| | WOTS+ sign of a public message, FORS sign + pk_from_sig | SECURE | SECURE |
+| | WOTS+ sign of a root, hypertree sign (layer 0 and 1) | expected finding (chain length) | same |
+| | whole sign SHA2/SHAKE-128f | expected finding (FORS indices) | same |
+| nc_hqc | keygen after the sampler (short n = 2053), fixed-weight sampler (full), code encode, Reed-Muller decode, Reed-Solomon decode, code decode | SECURE | SECURE, or unknown (`tbl`, `ldaxr`) for encode / RS decode / code decode |
+| | whole keygen, whole decaps (HQC-1) | memory limit | memory limit |
+| nc_aead | ChaCha20-Poly1305 seal, AES-256-GCM seal | SECURE | SECURE |
+| | ChaCha20-Poly1305 open, AES-256-GCM open | expected finding (tag verdict) or time limit | same |
+| nc_ascon | Ascon-AEAD128 encrypt | SECURE | SECURE |
+| | Ascon-AEAD128 decrypt | expected finding (tag verdict) | same |
+| nc_kdf | HMAC-SHA-256, HMAC-SHA3-256, HKDF-SHA-256, HKDF-SHA-512 | SECURE | SECURE |
+| nc_rijndael256 | encrypt, decrypt | SECURE | SECURE |
+| nc_x25519 | scalarmult, public_from_private, scalarmult on a field element | SECURE | SECURE |
+| nc_hybrid | X-Wing encaps (fixed pk) | SECURE | unknown (`tbl`) |
+| | X-Wing decaps | expected finding (rho, in the ML-KEM-768 re-encryption) | same |
+| nc_hpke | key schedule (base mode, X-Wing, HKDF-SHA-256) + seal, ChaCha20-Poly1305 and AES-256-GCM | SECURE | SECURE |
+
+No result is a leak of a secret. The ML-DSA rows of section 14 are unchanged, except that
+`whole_keygen_65` on x86-64 may also end at the time limit (it needed 843 s of the 900 s in
+earlier runs).
+
+**Expected findings (deliberately public values).**
+
+- ML-KEM key generation and X-Wing decapsulation: the rejection sampling of the matrix A,
+  `poly_rej_uniform` (`nc_mlkem/src/poly.rs:278`, "public: rejection sampling of the public
+  matrix A"). rho is the first half of G(d || k). It is part of the public key. BINSEC sees
+  it as derived from the secret seed. The decapsulation of X-Wing expands the ML-KEM key from
+  its seed, which is why it meets the same branch. `keygen_pke` covers the rest of key
+  generation, with a fixed public rho.
+- SLH-DSA signing: the FORS indices, `fors_pk_from_sig` (`nc_slhdsa/src/slh.rs:288`,
+  "public: the FORS indices come from the message digest"). They are digits of the message
+  digest, which the signature reveals.
+- **The WOTS+ chain length of section 13.** It shows up as the loop bound of `chain`
+  (`nc_slhdsa/src/slh.rs:47`, `for j in start..start + steps`; the branch is the compiled
+  `Range::next`). The number of steps is a base-16 digit of the message WOTS+ signs, or of
+  its checksum. In the hypertree, that message is the root of the tree below. BINSEC sees
+  that root as derived from sk_seed, so `slhdsa_wots_sign_root_*` (the root secret) ends
+  INSECURE at once (0.4 s). `slhdsa_ht_sign_sha2_128f` ends INSECURE at the first chain of
+  layer 1, after it has signed the public message on layer 0 (163 s to 213 s). The value is
+  public: the root is in the signature path, and verification recomputes every chain length
+  from the signature and the public key (FIPS 205 Algorithm 8, `wots_pk_from_sig`). This is
+  the same key-dependent but public signing time that section 13 measured. With a public,
+  concrete message, WOTS+ signing (`slhdsa_wots_sign_*`) is SECURE: the chain values,
+  derived from sk_seed, never decide a branch or an address. A symbolic public message
+  could not be used: its 35 digits gave 16^35 paths.
+- HQC key generation and decapsulation: the exit test of the rejection sampler,
+  `vect_generate_random_supports1` (`nc_hqc/src/vector.rs:128`, "public: 1 except with
+  probability < 2^-256"). In practice these entry points end at the memory limit before
+  that point, and the component probes are the result.
+- ChaCha20-Poly1305 open, AES-256-GCM open and Ascon-AEAD128 decrypt: the tag verdict
+  (`nc_ascon/src/lib.rs:389`, "public: only the final verdict (accept/reject) is
+  declassified"; in nc_aead `chacha.rs:335` and `gcm.rs:247`). The caller learns the verdict
+  from the return value. Ascon reaches it within seconds. For ChaCha20-Poly1305 and GCM, the solver
+  query on that branch does not finish within 900 s, so the result is "unknown". The seal
+  probes cover the same keystream and MAC code, SECURE.
+
+**Tool limits.**
+
+- AArch64: `tbl` (NEON permutation, binsec#74) is not decoded. rustc uses it for byte
+  shuffles in ML-KEM (`poly_getnoise`, `poly_invntt_tomont`), for `u32::from_le_bytes` in
+  the X-Wing SHA-3 path, and in the HQC Reed-Muller encoder. Also not decoded is `ldaxr`
+  (load-acquire exclusive), in compiler-rt's `__aarch64_cas4_acq`. That is the
+  compare-and-swap of the `OnceLock` holding the HQC Reed-Solomon tables
+  (`nc_hqc/src/reed_solomon.rs:71`), which are public. In both cases the path is cut and
+  the result is "unknown". On these entry points x86-64 gives the result.
+- Memory: whole HQC keygen and decaps grow beyond 12 GiB (killed, "error"). Time: HQC
+  encapsulation, keygen after the sampler and decapsulation after the sampler did not finish
+  within 900 s at the full length n = 17669: one path, 8 to 9 million instructions. They were
+  replaced by the component probes above. The polynomial product is checked at n = 2053
+  (same code, branches depend only on the public length). The re-encryption and comparison
+  in HQC decapsulation are not checked at the full length.
+- Not probed on purpose: the all-zero check of `nc_x25519::shared_secret` and of the
+  DHKEM. The verdict does not depend on the scalar for honest points, and the solver cannot
+  decide that within the limit. `x25519_scalarmult` covers the ladder.
+
+**Peak memory and time.** Peak BINSEC RSS per job: HQC 10.5 to 11.7 GiB (whole functions
+killed at 12 GiB), SLH-DSA 8.8 GiB, AEAD/KDF 3.3 to 3.8 GiB, ML-DSA 1.7 to 2.7 GiB, ML-KEM
+2.6 GiB. Wall time of a whole run, with the jobs in parallel and BINSEC from the cache: 40
+minutes. The longest job is nc_sym_ct on AArch64, at 39 minutes, most of it the two AEAD
+open probes at the time limit. On a cache miss the tools job adds about 12 minutes. The first
+run, with whole HQC encapsulation at the full length, took 66 minutes.
+
+**The job detects a planted leak, on x86-64.** A throwaway commit (`5dcec38`, not part of the
+history) added a lookup in a 16-byte table to `mlkem_whole_encaps_768`, at an index taken
+from the shared secret that the library returns. It also restricted the matrix to
+nc_mlkem_ct on linux-x86_64. Run
+[52093026682](https://github.com/dcasota/libnewciphers/actions/runs/52093026682) failed on it.
+`mlkem_whole_encaps_768` ended INSECURE, "memory access leak" at `0x40c0ec` after 3.2 s,
+which addr2line places at the planted line (`whole.rs:71`), in place of the expected
+SECURE. The commit was removed before the final run.
+
+**Coverage of the Rust crates.**
+
+| Crate | Status |
+|---|---|
+| nc_mldsa | covered (section 14) |
+| nc_mlkem | covered |
+| nc_slhdsa | covered (128f sets: SHA2 and SHAKE; the other sets run the same code with other lengths) |
+| nc_hqc | covered by components (HQC-1); whole functions exceed the memory limit |
+| nc_aead | covered: ChaCha20-Poly1305 and AES-256-GCM; deferred: key wrap |
+| nc_ascon | covered: Ascon-AEAD128 |
+| nc_kdf | covered: HMAC and HKDF |
+| nc_rijndael256 | covered |
+| nc_x25519 | covered (ladder); the all-zero check is not probed (above) |
+| nc_hybrid | covered: X-Wing |
+| nc_hpke | covered: key schedule and seal (base mode) |
+| nc_common, nc_hash | covered indirectly (wiping, barriers, SHA-2, SHA-3 inside the probes above) |
+| nc_ecdh | deferred: P-256 / P-384, a separate driver (follow-up) |
+| nc_wgcm, nc_accordion | deferred: follow-up driver for nc_sym_ct |
+| nc_keys | deferred: key encoding and parsing (follow-up) |
+| nc_faest, nc_mayo, nc_uov, nc_qruov, nc_snova, nc_sdith, nc_mqom, nc_sqisign | deferred: large keys and signing loops; each needs component drivers, expected to exceed the limits as whole functions (follow-up) |
+
+**Not covered.** As in section 14: other compilers, flags and targets, Cortex-M, power,
+electromagnetic and fault attacks, timing of operations BINSEC treats as constant time.
 
 ## Residual leakage (known, documented)
 
