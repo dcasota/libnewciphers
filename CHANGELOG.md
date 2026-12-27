@@ -126,7 +126,7 @@ The full list of commits is on the release page of each version.
   best-effort barrier). Outputs are unchanged (KATs, ACVP, Wycheproof, a new exhaustive test of
   `decompose` against FIPS 204 Algorithm 36). Cost, measured on GitHub-hosted runners:
   signing 2 to 5.2 % slower (5.2 % for ML-DSA-44 and -87 on macOS arm64), key generation and
-  verification within the noise (`docs/CT_EVIDENCE.md`, section 14). (PR #40)
+  verification within the noise (`docs/CT_EVIDENCE.md`, section 14). (PR #40, PR #41)
 - **HPKE (C): three error paths left an output unwiped**, against the rule "on every failure all
   outputs are zeroed" (`src/hpke/README.md`): `nc_hpke_setup_sender` and
   `nc_hpke_setup_sender_derand` with a known KEM but an unknown KDF or AEAD did not zero `enc`;
