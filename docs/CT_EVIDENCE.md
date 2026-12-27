@@ -3469,8 +3469,8 @@ The component entry points start after those points. They take the values that f
 them (A from a public rho, c public) as inputs, so the code after a declassification is
 analysed too.
 
-**Results** (run [52027353998](https://github.com/dcasota/libnewciphers/actions/runs/52027353998),
-commit `56cf094`):
+**Results before the fix of PR #40** (run [52027353998](https://github.com/dcasota/libnewciphers/actions/runs/52027353998),
+commit `56cf094`; the current results follow the finding below):
 
 | entry point | x86-64 | aarch64 |
 |---|---|---|
@@ -3494,7 +3494,7 @@ whose result was UNKNOWN. The query that decides the branch in `poly_challenge` 
 more than 12 GiB, because it goes through SHAKE256 of the secret K (and rnd) and the matrix
 product. When it does, the result is "error", and `expected.txt` allows it.
 
-**Finding: Decompose for ML-DSA-44 compiles to a secret-dependent branch.**
+**Finding: Decompose for ML-DSA-44 compiled to a secret-dependent branch (fixed in PR #40).**
 `src_rust/nc_mldsa/src/poly.rs:170`, in `decompose`, branch `gamma2 == (Q - 1) / 88`:
 
 ```rust
@@ -3540,11 +3540,44 @@ constant-time only if the loop is vectorised. A build that does not vectorise it
 on a secret coefficient of w, once for each of the k * 256 coefficients of every attempt:
 another target, `opt-level` 1 or "s", `-C target-cpu` choices, other inlining, or a future
 LLVM. ML-DSA-65 and -87 (gamma2 = (q-1)/32, `a1 &= 15`) are not affected. In verification,
-`use_hint` calls `decompose` on public data, which does not matter. This is a constant-time
-defect of the Rust port. It is reported and not fixed here, and `expected.txt` does not accept
-it. A fix would make the mask opaque to the optimiser, for example with `core::hint::black_box`
-on `(43 - a1) >> 31` or with the `nc_common` ct helpers. The fix belongs in a separate change,
-with a new run of this job.
+`use_hint` calls `decompose` on public data, which does not matter. This was a constant-time
+defect of the Rust port.
+
+**The fix (PR #40).** Every sign mask of a secret value that selects something now passes
+through `poly::mask`, which is `nc_common::ct::value_barrier_u32` (`std::hint::black_box`, a
+best-effort barrier): the wrap and the a0 correction in `decompose`, `poly_caddq`, the
+absolute value in `poly_chknorm` and the four masks of MakeHint. The outputs are unchanged
+(KATs, ACVP, Wycheproof, and an exhaustive test of `decompose` against FIPS 204 Algorithm 36).
+With the fix, `sign_response_44/65/87` and `keygen_t_44/65/87` are SECURE on x86-64 at
+opt-level 3, 1 and "s" (run
+[52032222259](https://github.com/dcasota/libnewciphers/actions/runs/52032222259), component
+entry points only, one job per opt-level).
+
+**Results after the fix** (run [52035298766](https://github.com/dcasota/libnewciphers/actions/runs/52035298766), commit `126bd75`, rebased on PR #40):
+
+| entry point | x86-64 | aarch64 |
+|---|---|---|
+| `keygen_t_44/65/87` | **SECURE** | UNKNOWN (`fmov d6, d11`, `poly_invntt_tomont`) |
+| `sign_response_44/65/87` | **SECURE** (`sign_response_44` was INSECURE before the fix) | UNKNOWN (`fmov`) |
+| `verify_control_44` | **SECURE** (the control: nothing secret) | UNKNOWN (`fmov`) |
+| `whole_keygen_44/65` | INSECURE at `poly_uniform` (expected, rho) | INSECURE at `poly_uniform` (expected) |
+| `whole_sign_det_44/65/87`, `whole_sign_rnd_65/87` | INSECURE at `poly_challenge` (expected, c~) | UNKNOWN (`tbl` in `check_sk_range`, or `fmov`) |
+| `whole_sign_rnd_44` | ERROR: killed at the 12 GiB memory limit (allowed) | UNKNOWN (`tbl`) |
+
+So on x86-64 the following are verified for all secret values, on the binary of this build.
+Key generation from the secret seed up to ExpandA, and from ExpandA on, for every set.
+Signing, deterministic and with rnd, from the secret key up to SampleInBall: skDecode, the
+range check, ExpandMask, A*y, Decompose and the hash. This holds for every set, except that
+`whole_sign_rnd_44` (memory limit) is covered by `whole_sign_det_44`, the same code with rnd = 0. The signing
+response after SampleInBall up to the rejection decisions, for every set. Both jobs are green,
+with 0 unexpected results.
+
+**The job detects a planted leak.** A throwaway commit (`7b8c30d`, not part of the history)
+added a lookup in a 16-byte table at an index taken from the secret K in `keygen_t`. Run
+[52033824959](https://github.com/dcasota/libnewciphers/actions/runs/52033824959) failed on it:
+on AArch64 `keygen_t_44/65/87` ended INSECURE, "memory access leak" at `0x408a38`, which
+addr2line places at the planted line (`components.rs:57`), in place of the expected
+"unknown". The commit was removed before the final run.
 
 **Finding in the driver, fixed in the driver.** The driver's own generator of secret
 coefficients in [-4, 4] (`secrets.rs`) was compiled to a branch as well. It now uses
@@ -3552,8 +3585,9 @@ coefficients in [-4, 4] (`secrets.rs`) was compiled to a branch as well. It now 
 
 **Instructions BINSEC does not decode** (the path is cut, and the result is "unknown"):
 `fmov d<n>, d<m>` (`1e604166`, AArch64, rustc uses an FP register as a spare register),
-`tbl v<n>.16b` (`4e020135`, AArch64 NEON permutation, in `check_sk_range`) and `movmskps` (x86-64,
-in `verify_mu`). On AArch64 this cuts every entry point except whole key generation, so
+`tbl v<n>.16b` (`4e020135`, AArch64 NEON permutation, in `check_sk_range`). Before the
+rebase onto PR #40, x86-64 also cut the verification control at `movmskps` in `verify_mu`; in the rebased build that instruction is no longer on the path, and the control is SECURE.
+On AArch64 this cuts every entry point except whole key generation, so
 AArch64 gives no SECURE result yet. It does give no finding before the cut, and the expected
 finding in key generation.
 
