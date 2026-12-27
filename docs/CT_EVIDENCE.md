@@ -3553,6 +3553,39 @@ opt-level 3, 1 and "s" (run
 [52032222259](https://github.com/dcasota/libnewciphers/actions/runs/52032222259), component
 entry points only, one job per opt-level).
 
+**Cost of the barriers.** Measured on GitHub-hosted runners, commit `3734992` (before PR #40)
+against `739439c` (PR #40), rustc 1.100.1 (LLVM 23.1.5) of the runner image, `--release`
+with the workspace profile. One job per runner built both commits and ran them alternately
+(order swapped every round); each round times key generation from 16 fixed seeds,
+deterministic signing of 16 fixed 64-byte messages and verification of those signatures, 20
+times each. Both commits produced byte-identical keys and signatures. The table gives the
+median over the rounds of the time per operation in microseconds, before / after, and the
+ratio after / before. Runs
+[52077929055](https://github.com/dcasota/libnewciphers/actions/runs/52077929055) (Linux,
+11 rounds) and [52078100932](https://github.com/dcasota/libnewciphers/actions/runs/52078100932)
+(macOS, 31 rounds); the benchmark lived on a throwaway branch and is not in the repository.
+
+| Set | Operation | linux-x86_64, AMD EPYC 7763 | linux-arm64, Neoverse-N2 | macos-arm64, Apple M1 (Virtual) |
+|---|---|---|---|---|
+| ML-DSA-44 | keygen | 93.7 / 88.9 (0.949) | 59.9 / 60.2 (1.004) | 51.7 / 50.9 (0.984) |
+| ML-DSA-44 | sign | 345.9 / 359.5 (1.039) | 221.3 / 231.5 (1.046) | 173.1 / 182.1 (1.052) |
+| ML-DSA-44 | verify | 95.3 / 93.9 (0.986) | 61.3 / 63.1 (1.029) | 52.1 / 52.1 (1.001) |
+| ML-DSA-65 | keygen | 177.1 / 167.7 (0.947) | 109.6 / 110.0 (1.004) | 104.3 / 100.4 (0.963) |
+| ML-DSA-65 | sign | 495.9 / 512.3 (1.033) | 317.1 / 330.5 (1.042) | 245.0 / 251.1 (1.025) |
+| ML-DSA-65 | verify | 158.4 / 153.5 (0.969) | 101.4 / 102.9 (1.015) | 86.3 / 84.9 (0.984) |
+| ML-DSA-87 | keygen | 267.1 / 251.2 (0.940) | 171.0 / 170.8 (0.999) | 145.0 / 141.9 (0.979) |
+| ML-DSA-87 | sign | 679.2 / 693.6 (1.021) | 432.5 / 448.0 (1.036) | 334.7 / 352.2 (1.052) |
+| ML-DSA-87 | verify | 267.1 / 256.7 (0.961) | 170.1 / 172.0 (1.011) | 145.3 / 144.6 (0.996) |
+
+Signing, where `decompose`, `poly_chknorm` and MakeHint run on every attempt, is 2 to 5 %
+slower; on macOS arm64 ML-DSA-44 and -87 signing are 5.2 % slower. The Linux runs are steady
+(the rounds of one commit differ by about 1 %, the shift in signing is the same in every
+round). The macOS runner is not: a first run there with 11 rounds (same run as Linux,
+52077929055) spread from 88 to 148 us within one commit and gave ratios from 0.89 to 1.08,
+which is why it was repeated with 31 rounds. Key generation and verification change by less
+than the noise of the runner; key generation on x86-64 became 5 to 6 % faster, which the
+barriers do not explain (not investigated; probably a change of code generation around them).
+
 **Results after the fix** (run [52035298766](https://github.com/dcasota/libnewciphers/actions/runs/52035298766), commit `126bd75`, rebased on PR #40):
 
 | entry point | x86-64 | aarch64 |
