@@ -19,8 +19,3 @@ nc_hqc = { path = "../../../nc_hqc" }
 # The modules of nc_hqc are compiled into the driver (components.rs) and import these.
 nc_common = { path = "../../../nc_common" }
 
-[build-dependencies]
-# Makes the fixed public key of the encapsulation and decapsulation probes on the build
-# machine (keypair() with a fixed randombytes hook).
-nc_hqc = { path = "../../../nc_hqc" }
-nc_common = { path = "../../../nc_common" }

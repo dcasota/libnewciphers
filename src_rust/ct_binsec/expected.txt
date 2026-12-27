@@ -29,6 +29,9 @@
 
 whole_keygen_44    insecure  poly_uniform    rho-is-public
 whole_keygen_65    insecure  poly_uniform    rho-is-public
+# The query that decides the branch took 844 s and 843 s in earlier runs and did not finish
+# within the 900 s of the time limit in run 52080377655 ("unknown", no finding before it).
+whole_keygen_65@x86_64  insecure|unknown  poly_uniform  rho-is-public-solver-time
 whole_sign_det_44  insecure|error  poly_challenge  ctilde-is-public
 whole_sign_det_65  insecure|error  poly_challenge  ctilde-is-public
 whole_sign_det_87  insecure|error  poly_challenge  ctilde-is-public
@@ -67,6 +70,17 @@ whole_sign_rnd_87@aarch64  unknown  -  tbl-not-decoded
 mlkem_whole_keygen_512   insecure|error  poly_rej_uniform  rho-is-public
 mlkem_whole_keygen_768   insecure|error  poly_rej_uniform  rho-is-public
 mlkem_whole_keygen_1024  insecure|error  poly_rej_uniform  rho-is-public
+# aarch64: tbl (a NEON byte permutation, binsec/binsec#74; see [nc_mldsa_ct]) in the
+# vectorised loops of poly_getnoise (SamplePolyCBD) and poly_invntt_tomont cuts the path.
+mlkem_keygen_pke_512@aarch64     unknown  -  tbl-not-decoded
+mlkem_keygen_pke_768@aarch64     unknown  -  tbl-not-decoded
+mlkem_keygen_pke_1024@aarch64    unknown  -  tbl-not-decoded
+mlkem_whole_encaps_512@aarch64   unknown  -  tbl-not-decoded
+mlkem_whole_encaps_768@aarch64   unknown  -  tbl-not-decoded
+mlkem_whole_encaps_1024@aarch64  unknown  -  tbl-not-decoded
+mlkem_whole_decaps_512@aarch64   unknown  -  tbl-not-decoded
+mlkem_whole_decaps_768@aarch64   unknown  -  tbl-not-decoded
+mlkem_whole_decaps_1024@aarch64  unknown  -  tbl-not-decoded
 
 [nc_slhdsa_ct]
 #   fors_pk_from_sig  the hashing order of the FORS authentication paths follows the bits of
@@ -97,9 +111,20 @@ hqc_whole_decaps_1   insecure|error  vect_generate_random_supports1  sampler-exi
 [nc_sym_ct]
 #   the tag verdict   decryption returns accept or reject, which is public by definition; the
 #                     comparison itself is constant-time (nc_common::ct::ct_eq).
-aead_chacha20poly1305_open  insecure  aead_chacha20_poly1305_decrypt_in_place  tag-verdict-is-public
-aead_aes256gcm_open         insecure  gcm::core                                tag-verdict-is-public
+#                     For ChaCha20-Poly1305 and AES-GCM the solver did not decide the query
+#                     of that branch within the time limit (run 52080377655: one path, one
+#                     query running for 900 s, after 4,546 resp. 47,915 instructions, which
+#                     is the end of the tag computation): "unknown" is accepted as well (no
+#                     finding before the verdict). Ascon's was decided (2 s / 515 s).
+aead_chacha20poly1305_open@x86_64   insecure|unknown  aead_chacha20_poly1305_decrypt_in_place  tag-verdict-is-public
+aead_chacha20poly1305_open@aarch64  insecure|unknown  aead_chacha20_poly1305_decrypt_in_place  tag-verdict-is-public
+aead_aes256gcm_open@x86_64          insecure|unknown  gcm::core                                tag-verdict-is-public
+aead_aes256gcm_open@aarch64         insecure|unknown  gcm::core                                tag-verdict-is-public
 ascon_aead128_decrypt       insecure  ascon_aead128_decrypt_ex                 tag-verdict-is-public
 
 [nc_kex_ct]
+#   poly_rej_uniform  X-Wing's decapsulation key is a seed that is expanded into the ML-KEM-768
+#                     key pair on every call: SampleNTT on rho, as in [nc_mlkem_ct].
 xwing_decaps  insecure|error  poly_rej_uniform  rho-is-public
+# aarch64: tbl in ML-KEM's poly_getnoise, as in [nc_mlkem_ct].
+xwing_encaps@aarch64  unknown  -  tbl-not-decoded

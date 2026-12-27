@@ -42,16 +42,6 @@ mod kem {
         keygen_internal(p, seed_kem)
     }
 
-    /// `encaps_internal` (hqc_kem_encaps_internal) with the message m and the salt.
-    pub(crate) fn ct_encaps(
-        p: &Params,
-        ek: &[u8],
-        m: &[u8],
-        salt: &[u8; SALT_BYTES],
-    ) -> (Vec<u8>, Vec<u8>) {
-        encaps_internal(p, ek, m, salt)
-    }
-
     /// `pke_keygen` after `vect_sample_fixed_weight1_pair`, from the supports of y and x
     /// (`support[..omega]` and `support[omega..]`, as the sampler leaves them) and the public
     /// seed_ek. The lines repeat `pke_keygen` of kem.rs.
@@ -79,55 +69,6 @@ mod kem {
         wipe(&mut x);
         wipe(&mut y);
         ek_pke
-    }
-
-    /// `decaps` after the regeneration of the key pair, with `pke_decrypt` after its sampler:
-    /// from the support of y (as `vect_sample_fixed_weight1` leaves it), sigma and the public
-    /// ek_pke (which decaps recomputes from the seed; it is the public key). The lines repeat
-    /// `decaps` and `pke_decrypt` of kem.rs.
-    pub(crate) fn ct_decaps_after_sampler(
-        p: &Params,
-        c_kem: &[u8],
-        y_support: &[u32],
-        sigma: &[u8],
-        ek_pke: &[u8],
-    ) -> Vec<u8> {
-        let (nb, n1n2b) = (p.vec_n_bytes(), p.vec_n1n2_bytes());
-        let (n64, n1n2_64) = (p.vec_n_64(), p.vec_n1n2_64());
-        let mut c_u = vec![0u64; n64];
-        let mut c_v = vec![0u64; n1n2_64];
-        load_words(&mut c_u, &c_kem[..nb]);
-        load_words(&mut c_v, &c_kem[nb..nb + n1n2b]);
-        let salt: [u8; SALT_BYTES] = c_kem[nb + n1n2b..].try_into().expect("salt");
-
-        // pke_decrypt after vect_sample_fixed_weight1
-        let mut m_prime = vec![0u8; p.k];
-        let mut y = vec![0u64; n64];
-        let mut tmp1 = vec![0u64; n64];
-        let mut tmp2 = vec![0u64; n64];
-        vect_write_support_to_vector(p, &mut y, y_support, p.omega);
-        vect_mul(p, &mut tmp1, &y, &c_u);
-        vect_truncate(p, &mut tmp1);
-        tmp2[..n1n2_64].copy_from_slice(&c_v[..n1n2_64]);
-        vect_add_assign(&mut tmp2, &tmp1, n1n2_64);
-        code_decode(p, &mut m_prime, &tmp2);
-
-        // the rest of decaps
-        let hash_ek_pke = hash_h(ek_pke);
-        let k_theta_prime = hash_g(&hash_ek_pke, &m_prime, &salt);
-        let (u_prime, v_prime) =
-            pke_encrypt(p, ek_pke, &m_prime, &k_theta_prime[SHARED_SECRET_BYTES..]);
-        let k_bar = hash_j(p, &hash_ek_pke, sigma, &c_kem[..nb + n1n2b], &salt);
-        let c_prime = c_kem_to_string(p, &u_prime, &v_prime, &salt);
-        let mut result = vect_compare(&c_kem[..nb], &c_prime[..nb]);
-        result |= vect_compare(&c_kem[nb..nb + n1n2b], &c_prime[nb..nb + n1n2b]);
-        result |= vect_compare(&salt, &c_prime[nb + n1n2b..]);
-        let result = nc_common::ct::value_barrier_u8(result.wrapping_sub(1));
-        let mut k_prime = vec![0u8; SHARED_SECRET_BYTES];
-        for i in 0..SHARED_SECRET_BYTES {
-            k_prime[i] = (k_theta_prime[i] & result) ^ (k_bar[i] & !result);
-        }
-        k_prime
     }
 }
 
