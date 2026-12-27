@@ -22,6 +22,11 @@ use core::hint::black_box;
 
 const N: usize = 16;
 
+/// The public value that `slhdsa_wots_sign_*` and `slhdsa_ht_sign_*` sign: fixed. A symbolic
+/// public value would make every chain length a public branch with 16 outcomes, and BINSEC
+/// would explore up to 16^35 paths (first run: time limit after 900 s with paths left).
+const PUBLIC_MSG: [u8; N] = [0x3c; N];
+
 /// A WOTS+ key-pair address of the bottom layer: layer 0, tree 5, key pair 3 (public; any
 /// fixed value, the address only enters the hash inputs).
 fn wots_adrs() -> Adrs {
@@ -32,11 +37,12 @@ fn wots_adrs() -> Adrs {
     adrs
 }
 
-/// wots_sign of a public n-byte value (SK.seed secret, PK.seed public). Expected: SECURE.
+/// wots_sign of a public n-byte value (SK.seed secret, PK.seed public, the value
+/// [`PUBLIC_MSG`]). Expected: SECURE.
 fn wots_sign_public(p: &Params) {
     let sk_seed: [u8; N] = PrivateRng.bytes();
     let pk_seed: [u8; N] = PublicRng.bytes();
-    let m: [u8; N] = PublicRng.bytes();
+    let m = PUBLIC_MSG;
     let ctx = Ctx::new(p, &sk_seed, &[], &pk_seed, &[]);
     let mut adrs = wots_adrs();
     let mut sig = vec![0u8; p.len() * N];
@@ -76,14 +82,14 @@ fn fors_public_md(p: &Params) {
     black_box((&sig, &pk));
 }
 
-/// ht_sign of a public value (the FORS public key) at a public, fixed index (SK.seed secret,
-/// PK.seed public). Layer 0 runs with public chain lengths; the root of layer 0, which the
+/// ht_sign of a public value (the FORS public key; [`PUBLIC_MSG`]) at a public, fixed index
+/// (SK.seed secret, PK.seed public). Layer 0 runs with public chain lengths; the root of layer 0, which the
 /// library treats as public, is the value that layer 1 signs. Expected first finding: the
 /// loop bound of `chain` in layer 1 (the analysis stops there).
 fn ht_sign(p: &Params) {
     let sk_seed: [u8; N] = PrivateRng.bytes();
     let pk_seed: [u8; N] = PublicRng.bytes();
-    let m: [u8; N] = PublicRng.bytes();
+    let m = PUBLIC_MSG;
     let ctx = Ctx::new(p, &sk_seed, &[], &pk_seed, &[]);
     let mut sig = vec![0u8; p.d as usize * p.xmss_bytes()];
     ct_ht_sign(&ctx, &m, 5, 3, &mut sig);
