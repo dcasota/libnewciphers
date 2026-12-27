@@ -7,8 +7,34 @@ The full list of commits is on the release page of each version.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-27
+
+The pull request each entry comes from is named at its end. Security-relevant: a
+constant-time fix of the Rust ML-DSA port (PR #40) and outputs that were not wiped on
+error paths of the HPKE C functions (PR #31) and of the ML-DSA C key-pair functions
+(PR #32); see "Fixed".
+
 ### Added
 
+- **OpenSSL provider: ML-DSA external mu and CMS KEMRecipientInfo with ML-KEM keys**, with
+  OpenSSL's parameter names and semantics. The signature parameter `mu` (ML-DSA only, as in
+  OpenSSL 3.5 and later) signs and verifies a 64-byte mu computed elsewhere (FIPS 204
+  Algorithm 7 line 6); the result is an ordinary ML-DSA signature of the message. ML-KEM keys
+  report `ri-type` (KEMRecipientInfo) and `kemri-kdf-alg` (HKDF-SHA256), as OpenSSL 3.6 and
+  later's own ML-KEM, so CMS encrypts to and decrypts with them (module built for OpenSSL 3.6
+  or later). The signature operations also offer `EVP_PKEY_sign_message_init()` /
+  `EVP_PKEY_verify_message_init()` (OpenSSL 3.4 and later), through which OpenSSL documents
+  external mu. Tested against OpenSSL's own ML-DSA and ML-KEM in both directions
+  (`integrations/openssl-provider/README.md`, "Use" and "CMS"). (PR #34)
+- **RFC 9180 conformance matrix of HPKE, `docs/conformance/hpke.md`.** Every normative
+  statement of RFC 9180 sections 4 to 10 (105 candidates: BCP 14 keywords, stated input
+  limits, the pseudocode that raises) is either a row with the enforcing code and the tests in
+  C, Rust and Python and a verdict (45 rows: 30 conformant, 5 deviations recorded, 10 caller
+  duties documented) or a row that says why it asks nothing of the library (60). No MUST of
+  RFC 9180 is violated; the five findings of the first audit are resolved (see "Changed").
+  Built with the new project skill `spec-conformance-audit`
+  (`.claude/skills/spec-conformance-audit/`); `tools/ci/check-tree.sh` checks the matrix
+  (check 5): it fails when a line it cites changes. (PR #28)
 - **ML-DSA: tests of the signing mask and of the stack use**, in C, Rust and Python, after
   RustCrypto/signatures pull request 1567 and `ml-dsa/tests/stack.rs`. The mask tests
   (`tests/test_mldsa_mask.c`, `src_rust/nc_mldsa/tests/mask.rs`,
@@ -22,75 +48,6 @@ The full list of commits is on the release page of each version.
   `src_rust/nc_mldsa/tests/stack.rs`) run key generation, signing and verification on a thread
   with a small, fixed stack, chosen from measured peaks, in optimised and unoptimised builds;
   CI prints the measured peaks (`docs/CI.md`). No library code changed. (PR #38)
-
-- Development: binary-level constant-time verification of the Rust ML-DSA port with BINSEC
-  (through cargo-checkct), in the new workflow `ct-binsec.yml` on x86-64 and aarch64 Linux.
-  The drivers (`src_rust/ct_binsec/`, a separate workspace that is not built with the
-  library crates) analyse key generation from the seed, deterministic signing and signing
-  with `rnd` through the public API, the parts of both behind the library's deliberate
-  declassifications, and verification as a control. Results and their limits:
-  `docs/CT_EVIDENCE.md`, section 14. Its first finding, a branch on a secret coefficient in
-  the Rust `decompose` of ML-DSA-44, was fixed in PR #40. Not a required check; no change to
-  the library. (PR #37)
-
-- **OpenSSL provider: ML-DSA external mu and CMS KEMRecipientInfo with ML-KEM keys**, with
-  OpenSSL's parameter names and semantics. The signature parameter `mu` (ML-DSA only, as in
-  OpenSSL 3.5 and later) signs and verifies a 64-byte mu computed elsewhere (FIPS 204
-  Algorithm 7 line 6); the result is an ordinary ML-DSA signature of the message. ML-KEM keys
-  report `ri-type` (KEMRecipientInfo) and `kemri-kdf-alg` (HKDF-SHA256), as OpenSSL 3.6 and
-  later's own ML-KEM, so CMS encrypts to and decrypts with them (module built for OpenSSL 3.6
-  or later). The signature operations also offer `EVP_PKEY_sign_message_init()` /
-  `EVP_PKEY_verify_message_init()` (OpenSSL 3.4 and later), through which OpenSSL documents
-  external mu. Tested against OpenSSL's own ML-DSA and ML-KEM in both directions
-  (`integrations/openssl-provider/README.md`, "Use" and "CMS"). (PR #34)
-
-- Development: the Claude Code project skill `integration-hardening`
-  (`.claude/skills/integration-hardening/`) and the workflow `integration-hardening.yml` for
-  the OpenSSL provider. Reading parts: a shared-state audit of the provider sources (writes
-  to a reference-counted key that an entry point can reach after the key is shared, with the
-  chain to the write and the readers), proposals of life-cycle and concurrent mutator tests,
-  and a comparison of the parameters and TLS capabilities the provider offers with OpenSSL's
-  own implementation of the same algorithms. Run parts, on GitHub: the provider and its tests
-  against OpenSSL 3.0.22, 3.2.6, 3.4.8, 3.5.10, 3.6.5, 4.0.4 and 4.1.1 with GCC and clang, and
-  under ThreadSanitizer and AddressSanitizer + UndefinedBehaviorSanitizer against OpenSSL
-  3.5.10 and 4.1.1 built with the same sanitizer. Weekly, by hand and on pull requests that
-  change the provider; not a required check (`docs/CI.md`). Run against the provider sources
-  before keys became immutable, it reports the defects fixed then (immutable keys, DTLS 1.3,
-  `security-category`). No library or provider code changed. `tools/ci/build-openssl.sh`
-  takes optional Configure options for the instrumented builds. (PR #27)
-- **RFC 9180 conformance matrix of HPKE, `docs/conformance/hpke.md`.** Every normative
-  statement of RFC 9180 sections 4 to 10 (105 candidates: BCP 14 keywords, stated input
-  limits, the pseudocode that raises) is either a row with the enforcing code and the tests in
-  C, Rust and Python and a verdict (45 rows: 30 conformant, 5 deviations recorded, 10 caller
-  duties documented) or a row that says why it asks nothing of the library (60). No MUST of
-  RFC 9180 is violated; the five findings of the first audit are resolved (see "Changed").
-  Built with the new project skill `spec-conformance-audit`
-  (`.claude/skills/spec-conformance-audit/`); `tools/ci/check-tree.sh` checks the matrix
-  (check 5): it fails when a line it cites changes. (PR #28)
-- Development tooling, no change to the library: the Claude Code project skill
-  `api-misuse-and-parity` (`.claude/skills/api-misuse-and-parity/`). It maps the public API of
-  C, Rust and Python onto each other (from the export list and `_spec.py` that
-  `gen_bindings.py` writes), generates misuse cases from the limits the headers and READMEs
-  state (lengths, NULL and empty inputs, aliasing, reuse, error codes, zeroisation on error),
-  runs them in all three languages, compares the results and holds them against the
-  conformance matrix `docs/conformance/<module>.md`. Recipes for HPKE and ML-DSA. New check 6
-  of `tools/ci/check-tree.sh`: every exported C function has a Rust and a Python counterpart,
-  or the name map records why not. (PR #30)
-- Review tooling (no library change): the project skill `upstream-drift-review`
-  (`.claude/skills/upstream-drift-review/`) records every vendored upstream, the vector sources
-  and the Internet-Drafts with their exact pins (`reference/upstreams.yml`), verifies them on
-  the upstream hosts, and collects the upstream commits since the last review for triage; the
-  review state is kept in `docs/reviews/upstream-drift/ledger.md`, seeded with the 42 items of
-  the review of OpenSSL's commits of 2024-12-20 to 2026-12-18. `tools/ci/check-tree.sh` (check
-  7) now fails when a pin in `upstreams.yml` and the README it cites disagree, or a vendored
-  directory has no pin. First runs (`docs/reviews/upstream-drift/2026-12-22.md`): OpenSSL
-  `master` up to 2026-12-22, mlkem-native and mldsa-native since v2.1.0, faest-ref since
-  v3.1.0 and the-sqisign since the pin contain no fix that applies to the code built here;
-  mqom-v3 since v3.0.0 has three (a fail-open error macro reachable on an allocation failure,
-  a constant-time expression, stack wipes of secret seeds), proposed as local patches and since
-  ported (the MQOM entry of 0.1.1). `src/qruov/README.md` now names the pqov commit of
-  `portable/aes128_4r_ffs.*` (established by content) and the upstream UTC date of the QR-UOV
-  commit. (PR #29)
 - Tests: the Python Wycheproof test of ML-KEM checks the reason of each rejection (C error
   code with the native backend, else the message), as the C and Rust tests do. (PR #29)
 
@@ -135,12 +92,62 @@ The full list of commits is on the release page of each version.
   `out`. All three now zero the output; `ct` is left alone only when it is NULL or
   `ptlen + 16` does not fit a `size_t`. Rust and Python return their outputs and were not
   affected. Found by the api-misuse-and-parity audit. (PR #31)
-
-- ML-DSA: `nc_mldsa_<ps>_keypair_internal` with a NULL seed `xi`, and `keypair` /
+- **ML-DSA (C): the key-pair functions left an output unzeroed on a NULL argument.**
+  `nc_mldsa_<ps>_keypair_internal` with a NULL seed `xi`, and `keypair` /
   `keypair_internal` with only one of `pk`, `sk` NULL, returned an error without zeroing the
   output buffer that was given. They now zero it, as the header states for every failure
   ("keypair zeroizes pk and sk"); all three parameter sets. The Rust and Python APIs cannot
   express these calls (no NULL, no caller buffers) and are unchanged. (PR #32)
+
+### Development (no change to the library's behaviour)
+
+- Binary-level constant-time verification of the Rust ML-DSA port with BINSEC
+  (through cargo-checkct), in the new workflow `ct-binsec.yml` on x86-64 and aarch64 Linux.
+  The drivers (`src_rust/ct_binsec/`, a separate workspace that is not built with the
+  library crates) analyse key generation from the seed, deterministic signing and signing
+  with `rnd` through the public API, the parts of both behind the library's deliberate
+  declassifications, and verification as a control. Results and their limits:
+  `docs/CT_EVIDENCE.md`, section 14. Its first finding, a branch on a secret coefficient in
+  the Rust `decompose` of ML-DSA-44, was fixed in PR #40. Not a required check; no change to
+  the library. (PR #37)
+- The Claude Code project skill `integration-hardening`
+  (`.claude/skills/integration-hardening/`) and the workflow `integration-hardening.yml` for
+  the OpenSSL provider. Reading parts: a shared-state audit of the provider sources (writes
+  to a reference-counted key that an entry point can reach after the key is shared, with the
+  chain to the write and the readers), proposals of life-cycle and concurrent mutator tests,
+  and a comparison of the parameters and TLS capabilities the provider offers with OpenSSL's
+  own implementation of the same algorithms. Run parts, on GitHub: the provider and its tests
+  against OpenSSL 3.0.22, 3.2.6, 3.4.8, 3.5.10, 3.6.5, 4.0.4 and 4.1.1 with GCC and clang, and
+  under ThreadSanitizer and AddressSanitizer + UndefinedBehaviorSanitizer against OpenSSL
+  3.5.10 and 4.1.1 built with the same sanitizer. Weekly, by hand and on pull requests that
+  change the provider; not a required check (`docs/CI.md`). Run against the provider sources
+  before keys became immutable, it reports the defects fixed then (immutable keys, DTLS 1.3,
+  `security-category`). No library or provider code changed. `tools/ci/build-openssl.sh`
+  takes optional Configure options for the instrumented builds. (PR #27)
+- The Claude Code project skill
+  `api-misuse-and-parity` (`.claude/skills/api-misuse-and-parity/`). It maps the public API of
+  C, Rust and Python onto each other (from the export list and `_spec.py` that
+  `gen_bindings.py` writes), generates misuse cases from the limits the headers and READMEs
+  state (lengths, NULL and empty inputs, aliasing, reuse, error codes, zeroisation on error),
+  runs them in all three languages, compares the results and holds them against the
+  conformance matrix `docs/conformance/<module>.md`. Recipes for HPKE and ML-DSA. New check 6
+  of `tools/ci/check-tree.sh`: every exported C function has a Rust and a Python counterpart,
+  or the name map records why not. (PR #30)
+- The project skill `upstream-drift-review`
+  (`.claude/skills/upstream-drift-review/`) records every vendored upstream, the vector sources
+  and the Internet-Drafts with their exact pins (`reference/upstreams.yml`), verifies them on
+  the upstream hosts, and collects the upstream commits since the last review for triage; the
+  review state is kept in `docs/reviews/upstream-drift/ledger.md`, seeded with the 42 items of
+  the review of OpenSSL's commits of 2024-12-20 to 2026-12-18. `tools/ci/check-tree.sh` (check
+  7) now fails when a pin in `upstreams.yml` and the README it cites disagree, or a vendored
+  directory has no pin. First runs (`docs/reviews/upstream-drift/2026-12-22.md`): OpenSSL
+  `master` up to 2026-12-22, mlkem-native and mldsa-native since v2.1.0, faest-ref since
+  v3.1.0 and the-sqisign since the pin contain no fix that applies to the code built here;
+  mqom-v3 since v3.0.0 has three (a fail-open error macro reachable on an allocation failure,
+  a constant-time expression, stack wipes of secret seeds), proposed as local patches and since
+  ported (the MQOM entry of 0.1.1). `src/qruov/README.md` now names the pqov commit of
+  `portable/aes128_4r_ffs.*` (established by content) and the upstream UTC date of the QR-UOV
+  commit. (PR #29)
 
 ## [0.1.1] - 2026-12-22
 
@@ -449,6 +456,7 @@ The pull request each entry comes from is named at its end.
 The first pre-release. What it contains, what is verified and what is not is described in
 `README.md` and `LIMITATIONS.md` of the tag `v0.1.0`.
 
-[Unreleased]: https://github.com/dcasota/libnewciphers/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/dcasota/libnewciphers/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/dcasota/libnewciphers/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/dcasota/libnewciphers/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/dcasota/libnewciphers/releases/tag/v0.1.0

@@ -708,10 +708,13 @@ crates run every official vector.
 
 #### Security statement
 
-- **Timing was not measured.** Every crate is built with `#![forbid(unsafe_code)]` and keeps
-  the constant-time structure of the C code (no branches or table indices that depend on
-  secrets, masks instead of `if`, the same markings), but the port has **not** been checked
-  with Valgrind or dudect: what the compiler makes of it is unknown.
+- **Timing was not measured, except for ML-DSA.** Every crate is built with
+  `#![forbid(unsafe_code)]` and keeps the constant-time structure of the C code (no branches
+  or table indices that depend on secrets, masks instead of `if`, the same markings), but the
+  port has **not** been checked with Valgrind or dudect: what the compiler makes of it is
+  unknown. The exception is `nc_mldsa`, whose machine code BINSEC analyses on x86-64 and
+  aarch64 Linux (`docs/CT_EVIDENCE.md`, section 14); its first finding, a branch on a secret
+  in `decompose`, is fixed.
 - **Wiping is best-effort.** Safe Rust has no volatile writes, so wiping relies on
   `std::hint::black_box`. Keys and shared secrets returned as `Vec` or array are the caller's
   to wipe.
@@ -1091,7 +1094,7 @@ answers and then runs round-trip and tamper tests.
 
 | Scheme | Checked against |
 |---|---|
-| ML-KEM, ML-DSA | NIST ACVP vectors; Project Wycheproof (1725 tests for ML-KEM, 1138 for ML-DSA: key generation from the seed, encapsulation and decapsulation, signing and verification, invalid keys, ciphertexts and signatures, context strings; see `tests/kat/mlkem/README.md` and `tests/kat/mldsa/README.md` for what each language runs) |
+| ML-KEM, ML-DSA | NIST ACVP vectors; Project Wycheproof (1725 tests for ML-KEM, 1138 for ML-DSA: key generation from the seed, encapsulation and decapsulation, signing and verification, invalid keys, ciphertexts and signatures, context strings; see `tests/kat/mlkem/README.md` and `tests/kat/mldsa/README.md` for what each language runs). ML-DSA also: the signing masks recovered from signatures are checked for reuse and for the low-entropy patterns of two known bug classes (C, Rust, Python), and key generation, signing and verification run on a small fixed stack (C, Rust) |
 | SLH-DSA | NIST ACVP vectors |
 | HQC, FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH, SQIsign | Official known-answer tests of the submissions, reproduced with the NIST CTR_DRBG |
 | Ascon | Official ascon-c vectors; Project Wycheproof (252 Ascon-AEAD128 tests); NIST ACVP sample sets (the 17 of 420 tests with whole-byte lengths; the others give lengths in bits and are counted as not applicable; `tests/kat/ascon/README.md`) |
@@ -1163,6 +1166,7 @@ check it. The full results are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 | **Marking audit** | Records every value that the code marks as public, checks that it really appears in the public output, and tests rejection decisions for key dependence | `tests/ct/ct_audit.c` |
 | **Review** | Written justification for every marking. 104 sites were checked by independent reviewers; 8 values added since then carry a written argument and the mechanical checks only; the 16 sites of the eight new libraries carry a written argument and the Valgrind check in normal mode only | `docs/CT_DECLASSIFICATIONS.md`, `docs/ct_review/` |
 | **dudect** | Measures real running times with fixed and random secrets and compares them statistically | `tests/ct/dudect.c` |
+| **BINSEC** (Rust ML-DSA only) | Symbolic analysis of the machine code of the Rust ML-DSA port: shows, for all secret values and for the analysed entry points and binary, that no branch or memory address depends on them, or reports where one does (x86-64 and aarch64 Linux; not a required check) | `src_rust/ct_binsec/`, `.github/workflows/ct-binsec.yml` |
 
 Run the Valgrind check on Linux:
 
