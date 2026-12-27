@@ -3,8 +3,14 @@
 //!
 //! Functions that see secret coefficients are branch-free and division-free. The exceptions
 //! are the samplers whose rejection pattern is public by design (see the comments there).
+//!
+//! Sign masks of secret values (`x >> 31`, all ones or zero) pass through [`mask`], a value
+//! barrier, before they select anything. Without it the compiler may recognise
+//! `x ^= m & x` or `x += m & q` as a selection and emit a compare and a conditional jump:
+//! rustc 1.100.1 did so for Decompose of ML-DSA-44 wherever that loop was not vectorised
+//! (found by BINSEC, docs/CT_EVIDENCE.md section 14).
 
-use nc_common::ct::wipe;
+use nc_common::ct::{value_barrier_u32, wipe};
 use nc_common::keccak::{Shake128, Shake256};
 
 pub(crate) const N: usize = 256;
@@ -55,6 +61,15 @@ fn reduce32(a: i32) -> i32 {
     a - t * Q
 }
 
+/// The sign mask of `x` (`-1` if `x < 0`, else `0`), through a value barrier, so that the
+/// optimiser cannot use what it knows about the mask to turn the selection that follows into a
+/// branch. The barrier is `std::hint::black_box` (via `nc_common::ct::value_barrier_u32`),
+/// which is best effort, not a guarantee; the BINSEC job (`ct-binsec`) checks the result.
+#[inline(always)]
+pub(crate) fn mask(x: i32) -> i32 {
+    value_barrier_u32((x >> 31) as u32) as i32
+}
+
 pub(crate) fn poly_reduce(a: &mut Poly) {
     for c in a.iter_mut() {
         *c = reduce32(*c);
@@ -64,7 +79,7 @@ pub(crate) fn poly_reduce(a: &mut Poly) {
 /// Adds `q` to negative coefficients (branch-free).
 pub(crate) fn poly_caddq(a: &mut Poly) {
     for c in a.iter_mut() {
-        *c += (*c >> 31) & Q;
+        *c += mask(*c) & Q;
     }
 }
 
@@ -167,10 +182,11 @@ pub(crate) fn decompose(a: i32, gamma2: i32) -> (i32, i32) {
         a1 &= 15;
     } else {
         a1 = (a1 * 11275 + (1 << 23)) >> 24;
-        a1 ^= ((43 - a1) >> 31) & a1;
+        // a1 = 0 if a1 > 43 (the wrap from 44 to 0)
+        a1 ^= mask(43 - a1) & a1;
     }
     let mut a0 = a - a1 * 2 * gamma2;
-    a0 -= (((Q - 1) / 2 - a0) >> 31) & Q;
+    a0 -= mask((Q - 1) / 2 - a0) & Q;
     (a1, a0)
 }
 
@@ -205,8 +221,7 @@ pub(crate) fn poly_chknorm(a: &Poly, bound: i32) -> u32 {
     let mut acc = 0i32;
     for &c in a.iter() {
         // absolute value without branching (c is a centered representative)
-        let t = c >> 31;
-        let t = c - (t & (2 * c));
+        let t = c - (mask(c) & (2 * c));
         acc |= (bound - 1 - t) >> 31;
     }
     (acc as u32) & 1
@@ -345,5 +360,62 @@ pub(crate) fn poly_challenge(c: &mut Poly, seed: &[u8], tau: usize) {
 pub(crate) fn wipe_vec(v: &mut [Poly]) {
     for p in v.iter_mut() {
         wipe(p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Decompose as FIPS 204 Algorithm 36 writes it (with division and branches).
+    fn decompose_ref(a: i32, gamma2: i32) -> (i32, i32) {
+        let g2 = 2 * gamma2;
+        let mut a0 = a % g2;
+        if a0 > gamma2 {
+            a0 -= g2;
+        }
+        if a - a0 == Q - 1 {
+            (0, a0 - 1)
+        } else {
+            ((a - a0) / g2, a0)
+        }
+    }
+
+    #[test]
+    fn mask_is_the_sign_mask() {
+        for x in [i32::MIN, -Q, -2, -1, 0, 1, 43, Q, i32::MAX] {
+            assert_eq!(mask(x), x >> 31, "x = {x}");
+        }
+    }
+
+    /// Every coefficient in [0, q), for both values of gamma2.
+    #[test]
+    fn decompose_matches_fips204_for_every_coefficient() {
+        for gamma2 in [(Q - 1) / 88, (Q - 1) / 32] {
+            for a in 0..Q {
+                assert_eq!(
+                    decompose(a, gamma2),
+                    decompose_ref(a, gamma2),
+                    "a = {a}, gamma2 = {gamma2}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn caddq_and_chknorm_match_their_definitions() {
+        let mut a = ZERO;
+        for (i, c) in a.iter_mut().enumerate() {
+            *c = (i as i32 - 128) * 65_537;
+        }
+        let mut b = a;
+        poly_caddq(&mut b);
+        for (x, y) in a.iter().zip(b.iter()) {
+            assert_eq!(*y, if *x < 0 { *x + Q } else { *x });
+        }
+        let max = a.iter().map(|c| c.abs()).max().unwrap();
+        assert_eq!(poly_chknorm(&a, max + 1), 0);
+        assert_eq!(poly_chknorm(&a, max), 1);
+        assert_eq!(poly_chknorm(&ZERO, 1), 0);
     }
 }
