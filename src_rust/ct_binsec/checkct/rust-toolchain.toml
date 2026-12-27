@@ -1,0 +1,7 @@
+# The toolchain of the BINSEC drivers: the stable release that ci.yml tests the port with.
+# cargo-checkct builds the drivers with the toolchain of this file. The musl targets give a
+# statically linked executable with absolute addresses, which BINSEC loads as it is.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]

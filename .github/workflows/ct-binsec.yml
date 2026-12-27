@@ -1,0 +1,283 @@
+# Binary-level constant-time verification of the Rust port with BINSEC (cargo-checkct).
+#
+# BINSEC (CEA List) analyses the compiled machine code of the drivers in
+# src_rust/ct_binsec/checkct/ by relational symbolic execution: for every entry point it
+# explores all paths and asks a solver whether a branch condition, a memory address or the
+# operand of a division can differ between two executions that have the same public inputs
+# and different secret inputs. SECURE means: for no value of the secrets and of the public
+# inputs (as the driver bounds them), on x86-64 resp. aarch64 machine code of this commit.
+# cargo-checkct (Ledger Donjon) builds the drivers, writes the BINSEC scripts and collects
+# the verdicts; src_rust/ct_binsec/binsec_results.py compares them with
+# src_rust/ct_binsec/expected.txt.
+# What is proven and what is not: docs/CT_EVIDENCE.md, section 14; the job: docs/CI.md.
+#
+# The job FAILS when an entry point does not have its expected result: a finding where none
+# is expected, a first finding outside the expected function, an entry point that BINSEC
+# cannot decide (unknown: time limit, unsupported instruction) or an error.
+#
+# Not a required status check, and not part of "PR CI result" (ci.yml): the first run on a
+# runner image builds OCaml, BINSEC and Bitwuzla (about 30 to 40 minutes; cached after that),
+# and an analysis can end "unknown" when a new compiler emits an instruction BINSEC does not
+# decode, which is information for a person, not a reason to block a merge.
+#
+# Triggers: pull requests that change the Rust port (the drivers and the checker are part
+# of src_rust/ct_binsec/) or this file, and "Run workflow" by hand. The event runs with a
+# read-only token and without secrets, also for a pull request from a fork; this workflow
+# uses neither.
+#
+# Pins (every tool is fixed by version and, where one exists, by commit or checksum):
+# - actions: full commit id with the release in a comment (tools/ci/check-tree.sh, check 3);
+# - opam packages: the opam-repository at OPAM_REPOSITORY_COMMIT (every package version and
+#   the checksum of every source archive are in that tree; opam refuses an archive whose
+#   checksum differs, also one from the opam.ocaml.org cache), with the versions below for
+#   the packages named;
+# - cargo-checkct: the commit CARGO_CHECKCT_COMMIT (checked after the fetch), built with its
+#   own Cargo.lock (--locked);
+# - Rust: RUST_TOOLCHAIN, which must be the channel of src_rust/ct_binsec/checkct/rust-toolchain.toml;
+#   rustup checks the SHA-256 of every component against the release manifest.
+# - opam: the release binary by SHA-256 (OPAM_VERSION).
+# Not pinned: the runner image (GCC, binutils, the system libraries GMP and MPFR from the
+# Ubuntu archive). The job prints their versions.
+name: ct-binsec
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "src_rust/**"
+      - ".github/workflows/ct-binsec.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ct-binsec-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # opam itself: the release binary, checked against the SHA-256 that GitHub publishes for
+  # the release asset (ocaml/opam, release 2.6.1). Ubuntu 24.04's opam is 2.1.5, which
+  # opam-repository warns about (security fixes in 2.5.2).
+  OPAM_VERSION: 2.6.1
+  OPAM_SHA256_X64: b533d393a6967150d6ef41cb3d71e147e93ecbabeb59e921aa412c0ae79ebe3d
+  OPAM_SHA256_ARM64: 8b24ef2f3f44a31763f54878454fb52afa1f2db7e00abed58b8d4e7ee7e290a6
+  # ocaml/opam-repository, master on 2026-12-26.
+  OPAM_REPOSITORY_COMMIT: c3aacf3337902a4739fecb71607e5e7a524aca1d
+  OCAML_VERSION: 5.4.1
+  # binsec 0.11.3 is upstream commit 9749bd8aed7ee0a27959158b1e53e8789cb0e5ab (x-commit-hash of
+  # its opam file); unisim_archisec decodes Arm and AArch64 for it; bitwuzla-cxx is the solver.
+  BINSEC_VERSION: 0.11.3
+  UNISIM_ARCHISEC_VERSION: 0.0.14
+  BITWUZLA_CXX_VERSION: 0.9.1
+  # Ledger-Donjon/cargo-checkct, main on 2026-12-18 (version 0.1.0; the project has no tags).
+  CARGO_CHECKCT_COMMIT: 07b8c87a650aaa132278ec3d78f5738177719233
+  RUST_TOOLCHAIN: 1.100.1
+  # Per entry point, in seconds. The checks: secret-dependent branches, memory addresses, and
+  # dividends and divisors of division instructions (KyberSlash). Not "multiplication":
+  # it flags every multiplication with a secret operand.
+  CHECKCT_TIMEOUT: "900"
+  CHECKCT_CHECKS: control-flow,memory-access,dividend,divisor
+  # BINSEC analyses at a time, and the memory they may use together. With 4 and then 2
+  # analyses at a time and no limit, the x86-64 runner was shut down in the middle of the
+  # analysis three times (runs 52013448416 and 52020076119; GitHub: "lost communication",
+  # "received a shutdown signal"), most likely because BINSEC took the memory of the runner
+  # process. The limit (a cgroup of systemd) ends an analysis that needs more with an
+  # "error" (killed; OOMPolicy=continue keeps cargo-checkct and the other analyses going)
+  # instead, and the runner keeps its memory. Run 52024854399: binsec killed at 12 GiB.
+  CHECKCT_JOBS: "1"
+  CHECKCT_MEMORY_MAX: 12G
+  CARGO_TERM_COLOR: never
+
+jobs:
+  binsec:
+    name: BINSEC (cargo-checkct) / nc_mldsa, ${{ matrix.platform }}, opt-level ${{ matrix.opt }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x86_64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl, opt: "3" }
+          - { platform: linux-x86_64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl, opt: "1" }
+          - { platform: linux-x86_64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl, opt: "s" }
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Replaces build.target of src_rust/ct_binsec/checkct/.cargo/config.toml.
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.opt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Machine
+        id: machine
+        run: |
+          echo "runner image: ${ImageOS:-?} ${ImageVersion:-?}"
+          uname -a
+          sed -n 's/^PRETTY_NAME=//p' /etc/os-release
+          nproc
+          free -m
+          gcc --version | head -n 1
+          addr2line --version | head -n 1
+          echo "image=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "OPAMROOT=$HOME/.nc-binsec-opam" >> "$GITHUB_ENV"
+
+      - name: Install the pinned opam
+        run: |
+          case "$RUNNER_ARCH" in
+            X64) arch=x86_64; sha="$OPAM_SHA256_X64" ;;
+            ARM64) arch=arm64; sha="$OPAM_SHA256_ARM64" ;;
+            *) echo "::error::no opam binary pinned for $RUNNER_ARCH"; exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/opam-bin"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/opam-bin/opam" \
+            "https://github.com/ocaml/opam/releases/download/$OPAM_VERSION/opam-$OPAM_VERSION-$arch-linux"
+          echo "$sha  $RUNNER_TEMP/opam-bin/opam" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/opam-bin/opam"
+          echo "$RUNNER_TEMP/opam-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/opam-bin/opam" --version
+
+      # The opam root with OCaml, BINSEC and Bitwuzla. The key holds every pin; a cache is
+      # written only by a run of this repository and read back only by runs of the same
+      # branch or of branches based on it.
+      - name: Cache of the pinned BINSEC
+        id: opam-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nc-binsec-opam
+          key: nc-binsec-${{ runner.os }}-${{ runner.arch }}-${{ steps.machine.outputs.image }}-opam-${{ env.OPAM_VERSION }}-${{ env.OPAM_REPOSITORY_COMMIT }}-ocaml-${{ env.OCAML_VERSION }}-binsec-${{ env.BINSEC_VERSION }}-unisim-${{ env.UNISIM_ARCHISEC_VERSION }}-bitwuzla-${{ env.BITWUZLA_CXX_VERSION }}
+
+      - name: Install the pinned BINSEC
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        env:
+          OPAMYES: "1"
+          # opam may install the system packages a package declares (conf-gmp and the like).
+          OPAMCONFIRMLEVEL: unsafe-yes
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libgmp-dev libmpfr-dev
+          opam --version
+          repo="$RUNNER_TEMP/opam-repository"
+          mkdir -p "$repo"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/opam-repository.tar.gz" \
+            "https://github.com/ocaml/opam-repository/archive/${OPAM_REPOSITORY_COMMIT}.tar.gz"
+          tar -xzf "$RUNNER_TEMP/opam-repository.tar.gz" -C "$repo" --strip-components=1
+          test -f "$repo/packages/binsec/binsec.$BINSEC_VERSION/opam"
+          # Source archives come from the content-addressed cache of opam.ocaml.org first, as
+          # with the default repository (whose served copy adds this line), then from the URL
+          # of the opam file; either way opam checks the checksum of the opam file. Without the
+          # cache, archives that their host regenerates (GitLab archives: menhir) fail the check.
+          printf 'archive-mirrors: "https://opam.ocaml.org/cache"\n' >> "$repo/repo"
+          cat "$repo/repo"
+          opam init --bare --disable-sandboxing -n default "$repo"
+          opam switch create nc-binsec "ocaml-base-compiler.$OCAML_VERSION"
+          opam install --switch=nc-binsec \
+            "binsec.$BINSEC_VERSION" \
+            "unisim_archisec.$UNISIM_ARCHISEC_VERSION" \
+            "bitwuzla-cxx.$BITWUZLA_CXX_VERSION"
+          opam clean -a -c -s --logs
+
+      # Right after the installation, so that a failing analysis does not lose it.
+      - name: Save the BINSEC cache
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nc-binsec-opam
+          key: ${{ steps.opam-cache.outputs.cache-primary-key }}
+
+      - name: Versions of BINSEC and its plug-ins
+        run: |
+          echo "$OPAMROOT/nc-binsec/bin" >> "$GITHUB_PATH"
+          export PATH="$OPAMROOT/nc-binsec/bin:$PATH"
+          binsec -version
+          binsec -version | grep -q "^Binsec version $BINSEC_VERSION"
+          opam list --switch=nc-binsec --columns=name,version binsec unisim_archisec bitwuzla-cxx ocaml
+
+      - name: Install the pinned Rust toolchain of the drivers
+        working-directory: src_rust/ct_binsec/checkct
+        run: |
+          grep -q "^channel = \"$RUST_TOOLCHAIN\"\$" rust-toolchain.toml
+          rustup --version
+          rustup toolchain install
+          rustc -vV
+          rustup target list --installed
+
+      - name: Install the pinned cargo-checkct
+        run: |
+          src="$RUNNER_TEMP/cargo-checkct-src"
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 https://github.com/Ledger-Donjon/cargo-checkct "$CARGO_CHECKCT_COMMIT"
+          git -C "$src" checkout -q FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = "$CARGO_CHECKCT_COMMIT"
+          cargo +"$RUST_TOOLCHAIN" install --locked --path "$src" --root "$RUNNER_TEMP/cargo-checkct"
+          echo "$RUNNER_TEMP/cargo-checkct/bin" >> "$GITHUB_PATH"
+
+      # The same build that cargo-checkct makes next, with --locked: fails if
+      # src_rust/ct_binsec/checkct/Cargo.lock is not current.
+      - name: Build the drivers
+        working-directory: src_rust/ct_binsec/checkct
+        run: |
+          cargo build --release --locked
+          ls -l "target/$CARGO_BUILD_TARGET/release/nc_mldsa_ct"
+          file "target/$CARGO_BUILD_TARGET/release/nc_mldsa_ct" || true
+
+      # cargo-checkct exits with an error when an entry point is not SECURE, which some are
+      # expected not to be; the next step decides.
+      # In a transient systemd scope with a memory limit, as the runner user; the memory in use
+      # is written to mem.log every minute (kept with the log).
+      - name: Run BINSEC
+        run: |
+          set +e
+          ( while sleep 60; do
+              echo "$(date -u +%T) $(free -m | awk '/^Mem:/ {print $3 "/" $2 " MiB used"}')" \
+                "disk $(df -m --output=avail / | tail -n 1) MiB free;" \
+                "$(ps -eo rss=,pcpu=,comm= --sort=-rss | head -n 3 | awk '{printf "%s %d MiB %s%%; ", $3, $1 / 1024, $2}')"
+            done ) > "$RUNNER_TEMP/mem.log" 2>&1 &
+          monitor=$!
+          sudo systemd-run --quiet --scope -p MemoryMax="$CHECKCT_MEMORY_MAX" -p MemorySwapMax=0 -p OOMPolicy=continue -- \
+            sudo -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" OPAMROOT="$OPAMROOT" \
+              CARGO_BUILD_TARGET="$CARGO_BUILD_TARGET" CARGO_TERM_COLOR="$CARGO_TERM_COLOR" CARGO_PROFILE_RELEASE_OPT_LEVEL="$CARGO_PROFILE_RELEASE_OPT_LEVEL" \
+              GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" \
+            cargo-checkct run --dir src_rust/ct_binsec --timeout "$CHECKCT_TIMEOUT" --checks "$CHECKCT_CHECKS" \
+              --jobs "$CHECKCT_JOBS" 2>&1 | tee "$RUNNER_TEMP/checkct.log"
+          status=${PIPESTATUS[0]}
+          kill "$monitor"
+          echo "memory in use, every minute:"
+          cat "$RUNNER_TEMP/mem.log"
+          echo "cargo-checkct exit status: $status (compared with the expected results in the next step)"
+
+      - name: Compare with the expected results
+        run: |
+          python3 -I src_rust/ct_binsec/binsec_results.py \
+            --log "$RUNNER_TEMP/checkct.log" \
+            --expected src_rust/ct_binsec/expected.txt \
+            --binary "src_rust/ct_binsec/checkct/target/$CARGO_BUILD_TARGET/release/nc_mldsa_ct" \
+            --target "$CARGO_BUILD_TARGET"
+
+      # What ended an analysis early, if anything did: the kernel (OOM killer, signals) and
+      # systemd (the scope of the analysis).
+      - name: Kernel and systemd messages
+        if: always()
+        run: |
+          sudo dmesg -T | tail -n 40 || true
+          sudo journalctl --no-pager -n 40 -p warning || true
+          df -m / "$RUNNER_TEMP" || true
+
+      - name: Keep the log and the BINSEC scripts
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/keep"
+          cp "$RUNNER_TEMP/checkct.log" "$RUNNER_TEMP/mem.log" "$RUNNER_TEMP/keep/" 2>/dev/null || true
+          cp src_rust/ct_binsec/checkct/target/"$CARGO_BUILD_TARGET"/release/*.binsec "$RUNNER_TEMP/keep/" 2>/dev/null || true
+          cp src_rust/ct_binsec/checkct/target/"$CARGO_BUILD_TARGET"/release/nc_mldsa_ct "$RUNNER_TEMP/keep/" 2>/dev/null || true
+
+      - name: Upload the log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ct-binsec-${{ matrix.platform }}-opt${{ matrix.opt }}
+          path: ${{ runner.temp }}/keep
+          if-no-files-found: ignore

@@ -1,0 +1,44 @@
+# Expected BINSEC results of the drivers in checkct/ (checked by binsec_results.py in
+# .github/workflows/ct-binsec.yml). Every entry point that is not listed here must be
+# SECURE. A listed entry point must end INSECURE, and its first finding must lie in the named
+# function (the function or one of the functions inlined at the instruction, as addr2line
+# reports them). Anything else fails the job.
+#
+# Each line: <entry point>[@<arch>] <status> <function of the first finding, or -> <reason>
+# A line with @<arch> (the first part of the target triple) applies to that target only and
+# takes precedence. "unknown" is accepted as expected only in such lines, for instructions
+# BINSEC does not decode; a SECURE result is accepted there too (BINSEC improved).
+# "insecure|error" accepts either status: "error" is an analysis that the memory limit of
+# the workflow (CHECKCT_MEMORY_MAX) ended.
+#
+# The reasons are the declassifications of the library: values that depend on a secret for
+# BINSEC (which cannot declassify) but that the library treats as public on purpose, with
+# the same argument as the C code (docs/CT_EVIDENCE.md, section 14).
+#
+#   poly_uniform    RejNTTPoly on rho: rho is SHAKE256 output of the secret seed, and it is
+#                   the public first field of the public key.
+#   poly_challenge  SampleInBall on c~: c~ is published in the signature, or it belongs to a
+#                   rejected attempt and depends on nothing but the discarded mask.
+#                   Deciding this branch needs a solver query through SHAKE256 of the secret
+#                   K (and rnd) and the matrix product; it sometimes takes more than the
+#                   memory limit (12 GiB; run 52024854399), hence "insecure|error". The code
+#                   after it is covered by sign_response_* (components.rs).
+
+
+# aarch64: BINSEC 0.11.3 with unisim_archisec 0.0.14 does not interpret two instructions that
+# rustc 1.100.1 emits for this code on aarch64-unknown-linux-musl, and stops the path there
+# ("unknown"; the log names the instruction and its address):
+#   fmov d<n>, d<m>   (1e604166: an FP register used as a spare register for a 64-bit value)
+#   tbl v<n>.16b, ... (4e020135: a NEON byte permutation, binsec/binsec#74)
+# Up to that instruction no finding was made (the analysis stops at the first one), but the
+# rest of the entry point is not analysed. Key generation reaches its expected finding first.
+keygen_t_44@aarch64        unknown  -  fmov-not-decoded
+keygen_t_65@aarch64        unknown  -  fmov-not-decoded
+keygen_t_87@aarch64        unknown  -  fmov-not-decoded
+sign_response_44@aarch64   unknown  -  fmov-not-decoded
+sign_response_65@aarch64   unknown  -  fmov-not-decoded
+sign_response_87@aarch64   unknown  -  fmov-not-decoded
+
+# x86-64: BINSEC 0.11.3 does not interpret movmskps (0f 50; "uninterpreted KO" in the log),
+# which rustc 1.100.1 emits in nc_mldsa::sign::verify_mu (sign.rs:764, the vectorised check
+# of the hint encoding). The control on public data stops there.
