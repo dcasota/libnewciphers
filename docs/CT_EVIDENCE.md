@@ -3820,7 +3820,9 @@ hardware. The Rust and Python ports are not covered by these runs.
 
 New code: `nc_mceliece`, the vec implementation of libmceliece-20260622 for ten parameter sets
 (`src/mceliece/README.md`). Measured in the workflow `ct-evidence` of pull request #49, run
-52794303912 (commit `efe17f2`, the head of the branch at the time).
+52820577505 (commit `fa1dd3b`, the branch after its rebase onto `390bef4`, which contains
+FrodoKEM and LMS). An earlier run, 52794303912 on `efe17f2` before the rebase, gave the same
+Valgrind result; its dudect figures are not used, see below.
 
 **Valgrind.** The `ct_check` targets `mceliece348864`, `mceliece348864f`, `mceliece460896`,
 `mceliece460896f`, `mceliece6688128`, `mceliece6688128f`, `mceliece6960119`, `mceliece6960119f`,
@@ -3831,29 +3833,37 @@ declassifications (`docs/CT_DECLASSIFICATIONS.md`, "Classic McEliece") apply.
 
 | Entry | Runner | Compiler | Result for the ten targets |
 |---|---|---|---|
-| linux-x86_64, gcc, O2 | ubuntu24 20261129.29.1, AMD EPYC 9V45 | GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) | 0 errors from 0 contexts each |
+| linux-x86_64, gcc, O2 | ubuntu24 20261129.29.1, AMD EPYC 9V74 | GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) | 0 errors from 0 contexts each |
 | linux-x86_64, zig, O2 | ubuntu24 20261129.29.1, AMD EPYC 9V74 | zig cc (clang 22.1.8) | 0 errors from 0 contexts each |
 | linux-arm64, gcc, O2 | ubuntu24-arm64 20261213.212.1, Neoverse-N2 | GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) | 0 errors from 0 contexts each |
-| linux-arm64, zig, O2 | ubuntu24-arm64 20261213.212.1, Neoverse-V3 | zig cc (clang 22.1.8) | 0 errors from 0 contexts each |
+| linux-arm64, zig, O2 | ubuntu24-arm64 20261213.212.1, Neoverse-N2 | zig cc (clang 22.1.8) | 0 errors from 0 contexts each |
 
-Valgrind 3.28.1 (the pinned build). Over all 119 targets, the step Results of each entry
+Valgrind 3.28.1 (the pinned build). Over all 125 targets, the step Results of each entry
 reported 0 not acceptable.
 
 **dudect.** Target `mceliece348864_decaps`: decapsulation of one ciphertext, encapsulated to
 key 0, with key 0 (class 0, the valid path) or one of 16 other keys (class 1, the implicit-
 rejection path); 2,000 measurements per run, three runs per platform (the default of the
-workflow), max|t| per run:
+workflow), max|t| per run. The setup of the target draws its 17 keys from the system RNG
+(`nc_randombytes_set_hook(NULL)`); before commit `4c0f2b4` it did not reset the RNG hook, so
+in a run of all targets the replay hook left by `hqc_1_keygen` could have made the keys equal,
+which is why the figures of run 52794303912 are not used.
 
 | Platform | Time per call or median ticks, run 1 | max\|t\| of the three runs |
 |---|---|---|
-| linux-x86_64 | 417,780 ticks | 1.07, 1.74, 1.54 |
-| linux-arm64 | 106,152 ns | 2.24, 2.07, 0.59 |
-| windows-x86_64 | 481,498 ticks | 1.13, 1.27, 1.14 |
-| windows-arm64 | 106,600 ns | 0.72, 1.75, 1.17 |
-| macos-x86_64 | 542,193 ticks | 1.71, 1.25, 1.43 |
-| macos-arm64 | 127,375 ns | 2.05, 1.48, 2.51 |
+| linux-x86_64 | 444,568 ticks | 2.53, 0.89, 1.59 |
+| linux-arm64 | 106,152 ns | 1.02, 1.07, 1.37 |
+| windows-x86_64 | 312,026 ticks | 2.16, 2.31, 1.50 |
+| windows-arm64 | 106,700 ns | 1.38, 3.01, **4.75** |
+| macos-x86_64 | 510,409 ticks | 1.99, 2.74, 2.46 |
+| macos-arm64 | 132,458 ns | 1.91, 1.01, 1.61 |
 
-All below 4.5: no evidence of a leak at this sample size, on shared runners.
+17 of the 18 runs are below 4.5 (no evidence of a leak at this sample size). The third run on
+windows-arm64 reached 4.75, above 4.5 and below the failure threshold 10 of the workflow. That
+run's median was 112,500 ns against 106,700 and 106,800 ns in the first two, so the machine was
+slower during it, and the same job had runs above 4.5 for 23 other targets of the library; it was not repeated.
+It is recorded here as unresolved, not as a pass: a run with more measurements on windows-arm64
+is a follow-up.
 
 **Not done.** BINSEC; Valgrind in strict mode (all markings ignored) and `ct_audit` (the
 targets exist in `tests/ct/ct_audit.c`); dudect of key generation, of encapsulation and of the
