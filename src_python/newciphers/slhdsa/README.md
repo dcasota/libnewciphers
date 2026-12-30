@@ -47,6 +47,14 @@ All 12 parameter sets, as objects named like the C suffix (also collected in the
 `SHA3_384`, `SHA3_512`, `SHAKE_128` (256-bit output), `SHAKE_256` (512-bit output). The ACVP
 names (`"SHA2-512/256"` and so on) are accepted as well.
 
+A pre-hash weaker than the parameter set is refused, as in the C library (FIPS 205 section
+10.2 asks for "at least 8n bits of classical security strength against both collision and
+second preimage attacks"; table and reasons in `src/slhdsa/README.md`, "Minimum strength of the
+pre-hash"): the three 224-bit functions on every set, `SHA2_256`, `SHA2_512_256`, `SHA3_256`
+and `SHAKE_128` on the 192 and 256 sets, `SHA2_384` and `SHA3_384` on the 256 sets.
+`hash_sign`, `hash_sign_deterministic` and `hash_verify` raise `NcError` for them, with both
+backends (`hash_verify` raises rather than returning `False`, as for an unknown pre-hash).
+
 ```python
 from newciphers.slhdsa import sha2_128f, Prehash
 pk, sk = sha2_128f.keypair()
@@ -61,15 +69,18 @@ Differences from the C API (Python conventions of `PORTING.md`):
 - `verify*` return `True` or `False`. A signature of the wrong length is an invalid signature
   and gives `False` (the C functions return the same error code for both; the ACVP "too
   small" / "too large" vectors rely on this).
-- A key of the wrong length, a context longer than 255 bytes, an unknown pre-hash function, a
-  seed or `addrnd` that is not n bytes, a non-bytes argument and an RNG failure raise `NcError`.
+- A key of the wrong length, a context longer than 255 bytes, an unknown pre-hash function or
+  one weaker than the set, a seed or `addrnd` that is not n bytes, a non-bytes argument and an
+  RNG failure raise `NcError`.
 - `Prehash.SHA2_512_224` and `Prehash.SHA2_512_256` use `hashlib.new("sha512_224")` /
   `hashlib.new("sha512_256")` when the Python build has them (they come from OpenSSL) and are
   verified against a test input at import time. Otherwise `newciphers/slhdsa/sha512t.py`
   computes them with its own SHA-512 compression function and the FIPS 180-4 section 5.3.6
   initial values, so all 12 pre-hash functions are available on every Python build. The tests
   check the pure code against FIPS 180-4 values, against `hashlib` over every padding case, and
-  reproduce the ACVP HashSLH-DSA vectors for both functions with `hashlib`'s versions disabled.
+  reproduce the ACVP HashSLH-DSA vectors for SHA-512/256 with `hashlib`'s versions disabled
+  (SHA-512/224, 112 bits of collision strength, is refused as a pre-hash on every set; its
+  function is still checked against the FIPS 180-4 values).
 
 Implementation note: an XMSS or FORS tree is built once in full and the authentication path is
 read from it, instead of calling `xmss_node` / `fors_node` once per path node as Algorithms 10
@@ -80,15 +91,25 @@ Not ported: nothing of the public API is missing.
 
 ## Tests
 
-`python -m unittest tests.test_slhdsa` (from `src_python`): 101 tests (6 skipped without
+`python -m unittest tests.test_slhdsa` (from `src_python`): 113 tests (6 skipped without
 `NC_FULL_KAT=1`), **all pass**.
 
-NIST ACVP vectors from `../tests/kat/slhdsa/`: 48 keyGen, 60 + 46 sigGen, 38 + 7 sigVer.
-**175 of the 199 run by default**: everything except the 24 additional "s"-set sigGen vectors
-of `slhdsa_siggen_ext.txt` (5 to 15 s per signature in pure Python, about 4 more minutes),
-which run with `NC_FULL_KAT=1`. Every parameter set has bit-exact keyGen, sigGen and sigVer
-checks in the default run (table below), and the default run covers all 12 pre-hash functions
-(22 HashSLH-DSA sigGen vectors of the 128f sets from `slhdsa_siggen_ext.txt`).
+NIST ACVP vectors from `../tests/kat/slhdsa/`: 48 keyGen, 60 + 57 sigGen, 38 + 7 sigVer.
+**179 of the 210 run by default**: everything except the 31 additional "s"-set sigGen vectors
+of `slhdsa_siggen_ext.txt` (5 to 15 s per signature in pure Python), which run with
+`NC_FULL_KAT=1`. Every parameter set has bit-exact keyGen, sigGen and sigVer checks in the
+default run (table below), and the default run covers all 12 pre-hash functions (the HashSLH-DSA
+sigGen vectors of the 128f sets from `slhdsa_siggen_ext.txt`): the nine that some set accepts
+signed, the three 224-bit ones as refusals.
+
+23 of the 210 are expected refusals: pre-hash vectors whose pre-hash is weaker than their set
+(4 + 13 sigGen, 1 + 5 sigVer; 7 of the sigGen ones are in the `NC_FULL_KAT` part). Signing must
+raise `NcError` without an RNG request, verification must raise `NcError` whatever the expected
+result; the number per set and file is asserted. `test_prehash_policy` (every set) checks
+every pre-hash function: refusals on signing and verification - on the "f" sets for a
+signature that FIPS 205 Algorithm 25 without the rule accepts (`sign_internal` over M' built
+with `hashlib`) - and, on the "f" sets, a round trip of each accepted one with
+`verify_internal` over the same M'.
 
 - keyGen: seeds -> pk, sk byte-exact.
 - sigGen: the file stores each expected signature as its length and SHA-256 digest; the

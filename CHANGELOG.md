@@ -41,6 +41,25 @@ The full list of commits is on the release page of each version.
   "The workflow interop-openhitls". The pin is in the upstream drift review
   (`upstreams.yml`, entry `openhitls`). (PR #45)
 
+### Changed
+
+- **HashSLH-DSA refuses a pre-hash function weaker than the parameter set** (C library, Rust
+  and Python ports). FIPS 205 section 10.2: the signed digest "needs to be generated using an
+  approved hash function or XOF ... that provides at least 8n bits of classical security
+  strength against both collision and second preimage attacks". `nc_slhdsa_*_hash_sign`,
+  `_hash_sign_deterministic` and `_hash_verify` now return `NC_ERR` for a pre-hash with less
+  collision strength (FIPS 202 Table 4): SHA2-224, SHA2-512/224 and SHA3-224 on every set;
+  SHA2-256, SHA2-512/256, SHA3-256 and SHAKE128 on the 192 and 256 sets; SHA2-384 and SHA3-384
+  on the 256 sets (the same rule as "digest at least 2n bytes"). Signing refuses before drawing
+  randomness and zeroes the signature; verification refuses whatever the signature
+  (fail-closed), so such signatures from other implementations no longer verify. Rust:
+  `Err(NcError::InvalidInput)` / `false`; Python: `NcError` from signing and verification,
+  both backends. The 23 ACVP vectors in `tests/kat/slhdsa` with such combinations are now
+  tested as expected refusals (counted per file), and 11 ACVP sigGen vectors with strong
+  enough pre-hashes are added to `slhdsa_siggen_ext.txt` so that every set keeps bit-exact
+  pre-hash coverage. Table and reasoning: `src/slhdsa/README.md`, "Minimum strength of the
+  pre-hash"; LIMITATIONS.md.
+
 ## [0.1.2] - 2026-12-27
 
 The pull request each entry comes from is named at its end. Security-relevant: a

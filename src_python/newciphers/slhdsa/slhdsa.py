@@ -76,6 +76,24 @@ _PREHASH = {
 }
 _PREHASH_BY_NAME = {v[0]: k for k, v in _PREHASH.items()}
 
+# Classical security strength in bits against collision attacks (FIPS 202 Table 4; SHAKE128 /
+# SHAKE256 with the 256 / 512 output bits of FIPS 205 Algorithm 23). FIPS 205 section 10.2: the
+# digest "needs to be generated using an approved hash function or XOF ... that provides at least
+# 8n bits of classical security strength against both collision and second preimage attacks".
+# For these 12 functions the second-preimage strength is never below the collision strength, so
+# the collision strength decides; the rule is the same as "digest at least 2n bytes" (footnote 18).
+_PREHASH_COLLISION_BITS = {
+    Prehash.SHA2_224: 112, Prehash.SHA2_256: 128, Prehash.SHA2_384: 192, Prehash.SHA2_512: 256,
+    Prehash.SHA2_512_224: 112, Prehash.SHA2_512_256: 128,
+    Prehash.SHA3_224: 112, Prehash.SHA3_256: 128, Prehash.SHA3_384: 192, Prehash.SHA3_512: 256,
+    Prehash.SHAKE_128: 128, Prehash.SHAKE_256: 256,
+}
+
+
+def _prehash_strong_enough(n, ph):
+    """True if the pre-hash ph (a known Prehash) has at least 8n bits of collision strength."""
+    return _PREHASH_COLLISION_BITS[ph] >= 8 * n
+
 
 def _as_bytes(name, value):
     if not isinstance(value, (bytes, bytearray, memoryview)):
@@ -449,6 +467,11 @@ class SLHDSA:
             ph = _PREHASH_BY_NAME.get(ph)
         if isinstance(ph, bool) or ph not in _PREHASH:
             raise NcError("%s: unknown pre-hash function" % self.name)
+        if not _prehash_strong_enough(self.n, ph):
+            # refused on signing and on verification (fail-closed), like an unknown function
+            raise NcError("%s: pre-hash function %s is weaker than the parameter set (FIPS 205 "
+                          "section 10.2 asks for %d bits of collision strength)"
+                          % (self.name, _PREHASH[ph][0], 8 * self.n))
         _, oid_last, fn = _PREHASH[ph]
         return bytes([1, len(ctx)]) + ctx + _OID_PREFIX + bytes([oid_last]) + fn(msg)
 
@@ -477,7 +500,12 @@ class SLHDSA:
         return self.verify_ctx(sig, msg, b"", pk)
 
     def hash_sign(self, msg, ctx, ph, sk):
-        """hash_slh_sign (Algorithm 23), hedged. ph: a ``Prehash`` member (or its ACVP name)."""
+        """hash_slh_sign (Algorithm 23), hedged. ph: a ``Prehash`` member (or its ACVP name).
+
+        NcError if ph has fewer than 8n bits of collision strength (FIPS 205 section 10.2): the
+        224-bit functions on every set, the 256-bit ones on the 192 and 256 sets, SHA2-384 and
+        SHA3-384 on the 256 sets. hash_verify raises the same error (it does not return False).
+        """
         return self._sign(self._prehash_message(msg, ctx, ph), sk, True)
 
     def hash_sign_deterministic(self, msg, ctx, ph, sk):

@@ -261,9 +261,16 @@ class Extras(unittest.TestCase):
                 with self.assertRaises(NcError):
                     o.sign_internal(mprime, sk, bytes(n + 1))
                 self.assertTrue(o.verify_ctx(o.sign_ctx(msg, ctx, sk), msg, ctx, pk))
-                hd = o.hash_sign_deterministic(msg, ctx, Prehash.SHA2_256, sk)
-                self.assertTrue(o.hash_verify(hd, msg, ctx, Prehash.SHA2_256, pk))
-                self.assertFalse(o.hash_verify(hd, msg, ctx, Prehash.SHA2_512, pk))
+                hd = o.hash_sign_deterministic(msg, ctx, Prehash.SHA2_512, sk)
+                self.assertTrue(o.hash_verify(hd, msg, ctx, Prehash.SHA2_512, pk))
+                self.assertFalse(o.hash_verify(hd, msg, ctx, Prehash.SHA3_512, pk))
+                # a pre-hash weaker than the set (FIPS 205 section 10.2) is an argument error on
+                # signing and on verification, in both backends
+                weak = Prehash.SHA3_224 if n == 16 else Prehash.SHA2_256
+                with self.assertRaises(NcError):
+                    o.hash_sign_deterministic(msg, ctx, weak, sk)
+                with self.assertRaises(NcError):
+                    o.hash_verify(hd, msg, ctx, weak, pk)
                 self.assertFalse(o.verify_ctx(hd, msg, ctx, pk))
                 self.assertTrue(o.hash_verify(o.hash_sign(msg, ctx, Prehash.SHAKE_256, sk), msg, ctx,
                                               Prehash.SHAKE_256, pk))

@@ -622,6 +622,19 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   source file that is compiled with `-fvisibility=default` (`src/sqisign/nc_sqisign_api.c`,
   which defines nothing else non-static). CI has no macOS job; the release dry run is the only
   run that builds the dylib.
+- **HashSLH-DSA refuses a pre-hash weaker than the parameter set, also on verification**
+  (since 2026-12-30; C library, Rust and Python ports). FIPS 205 section 10.2 says the digest
+  "needs to be generated using an approved hash function or XOF ... that provides at least 8n
+  bits of classical security strength against both collision and second preimage attacks"; it
+  does not say that an implementation must refuse a weaker one, and Algorithm 25 has no such
+  check. This library refuses it: SHA2-224, SHA2-512/224 and SHA3-224 on every set, the 128-bit
+  functions (SHA2-256, SHA2-512/256, SHA3-256, SHAKE128) on the 192 and 256 sets, SHA2-384 and
+  SHA3-384 on the 256 sets (table in `src/slhdsa/README.md`). Consequences: a signature that
+  another implementation made with such a combination does not verify here, and the three
+  224-bit `nc_slhdsa_prehash` ids are accepted by no function. 23 of the 210 ACVP vectors in
+  `tests/kat/slhdsa` are such combinations and are tested as refusals; a CAVP/ACVP harness for
+  them would have to build M' itself and call `sign_internal` / `verify_internal`. There is no
+  switch to accept weaker pre-hashes.
 
 ## Classical primitives, hybrids, HPKE and key management
 

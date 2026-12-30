@@ -12,7 +12,8 @@
  *   sign_ctx / verify_ctx                  pure SLH-DSA with a context string ctx (ctxlen <= 255)
  *   sign_ctx_deterministic                 deterministic variant (opt_rand = PK.seed)
  *   hash_sign / hash_sign_deterministic /  HashSLH-DSA (pre-hash, Alg. 23/25) with the hash function
- *   hash_verify                            selected by nc_slhdsa_prehash
+ *   hash_verify                            selected by nc_slhdsa_prehash; a pre-hash weaker than
+ *                                          the set (below) is refused
  *   keypair_internal(pk, sk, sk_seed, sk_prf, pk_seed)    Alg. 18 slh_keygen_internal (n-byte seeds)
  *   sign_internal(sig, siglen, m, mlen, sk, addrnd)       Alg. 19; addrnd = n bytes, or NULL for the
  *                                                         deterministic variant
@@ -23,7 +24,7 @@
  * Signatures are detached and fixed-length: sign writes exactly NC_SLHDSA_<PS>_BYTES bytes and sets
  * *siglen to that value (siglen may be NULL); verify rejects any other length.
  * All functions return 0 (NC_OK) on success and non-zero on failure (bad argument, ctxlen > 255,
- * RNG failure, verification failure). On a signing failure the signature buffer is zeroed.
+ * pre-hash too weak for the set, RNG failure, verification failure). On a signing failure the signature buffer is zeroed.
  * A NULL m / ctx pointer is accepted only together with length 0.
  * Input and output buffers must not overlap (sign writes the randomizer R into sig before it has
  * finished reading m). The library keeps no global state; all functions may be called
@@ -38,7 +39,28 @@
 extern "C" {
 #endif
 
-/* Pre-hash functions for HashSLH-DSA (FIPS 205 Sect. 10.2.2; OIDs from NIST CSOR). */
+/* Pre-hash functions for HashSLH-DSA (FIPS 205 Sect. 10.2.2; OIDs from NIST CSOR).
+ *
+ * Minimum strength. FIPS 205 Sect. 10.2: the digest that is signed "needs to be generated using an
+ * approved hash function or XOF ... that provides at least 8n bits of classical security strength
+ * against both collision and second preimage attacks" (footnote 18: the digest must then be at
+ * least 2n bytes long), and Sect. 10.2.2: "SHA-256 and SHAKE128 are only appropriate for use with
+ * SLH-DSA parameter sets that are claimed to be in security category 1". hash_sign,
+ * hash_sign_deterministic AND hash_verify therefore return non-zero (NC_ERR, like any other bad
+ * argument; on signing the signature buffer is zeroed and no randomness is drawn) for a pre-hash
+ * whose collision strength (FIPS 202 Table 4) is below 8n bits:
+ *
+ *   pre-hash                                  collision  128s/128f  192s/192f  256s/256f
+ *                                             strength   (n = 16)   (n = 24)   (n = 32)
+ *   SHA2_224, SHA2_512_224, SHA3_224          112 bits   rejected   rejected   rejected
+ *   SHA2_256, SHA2_512_256, SHA3_256,
+ *   SHAKE_128 (256-bit output)                128 bits   accepted   rejected   rejected
+ *   SHA2_384, SHA3_384                        192 bits   accepted   accepted   rejected
+ *   SHA2_512, SHA3_512, SHAKE_256 (512 bits)  256 bits   accepted   accepted   accepted
+ *
+ * The three 224-bit functions are thus refused on every set; their ids stay for source and ABI
+ * compatibility. The verifier refuses too (fail-closed), so a signature over a digest that could
+ * be collided below the strength of the key is never accepted, whoever made it. */
 typedef enum {
     NC_SLHDSA_PH_SHA2_224 = 1,
     NC_SLHDSA_PH_SHA2_256,
