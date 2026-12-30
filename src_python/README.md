@@ -307,7 +307,7 @@ set_randombytes_hook(None)                              # back to the system RNG
 
 The table describes the pure port; `newciphers/<scheme>/README.md` is the authoritative, more
 detailed source for each scheme. The native backend covers every function and parameter set of
-`../include/nc_*.h` (777 functions at the time of writing; `tests/test_native_cross.py` fails if
+`../include/nc_*.h` (807 functions at the time of writing; `tests/test_native_cross.py` fails if
 one is not reachable through the Python API).
 
 | Scheme | Status of the pure port (default test run; more with `NC_FULL_KAT=1`) |
@@ -319,6 +319,7 @@ one is not reachable through the Python API).
 | ascon | complete: all official vectors, incremental hashing, truncated tags and nonce masking |
 | hqc | complete: HQC-1/3/5, 100 vectors per set (5 field by field, the rest by checksum) |
 | frodokem | complete: FrodoKEM-640/976/1344 with AES and SHAKE (standard variant); the 2 vectors of each trimmed file field by field; all 100 per set by checksum with a native backend or with `NC_FULL_KAT=1` (pure backend: about 6.4 s per vector of all six sets on the development machine, so about 11 minutes) |
+| mceliece | none: native backend only (`newciphers.mceliece`, ten Classic McEliece sets); the backend `pure` raises `BackendError` |
 | rijndael256 | complete: 576 vectors |
 | wgcm | complete: 3 profiles, 45 AEAD and 32 hash vectors |
 | accordion | complete: 6 modes, 780 vectors plus 3 third-party CHCTR2 vectors |
