@@ -436,6 +436,87 @@ upstreams:
       - rustls/src/tls13/
     message_regex: "secur|CVE|RUSTSEC|crypto ?provider|CryptoProvider|SupportedKxGroup|key ?share|ML-?KEM|ML-?DSA|hybrid|0\\.23\\.|0\\.24"
 
+  # ---- the optional tool tools/tpm-seal: built in its CI workflow, not vendored ----------------
+  - name: tpm2-tss
+    kind: dependency
+    repo: https://github.com/tpm2-software/tpm2-tss
+    default_branch: master
+    pins:
+      - commit: b2d9cc978cd12e6b3782025273e98df8206af278
+        tag: 4.2.3
+        version: "4.2.3"
+        date: 2026-11-27
+        source: tools/tpm-seal/ci/pins.sh
+        local_paths:
+          - tools/tpm-seal
+        verified:
+          result: verified
+          on: 2026-12-30
+          how: "collect.py verify: tag 4.2.3 names this commit (a signed tag, GitHub reports it verified); the release is cut on a stable branch, so the commit is not an ancestor of master; release archive SHA-256 8c383fca... and its .asc signature verified with key 7A8F470DA9C8B2CACED1DBAAF1B152D9441A2563 (github.com/JuergenReppSIT.gpg, also on keys.openpgp.org)"
+    # tpm-seal uses ESAPI, the marshalling library, the response-code decoder and the TCTIs
+    # device, tbs, swtpm and mssim; ESAPI's session code (salting, parameter encryption) is
+    # what protects the KEK on the bus.
+    watch_paths:
+      - src/tss2-esys/
+      - src/tss2-mu/
+      - src/tss2-sys/
+      - src/tss2-rc/
+      - src/tss2-tcti/tcti-device.c
+      - src/tss2-tcti/tcti-tbs.c
+      - src/tss2-tcti/tcti-swtpm.c
+      - src/tss2-tcti/tcti-mssim.c
+      - src/util/
+      - include/tss2/
+    ignore_paths:
+      - .github/
+      - test/
+    message_regex: "secur|CVE|GHSA|salt|encrypt|decrypt|session|nonce|hmac|policy|overflow|out[- ]of[- ]bounds|leak|zero|wipe|clean"
+
+  - name: libtpms
+    kind: dependency
+    repo: https://github.com/stefanberger/libtpms
+    default_branch: master
+    pins:
+      - commit: e09759c53e2184f5a4865f21aa03ef7036e29bbb
+        tag: v0.10.3
+        version: "0.10.3"
+        date: 2026-12-01
+        source: tools/tpm-seal/ci/pins.sh
+        local_paths:
+          - tools/tpm-seal/ci
+        verified:
+          result: verified
+          on: 2026-12-30
+          how: "collect.py verify: tag v0.10.3 names this commit (a signed tag, GitHub reports it verified); the release is cut on a stable branch, so the commit is not an ancestor of master; archive SHA-256 624b1bb1... and the release's .asc signature verified with key B818B9CADF9089C2D5CEC66B75AD65802A0B4211 (github.com/stefanberger.gpg, also on keys.openpgp.org)"
+    # Used only in CI, as the TPM of the end-to-end test (through swtpm).
+    watch_paths: []
+    ignore_paths:
+      - .github/
+    message_regex: "secur|CVE|AES|ECC|ECDH|salt|session|param|seal|policy|PCR"
+
+  - name: swtpm
+    kind: dependency
+    repo: https://github.com/stefanberger/swtpm
+    default_branch: master
+    pins:
+      - commit: 32b5a0575991a73398de9749d63cafd847008af2
+        tag: v0.10.2
+        version: "0.10.2"
+        date: 2026-08-19
+        source: tools/tpm-seal/ci/pins.sh
+        local_paths:
+          - tools/tpm-seal/ci
+        verified:
+          result: verified
+          on: 2026-12-30
+          how: "collect.py verify: tag v0.10.2 names this commit (a signed tag, GitHub reports it verified); the release is cut on a stable branch, so the commit is not an ancestor of master; archive SHA-256 f61cf6f1... and the release's .asc signature verified with key B818B9CADF9089C2D5CEC66B75AD65802A0B4211 (github.com/stefanberger.gpg, also on keys.openpgp.org)"
+    # Used only in CI: the software TPM of the end-to-end test, on 127.0.0.1.
+    watch_paths:
+      - src/swtpm/
+    ignore_paths:
+      - .github/
+    message_regex: "secur|CVE|socket|bind|state"
+
   # ---- external vector sources ----------------------------------------------------------------
   - name: wycheproof
     kind: vectors

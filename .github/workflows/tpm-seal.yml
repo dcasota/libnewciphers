@@ -1,0 +1,93 @@
+# The optional tool tools/tpm-seal (README.md there): builds the pinned libtpms, swtpm and
+# tpm2-tss from their signed releases (tools/tpm-seal/ci/pins.sh), builds the tool against
+# them, and runs its end-to-end test against swtpm (tools/tpm-seal/test/e2e.sh): seal, check,
+# wrap and unwrap with byte-identical round trips, and the negative cases (PCR extended, wrong
+# authorization value, AES-128 parent, modified and truncated sealed files).
+#
+# Not a required check: the tool is optional and not part of the library. Nothing in ci.yml
+# and in "PR CI result" depends on it. No real TPM is used: swtpm listens on 127.0.0.1 only,
+# with a state directory under a temporary directory that the test removes.
+#
+# Windows: no job. tpm2-tss 4.2.3 builds its TBS TCTI only with its Visual Studio solution
+# (ClangCL, and an openssl.props that the release archive does not contain), its autotools
+# build does not build that TCTI, there is no vcpkg port and no MSYS2 package, libnewciphers
+# does not support MSVC, and swtpm does not run on Windows. See tools/tpm-seal/README.md.
+#
+# Hardening rules (as in ci.yml, checked by tools/ci/check-tree.sh): read-only token, no
+# secret, every action pinned to a full commit id, checkout without persisted credentials,
+# every download pinned by SHA-256 and, for the three upstreams, by signature as well; no
+# workflow expression expanded inside a shell command.
+name: tpm-seal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "tools/tpm-seal/**"
+      - ".github/workflows/tpm-seal.yml"
+      - "tools/ci/fetch.sh"
+      - "src/keys/**"
+      - "src/common/**"
+      - "src/hash/**"
+      - "src/kdf/**"
+      - "src/aead/**"
+      - "src/hpke/**"
+      - "include/nc_keys.h"
+      - "include/nc_common.h"
+      - "include/nc_hash.h"
+      - "CMakeLists.txt"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tpm-seal-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    name: tpm-seal / swtpm, linux-x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DEPS: /home/runner/tpm-seal-deps
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build tools and development packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends autoconf automake libtool \
+            pkg-config gawk libssl-dev libglib2.0-dev libjson-glib-dev libtasn1-6-dev \
+            libseccomp-dev gpgv
+
+      - name: Cache of the libtpms, swtpm and tpm2-tss builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/tpm-seal-deps
+          key: tpm-seal-deps-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('tools/tpm-seal/ci/pins.sh', 'tools/tpm-seal/ci/build-deps.sh', 'tools/tpm-seal/ci/keys/*', 'tools/ci/fetch.sh') }}
+
+      - name: Build libtpms, swtpm and tpm2-tss (SHA-256 and signature checked)
+        run: bash tools/tpm-seal/ci/build-deps.sh "$DEPS"
+
+      - name: Build tpm-seal
+        run: |
+          export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig"
+          cmake -S tools/tpm-seal -B build-tpm-seal -DTPMSEAL_BUILD_TESTS=ON -DNC_WERROR=ON \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_BUILD_RPATH="$DEPS/lib"
+          cmake --build build-tpm-seal -j "$(nproc)"
+          build-tpm-seal/tpm-seal --version
+          ldd build-tpm-seal/tpm-seal | grep tss2
+
+      - name: End-to-end test against swtpm
+        run: |
+          export PATH="$DEPS/bin:$PATH"
+          export LD_LIBRARY_PATH="$DEPS/lib"
+          bash tools/tpm-seal/test/e2e.sh build-tpm-seal/tpm-seal \
+            build-tpm-seal/tpm-seal-testhelper "$GITHUB_WORKSPACE"
