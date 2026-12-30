@@ -10,7 +10,7 @@
 4. ``Symmetric``      Ascon, wGCM, accordion modes and Rijndael-256 on random inputs, both
                       backends, including the stateful interfaces.
 5. ``Classical``      hash functions, HMAC / HKDF, AES-GCM / ChaCha20-Poly1305 / key wrap, X25519,
-                      ECDH on the NIST curves and the hybrid groups: both backends bit for bit
+                      ECDH on the NIST curves, LMS / HSS verification and the hybrid groups: both backends bit for bit
                       (random inputs, derandomised interfaces, the same DRBG bytes), the stateful
                       classes ``Hash``, ``Hmac``, ``AeadNoncegen``, and the error cases.
 6. ``Hpke``           every HPKE function in both backends from the same randomness (four suites
@@ -923,6 +923,53 @@ class Classical(unittest.TestCase):
                 self.assertEqual(self.same_outcome(fn)[0], "NcError")
         pk, sk = self.both_rng(x.x25519_keypair)
         self.assertEqual(self.both(lambda: x.x25519_public_from_private(sk)), pk)
+
+    def test_lms(self):
+        """LMS / HSS verification: the vectors of tests/kat/lms in both backends, and random
+        changes of them (each must give the same answer in both, which is False)."""
+        from newciphers import lms
+        kat = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests", "kat", "lms")
+
+        def records(name):
+            """The tests of a record file of tools/convert_lms.py (one group), as dicts."""
+            tests, cur = [], None
+            with open(os.path.join(kat, name), "r", encoding="ascii") as f:
+                for line in f:
+                    line = line.rstrip("\n")
+                    if line.startswith("tcId = "):
+                        cur = {}
+                    elif line == "end":
+                        tests.append(cur)
+                        cur = None
+                    elif cur is not None and " = " in line:
+                        k, _, v = line.partition(" = ")
+                        cur[k] = v
+            return [({}, tests)]
+
+        rnd = random.Random(15)
+        _, groups = records("draft_fluhrer_lms_more_parm_sets_19.txt")
+        for t in groups[0][1]:
+            pk, msg, sig = (bytes.fromhex(t[k]) for k in ("pk", "msg", "sig"))
+            self.assertIs(self.both(lambda: lms.lms_hss_verify(sig, msg, pk)), True)
+            self.assertIs(self.both(lambda: lms.lms_verify(sig[4:], msg, pk[4:])), True)
+            for _ in range(6):
+                s, k = bytearray(sig), bytearray(pk)
+                if rnd.random() < 0.7:
+                    s[rnd.randrange(len(s))] ^= 1 + rnd.randrange(255)
+                else:
+                    k[rnd.randrange(len(k))] ^= 1 + rnd.randrange(255)
+                if s[4:] != sig[4:] or k[4:] != pk[4:]:
+                    self.assertIs(self.both(lambda: lms.lms_verify(bytes(s[4:]), msg, bytes(k[4:]))), False)
+                self.assertIs(self.both(lambda: lms.lms_hss_verify(bytes(s), msg, bytes(k))), False)
+            for n in (0, 4, len(sig) - 1):
+                self.assertIs(self.both(lambda: lms.lms_hss_verify(sig[:n], msg, pk)), False)
+        _, groups = records("rfc8554_testcases.txt")
+        for t in groups[0][1]:
+            pk, msg, sig = (bytes.fromhex(t[k]) for k in ("pk", "msg", "sig"))
+            self.assertIs(self.both(lambda: lms.lms_hss_verify(sig, msg, pk)), True)
+            self.assertIs(self.both(lambda: lms.lms_hss_verify(sig + b"\0", msg, pk)), False)
+        for fn in (lambda: lms.lms_verify("s", b"", b""), lambda: lms.lms_hss_verify(b"", None, b"")):
+            self.assertEqual(self.same_outcome(fn)[0], "NcError")
 
     def test_ecdh(self):
         from newciphers import ecdh
