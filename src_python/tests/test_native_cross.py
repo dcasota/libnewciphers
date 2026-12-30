@@ -1755,7 +1755,7 @@ class ZzCoverage(unittest.TestCase):
         self.assertEqual(sorted(named - set(_spec.FUNCTIONS)), [])      # and nothing that does not exist
         # helpers that stay pure Python in every mode are listed by name, with the reason in _schemes.py
         self.assertEqual(sorted(_schemes.NEUTRAL), ["accordion", "aead"])
-        self.assertEqual(len(_spec.SCHEMES), 25)
+        self.assertEqual(len(_spec.SCHEMES), 26)
 
     def test_every_c_function_was_called(self):
         never = sorted(set(_spec.FUNCTIONS) - _trace)
