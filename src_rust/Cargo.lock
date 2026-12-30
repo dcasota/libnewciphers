@@ -70,6 +70,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nc_frodokem"
+version = "0.1.2"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
 name = "nc_hash"
 version = "0.1.2"
 dependencies = [

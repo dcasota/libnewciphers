@@ -98,6 +98,7 @@ allocation fails, safe Rust aborts the process, where the C library returns an e
 | `nc_lms` | complete (verification only, like the C library): LMS and HSS, all 20 LMS and 16 LM-OTS sets; 6 IETF and 78 ACVP vectors, negative tests, mutation fuzzer |
 | `nc_ascon` | complete: all official vectors, incremental hashing, truncated tags and nonce masking |
 | `nc_hqc` | complete: HQC-1/3/5, 100 vectors per set (5 field by field, the rest by checksum) |
+| `nc_frodokem` | complete: FrodoKEM-640/976/1344 with AES and SHAKE (standard variant), 100 vectors per set (2 field by field, the rest by checksum); results are those of CI |
 | `nc_rijndael256` | complete: 576 vectors |
 | `nc_wgcm` | complete: 3 profiles, 45 AEAD and 32 hash vectors |
 | `nc_accordion` | complete: 6 modes, 780 vectors plus 3 third-party CHCTR2 vectors |
