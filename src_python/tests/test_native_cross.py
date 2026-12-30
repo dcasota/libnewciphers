@@ -39,6 +39,8 @@ from newciphers.common import NcError, NistCtrDrbg, set_randombytes_hook
 
 FULL = os.environ.get("NC_FULL_KAT") == "1"
 KEMS = ("mlkem", "hqc", "frodokem")
+# KEMs without a pure-Python port (native only): round trips and coverage, no bit-exact comparison
+NATIVE_ONLY_KEMS = ("mceliece",)
 SIGNATURES = ("mldsa", "slhdsa", "faest", "mayo", "uov", "qruov", "snova", "mqom", "sdith", "sqisign")
 
 # Parameter sets whose pure-Python key generation + signing is quick enough for a default run.
@@ -135,7 +137,7 @@ class RoundTrip(unittest.TestCase):
                     self.assertIs(o.verify(o.sign(b"", sk), b"", pk), True)        # empty message
 
     def test_kems_every_parameter_set(self):
-        for scheme in KEMS:
+        for scheme in KEMS + NATIVE_ONLY_KEMS:
             for ps, o in parameter_sets(scheme):
                 with self.subTest(scheme=scheme, ps=ps):
                     prefix = "NC_%s_%s_" % (scheme.upper(), ps.upper())
@@ -1755,7 +1757,7 @@ class ZzCoverage(unittest.TestCase):
         self.assertEqual(sorted(named - set(_spec.FUNCTIONS)), [])      # and nothing that does not exist
         # helpers that stay pure Python in every mode are listed by name, with the reason in _schemes.py
         self.assertEqual(sorted(_schemes.NEUTRAL), ["accordion", "aead"])
-        self.assertEqual(len(_spec.SCHEMES), 26)
+        self.assertEqual(len(_spec.SCHEMES), 27)
 
     def test_every_c_function_was_called(self):
         never = sorted(set(_spec.FUNCTIONS) - _trace)

@@ -3,7 +3,7 @@
 # The public functions of libnewciphers, one per line: <name> <CMake target that defines it>.
 # CMakeLists.txt (NC_BUILD_SHARED) makes them the complete export list of the shared library;
 # tools/release/check_exports.py compares the export table of a built library with this file.
-# Same parse as the Python binding: API hash 958fb6daefac834f6886e7285951dd5a0d09dc346ae7bc7438d380ede35c6fd2
+# Same parse as the Python binding: API hash c24ce71decead0780d1bfa1c6261dddbe1e29db347bdf80c1966d956b7923493
 nc_accordion_chctr2_aes128_decrypt nc_accordion
 nc_accordion_chctr2_aes128_encrypt nc_accordion
 nc_accordion_chctr2_aes256_decrypt nc_accordion
@@ -296,6 +296,36 @@ nc_mayo_mayo_3_verify nc_mayo
 nc_mayo_mayo_5_keypair nc_mayo
 nc_mayo_mayo_5_sign nc_mayo
 nc_mayo_mayo_5_verify nc_mayo
+nc_mceliece_348864_decaps nc_mceliece
+nc_mceliece_348864_encaps nc_mceliece
+nc_mceliece_348864_keypair nc_mceliece
+nc_mceliece_348864f_decaps nc_mceliece
+nc_mceliece_348864f_encaps nc_mceliece
+nc_mceliece_348864f_keypair nc_mceliece
+nc_mceliece_460896_decaps nc_mceliece
+nc_mceliece_460896_encaps nc_mceliece
+nc_mceliece_460896_keypair nc_mceliece
+nc_mceliece_460896f_decaps nc_mceliece
+nc_mceliece_460896f_encaps nc_mceliece
+nc_mceliece_460896f_keypair nc_mceliece
+nc_mceliece_6688128_decaps nc_mceliece
+nc_mceliece_6688128_encaps nc_mceliece
+nc_mceliece_6688128_keypair nc_mceliece
+nc_mceliece_6688128f_decaps nc_mceliece
+nc_mceliece_6688128f_encaps nc_mceliece
+nc_mceliece_6688128f_keypair nc_mceliece
+nc_mceliece_6960119_decaps nc_mceliece
+nc_mceliece_6960119_encaps nc_mceliece
+nc_mceliece_6960119_keypair nc_mceliece
+nc_mceliece_6960119f_decaps nc_mceliece
+nc_mceliece_6960119f_encaps nc_mceliece
+nc_mceliece_6960119f_keypair nc_mceliece
+nc_mceliece_8192128_decaps nc_mceliece
+nc_mceliece_8192128_encaps nc_mceliece
+nc_mceliece_8192128_keypair nc_mceliece
+nc_mceliece_8192128f_decaps nc_mceliece
+nc_mceliece_8192128f_encaps nc_mceliece
+nc_mceliece_8192128f_keypair nc_mceliece
 nc_memzero nc_common
 nc_mldsa_44_compute_mu nc_mldsa
 nc_mldsa_44_hash_sign_digest nc_mldsa

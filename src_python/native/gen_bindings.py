@@ -38,7 +38,7 @@ import rules  # noqa: E402
 # scheme headers do not show. 3: nc_cpu_features() joined the nc_common.h functions of the export
 # table, which newciphers/_native/_lib.py binds by hand; a library without it must not load.
 GENERATOR_VERSION = 3
-SCHEMES = ("mlkem", "mldsa", "slhdsa", "lms", "hqc", "frodokem", "faest", "mayo", "uov", "qruov", "snova", "mqom",
+SCHEMES = ("mlkem", "mldsa", "slhdsa", "lms", "hqc", "frodokem", "mceliece", "faest", "mayo", "uov", "qruov", "snova", "mqom",
            "sdith", "sqisign", "ascon", "rijndael256", "wgcm", "accordion",
            "hash", "kdf", "aead", "x25519", "ecdh", "hybrid", "hpke", "keys")
 
