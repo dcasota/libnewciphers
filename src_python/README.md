@@ -307,7 +307,7 @@ set_randombytes_hook(None)                              # back to the system RNG
 
 The table describes the pure port; `newciphers/<scheme>/README.md` is the authoritative, more
 detailed source for each scheme. The native backend covers every function and parameter set of
-`../include/nc_*.h` (759 functions at the time of writing; `tests/test_native_cross.py` fails if
+`../include/nc_*.h` (777 functions at the time of writing; `tests/test_native_cross.py` fails if
 one is not reachable through the Python API).
 
 | Scheme | Status of the pure port (default test run; more with `NC_FULL_KAT=1`) |

@@ -7,6 +7,15 @@
 #include <string.h>
 #include "../../common/sha3/fips202.h"
 #include "../../common/random/random.h"
+/* libnewciphers: the large matrices of the three functions below live in one calloc()ed
+ * workspace per call instead of on the stack (upstream: up to about 150 KB of automatic arrays
+ * for FrodoKEM-1344 decapsulation). The workspace is wiped with nc_memzero() before free(); a
+ * failed allocation is an error return before any output is written. The arithmetic is
+ * unchanged: every former array is now a pointer of the same name into the workspace.
+ * NC_CT_DECLASSIFY marks seed_A public in key generation (see there). */
+#include <stdlib.h>
+#include "nc_common.h"
+#include "nc_ct.h"
 
 #ifdef DO_VALGRIND_CHECK
 #include <valgrind/memcheck.h>
@@ -23,8 +32,16 @@ int crypto_kem_keypair(unsigned char* pk, unsigned char* sk)
     uint8_t *sk_pk = &sk[CRYPTO_BYTES];
     uint8_t *sk_S = &sk[CRYPTO_BYTES + CRYPTO_PUBLICKEYBYTES];
     uint8_t *sk_pkh = &sk[CRYPTO_BYTES + CRYPTO_PUBLICKEYBYTES + 2*PARAMS_N*PARAMS_NBAR];
-    uint16_t B[PARAMS_N*PARAMS_NBAR] = {0};
-    uint16_t S[2*PARAMS_N*PARAMS_NBAR] = {0};                          // contains secret data
+    /* libnewciphers: heap workspace (B, S), zero-initialised like upstream's arrays */
+    struct nc_frodo_kp_ws {
+        uint16_t B[PARAMS_N*PARAMS_NBAR];
+        uint16_t S[2*PARAMS_N*PARAMS_NBAR];                            // contains secret data
+    } *ws = (struct nc_frodo_kp_ws *)calloc(1, sizeof(struct nc_frodo_kp_ws));
+    if (ws == NULL) {
+        return 1;
+    }
+    uint16_t *B = ws->B;
+    uint16_t *S = ws->S;                                               // contains secret data
     uint16_t *E = (uint16_t *)&S[PARAMS_N*PARAMS_NBAR];                // contains secret data
     uint8_t randomness[CRYPTO_BYTES + BYTES_SEED_SE + BYTES_SEED_A];   // contains secret data via randomness_s and randomness_seedSE
     uint8_t *randomness_s = &randomness[0];                            // contains secret data
@@ -35,12 +52,17 @@ int crypto_kem_keypair(unsigned char* pk, unsigned char* sk)
     // Generate the secret value s, the seed for S and E, and the seed for the seed for A. Add seed_A to the public key
     if (randombytes(randomness, CRYPTO_BYTES + BYTES_SEED_SE + BYTES_SEED_A) != 0) {
         clear_bytes(randomness, CRYPTO_BYTES + BYTES_SEED_SE + BYTES_SEED_A);
+        free(ws);                                                      /* libnewciphers: nothing written yet */
         return 1;
     }
 #ifdef DO_VALGRIND_CHECK
     VALGRIND_MAKE_MEM_UNDEFINED(randomness, CRYPTO_BYTES + BYTES_SEED_SE);                      // seed for seedA is public, stays defined
 #endif
     shake(pk_seedA, BYTES_SEED_A, randomness_z, BYTES_SEED_A);
+    /* libnewciphers: seed_A = SHAKE(z) is the first part of the public key (pk_seedA). It is
+     * expanded into the public matrix A by the table-based AES-128 of common/aes/aes_c.c (key
+     * seed_A) or by SHAKE128; only the public key is derived from it. z is not used again. */
+    NC_CT_DECLASSIFY(pk_seedA, BYTES_SEED_A);
 
     // Generate S and E, and compute B = A*S + E. Generate A on-the-fly
     shake_input_seedSE[0] = 0x5F;
@@ -75,6 +97,8 @@ int crypto_kem_keypair(unsigned char* pk, unsigned char* sk)
 #ifdef DO_VALGRIND_CHECK
     VALGRIND_MAKE_MEM_DEFINED(randomness, CRYPTO_BYTES + BYTES_SEED_SE);
 #endif
+    nc_memzero(ws, sizeof(struct nc_frodo_kp_ws));                     /* libnewciphers */
+    free(ws);
     return 0;
 }
 
@@ -88,11 +112,22 @@ int crypto_kem_enc(unsigned char *ct, unsigned char *ss, const unsigned char *pk
     const uint8_t *pk_b = &pk[BYTES_SEED_A];
     uint8_t *ct_c1 = &ct[0];
     uint8_t *ct_c2 = &ct[(PARAMS_LOGQ*PARAMS_N*PARAMS_NBAR)/8];
-    uint16_t B[PARAMS_N*PARAMS_NBAR] = {0};
+    /* libnewciphers: heap workspace (B, Bp, Sp, Fin), zero-initialised like upstream's arrays.
+     * Bp and Sp were 32-byte aligned for the AVX2 build only, which is not compiled here. */
+    struct nc_frodo_enc_ws {
+        uint16_t B[PARAMS_N*PARAMS_NBAR];
+        uint16_t Bp[PARAMS_N*PARAMS_NBAR];
+        uint16_t Sp[(2*PARAMS_N+PARAMS_NBAR)*PARAMS_NBAR];             // contains secret data
+        uint8_t Fin[CRYPTO_CIPHERTEXTBYTES + CRYPTO_BYTES];            // contains secret data via Fin_k
+    } *ws = (struct nc_frodo_enc_ws *)calloc(1, sizeof(struct nc_frodo_enc_ws));
+    if (ws == NULL) {
+        return 1;
+    }
+    uint16_t *B = ws->B;
     uint16_t V[PARAMS_NBAR*PARAMS_NBAR]= {0};                          // contains secret data
     uint16_t C[PARAMS_NBAR*PARAMS_NBAR] = {0};
-    ALIGN_HEADER(32) uint16_t Bp[PARAMS_N*PARAMS_NBAR] ALIGN_FOOTER(32) = {0};
-    ALIGN_HEADER(32) uint16_t Sp[(2*PARAMS_N+PARAMS_NBAR)*PARAMS_NBAR] ALIGN_FOOTER(32) = {0};  // contains secret data
+    uint16_t *Bp = ws->Bp;
+    uint16_t *Sp = ws->Sp;                                             // contains secret data
     uint16_t *Ep = (uint16_t *)&Sp[PARAMS_N*PARAMS_NBAR];              // contains secret data
     uint16_t *Epp = (uint16_t *)&Sp[2*PARAMS_N*PARAMS_NBAR];           // contains secret data
     ALIGN_HEADER(32) uint8_t G2in[BYTES_PKHASH + BYTES_MU + BYTES_SALT] ALIGN_FOOTER(32);       // contains secret data via mu
@@ -102,7 +137,7 @@ int crypto_kem_enc(unsigned char *ct, unsigned char *ss, const unsigned char *pk
     uint8_t G2out[BYTES_SEED_SE + CRYPTO_BYTES];                       // contains secret data
     uint8_t *seedSE = &G2out[0];                                       // contains secret data
     uint8_t *k = &G2out[BYTES_SEED_SE];                                // contains secret data
-    uint8_t Fin[CRYPTO_CIPHERTEXTBYTES + CRYPTO_BYTES];                // contains secret data via Fin_k
+    uint8_t *Fin = ws->Fin;                                            // contains secret data via Fin_k
     uint8_t *Fin_ct = &Fin[0];
     uint8_t *Fin_k = &Fin[CRYPTO_CIPHERTEXTBYTES];                     // contains secret data
     uint8_t shake_input_seedSE[1 + BYTES_SEED_SE];                     // contains secret data
@@ -111,6 +146,7 @@ int crypto_kem_enc(unsigned char *ct, unsigned char *ss, const unsigned char *pk
     shake(pkh, BYTES_PKHASH, pk, CRYPTO_PUBLICKEYBYTES);
     if (randombytes(mu, BYTES_MU + BYTES_SALT) != 0) {
         clear_bytes(mu, BYTES_MU + BYTES_SALT);
+        free(ws);                                                      /* libnewciphers: nothing written yet */
         return 1;
     }
 #ifdef DO_VALGRIND_CHECK
@@ -160,6 +196,8 @@ int crypto_kem_enc(unsigned char *ct, unsigned char *ss, const unsigned char *pk
     VALGRIND_MAKE_MEM_DEFINED(mu, BYTES_MU + BYTES_SALT);
     VALGRIND_MAKE_MEM_DEFINED(pk_b, CRYPTO_PUBLICKEYBYTES - BYTES_SEED_A);
 #endif
+    nc_memzero(ws, sizeof(struct nc_frodo_enc_ws));                    /* libnewciphers */
+    free(ws);
     return 0;
 }
 
@@ -169,13 +207,27 @@ int crypto_kem_dec(unsigned char *ss, const unsigned char *ct, const unsigned ch
   // Inputs: ciphertext ct = ct_c1||ct_c2||salt                  (                              (PARAMS_LOGQ*PARAMS_N*PARAMS_NBAR)/8 + (PARAMS_LOGQ*PARAMS_NBAR*PARAMS_NBAR)/8 + BYTES_SALT bytes)
   //         secret key sk = sk_s||pk_seedA||pk_b||sk_S||sk_pkh  (CRYPTO_BYTES + BYTES_SEED_A + (PARAMS_LOGQ*PARAMS_N*PARAMS_NBAR)/8 + 2*PARAMS_N*PARAMS_NBAR + BYTES_PKHASH bytes)
   // Output: shared key ss                                       (CRYPTO_BYTES bytes)
-    uint16_t B[PARAMS_N*PARAMS_NBAR] = {0};
-    uint16_t Bp[PARAMS_N*PARAMS_NBAR] = {0};
+    /* libnewciphers: heap workspace (B, Bp, BBp, Sp, S, Fin), zero-initialised like upstream's
+     * arrays (S was not initialised upstream; it is overwritten before use). BBp and Sp were
+     * 32-byte aligned for the AVX2 build only, which is not compiled here. */
+    struct nc_frodo_dec_ws {
+        uint16_t B[PARAMS_N*PARAMS_NBAR];
+        uint16_t Bp[PARAMS_N*PARAMS_NBAR];
+        uint16_t BBp[PARAMS_N*PARAMS_NBAR];
+        uint16_t Sp[(2*PARAMS_N+PARAMS_NBAR)*PARAMS_NBAR];             // contains secret data
+        uint16_t S[PARAMS_N * PARAMS_NBAR];                            // contains secret data
+        uint8_t Fin[CRYPTO_CIPHERTEXTBYTES + CRYPTO_BYTES];            // contains secret data via Fin_k
+    } *ws = (struct nc_frodo_dec_ws *)calloc(1, sizeof(struct nc_frodo_dec_ws));
+    if (ws == NULL) {
+        return 1;
+    }
+    uint16_t *B = ws->B;
+    uint16_t *Bp = ws->Bp;
     uint16_t W[PARAMS_NBAR*PARAMS_NBAR] = {0};                         // contains secret data
     uint16_t C[PARAMS_NBAR*PARAMS_NBAR] = {0};
     uint16_t CC[PARAMS_NBAR*PARAMS_NBAR] = {0};
-    ALIGN_HEADER(32) uint16_t BBp[PARAMS_N*PARAMS_NBAR] ALIGN_FOOTER(32) = {0};
-    ALIGN_HEADER(32) uint16_t Sp[(2*PARAMS_N+PARAMS_NBAR)*PARAMS_NBAR] ALIGN_FOOTER(32) = {0};  // contains secret data
+    uint16_t *BBp = ws->BBp;
+    uint16_t *Sp = ws->Sp;                                             // contains secret data
     uint16_t *Ep = (uint16_t *)&Sp[PARAMS_N*PARAMS_NBAR];              // contains secret data
     uint16_t *Epp = (uint16_t *)&Sp[2*PARAMS_N*PARAMS_NBAR];           // contains secret data
     const uint8_t *ct_c1 = &ct[0];
@@ -184,7 +236,7 @@ int crypto_kem_dec(unsigned char *ss, const unsigned char *ct, const unsigned ch
     const uint8_t *sk_s = &sk[0];
     const uint8_t *sk_pk = &sk[CRYPTO_BYTES];
     const uint8_t* sk_S = &sk[CRYPTO_BYTES + CRYPTO_PUBLICKEYBYTES];
-    uint16_t S[PARAMS_N * PARAMS_NBAR];                                // contains secret data
+    uint16_t *S = ws->S;                                               // contains secret data
     const uint8_t *sk_pkh = &sk[CRYPTO_BYTES + CRYPTO_PUBLICKEYBYTES + 2*PARAMS_N*PARAMS_NBAR];
     const uint8_t *pk_seedA = &sk_pk[0];
     const uint8_t *pk_b = &sk_pk[BYTES_SEED_A];
@@ -195,7 +247,7 @@ int crypto_kem_dec(unsigned char *ss, const unsigned char *ct, const unsigned ch
     uint8_t G2out[BYTES_SEED_SE + CRYPTO_BYTES];                       // contains secret data
     uint8_t *seedSEprime = &G2out[0];                                  // contains secret data
     uint8_t *kprime = &G2out[BYTES_SEED_SE];                           // contains secret data
-    uint8_t Fin[CRYPTO_CIPHERTEXTBYTES + CRYPTO_BYTES];                // contains secret data via Fin_k
+    uint8_t *Fin = ws->Fin;                                            // contains secret data via Fin_k
     uint8_t *Fin_ct = &Fin[0];
     uint8_t *Fin_k = &Fin[CRYPTO_CIPHERTEXTBYTES];                     // contains secret data
     uint8_t shake_input_seedSEprime[1 + BYTES_SEED_SE];                // contains secret data
@@ -273,5 +325,7 @@ int crypto_kem_dec(unsigned char *ss, const unsigned char *ct, const unsigned ch
     VALGRIND_MAKE_MEM_DEFINED(pk_b, CRYPTO_SECRETKEYBYTES - CRYPTO_BYTES - BYTES_SEED_A);
     VALGRIND_MAKE_MEM_DEFINED(ct, CRYPTO_CIPHERTEXTBYTES);
 #endif
+    nc_memzero(ws, sizeof(struct nc_frodo_dec_ws));                    /* libnewciphers */
+    free(ws);
     return 0;
 }

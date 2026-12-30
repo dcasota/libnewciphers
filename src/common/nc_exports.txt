@@ -3,7 +3,7 @@
 # The public functions of libnewciphers, one per line: <name> <CMake target that defines it>.
 # CMakeLists.txt (NC_BUILD_SHARED) makes them the complete export list of the shared library;
 # tools/release/check_exports.py compares the export table of a built library with this file.
-# Same parse as the Python binding: API hash 5ad5b1e51961156a09c7020c58bca66d6d30ede6ba2f951254eeba9b713f4259
+# Same parse as the Python binding: API hash 958fb6daefac834f6886e7285951dd5a0d09dc346ae7bc7438d380ede35c6fd2
 nc_accordion_chctr2_aes128_decrypt nc_accordion
 nc_accordion_chctr2_aes128_encrypt nc_accordion
 nc_accordion_chctr2_aes256_decrypt nc_accordion
@@ -122,6 +122,24 @@ nc_faest_em_256s_sign nc_faest
 nc_faest_em_256s_sign_with_randomness nc_faest
 nc_faest_em_256s_validate_keypair nc_faest
 nc_faest_em_256s_verify nc_faest
+nc_frodokem_1344_aes_decaps nc_frodokem
+nc_frodokem_1344_aes_encaps nc_frodokem
+nc_frodokem_1344_aes_keypair nc_frodokem
+nc_frodokem_1344_shake_decaps nc_frodokem
+nc_frodokem_1344_shake_encaps nc_frodokem
+nc_frodokem_1344_shake_keypair nc_frodokem
+nc_frodokem_640_aes_decaps nc_frodokem
+nc_frodokem_640_aes_encaps nc_frodokem
+nc_frodokem_640_aes_keypair nc_frodokem
+nc_frodokem_640_shake_decaps nc_frodokem
+nc_frodokem_640_shake_encaps nc_frodokem
+nc_frodokem_640_shake_keypair nc_frodokem
+nc_frodokem_976_aes_decaps nc_frodokem
+nc_frodokem_976_aes_encaps nc_frodokem
+nc_frodokem_976_aes_keypair nc_frodokem
+nc_frodokem_976_shake_decaps nc_frodokem
+nc_frodokem_976_shake_encaps nc_frodokem
+nc_frodokem_976_shake_keypair nc_frodokem
 nc_hash_block_len nc_hash
 nc_hash_clear nc_hash
 nc_hash_copy nc_hash
