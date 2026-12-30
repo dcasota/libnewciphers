@@ -174,7 +174,7 @@ check_s_client() {
 }
 # openssl s_server does not print the negotiated group in every mode; if it prints one, it
 # must be the expected one.
-NEGOTIATED='^(hitls_peer|nc_rustls): group |Negotiated TLS1\.3 group:|Temp Key:'
+NEGOTIATED='^(hitls_peer|nc_rustls): group |Negotiated TLS1\.3 group: [^<]|Temp Key:'
 check_s_server() {
   local lines
   lines=$(grep -iE "$NEGOTIATED" "$1" || true)
@@ -214,7 +214,7 @@ drv_server_nc_client() {
     timeout "$TO" "$NC_RUSTLS" client "$g" "ca-$l.pem" "$port" > "$c" 2>&1; rc_c=$?
   else
     (echo "C2S hello from ncprovider"; sleep 3) |
-      timeout "$TO" "${NC[@]}" s_client -connect "127.0.0.1:$port" -tls1_3 -groups "$g" -sigalgs "mldsa$l" \
+      timeout "$TO" "${NC[@]}" s_client -connect "127.0.0.1:$port" -nocommands -tls1_3 -groups "$g" -sigalgs "mldsa$l" \
         -CAfile "ca-$l.pem" -verify_return_error -verify_hostname localhost -servername localhost > "$c" 2>&1
     rc_c=$?
   fi
@@ -249,7 +249,7 @@ nc_server_drv_client() {
     else
       port=$(free_port)
       timeout "$TO" "${NC[@]}" s_server -accept "127.0.0.1:$port" -naccept 1 -tls1_3 -groups "$g" \
-        -cert "server-$l.pem" -key "server-$l.key" -rev -brief > "$s" 2>&1 &
+        -cert "server-$l.pem" -key "server-$l.key" -rev > "$s" 2>&1 &
       spid=$!
       wait_for "$s" '^ACCEPT' && break
     fi
@@ -301,7 +301,7 @@ app_server_nc_client() {
     timeout "$TO" "$NC_RUSTLS" client X25519MLKEM768 ca-65.pem "$port" > "$c" 2>&1; rc_c=$?
   else
     (echo "C2S hello from ncprovider"; sleep 3) |
-      timeout "$TO" "${NC[@]}" s_client -connect "127.0.0.1:$port" -tls1_3 -groups X25519MLKEM768 \
+      timeout "$TO" "${NC[@]}" s_client -connect "127.0.0.1:$port" -nocommands -tls1_3 -groups X25519MLKEM768 \
         -CAfile ca-65.pem -verify_return_error -verify_hostname localhost -servername localhost > "$c" 2>&1
     rc_c=$?
   fi
@@ -375,7 +375,7 @@ neg_app_client_nc_server() {
   else
     port=$(free_port)
     timeout "$TO" "${NC[@]}" s_server -accept "127.0.0.1:$port" -naccept 1 -tls1_3 -groups SecP256r1MLKEM768 \
-      -cert server-65.pem -key server-65.key -rev -brief > "$s" 2>&1 &
+      -cert server-65.pem -key server-65.key -rev > "$s" 2>&1 &
     spid=$!
     wait_for "$s" '^ACCEPT'
   fi
@@ -386,7 +386,8 @@ neg_app_client_nc_server() {
   kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
   check_no_handshake "$s" "$c"
   check_line "$c" "handshake failed" "hitls s_client handshake failure"
-  if [ "$stack" = rustls ]; then check_line "$s" "FAILED: handshake failed" "nc_rustls handshake failure"; fi
+  if [ "$stack" = rustls ]; then check_line "$s" "FAILED: handshake failed" "nc_rustls handshake failure"
+  else check_line "$s" "no suitable key share|no shared groups|handshake failure" "s_server handshake failure"; fi
   if [ -z "$problems" ]; then
     record "$id" 1 "refused on both sides: $(grep -m1 -iE 'FAILED|error|alert' "$s" | cut -c 1-120)"
   else record "$id" 0 "$problems"; show_logs "$s" "$c"; fi
@@ -409,14 +410,15 @@ neg_drv_server_nc_client() {
     timeout "$TO" "$NC_RUSTLS" client SecP256r1MLKEM768 ca-65.pem "$port" > "$c" 2>&1
   else
     (echo "C2S hello"; sleep 2) |
-      timeout "$TO" "${NC[@]}" s_client -connect "127.0.0.1:$port" -tls1_3 -groups SecP256r1MLKEM768 \
+      timeout "$TO" "${NC[@]}" s_client -connect "127.0.0.1:$port" -nocommands -tls1_3 -groups SecP256r1MLKEM768 \
         -CAfile ca-65.pem -verify_return_error -servername localhost > "$c" 2>&1
   fi
   for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$spid" 2>/dev/null || break; sleep 0.3; done
   kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
   check_no_handshake "$s" "$c"
   check_line "$s" "FAILED: handshake failed" "hitls_peer handshake failure"
-  if [ "$stack" = rustls ]; then check_line "$c" "FAILED: handshake failed" "nc_rustls handshake failure"; fi
+  if [ "$stack" = rustls ]; then check_line "$c" "FAILED: handshake failed" "nc_rustls handshake failure"
+  else check_line "$c" "alert handshake failure|SSL alert number 40" "s_client handshake failure"; fi
   if [ -z "$problems" ]; then
     record "$id" 1 "refused on both sides: $(grep -m1 -iE 'FAILED|error|alert' "$c" | cut -c 1-120)"
   else record "$id" 0 "$problems"; show_logs "$s" "$c"; fi
