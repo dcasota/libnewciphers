@@ -79,9 +79,7 @@ jobs:
       - name: Build tpm-seal
         run: |
           export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig"
-          ls -l "$DEPS/lib" | head -50
           pkg-config --libs --cflags tss2-esys tss2-tcti-swtpm
-          cat "$DEPS/lib/pkgconfig/tss2-esys.pc"
           cmake -S tools/tpm-seal -B build-tpm-seal -DTPMSEAL_BUILD_TESTS=ON -DNC_WERROR=ON \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_BUILD_RPATH="$DEPS/lib"
           cmake --build build-tpm-seal -j "$(nproc)"

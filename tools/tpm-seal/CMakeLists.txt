@@ -38,7 +38,15 @@ if(WIN32)
 else()
   list(APPEND _tss_mods tss2-tcti-device)
 endif()
-pkg_check_modules(TSS2 REQUIRED IMPORTED_TARGET ${_tss_mods})
+pkg_check_modules(TSS2 REQUIRED ${_tss_mods})
+# Not IMPORTED_TARGET: the .pc files of tpm2-tss 4.2.3 write "-ltss2-esys -L${libdir}" (the -l
+# before the -L), and CMake then cannot resolve the library to a path. One interface target
+# with the directories and the names instead.
+add_library(tpmseal_tss2 INTERFACE)
+target_include_directories(tpmseal_tss2 INTERFACE ${TSS2_INCLUDE_DIRS})
+target_link_directories(tpmseal_tss2 INTERFACE ${TSS2_LIBRARY_DIRS})
+target_link_libraries(tpmseal_tss2 INTERFACE ${TSS2_LIBRARIES})
+target_compile_options(tpmseal_tss2 INTERFACE ${TSS2_CFLAGS_OTHER})
 message(STATUS "tpm-seal: tpm2-tss esys ${TSS2_tss2-esys_VERSION}")
 
 set(NC_ONLY "keys" CACHE STRING "libnewciphers schemes built for tpm-seal" FORCE)
@@ -48,7 +56,7 @@ add_subdirectory(${TPMSEAL_NEWCIPHERS_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/ne
 
 add_executable(tpm-seal src/main.c src/tpm_ops.c src/sealfile.c src/util.c)
 target_compile_definitions(tpm-seal PRIVATE TPMSEAL_VERSION="${PROJECT_VERSION}")
-target_link_libraries(tpm-seal PRIVATE nc_keys_envelope nc_keys nc_hash nc_common PkgConfig::TSS2)
+target_link_libraries(tpm-seal PRIVATE nc_keys_envelope nc_keys nc_hash nc_common tpmseal_tss2)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(tpm-seal PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wformat=2
     -Wstrict-prototypes -Wmissing-prototypes -fstack-protector-strong)
@@ -60,10 +68,10 @@ install(TARGETS tpm-seal RUNTIME DESTINATION bin)
 
 if(TPMSEAL_BUILD_TESTS)
   add_executable(tpm-seal-testhelper test/tpm_seal_testhelper.c)
-  target_link_libraries(tpm-seal-testhelper PRIVATE PkgConfig::TSS2)
+  target_link_libraries(tpm-seal-testhelper PRIVATE tpmseal_tss2)
   enable_testing()
-  # Needs a running swtpm: the variable TPMSEAL_TEST_TCTI (for example
-  # swtpm:host=127.0.0.1,port=2321) is read by the script; see test/e2e.sh.
+  # Starts its own swtpm (swtpm in PATH, or $SWTPM) on 127.0.0.1, port $TPMSEAL_TEST_PORT
+  # (default 2321); see test/e2e.sh.
   add_test(NAME tpm_seal_e2e
            COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test/e2e.sh
                    $<TARGET_FILE:tpm-seal> $<TARGET_FILE:tpm-seal-testhelper>
