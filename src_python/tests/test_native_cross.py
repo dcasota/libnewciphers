@@ -38,13 +38,14 @@ from newciphers import backend
 from newciphers.common import NcError, NistCtrDrbg, set_randombytes_hook
 
 FULL = os.environ.get("NC_FULL_KAT") == "1"
-KEMS = ("mlkem", "hqc")
+KEMS = ("mlkem", "hqc", "frodokem")
 SIGNATURES = ("mldsa", "slhdsa", "faest", "mayo", "uov", "qruov", "snova", "mqom", "sdith", "sqisign")
 
 # Parameter sets whose pure-Python key generation + signing is quick enough for a default run.
 FAST = {
     "mlkem": ("512", "768", "1024"),
     "hqc": ("1",),
+    "frodokem": ("640_aes", "640_shake"),
     "mldsa": ("44", "65", "87"),
     "slhdsa": ("shake_128f",),
     "faest": ("128f",),

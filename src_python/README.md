@@ -317,6 +317,7 @@ one is not reachable through the Python API).
 | slhdsa | complete: all 12 sets and all 12 pre-hash functions; bit-exact key generation, signing and verification vectors for every set (about 5 minutes) |
 | ascon | complete: all official vectors, incremental hashing, truncated tags and nonce masking |
 | hqc | complete: HQC-1/3/5, 100 vectors per set (5 field by field, the rest by checksum) |
+| frodokem | complete: FrodoKEM-640/976/1344 with AES and SHAKE (standard variant); the 2 vectors of each trimmed file field by field; all 100 per set by checksum with a native backend or with `NC_FULL_KAT=1` (pure backend: about 6.4 s per vector of all six sets on the development machine, so about 11 minutes) |
 | rijndael256 | complete: 576 vectors |
 | wgcm | complete: 3 profiles, 45 AEAD and 32 hash vectors |
 | accordion | complete: 6 modes, 780 vectors plus 3 third-party CHCTR2 vectors |
