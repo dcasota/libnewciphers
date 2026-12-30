@@ -3780,7 +3780,7 @@ electromagnetic and fault attacks, timing of operations BINSEC treats as constan
 ## 16. FrodoKEM (2026-12-30)
 
 `nc_frodokem` (PQCrypto-LWEKE v1.1, `src/frodokem/README.md`), measured in the CI of PR #46,
-ct-evidence run 52788727233 on commit `c90209e`. One marking site: `seed_A` after key generation
+ct-evidence run 52788727233 on commit `c90209e` (the branch before its rebase onto `dbf56f9`; the FrodoKEM code is unchanged by the rebase). One marking site: `seed_A` after key generation
 (`docs/CT_DECLASSIFICATIONS.md`, section "FrodoKEM").
 
 **Valgrind, normal mode** (`ct_check`, targets `frodokem_<n>_<aes|shake>`: key generation,
