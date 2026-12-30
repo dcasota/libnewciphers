@@ -862,7 +862,8 @@ has the details and the sources.
   the parsed suite itself.
 - **Not a key server.** The layer keeps no state, stores nothing, enforces no usage policy
   and writes no audit log. It has no access to an HSM, a TPM, an operating-system key store
-  or a cloud key service; an HPKE recipient key must be in process memory. Re-wrapping does
+  or a cloud key service (for a TPM 2.0 there is the separate, optional tool
+  `tools/tpm-seal`, below); an HPKE recipient key must be in process memory. Re-wrapping does
   not make the old container unreadable; rotation is complete only when the old key is
   destroyed.
 - The key hierarchy is HKDF: not a password hash, and not forward secure. Whoever holds the
@@ -870,6 +871,21 @@ has the details and the sources.
 - Plain AES-256-KWP was checked against the NIST vectors, not against another program.
 - `tools/keys/nc_keytool.py` is a convenience for tests, migrations and inspection: keys
   pass through process memory and files, and with the pure backend nothing is constant-time.
+- **The optional tool `tools/tpm-seal`** (not part of the library, not built by default;
+  the library itself still has no TPM access) seals the 32-byte KEK of the AES-256-KWP
+  container in a TPM 2.0 with tpm2-tss. What protects what: the data keys are protected
+  by `nc_keys` (AES-256-KWP; post-quantum); the sealed blob at rest by the TPM's AES-256
+  storage key. The release path is **classical algorithms used for storage and transport
+  only**: the session that carries the KEK between TPM and program is salted with ECDH on
+  P-384 (or RSA-OAEP for an RSA parent), so a future quantum computer could recover the KEK
+  from a recording of the bus or operating-system traffic to the TPM ("harvest now, decrypt
+  later" needs that capture). ML-KEM in the TPM 2.0 Library Specification v1.85 may remove the
+  classical part once TPMs ship it (not confirmed from the specification text; a follow-up).
+  Further limits, all in `tools/tpm-seal/README.md`: tpm2-tss 4.2.3 leaves plaintext copies
+  of the unsealed KEK in its own buffers that the tool cannot wipe; the storage key is trusted
+  on first use; PCR policies break on firmware and boot updates and the KEK is lost with the
+  TPM (`TPM2_Clear`, new mainboard), so a recovery wrap is needed; tested on Linux against
+  swtpm only, Windows untested, the SHA-384 and SHA-512 banks untested.
 
 ## Python package
 

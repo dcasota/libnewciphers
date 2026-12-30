@@ -296,8 +296,10 @@ Not everything a deployment needs is in the library, but more than the algorithm
 - **Not in the library:** the stateful hash-based signatures LMS and XMSS; RSA, ECDSA and
   Ed25519 (no classical signature scheme at all);
   X.509 certificates, CMS and encrypted PKCS#8; password-based key derivation; access to an HSM, a
-  TPM or a cloud key service; a key server with policy, access control or audit log. `nc_keys`
-  is a stateless library layer: it stores nothing and enforces no policy.
+  TPM or a cloud key service (the library itself has no TPM access; the optional, separately
+  built tool [`tools/tpm-seal`](tools/tpm-seal/README.md) seals an `nc_keys` key-encryption key
+  in a TPM 2.0 with tpm2-tss, Linux, Windows untested); a key server with policy, access control
+  or audit log. `nc_keys` is a stateless library layer: it stores nothing and enforces no policy.
 
 Its own limits are in [`LIMITATIONS.md`](LIMITATIONS.md).
 
@@ -1376,6 +1378,8 @@ tests/kat/          known-answer test vectors
 tests/ct/           timing-check programs: ct_check, ct_audit, dudect
 tools/ct/           scripts that build and run the Valgrind check
 tools/keys/         nc_keytool.py: inspect, wrap, unwrap, re-wrap and derive keys
+tools/tpm-seal/     optional tool, a project of its own: seal the KEK of nc_keys in a TPM 2.0
+                    (tpm2-tss; not built by default, the library does not link it)
 tools/release/      scripts that build, test, package and check the release binaries
 tools/wycheproof/   scripts that fetch the pinned Project Wycheproof files for ML-KEM, ML-DSA,
                     HPKE and Ascon and convert them to the record files in tests/kat/
