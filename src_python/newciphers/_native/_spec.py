@@ -29,11 +29,11 @@ Structure fields: (name, type, array length or 0, role). Pointer fields have the
 """
 
 GENERATOR_VERSION = 3
-API_HASH = "9f434633ba05603a396511c8069d99a2ce355f07bb7a36a551cc5e10b4405895"
+API_HASH = "5ad5b1e51961156a09c7020c58bca66d6d30ede6ba2f951254eeba9b713f4259"
 
-SCHEMES = ('mlkem', 'mldsa', 'slhdsa', 'hqc', 'faest', 'mayo', 'uov', 'qruov', 'snova', 'mqom', 'sdith', 'sqisign',
- 'ascon', 'rijndael256', 'wgcm', 'accordion', 'hash', 'kdf', 'aead', 'x25519', 'ecdh', 'hybrid', 'hpke',
- 'keys')
+SCHEMES = ('mlkem', 'mldsa', 'slhdsa', 'lms', 'hqc', 'faest', 'mayo', 'uov', 'qruov', 'snova', 'mqom', 'sdith',
+ 'sqisign', 'ascon', 'rijndael256', 'wgcm', 'accordion', 'hash', 'kdf', 'aead', 'x25519', 'ecdh', 'hybrid',
+ 'hpke', 'keys')
 
 MACROS = ('NC_OK', 'NC_ERR', 'NC_MLKEM_ERR_FAIL', 'NC_MLKEM_ERR_RNG_FAIL', 'NC_MLKEM_ERR_INVALID_PK',
  'NC_MLKEM_ERR_INVALID_SK', 'NC_MLKEM_ERR_PCT_FAIL', 'NC_MLKEM_KEYPAIR_SEEDBYTES',
@@ -64,7 +64,8 @@ MACROS = ('NC_OK', 'NC_ERR', 'NC_MLKEM_ERR_FAIL', 'NC_MLKEM_ERR_RNG_FAIL', 'NC_M
  'NC_SLHDSA_SHAKE_192F_SECRETKEYBYTES', 'NC_SLHDSA_SHAKE_192F_BYTES', 'NC_SLHDSA_SHAKE_256S_N',
  'NC_SLHDSA_SHAKE_256S_PUBLICKEYBYTES', 'NC_SLHDSA_SHAKE_256S_SECRETKEYBYTES', 'NC_SLHDSA_SHAKE_256S_BYTES',
  'NC_SLHDSA_SHAKE_256F_N', 'NC_SLHDSA_SHAKE_256F_PUBLICKEYBYTES', 'NC_SLHDSA_SHAKE_256F_SECRETKEYBYTES',
- 'NC_SLHDSA_SHAKE_256F_BYTES', 'NC_HQC_1_PUBLICKEYBYTES', 'NC_HQC_1_SECRETKEYBYTES',
+ 'NC_SLHDSA_SHAKE_256F_BYTES', 'NC_LMS_BYTES', 'NC_LMS_PUBKEY_MAXBYTES', 'NC_LMS_HSS_MAX_LEVELS',
+ 'NC_LMS_HSS_BYTES', 'NC_LMS_HSS_PUBKEY_MAXBYTES', 'NC_HQC_1_PUBLICKEYBYTES', 'NC_HQC_1_SECRETKEYBYTES',
  'NC_HQC_1_CIPHERTEXTBYTES', 'NC_HQC_1_BYTES', 'NC_HQC_3_PUBLICKEYBYTES', 'NC_HQC_3_SECRETKEYBYTES',
  'NC_HQC_3_CIPHERTEXTBYTES', 'NC_HQC_3_BYTES', 'NC_HQC_5_PUBLICKEYBYTES', 'NC_HQC_5_SECRETKEYBYTES',
  'NC_HQC_5_CIPHERTEXTBYTES', 'NC_HQC_5_BYTES', 'NC_FAEST_128S_PUBLICKEYBYTES', 'NC_FAEST_128S_SECRETKEYBYTES',
@@ -661,6 +662,8 @@ FUNCTIONS = {
     'nc_keys_wrap': ('keys', None, 'wrap', 'raise', (('struct', 'to', 'nc_keys_wrap_to', True), ('struct', 'meta', 'nc_keys_wrap_meta', True), ('in', 'key', None, False), ('len', 'keylen', 'key'), ('out', 'out', ('arg', 'outcap'), 'outlen'), ('size', 'outcap', None), ('outlen', 'outlen', 'out'))),
     'nc_keys_wrapped_len': ('keys', None, 'wrapped_len', 'size', (('struct', 'to', 'nc_keys_wrap_to', True), ('size', 'key_id_len', None), ('size', 'keylen', None))),
     'nc_keys_wrapped_parse': ('keys', None, 'wrapped_parse', 'raise', (('in', 'in', None, False), ('len', 'inlen', 'in'), ('struct', 'info', 'nc_keys_wrapped_info', False))),
+    'nc_lms_hss_verify': ('lms', None, 'hss_verify', 'bool', (('in', 'sig', None, False), ('len', 'siglen', 'sig'), ('in', 'm', None, False), ('len', 'mlen', 'm'), ('in', 'pk', None, False), ('len', 'pklen', 'pk'))),
+    'nc_lms_verify': ('lms', None, 'verify', 'bool', (('in', 'sig', None, False), ('len', 'siglen', 'sig'), ('in', 'm', None, False), ('len', 'mlen', 'm'), ('in', 'pk', None, False), ('len', 'pklen', 'pk'))),
     'nc_mayo_mayo_1_keypair': ('mayo', 'mayo_1', 'keypair', 'raise', (('out', 'pk', 'NC_MAYO_MAYO_1_PUBLICKEYBYTES', None), ('out', 'sk', 'NC_MAYO_MAYO_1_SECRETKEYBYTES', None))),
     'nc_mayo_mayo_1_sign': ('mayo', 'mayo_1', 'sign', 'raise', (('out', 'sig', 'NC_MAYO_MAYO_1_BYTES', 'siglen'), ('outlen', 'siglen', 'sig'), ('in', 'm', None, False), ('len', 'mlen', 'm'), ('in', 'sk', 'NC_MAYO_MAYO_1_SECRETKEYBYTES', False))),
     'nc_mayo_mayo_1_verify': ('mayo', 'mayo_1', 'verify', 'bool', (('in', 'sig', None, False), ('len', 'siglen', 'sig'), ('in', 'm', None, False), ('len', 'mlen', 'm'), ('in', 'pk', 'NC_MAYO_MAYO_1_PUBLICKEYBYTES', False))),

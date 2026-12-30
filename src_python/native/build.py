@@ -127,7 +127,7 @@ def main(argv=None):
 
 LICENSE_PREFIXES = ("LICENSE", "LICENCE", "NOTICE", "COPYING", "AUTHORS", "COPYRIGHT")
 # Schemes written for libnewciphers: covered by the root LICENSE, no upstream licence needed.
-OWN_CODE_SCHEMES = ("common", "rijndael256", "wgcm", "accordion", "hash", "kdf", "aead", "hybrid", "hpke", "keys")
+OWN_CODE_SCHEMES = ("common", "rijndael256", "wgcm", "accordion", "hash", "kdf", "aead", "hybrid", "hpke", "keys", "lms")
 
 
 def copy_licenses(src, dst):

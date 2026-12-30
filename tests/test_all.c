@@ -28,9 +28,26 @@
 #include "nc_hybrid.h"
 #include "nc_hpke.h"
 #include "nc_keys.h"
+#include "nc_lms.h"
 
 static int failures = 0;
 static int failing_rng(uint8_t *b, size_t n) { (void)b; (void)n; return NC_ERR; }
+
+/* hex text (even length, lower case) -> bytes; 1 on success */
+static int hex_in(uint8_t *out, const char *h)
+{
+    size_t i;
+    for (i = 0; h[2 * i]; i++) {
+        int v = 0, j;
+        for (j = 0; j < 2; j++) {
+            char c = h[2 * i + (size_t)j];
+            v = v * 16 + (c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -256);
+        }
+        if (v < 0) return 0;
+        out[i] = (uint8_t)v;
+    }
+    return 1;
+}
 
 #define SIG_TEST(label, pfx, PFX)                                                   \
     do {                                                                            \
@@ -326,6 +343,40 @@ int main(void) {
                  nc_hash_digest(NC_HASH_SHA3_256, d, (const uint8_t *)"abc", 3) == 0 &&
                  memcmp(d, SHA3_256_ABC, 32) == 0;
         printf("%-22s %s\n", "SHA-256 / SHA3-256", ok ? "OK  " : "FAIL");
+        failures += !ok;
+    }
+    /* nc_lms: HSS verification, draft-fluhrer-lms-more-parm-sets-19 test case 1
+     * (LMS_SHA256_M24_H5 / LMOTS_SHA256_N24_W8; tests/kat/lms) */
+    {
+        static const char PK[] =
+            "000000010000000a00000008202122232425262728292a2b2c2d2e2f2c571450aed99cfb4f4ac285da14882796618314508b"
+            "12d2";
+        static const char MSG[] =
+            "54657374206d65737361676520666f72205348413235362d3139320a";
+        static const char SIG[] =
+            "0000000000000005000000080b5040a18c1b5cabcbc85b047402ec6294a30dd8da8fc3dae13b9f0875f09361dc77fcc4481e"
+            "a463c073716249719193614b835b4694c059f12d3aedd34f3db93f3580fb88743b8b3d0648c0537b7a50e433d7ea9d6672ff"
+            "fc5f42770feab4f98eb3f3b23fd2061e4d0b38f832860ae76673ad1a1a52a9005dcf1bfb56fe16ff723627612f9a48f790f3"
+            "c47a67f870b81e919d99919c8db48168838cece0abfb683da48b9209868be8ec10c63d8bf80d36498dfc205dc45d0dd87057"
+            "2d6d8f1d90177cf5137b8bbf7bcb67a46f86f26cfa5a44cbcaa4e18da099a98b0b3f96d5ac8ac375d8da2a7c248004ba11d7"
+            "ac775b9218359cddab4cf8ccc6d54cb7e1b35a36ddc9265c087063d2fc6742a7177876476a324b03295bfed99f2eaf1f3897"
+            "0583c1b2b616aad0f31cd7a4b1bb0a51e477e94a01bbb4d6f8866e2528a159df3d6ce244d2b6518d1f0212285a3c2d4a9270"
+            "54a1e1620b5b02aab0c8c10ed48ae518ea73cba81fcfff88bff461dac51e7ab4ca75f47a6259d24820b9995792d139f61ae2"
+            "a8186ae4e3c9bfe0af2cc717f424f41aa67f03faedb0665115f2067a46843a4cbbd297d5e83bc1aafc18d1d03b3d894e8595"
+            "a6526073f02ab0f08b99fd9eb208b59ff6317e5545e6f9ad5f9c183abd043d5acd6eb2dd4da3f02dbc3167b468720a4b8b92"
+            "ddfe7960998bb7a0ecf2a26a37598299413f7b2aecd39a30cec527b4d9710c4473639022451f50d01c0457125da0fa4429c0"
+            "7dad859c846cbbd93ab5b91b01bc770b089cfede6f651e86dd7c15989c8b5321dea9ca608c71fd862323072b827cee7a7e28"
+            "e4e2b999647233c3456944bb7aef9187c96b3f5b79fb98bc76c3574dd06f0e95685e5b3aef3a54c4155fe3ad817749629c30"
+            "adbe897c4f4454c86c490000000ae9ca10eaa811b22ae07fb195e3590a334ea64209942fbae338d19f152182c807d3c40b18"
+            "9d3fcbea942f44682439b191332d33ae0b761a2a8f984b56b2ac2fd4ab08223a69ed1f7719c7aa7e9eee96504b0e60c6bb5c"
+            "942d695f0493eb25f80a5871cffd131d0e04ffe5065bc7875e82d34b40b69dd9f3c1";
+        uint8_t pk[sizeof PK / 2], msg[sizeof MSG / 2], sig[sizeof SIG / 2];
+        int ok = hex_in(pk, PK) && hex_in(msg, MSG) && hex_in(sig, SIG) &&
+                 nc_lms_hss_verify(sig, sizeof sig, msg, sizeof msg, pk, sizeof pk) == 0 &&
+                 nc_lms_verify(sig + 4, sizeof sig - 4, msg, sizeof msg, pk + 4, sizeof pk - 4) == 0;
+        msg[0] ^= 1;
+        ok = ok && nc_lms_hss_verify(sig, sizeof sig, msg, sizeof msg, pk, sizeof pk) != 0;
+        printf("%-22s %s\n", "LMS / HSS verify", ok ? "OK  " : "FAIL");
         failures += !ok;
     }
     /* nc_kdf: HKDF-SHA256, RFC 5869 appendix A.1 (test case 1) */
