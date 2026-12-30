@@ -223,3 +223,26 @@ copy of the public key inside the secret key and `H(pk)` (the last bytes of the 
 public; the secret value `s`, the secret matrix `S`, all randomness, `mu`, the shared secret and
 the comparison result of decapsulation stay secret. `tests/ct/ct_audit.c` (`frodokem_640_aes`,
 `frodokem_640_shake`) checks that the marked bytes appear in the public key.
+
+## Classic McEliece (`src/mceliece`, added 2026-12-30)
+
+58 sites: upstream's `crypto_declassify()` (libmceliece-20260622, vec implementation),
+routed through `NC_CT_DECLASSIFY` by `src/mceliece/shim/crypto_declassify.h`. The code of the
+sites is upstream's, unchanged; the line numbers below are those of `src/mceliece/upstream/
+crypto_kem/<set>/vec/`. Every value is the outcome of a rejection step: the rejected
+candidate is discarded, and the accepted one is independent of the number of rejections.
+Decapsulation has no marking.
+
+| Site (per parameter set) | Sets | Value | Why it is public |
+|---|---|---|---|
+| `sk_gen.c:22` (`genpoly_gen`) | all ten | 1 bit: "the pivot of the current column is zero", the linear system for the minimal polynomial of the random field element has no unique solution | Key generation then draws a new seed (spec, "Irreducible-polynomial generation": FAIL means restart). The rejected element is wiped and never used. |
+| `pk_gen.c:29/36` (348864, 460896), `:28/35` (6688128, 6960119, 8192128), `:34/41` (348864f, 460896f, 6960119f, 8192128f), `:33/40` (6688128f) | all ten | `uint64_is_equal_declassify`: 1 bit "two sorted permutation values agree in their top 32 bits" (repeated value, spec "Field-ordering generation"); `uint64_is_zero_declassify`: 1 bit "the matrix has no systematic form" (all sets) and, in the f sets also, "the 32 x 64 block in which the semi-systematic form looks for its pivots is not of full rank" (`mov_columns`) | Both are restarts of key generation with a new seed (spec, "Key generation": FAIL). The bits describe a rejected attempt; an accepted key pair is not marked. For the f sets the positions of the pivots are part of the secret key (`c`, 8 bytes) but they are not declassified: only the 1-bit failure is. |
+| `encrypt.c:37` (348864, 6960119 and f), `:38` (460896, 6688128 and f) (`gen_e`) | the eight sets with n < 2^m | 1 bit per candidate: "the 2^m-bit draw is smaller than n" | A draw that is not smaller than n is skipped; which draws of a fresh random buffer are skipped says nothing about the kept ones, which stay secret. The same filter is in the spec, "FixedWeight", step 2. |
+| `encrypt.c:85` (348864, 6960119 and f), `:86` (460896, 6688128 and f), `:61` (8192128 and f) (`gen_e`) | all ten | 1 bit: "two of the t error positions are equal" after sorting | FixedWeight restarts with a new random buffer (spec step 3); the colliding draw is discarded. |
+| `controlbits.c:221` (`controlbitsfrompermutation`) | all ten | 1 bit: "the computed control bits do not reproduce the permutation" | Never 1: the check guards against a bug in the recursion (upstream's comment "check for correctness"), and the loop would repeat the same computation. |
+
+Status: the sites are upstream's markings; libnewciphers did not add or move any. They are
+exercised by the `ct_check` targets `mceliece348864` to `mceliece8192128f` under Valgrind
+(`docs/CT_EVIDENCE.md`, section "Classic McEliece") and by the `ct_audit` targets of the same
+names (key independence; run by hand, not in CI). They have not been through the independent
+review of `docs/ct_review/`.

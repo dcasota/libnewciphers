@@ -15,7 +15,9 @@ check    (offline, used by tools/ci/check-tree.sh) parses reference/upstreams.ym
 list     prints every upstream with its pin and the ledger's last reviewed commit.
 verify   (network, read-only) asks the upstream host whether every pinned commit exists, whether
          every pinned tag names that commit, how far the default branch has moved since the pin,
-         and for drafts which revision is current. Prints one line per pin with `verified`,
+         and for drafts which revision is current. An archive upstream (a release tarball on a
+         host without a git API, pins with `url` and `sha256`) is downloaded into memory and
+         its SHA-256 compared; nothing in it is unpacked. Prints one line per pin with `verified`,
          `MISMATCH` or `not verified` and the reason. Exit status 1 on a mismatch.
 collect  (network, read-only) makes or updates a blob-less bare clone of one upstream in a
          directory outside the repository, lists the commits of the range (default: from the
@@ -34,6 +36,7 @@ Standard library only; Python 3.8 or newer.
 import argparse
 import datetime
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -58,7 +61,10 @@ VERDICTS = ("applies", "applies to an integration only", "already handled",
 UPSTREAM_KEYS = {"name", "kind", "repo", "default_branch", "pins", "watch_paths", "ignore_paths",
                  "message_regex", "notes", "tested_sources", "tested_versions", "crate", "draft",
                  "rev", "sources"}
-PIN_KEYS = {"commit", "tag", "version", "date", "source", "cited_as", "local_paths", "verified"}
+PIN_KEYS = {"commit", "tag", "version", "date", "source", "cited_as", "local_paths", "verified",
+            "url", "sha256"}
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+ARCHIVE_MAX = 256 * 1024 * 1024     # largest archive verify downloads
 CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 
@@ -236,10 +242,19 @@ def load_upstreams():
                 raise ValueError("%s: no sources" % where)
         else:
             repo = u.get("repo", "")
-            if not re.match(r"^https://(github\.com|gitlab\.com)/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
-                raise ValueError("%s: repo must be https://github.com/o/r or https://gitlab.com/o/r" % where)
-            if not REF.match(u.get("default_branch", "")):
-                raise ValueError("%s: default_branch missing" % where)
+            pins0 = u.get("pins") if isinstance(u.get("pins"), list) else []
+            u["archive"] = bool(pins0) and all(isinstance(p, dict) and "url" in p for p in pins0)
+            if u["archive"]:
+                # releases published as archives on a host without a git API: no commit history
+                if not re.match(r"^https://[A-Za-z0-9.-]+(/[A-Za-z0-9_.~/-]*)?$", repo):
+                    raise ValueError("%s: repo must be the https URL of the project's release page" % where)
+                if "default_branch" in u:
+                    raise ValueError("%s: an archive upstream has no default_branch" % where)
+            else:
+                if not re.match(r"^https://(github\.com|gitlab\.com)/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+                    raise ValueError("%s: repo must be https://github.com/o/r or https://gitlab.com/o/r" % where)
+                if not REF.match(u.get("default_branch", "")):
+                    raise ValueError("%s: default_branch missing" % where)
         for key in ("watch_paths", "ignore_paths", "tested_versions", "tested_sources"):
             u[key] = as_list(u.get(key), "%s.%s" % (where, key))
         rx = u.get("message_regex", "")
@@ -263,6 +278,15 @@ def load_upstreams():
                 raise ValueError("%s: commit must be 40 lower-case hex digits" % pw)
             if "commit" not in p and "version" not in p:
                 raise ValueError("%s: needs a commit or a version" % pw)
+            if ("url" in p) != ("sha256" in p):
+                raise ValueError("%s: url and sha256 go together" % pw)
+            if "url" in p:
+                if not re.match(r"^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.~/%+-]+$", p["url"]):
+                    raise ValueError("%s: url must be an https URL of the archive" % pw)
+                if not SHA256.match(p["sha256"]):
+                    raise ValueError("%s: sha256 must be 64 lower-case hex digits" % pw)
+                if "version" not in p or "commit" in p or "tag" in p:
+                    raise ValueError("%s: an archive pin has a version, no commit and no tag" % pw)
             if "tag" in p and not REF.match(p["tag"]):
                 raise ValueError("%s: bad tag" % pw)
             if "date" in p and not DATE.match(p["date"]):
@@ -422,7 +446,7 @@ def cmd_check(_args):
             if t is None or p["source"] not in fileset:
                 problems.append("missing   %s: source %s is not a tracked file" % (u["name"], p["source"]))
                 continue
-            for key in ("tag", "version"):
+            for key in ("tag", "version", "sha256"):
                 if key in p and p[key] not in t:
                     problems.append("pin       %s: %s does not contain %s %r" % (u["name"], p["source"], key, p[key]))
             cited = p.get("cited_as", p.get("commit"))
@@ -569,6 +593,30 @@ def cmd_verify(args):
             except Exception as e:  # network or shape: report, never pass
                 print("%-22s %s-%s: not verified: %s" % (u["name"], u["draft"], u["rev"], e))
             continue
+        if u.get("archive"):
+            for p in u["pins"]:
+                label = "%-22s %s" % (u["name"], p["version"][:24])
+                try:
+                    req = urllib.request.Request(p["url"], headers={"User-Agent": "upstream-drift-review"})
+                    h, n = hashlib.sha256(), 0
+                    with urllib.request.urlopen(req, timeout=120) as r:
+                        while True:
+                            chunk = r.read(1 << 20)
+                            if not chunk:
+                                break
+                            n += len(chunk)
+                            if n > ARCHIVE_MAX:
+                                raise ValueError("archive larger than %d bytes" % ARCHIVE_MAX)
+                            h.update(chunk)
+                    if h.hexdigest() != p["sha256"]:
+                        print("%s: MISMATCH: SHA-256 of %s is %s" % (label, p["url"], h.hexdigest()))
+                        bad = 1
+                        continue
+                    print("%s: verified: SHA-256 of the archive (%d bytes) as pinned; newer releases: "
+                          "compare %s by hand (no commit history)" % (label, n, u["repo"]))
+                except Exception as e:
+                    print("%s: not verified: %s: %s" % (label, type(e).__name__, str(e)[:200]))
+            continue
         host = Host(u["repo"])
         for p in u["pins"]:
             label = "%-22s %s" % (u["name"], p.get("commit", p.get("version", ""))[:12])
@@ -654,6 +702,9 @@ def cmd_collect(args):
         die("unknown upstream %s" % args.name)
     if u["kind"] == "draft":
         die("%s is a draft: use 'verify %s' (no commit history)" % (u["name"], u["name"]))
+    if u.get("archive"):
+        die("%s is published as release archives (%s), without a git history: compare the "
+            "release list and the changelog of the new release by hand" % (u["name"], u["repo"]))
     work = os.path.realpath(args.work or os.path.join(tempfile.gettempdir(), "upstream-drift"))
     if work == root or work.startswith(root + os.sep):
         die("the work directory %s lies inside the repository; choose one outside" % work)

@@ -250,6 +250,26 @@ upstreams:
     message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|leak|zeroi[sz]|valgrind|sampl|KAT"
     notes: "Archive SHA-256 of the pinned commit: bf00d05f3762338e63d629ad03d8481b9280093a222accf7a4baea70358d98a9 (src/frodokem/README.md)."
 
+  # Released as tarballs on lib.mceliece.org; there is no public git repository, so the pin is
+  # the archive's SHA-256 (an archive upstream, reference/README.md) and new releases are
+  # compared by hand with the change log on the release page.
+  - name: libmceliece
+    kind: vendored
+    repo: https://lib.mceliece.org/
+    pins:
+      - version: "20260622"
+        url: https://lib.mceliece.org/libmceliece-20260622.tar.gz
+        sha256: a30b93fcc51281881a31007c0b82cdfaff532a9d2dba87c7f99760f1f83266b7
+        date: 2026-06-22
+        source: src/mceliece/README.md
+        local_paths:
+          - src/mceliece/upstream
+        verified:
+          result: verified
+          on: 2026-12-30
+          how: "downloaded from the url, SHA-256 compared (1,165,171 bytes); the vendored files compared byte for byte with the archive in the import commit"
+    notes: "vec implementation of the ten sets 348864 to 8192128f, cryptoint, portable sorting, SHAKE256 and bitwrite16 (src/mceliece/README.md). The pc and pcf sets and the AVX2 code are not imported."
+
   - name: mayo-c
     kind: vendored
     repo: https://github.com/PQCMayo/MAYO-C
@@ -591,6 +611,22 @@ upstreams:
     message_regex: "secur|CVE|vulnerab|ML-?KEM|ML-?DSA|hybrid|X25519|key ?share|HelloRetry|HRR|signature ?scheme|sigalg|TLS ?1\\.3|tls13|s_client|s_server|interop"
 
   # ---- external vector sources ----------------------------------------------------------------
+  - name: mceliece-kat
+    kind: vectors
+    repo: https://classic.mceliece.org/nist.html
+    pins:
+      - version: "20221023"
+        url: https://classic.mceliece.org/nist/mceliece-kat-20221023.tar.gz
+        sha256: e63963668d05b78c37bf33994579a12e5792ca086d8d7f2a65df1abc3739dbc3
+        source: tests/kat/mceliece/README.md
+        local_paths:
+          - tests/kat/mceliece
+        verified:
+          result: verified
+          on: 2026-12-30
+          how: "downloaded from the url, SHA-256 compared (97,874,450 bytes); tests/kat/mceliece/tools/digest_rsp.py --check against its ten kat_kem.rsp"
+    notes: "Official round-4 KATs of Classic McEliece; the repository keeps digests of them (tests/kat/mceliece/README.md)."
+
   - name: wycheproof
     kind: vectors
     repo: https://github.com/C2SP/wycheproof

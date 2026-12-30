@@ -21,6 +21,7 @@ table below.
 - [Limits that cannot be fixed in this library](#limits-that-cannot-be-fixed-in-this-library)
 - [Timing side channels: what the evidence covers](#timing-side-channels-what-the-evidence-covers)
 - [C library](#c-library)
+- [Classic McEliece](#classic-mceliece)
 - [Classical primitives, hybrids, HPKE and key management](#classical-primitives-hybrids-hpke-and-key-management)
 - [Python package](#python-package)
 - [Rust port](#rust-port)
@@ -631,7 +632,7 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   `arc4random_buf` path of `nc_randombytes`. No BSD system was used; that path was otherwise
   compiled and run on Linux only. MSVC is not supported.
 - **On macOS the export table rests on symbol visibility, not on a linker export list.**
-  `libnewciphers` (`-DNC_BUILD_SHARED=ON`) exports exactly the 781 functions of
+  `libnewciphers` (`-DNC_BUILD_SHARED=ON`) exports exactly the 811 functions of
   `include/nc_*.h` on every platform (list `src/common/nc_exports.txt`; checked in CI on
   Windows and Linux and in the release dry run on all six platforms). zig's Mach-O linker, the
   release toolchain, ignores `-exported_symbols_list`, so the dylib is restricted by the
@@ -656,6 +657,33 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   `tests/kat/slhdsa` are such combinations and are tested as refusals; a CAVP/ACVP harness for
   them would have to build M' itself and call `sign_internal` / `verify_internal`. There is no
   switch to accept weaker pre-hashes.
+
+## Classic McEliece
+
+Added on 2026-12-30 (`src/mceliece/README.md`).
+
+- **Not a NIST standard.** Classic McEliece follows the round-4 specification of 2022-10-23,
+  which ISO standardised in June 2026 (with 348864 left out of ISO's selection). The ISO text
+  itself was not compared with the code; the comparison rests on the official known answers of
+  round 4 and on the team's statement that the ISO version is compatible.
+- **Only C and the Python native backend.** There is no Rust crate and no pure-Python port;
+  `newciphers.mceliece` raises `BackendError` with the backend `pure`. The OpenSSL provider
+  and the rustls provider do not offer it (no TLS code point exists for it), and `nc_keys` has
+  no encoding for its keys.
+- **No pc and pcf variants** (plaintext confirmation, 32 more ciphertext bytes), which ISO
+  includes; libmceliece has them, the round-4 KAT archive has no known answers for them.
+- **Large keys and a slow key generation.** Public keys of 261,120 to 1,357,824 bytes; key
+  generation allocates one heap block of 411,648 to 2,050,048 bytes and needs about 200 KB of
+  stack; its run time varies because it restarts on failed attempts.
+- **Only the vec implementation.** The AVX2 implementation of libmceliece is not imported, so
+  x86-64 runs the portable 64-bit code, without vector instructions.
+- **Timing evidence:** Valgrind on all ten sets and dudect on mceliece348864 decapsulation (see
+  `docs/CT_EVIDENCE.md`, section 16); no BINSEC, no strict mode, no dudect of key generation.
+  The 58 declassifications are upstream's and were not independently reviewed
+  (`docs/CT_DECLASSIFICATIONS.md`).
+- **Not all KAT records in every CI job.** The sanitizer jobs regenerate 2 of the 10 records
+  per set (`NC_MCELIECE_KAT_RECORDS=2`); the other C jobs and the release tests all 10
+  (`docs/CI.md`).
 
 ## Classical primitives, hybrids, HPKE and key management
 

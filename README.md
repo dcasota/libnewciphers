@@ -64,6 +64,7 @@ provider).
 | Scheme | Library | What it does | Status |
 |---|---|---|---|
 | **FrodoKEM** | `nc_frodokem` | Key exchange (KEM on plain, unstructured LWE), FrodoKEM-640, -976, -1344, each with AES or SHAKE for the matrix A; the standard (salted) variant only, not eFrodoKEM | ISO/IEC 18033-2:2006/Amd 2:2026; draft-longa-cfrg-frodokem-04 (individual draft). Recommended by BSI (976, 1344) and ENISA; NIST round-3 alternate, not selected. Keys and ciphertexts of 10 to 43 KB ([`src/frodokem/README.md`](src/frodokem/README.md)) |
+| **Classic McEliece** | `nc_mceliece` | Key exchange (code-based KEM; public keys of 261 KB to 1.36 MB) | Round-4 specification of 2022-10-23; standardised by ISO in June 2026 (460896, 6688128, 6960119, 8192128 with their f, pc and pcf variants); not standardised by NIST. Parameter sets: mceliece348864, 460896, 6688128, 6960119, 8192128 and their f variants; not the pc and pcf variants. C and the Python native backend; no Rust or pure-Python port yet ([`src/mceliece/README.md`](src/mceliece/README.md)) |
 
 ### Round-3 signature candidates (NIST IR 8610)
 
@@ -136,6 +137,7 @@ upstream code.
 | Ascon | ascon-c @446347f | CC0 |
 | HQC | pqc-hqc v5.1.1 | Public domain |
 | FrodoKEM | PQCrypto-LWEKE v1.1 (portable FAST_GENERIC code, standard FrodoKEM only) | MIT (AES and SHA-3 files: public domain) |
+| Classic McEliece | libmceliece-20260622, vec implementation | Public domain (CC0 / 0BSD / MIT-0 / MIT as alternatives) |
 | FAEST | faest-ref v3.1.0 (release package of 2026-12-19; FAEST specification v3.0, the round-3 version) | MIT |
 | MAYO | MAYO-C @eb67d6a (round-3 parameters) | Apache-2.0 |
 | UOV | pqov `round3` @7409e03 | CC0 / Apache-2.0 |
@@ -769,7 +771,7 @@ python -c "from newciphers import backend; backend.require_native(); print(backe
   select it by name (`NEWCIPHERS_BACKEND=pure` or `backend.select("pure")`).
 - **The binding is generated from the C headers** and checked by the C compiler and by a hash
   at load time, so a wrong prototype or buffer size stops the build or the import. It binds
-  all 777 functions of the scheme headers and the four of `nc_common.h`, 781 in all.
+  all 807 functions of the scheme headers and the four of `nc_common.h`, 811 in all.
 - **On Windows** use a build directory with a plain ASCII path outside OneDrive.
 - The tests read their vectors from `tests/kat/`, so they need the whole repository.
 
@@ -1113,6 +1115,7 @@ answers and then runs round-trip and tamper tests.
 | SLH-DSA | NIST ACVP vectors |
 | HQC, FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH, SQIsign | Official known-answer tests of the submissions, reproduced with the NIST CTR_DRBG |
 | FrodoKEM | The upstream KAT files of PQCrypto-LWEKE v1.1 (all six sets, 100 vectors each through the SHA-256 of the regenerated file, 2 per set field by field), reproduced with the NIST CTR_DRBG; implicit rejection checked against F(ct \|\| s) |
+| Classic McEliece | The official round-4 known answers (10 per set, all ten sets), reproduced with the NIST CTR_DRBG and compared with digests of the official files (`tests/kat/mceliece/README.md`) |
 | Ascon | Official ascon-c vectors; Project Wycheproof (252 Ascon-AEAD128 tests); NIST ACVP sample sets (the 17 of 420 tests with whole-byte lengths; the others give lengths in bits and are counted as not applicable; `tests/kat/ascon/README.md`) |
 | Accordion, HCTR2 over AES | Google's HCTR2 vectors |
 | Accordion, CHCTR2 | Three third-party vectors (hctr2-rs) plus vectors from an independent model written for this library |
@@ -1367,8 +1370,8 @@ passed. The timing measurements themselves are in
 
 All 17 schemes, LMS / HSS verification and the eight libraries added around them are also available in Python and
 Rust, with every parameter set and function of the C library. Both reproduce the same test
-vectors as the C code, bit for bit. The Python native backend binds all 781 functions of the
-C headers (777 generated from the scheme headers, the four of `nc_common.h` by hand).
+vectors as the C code, bit for bit. The Python native backend binds all 811 functions of the
+C headers (807 generated from the scheme headers, the four of `nc_common.h` by hand).
 
 | Port | Where | Notes |
 |---|---|---|

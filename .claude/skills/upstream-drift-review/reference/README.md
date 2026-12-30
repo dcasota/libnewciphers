@@ -20,8 +20,8 @@ match must lie in a pin's `local_paths`) and `upstreams` (a list).
 |---|---|---|
 | `name` | all | unique, lower case; used on the command line and in the ledger |
 | `kind` | all | `vendored` (code copied into the tree), `reference` (built against or compared with, not copied: OpenSSL), `dependency` (a package dependency: rustls), `vectors` (test data with a pinned commit), `draft` (an Internet-Draft the code follows) |
-| `repo` | not `draft` | `https://github.com/<owner>/<name>` or `https://gitlab.com/<group>/<name>` |
-| `default_branch` | not `draft` | the branch whose head is the default end of a range |
+| `repo` | not `draft` | `https://github.com/<owner>/<name>` or `https://gitlab.com/<group>/<name>`; for an *archive upstream* (every pin has `url` and `sha256`: releases published as tarballs on a host without a git API, such as libmceliece) the https URL of the project's release page |
+| `default_branch` | not `draft`, not an archive upstream | the branch whose head is the default end of a range |
 | `pins` | required for `vendored`, `dependency`, `vectors` | list; see below |
 | `watch_paths`, `ignore_paths` | not `draft` | path filters of `collect`: a prefix ending in `/`, an exact path, or an fnmatch glob (`*` also matches `/`). Empty `watch_paths`: every path |
 | `message_regex` | not `draft` | Python regular expression, case-insensitive, over the subject; a match makes a commit a candidate whatever its paths |
@@ -40,6 +40,7 @@ A pin:
 | `date` | as `source` gives it |
 | `source` | the tracked file of this repository that records the pin; `check` requires the commit (or `cited_as`), the tag and the version to appear in it |
 | `local_paths` | files or directories of the tree that come from this pin |
+| `url`, `sha256` | archive pins only (then with `version`, without `commit` and `tag`): the https URL of the release archive and its SHA-256 (64 lower-case hex digits). `check` requires the SHA-256 in `source`; `verify` downloads the archive (at most 256 MiB, into memory, never unpacked) and compares the digest; `collect` refuses, because there is no commit history: the new releases and their changelog are compared by hand |
 | `verified` | `result` (`verified` or `not verified`), `on` (date), `how` (what was checked, or why it could not be) |
 
 When a pin changes (an import, a vector refresh), change `source` and `upstreams.yml` in the
