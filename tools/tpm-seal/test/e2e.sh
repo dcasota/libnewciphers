@@ -109,6 +109,7 @@ run "container of KEK 1 does not unwrap with KEK 2" fail "nc_keys_unwrap failed"
 # ---- authorization value ------------------------------------------------------------------
 run "seal with auth" 0 "sealed" -- ts seal --pcrs sha256:0,2,4,7 --out kek-auth.tpm --auth-file auth
 run "check with auth" 0 "can be unsealed" -- ts check --sealed kek-auth.tpm --auth-file auth
+# shellcheck disable=SC2016 # $0 and $1 are expanded by the inner sh, on purpose
 run "check with auth from standard input" 0 "can be unsealed" -- sh -c '"$0" check --sealed kek-auth.tpm --auth-file - --tcti "$1" < auth' "$tool" "$tcti"
 run "wrap with auth" 0 "wrapped" -- ts wrap --sealed kek-auth.tpm --in key.der --out key-a.wrapped --auth-file auth
 run "unwrap with auth" 0 "unwrapped" -- ts unwrap --sealed kek-auth.tpm --in key-a.wrapped --out key-a.out --auth-file auth
