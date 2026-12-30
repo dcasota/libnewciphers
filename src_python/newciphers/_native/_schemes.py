@@ -183,6 +183,8 @@ def _context_and_prehash_adapter(module, c_name, native):
     core = sys.modules.get(type(_find_parameter_set(module, scheme, _spec.FUNCTIONS[c_name][1])).__module__)
     by_name = getattr(core, "_PREHASH_BY_NAME", {})
     table = getattr(core, "_PREHASH", {})
+    strong_enough = getattr(core, "_prehash_strong_enough", None)
+    ps_n = getattr(_find_parameter_set(module, scheme, _spec.FUNCTIONS[c_name][1]), "n", None)
     i_ctx = names.index("ctx") if "ctx" in names else None
     alg_name = "hashalg" if scheme == "mldsa" else "ph"
     i_alg = names.index(alg_name) if alg_name in names and (scheme == "slhdsa" or "ph" in names) else None
@@ -191,6 +193,8 @@ def _context_and_prehash_adapter(module, c_name, native):
         return native
     if i_alg is not None and (not by_name or not table):
         raise _backend.BackendError("newciphers.%s: the pre-hash tables moved; update _schemes.py" % scheme)
+    if i_alg is not None and scheme == "slhdsa" and (strong_enough is None or ps_n is None):
+        raise _backend.BackendError("newciphers.slhdsa: the pre-hash strength check moved; update _schemes.py")
 
     def call(*args):
         if len(args) == len(names):
@@ -204,6 +208,11 @@ def _context_and_prehash_adapter(module, c_name, native):
                     alg = by_name.get(alg)
                 if isinstance(alg, bool) or not isinstance(alg, int) or alg not in table:
                     raise NcError("%s: unknown pre-hash function" % scheme)
+                if scheme == "slhdsa" and not strong_enough(ps_n, alg):
+                    # the C library refuses it too (non-zero); raised here so that hash_verify
+                    # gives NcError, as in the pure port, and not False
+                    raise NcError("%s: pre-hash function weaker than the parameter set (FIPS 205 "
+                                  "section 10.2)" % scheme)
                 if i_digest is not None:
                     digest = args[i_digest]
                     if isinstance(digest, _BUFFERS) and len(digest) != table[alg][2]:

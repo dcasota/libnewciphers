@@ -455,7 +455,7 @@ pub(crate) fn sign(
     ctx: &[u8],
     sk: &[u8],
 ) -> Result<Vec<u8>, NcError> {
-    if ctx.len() > 255 {
+    if ctx.len() > 255 || !strong_enough(&mode, p) {
         return Err(NcError::InvalidInput);
     }
     if sk.len() != p.sk_bytes() {
@@ -477,7 +477,19 @@ pub(crate) fn sign(
     r
 }
 
-/// slh_verify / hash_slh_verify (Algorithms 24 and 25).
+/// `false` for a pre-hash weaker than the parameter set (fewer than `8n` bits of collision
+/// strength, FIPS 205 section 10.2). Signing and verification both refuse it: the verifier fails
+/// closed, so a signature over a digest that could be collided below the strength of the key is
+/// never accepted.
+fn strong_enough(mode: &Mode, p: &Params) -> bool {
+    match mode {
+        Mode::Pure => true,
+        Mode::Prehash(ph) => ph.strong_enough(p.n),
+    }
+}
+
+/// slh_verify / hash_slh_verify (Algorithms 24 and 25). `false` for a pre-hash weaker than the
+/// parameter set.
 pub(crate) fn verify(
     p: &Params,
     mode: Mode,
@@ -486,5 +498,8 @@ pub(crate) fn verify(
     ctx: &[u8],
     pk: &[u8],
 ) -> bool {
+    if !strong_enough(&mode, p) {
+        return false;
+    }
     with_mprime(&mode, msg, ctx, |parts| verify_internal(p, sig, parts, pk)).unwrap_or(false)
 }

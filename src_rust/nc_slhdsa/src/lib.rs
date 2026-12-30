@@ -19,7 +19,8 @@
 //! * `sign_ctx` / `sign_ctx_deterministic` / `verify_ctx`: pure SLH-DSA with a context string
 //!   of at most 255 bytes; the deterministic variant uses `opt_rand = PK.seed`.
 //! * `hash_sign` / `hash_sign_deterministic` / `hash_verify`: HashSLH-DSA with one of the 12
-//!   pre-hash functions of [`Prehash`].
+//!   pre-hash functions of [`Prehash`]; a pre-hash weaker than the parameter set (fewer than
+//!   `8n` bits of collision strength, FIPS 205 section 10.2) is refused, see [`Prehash`].
 //! * `keypair_internal`, `sign_internal`, `verify_internal`: FIPS 205 Algorithms 18-20 for
 //!   known-answer testing; applications must use the pure or pre-hash interface.
 //!
@@ -107,6 +108,8 @@ macro_rules! slhdsa_module {
             }
 
             /// HashSLH-DSA signature (hedged): the message is hashed with `ph` first.
+            /// `Err(NcError::InvalidInput)` if `ph` is weaker than this parameter set (see
+            /// [`Prehash`]); no randomness is drawn then.
             pub fn hash_sign(
                 msg: &[u8],
                 ctx: &[u8],
@@ -147,7 +150,8 @@ macro_rules! slhdsa_module {
                 slh::verify(&P, Mode::Pure, sig, msg, ctx, pk)
             }
 
-            /// Verifies a HashSLH-DSA signature.
+            /// Verifies a HashSLH-DSA signature. `false` if `ph` is weaker than this parameter
+            /// set (see [`Prehash`]), whatever the signature.
             pub fn hash_verify(sig: &[u8], msg: &[u8], ctx: &[u8], ph: Prehash, pk: &[u8]) -> bool {
                 slh::verify(&P, Mode::Prehash(ph), sig, msg, ctx, pk)
             }

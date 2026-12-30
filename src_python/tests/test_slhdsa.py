@@ -9,15 +9,20 @@ Run from src_python:   python -m unittest tests.test_slhdsa
                         digest of the produced signature is compared and the signature is
                         also verified.
      slhdsa_sigver.txt  38 vectors: valid ones and every ACVP failure reason
-     slhdsa_siggen_ext.txt  46 more sigGen vectors: all 12 pre-hash functions (128f sets, run
-                        by default) and hedged / internal / pre-hash signing for the "s" sets
-                        (24 vectors, 5 to 15 s each in pure Python: only with NC_FULL_KAT=1)
+     slhdsa_siggen_ext.txt  57 more sigGen vectors: all 12 pre-hash functions (128f sets, run
+                        by default), hedged / internal / pre-hash signing for the "s" sets
+                        (31 vectors, 5 to 15 s each in pure Python: only with NC_FULL_KAT=1),
+                        and pre-hash vectors strong enough for the 192f / 256f sets
      slhdsa_sigver_ext.txt  7 more sigVer vectors (pre-hash SHA2-224, SHA3-224, SHA3-384)
+   A pre-hash vector whose pre-hash function is weaker than its parameter set (fewer than 8n
+   bits of collision strength, FIPS 205 section 10.2) is an expected refusal: hash_sign and
+   hash_verify must raise NcError; the number of refusals per set and file is asserted.
    All vectors of the first three files and of slhdsa_sigver_ext.txt run by default, so every
    parameter set has bit-exact keyGen, sigGen and sigVer checks in the default run. One test
    method per parameter set, so the time per set is visible with -v.
 2. Round trips for all 12 sets. The "s" sets (5 to 15 s per signature in pure Python) run a
    reduced round trip by default and the complete one with NC_FULL_KAT=1.
+2b. The pre-hash strength policy for every set and every pre-hash function.
 3. SHA-512/224 and SHA-512/256 (pre-hash functions): the pure-Python fallback against
    FIPS 180-4 values and against hashlib, and HashSLH-DSA with hashlib's versions disabled.
 """
@@ -46,6 +51,43 @@ PREHASH = {
     "SHA3-256": Prehash.SHA3_256, "SHA3-384": Prehash.SHA3_384, "SHA3-512": Prehash.SHA3_512,
     "SHAKE-128": Prehash.SHAKE_128, "SHAKE-256": Prehash.SHAKE_256,
 }
+# digest length in bytes (SHAKE128 / SHAKE256 with the 256 / 512 output bits of FIPS 205 Alg. 23),
+# last OID byte, PH
+PH_INFO = {
+    Prehash.SHA2_224: (28, 0x04, lambda m: hashlib.sha224(m).digest()),
+    Prehash.SHA2_256: (32, 0x01, lambda m: hashlib.sha256(m).digest()),
+    Prehash.SHA2_384: (48, 0x02, lambda m: hashlib.sha384(m).digest()),
+    Prehash.SHA2_512: (64, 0x03, lambda m: hashlib.sha512(m).digest()),
+    Prehash.SHA2_512_224: (28, 0x05, sha512t.sha512_224),
+    Prehash.SHA2_512_256: (32, 0x06, sha512t.sha512_256),
+    Prehash.SHA3_224: (28, 0x07, lambda m: hashlib.sha3_224(m).digest()),
+    Prehash.SHA3_256: (32, 0x08, lambda m: hashlib.sha3_256(m).digest()),
+    Prehash.SHA3_384: (48, 0x09, lambda m: hashlib.sha3_384(m).digest()),
+    Prehash.SHA3_512: (64, 0x0A, lambda m: hashlib.sha3_512(m).digest()),
+    Prehash.SHAKE_128: (32, 0x0B, lambda m: hashlib.shake_128(m).digest(32)),
+    Prehash.SHAKE_256: (64, 0x0C, lambda m: hashlib.shake_256(m).digest(64)),
+}
+
+
+def ph_allowed(ph, n):
+    """The test's own statement of the rule: digest at least 2n bytes (FIPS 205 section 10.2,
+    footnote 18). The library states it as collision strength >= 8n bits; for these 12 functions
+    the two are the same."""
+    return PH_INFO[ph][0] >= 2 * n
+
+
+class CountingRng:
+    """randombytes hook that counts the requests and fails them."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, n):
+        self.calls += 1
+        raise NcError("RNG not expected here")
+
+
+ACVP_NAME = {ph: name for name, ph in PREHASH.items()}
 HEX_FIELDS = ("skseed", "skprf", "pkseed", "sk", "pk", "addrnd", "msg", "ctx", "sig", "sigsha256")
 _CACHE = {}
 
@@ -132,18 +174,33 @@ class SlhDsaCase(unittest.TestCase):
         self.assertEqual(done, 4)
 
     def test_acvp_siggen(self):
-        self.assertGreater(self._siggen("slhdsa_siggen.txt"), 0)
+        # (vectors, of them refused: pre-hash weaker than the set)
+        expected = {"192f": (8, 1), "256f": (8, 1)}.get(self.ps.name[-4:])
+        got = self._siggen("slhdsa_siggen.txt")
+        self.assertGreater(got[0], 0)
+        if expected is not None:
+            self.assertEqual(got, expected)
+        else:
+            self.assertEqual(got[1], 0)
 
     def test_acvp_siggen_ext(self):
         if self.small and not FULL:
             self.skipTest("additional 's'-set sigGen vectors run with NC_FULL_KAT=1")
-        expected = {"128f": 11, "192s": 5, "256s": 5, "128s": 2}.get(self.ps.name[-4:], 0)
+        expected = {
+            "SLH-DSA-SHA2-128f": (11, 3), "SLH-DSA-SHAKE-128f": (11, 3),
+            "SLH-DSA-SHA2-192f": (1, 0), "SLH-DSA-SHAKE-192f": (1, 0),
+            "SLH-DSA-SHA2-256f": (1, 0), "SLH-DSA-SHAKE-256f": (1, 0),
+            "SLH-DSA-SHA2-128s": (2, 0), "SLH-DSA-SHAKE-128s": (3, 1),
+            "SLH-DSA-SHA2-192s": (7, 2), "SLH-DSA-SHAKE-192s": (6, 1),
+            "SLH-DSA-SHA2-256s": (6, 1), "SLH-DSA-SHAKE-256s": (7, 2),
+        }[self.ps.name]
         self.assertEqual(self._siggen("slhdsa_siggen_ext.txt"), expected)
 
     def _siggen(self, fname):
+        """Returns (vectors run, of them refused because the pre-hash is too weak)."""
         ps = self.ps
         n = ps.N
-        done = 0
+        done = refused = 0
         for v in read_records(fname):
             if v["ps"] != ps.name:
                 continue
@@ -155,6 +212,22 @@ class SlhDsaCase(unittest.TestCase):
             sk, msg = v["sk"], v["msg"]
             self.assertEqual(int(v["siglen"]), ps.BYTES, where)
             self.assertEqual(len(v["sigsha256"]), 32, where)
+            if iface == "prehash" and not ph_allowed(PREHASH[v["ph"]], n):
+                # pre-hash weaker than the set: refused before any randomness is drawn
+                rng = CountingRng()
+                set_randombytes_hook(rng)
+                try:
+                    with self.assertRaises(NcError, msg=where):
+                        if det:
+                            ps.hash_sign_deterministic(msg, v["ctx"], PREHASH[v["ph"]], sk)
+                        else:
+                            ps.hash_sign(msg, v["ctx"], PREHASH[v["ph"]], sk)
+                finally:
+                    set_randombytes_hook(None)
+                self.assertEqual(rng.calls, 0, where)
+                done += 1
+                refused += 1
+                continue
             if not det:
                 self.assertEqual(len(v["addrnd"]), n, where)
                 # hedged external signing draws opt_rand from randombytes()
@@ -186,18 +259,22 @@ class SlhDsaCase(unittest.TestCase):
                 ok = ps.verify_internal(sig, msg, pk)
             self.assertTrue(ok, where + ": own signature rejected")
             done += 1
-        return done
+        return done, refused
 
     def test_acvp_sigver(self):
-        self.assertGreater(self._sigver("slhdsa_sigver.txt"), 0)
+        # SHAKE-128s: one valid HashSLH-DSA vector with SHA2-512/224 is refused
+        got = self._sigver("slhdsa_sigver.txt")
+        self.assertGreater(got[0], 0)
+        self.assertEqual(got[1], 1 if self.ps.name == "SLH-DSA-SHAKE-128s" else 0)
 
     def test_acvp_sigver_ext(self):
-        expected = {"SLH-DSA-SHA2-128s": 3, "SLH-DSA-SHAKE-128s": 4}.get(self.ps.name, 0)
+        expected = {"SLH-DSA-SHA2-128s": (3, 2), "SLH-DSA-SHAKE-128s": (4, 3)}.get(self.ps.name, (0, 0))
         self.assertEqual(self._sigver("slhdsa_sigver_ext.txt"), expected)
 
     def _sigver(self, fname):
+        """Returns (vectors run, of them refused because the pre-hash is too weak)."""
         ps = self.ps
-        done = 0
+        done = refused = 0
         for v in read_records(fname):
             if v["ps"] != ps.name:
                 continue
@@ -205,6 +282,13 @@ class SlhDsaCase(unittest.TestCase):
             self.assertIn(v["pass"], ("0", "1"), where)
             self.assertIn(v["if"], ("pure", "prehash", "internal"), where)
             sig, msg, pk = v["sig"], v["msg"], v["pk"]
+            if v["if"] == "prehash" and not ph_allowed(PREHASH[v["ph"]], ps.N):
+                # refused whatever the expected result: NcError, as for an unknown pre-hash
+                with self.assertRaises(NcError, msg=where):
+                    ps.hash_verify(sig, msg, v["ctx"], PREHASH[v["ph"]], pk)
+                done += 1
+                refused += 1
+                continue
             if v["if"] == "pure":
                 got = ps.verify_ctx(sig, msg, v["ctx"], pk)
             elif v["if"] == "prehash":
@@ -213,7 +297,7 @@ class SlhDsaCase(unittest.TestCase):
                 got = ps.verify_internal(sig, msg, pk)
             self.assertIs(got, v["pass"] == "1", where)
             done += 1
-        return done
+        return done, refused
 
     # ---- round trip ----
 
@@ -276,8 +360,8 @@ class SlhDsaCase(unittest.TestCase):
             self.assertTrue(ps.hash_verify(sig, msg, ctx[:5], Prehash.SHA2_512, pk))
             self.assertFalse(ps.hash_verify(sig, msg, ctx[:5], Prehash.SHA3_512, pk))
             self.assertFalse(ps.verify_ctx(sig, msg, ctx[:5], pk))
-            sig = ps.hash_sign_deterministic(msg, b"", Prehash.SHAKE_128, sk)
-            self.assertTrue(ps.hash_verify(sig, msg, b"", Prehash.SHAKE_128, pk))
+            sig = ps.hash_sign_deterministic(msg, b"", Prehash.SHAKE_256, sk)
+            self.assertTrue(ps.hash_verify(sig, msg, b"", Prehash.SHAKE_256, pk))
             # internal interface with explicit randomness
             sig = ps.sign_internal(msg, sk, ctx[:n])
             self.assertTrue(ps.verify_internal(sig, msg, pk))
@@ -323,8 +407,63 @@ class SlhDsaCase(unittest.TestCase):
         with self.assertRaises(NcError):
             ps.sign(msg, sk)
         with self.assertRaises(NcError):
-            ps.hash_sign(msg, b"", Prehash.SHA2_256, sk)
+            ps.hash_sign(msg, b"", Prehash.SHA2_512, sk)
         set_randombytes_hook(None)
+
+    # ---- pre-hash strength policy ----
+
+    def test_prehash_policy(self):
+        """Every pre-hash function on this set. Refused (digest shorter than 2n bytes):
+        hash_sign and hash_sign_deterministic raise NcError without asking the RNG, hash_verify
+        raises NcError - on the "f" sets for a signature that FIPS 205 Alg. 25 without the policy
+        accepts (sign_internal over M' = 1 || |ctx| || ctx || OID || PH(m), built here). Accepted
+        ("f" sets): hash_sign_deterministic, hash_verify, and verify_internal over the M' built
+        here. On the "s" sets the accepted combinations are left to the ACVP sigGen vectors (the
+        rule depends on n only), and a dummy key does: a refusal comes before any use of it."""
+        ps = self.ps
+        n = ps.N
+        msg = bytes((7 * i + 3) & 0xFF for i in range(50))
+        ctx = bytes(0xC0 + i for i in range(7))
+        if self.small:
+            pk, sk = bytes([0x5C]) * (2 * n), bytes([0x5C]) * (4 * n)
+        else:
+            seeds = bytes((11 * i + 5) & 0xFF for i in range(96))
+            pk, sk = ps.keypair_internal(seeds[:n], seeds[32:32 + n], seeds[64:64 + n])
+        accepted = refused = 0
+        for ph, (_, oid_last, fn) in PH_INFO.items():
+            where = "%s %s" % (ps.name, ph.name)
+            mprime = (bytes([1, len(ctx)]) + ctx + bytes.fromhex("06096086480165030402")
+                      + bytes([oid_last]) + fn(msg))
+            if ph_allowed(ph, n):
+                if self.small:
+                    continue
+                sig = ps.hash_sign_deterministic(msg, ctx, ph, sk)
+                self.assertTrue(ps.hash_verify(sig, msg, ctx, ph, pk), where)
+                self.assertTrue(ps.verify_internal(sig, mprime, pk), where + ": M'")
+                accepted += 1
+                continue
+            rng = CountingRng()
+            set_randombytes_hook(rng)
+            try:
+                with self.assertRaises(NcError, msg=where):
+                    ps.hash_sign(msg, ctx, ph, sk)
+                with self.assertRaises(NcError, msg=where):
+                    ps.hash_sign_deterministic(msg, ctx, ph, sk)
+            finally:
+                set_randombytes_hook(None)
+            self.assertEqual(rng.calls, 0, where)
+            if self.small:
+                sig = bytes([0x5A]) * ps.BYTES
+            else:
+                sig = ps.sign_internal(mprime, sk)
+                self.assertTrue(ps.verify_internal(sig, mprime, pk), where + ": M'")
+            with self.assertRaises(NcError, msg=where):
+                ps.hash_verify(sig, msg, ctx, ph, pk)
+            with self.assertRaises(NcError, msg=where):   # by its ACVP name as well
+                ps.hash_verify(sig, msg, ctx, ACVP_NAME[ph], pk)
+            refused += 1
+        want = {16: (9, 3), 24: (5, 7), 32: (3, 9)}[n]
+        self.assertEqual((accepted, refused), (0, want[1]) if self.small else want)
 
 
 def _make_cases():
@@ -342,7 +481,7 @@ class TestVectorFiles(unittest.TestCase):
 
     def test_counts(self):
         expected = {"slhdsa_keygen.txt": 48, "slhdsa_siggen.txt": 60, "slhdsa_sigver.txt": 38,
-                    "slhdsa_siggen_ext.txt": 46, "slhdsa_sigver_ext.txt": 7}
+                    "slhdsa_siggen_ext.txt": 57, "slhdsa_sigver_ext.txt": 7}
         for name, count in expected.items():
             records = read_records(name)
             self.assertEqual(len(records), count, name)
@@ -352,13 +491,19 @@ class TestVectorFiles(unittest.TestCase):
         self.assertEqual(valid, 16)
 
     def test_default_run_covers_every_prehash_function(self):
-        # sigGen vectors of the "f" sets run without NC_FULL_KAT
-        seen = set()
+        # sigGen vectors of the "f" sets run without NC_FULL_KAT: every pre-hash function that
+        # is accepted on some set is signed, the three 224-bit ones (refused on every set) occur
+        # as refusals
+        signed, refused = set(), set()
         for name in ("slhdsa_siggen.txt", "slhdsa_siggen_ext.txt"):
             for v in read_records(name):
                 if v["if"] == "prehash" and v["ps"].endswith("f"):
-                    seen.add(v["ph"])
-        self.assertEqual(seen, set(PREHASH))
+                    n = SIZES[v["ps"][-4:]][0]
+                    (signed if ph_allowed(PREHASH[v["ph"]], n) else refused).add(v["ph"])
+        usable = {k for k, ph in PREHASH.items() if ph_allowed(ph, 16)}
+        self.assertEqual(len(usable), 9)
+        self.assertEqual(signed, usable)
+        self.assertEqual(signed | refused, set(PREHASH))
 
 
 class TestSha512t(unittest.TestCase):
@@ -402,11 +547,14 @@ class TestSha512t(unittest.TestCase):
         saved = (sha512t.HAVE_HASHLIB_SHA512_224, sha512t.HAVE_HASHLIB_SHA512_256)
         sha512t.HAVE_HASHLIB_SHA512_224 = sha512t.HAVE_HASHLIB_SHA512_256 = False
         try:
+            # (SHA2-512/224 is refused as a pre-hash on every set - 112 bits of collision
+            # strength - so only its known answers above remain; SHA2-512/256 only on 128 sets.)
             done = set()
             for name in ("slhdsa_siggen.txt", "slhdsa_siggen_ext.txt"):
                 for v in read_records(name):
                     if (v["if"] != "prehash" or v["ph"] not in ("SHA2-512/224", "SHA2-512/256")
-                            or not v["ps"].endswith("f")):
+                            or not v["ps"].endswith("f")
+                            or not ph_allowed(PREHASH[v["ph"]], SIZES[v["ps"][-4:]][0])):
                         continue
                     ps = BY_NAME[v["ps"]]
                     ph = PREHASH[v["ph"]]
@@ -419,7 +567,7 @@ class TestSha512t(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(sig).digest(), v["sigsha256"], v["tc"])
                     self.assertTrue(ps.hash_verify(sig, v["msg"], v["ctx"], ph, v["sk"][2 * ps.N:]))
                     done.add(v["ph"])
-            self.assertEqual(done, {"SHA2-512/224", "SHA2-512/256"})
+            self.assertEqual(done, {"SHA2-512/256"})
         finally:
             set_randombytes_hook(None)
             sha512t.HAVE_HASHLIB_SHA512_224, sha512t.HAVE_HASHLIB_SHA512_256 = saved

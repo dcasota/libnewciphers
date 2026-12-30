@@ -48,6 +48,45 @@ signature). Signatures are fixed-length; verify rejects any other length.
 approved RBG). FIPS 205 defines no key-format check beyond the lengths (pk = 2n, sk = 4n bytes),
 which the fixed-size API implies; there is consequently no `check_sk` function.
 
+### Minimum strength of the pre-hash (HashSLH-DSA)
+
+FIPS 205 section 10.2 (page 38): "To maintain the same level of security strength when the
+content is hashed at the application level or when using the pre-hash version of SLH-DSA, the
+digest that is signed needs to be generated using an **approved** hash function or XOF (e.g., from
+FIPS 180-4 [8] or FIPS 202 [6]) that provides at least 8n bits of classical security strength
+against both collision and second preimage attacks [6, Table 4]." Footnote 18: "Obtaining at
+least 8n bits of classical security strength against collision attacks requires that the digest
+to be signed is at least 2n bytes in length." Section 10.2.2: "SHA-256 and SHAKE128 are only
+appropriate for use with SLH-DSA parameter sets that are claimed to be in security category 1."
+The text is a requirement on the digest ("needs to be"), not a "shall" on the implementation;
+nothing in FIPS 205 requires a weaker pre-hash to be accepted, and a pqc-forum question of
+2026-01-28 whether it binds implementations has no NIST answer (as of 2026-12-30).
+
+`hash_sign`, `hash_sign_deterministic` and `hash_verify` refuse (`NC_ERR`, like any other bad
+argument) a pre-hash whose collision strength (FIPS 202 Table 4) is below 8n bits; for the 12
+functions the second-preimage strength of Table 4 is never lower, so collision strength decides,
+and the rule equals "digest at least 2n bytes". On signing the refusal comes before the RNG is
+asked, and the signature buffer is zeroed.
+
+| pre-hash | collision strength | 128s / 128f (n = 16) | 192s / 192f (n = 24) | 256s / 256f (n = 32) |
+|---|---|---|---|---|
+| SHA2-224, SHA2-512/224, SHA3-224 | 112 bits | refused | refused | refused |
+| SHA2-256, SHA2-512/256, SHA3-256, SHAKE128 (256-bit output) | 128 bits | accepted | refused | refused |
+| SHA2-384, SHA3-384 | 192 bits | accepted | accepted | refused |
+| SHA2-512, SHA3-512, SHAKE256 (512-bit output) | 256 bits | accepted | accepted | accepted |
+
+- **Verification refuses as well (fail-closed).** FIPS 205 Alg. 25 has no such check, but the
+  verifier is where the weak digest does harm: a collision in a 112-bit (or, on a category 3 / 5
+  key, 128-bit) digest is a forgery under a key meant to be stronger. A verifier that accepted
+  such signatures would keep the attack open even though this library never makes them.
+- The three 224-bit ids stay in `nc_slhdsa_prehash` (source and ABI compatibility) but are
+  refused on every set. The same rule is in the Rust port (`Err(NcError::InvalidInput)` /
+  `false`) and the Python port (`NcError` from signing and verification, both backends).
+- ACVP: the `SLH-DSA-sigGen/sigVer-FIPS205` sample vectors also pair sets with weaker pre-hash
+  functions (for example SHA2-224 with SLH-DSA-SHA2-192s). The 23 such vectors in
+  `tests/kat/slhdsa` are expected refusals (see Tests); an ACVP harness for a weaker combination
+  can still build M' itself and use `sign_internal` / `verify_internal`.
+
 ## What was vendored / changed
 
 - Vendored (`upstream/`): `sha2_256.c sha2_512.c sha2_api.h sha3_api.c sha3_api.h sha3_f1600.c
@@ -81,7 +120,7 @@ Every SHA-256 computation of slhdsa-c goes through one function, `sha2_256_compr
 (`upstream/sha2_256.c`): F and PRF of all six SHA2 sets, and H, T_l, H_msg and PRF_msg of the two
 category-1 sets (FIPS 205, section 11.2; categories 3 and 5 use SHA-512 for these four), the
 WOTS+ chains (which call the compression directly on a prepared state) included, and the
-SHA-224 / SHA-256 pre-hash of HashSLH-DSA on every set. That function now uses the hardware compression of `nc_hash` where `nc_hash`
+SHA-256 pre-hash of HashSLH-DSA on the 128 sets (SHA-224 is refused as a pre-hash, see above). That function now uses the hardware compression of `nc_hash` where `nc_hash`
 selects it:
 
 | Architecture | Instructions (`src/hash/README.md`) | `NC_CPU_DISABLE` to switch it off |
@@ -194,16 +233,42 @@ of 3x to 4x for the SHA2-128 sets was an estimate; the values above are the meas
   - `slhdsa_sigver.txt`: 38 cases, all 12 sets; SHA2-128s / SHAKE-128s cover valid pure/pre-hash/internal
     plus all 6 negative reasons (modified message, modified R / SIGFORS / SIGHT, too small, too large);
     the other sets one valid and one negative case each.
-  - `slhdsa_siggen_ext.txt` (0.3 MB, 46 further vectors from the same ACVP file, no overlap):
+  - `slhdsa_siggen_ext.txt` (0.3 MB, 57 further vectors from the same ACVP file, no overlap):
     HashSLH-DSA with **all 12 pre-hash functions** (SHA2-128f deterministic, SHAKE-128f hedged; the
     first file lacked SHA2-224, SHA3-224 and SHA3-384 entirely), and for each of SHA2-192s, SHA2-256s,
     SHAKE-192s, SHAKE-256s: pure hedged, internal deterministic, internal hedged, pre-hash
     deterministic, pre-hash hedged; for the two 128s sets internal hedged and pre-hash deterministic.
     With both files every `s` set has bit-exact vectors for pure (det + hedged), internal (det +
     hedged) and pre-hash signing; the test fails if a pre-hash function or an interface is missing.
+    A third block of 11 vectors (added 2026-12-30 with the pre-hash strength rule, converted the
+    same way and checked against two records already in the file): one pre-hash vector with a
+    strong enough pre-hash for every set and variant (det / hedged) whose pre-hash vectors all use
+    a weaker one: SHA2-192s and SHAKE-256s (det and hedged), SHA2-256s, SHA2-256f, SHAKE-256f,
+    SHAKE-128s (det), SHA2-192f, SHAKE-192f, SHAKE-192s (hedged). The interface coverage above
+    therefore holds with the refusals.
   - `slhdsa_sigver_ext.txt` (0.2 MB, 7 vectors, 128s sets): HashSLH-DSA sigVer cases for SHA2-224,
     SHA3-224 and SHA3-384 (1 valid, 6 invalid).
-  - Status: all 199 vectors pass, on the hardware and on the portable SHA-256 compression.
+  - **Expected refusals.** 23 pre-hash vectors pair a set with a pre-hash weaker than it (see
+    "Minimum strength of the pre-hash"): `slhdsa_siggen.txt` 4 (SHA2-256f/SHA3-256,
+    SHAKE-256f/SHA2-384, SHA2-192f/SHA2-256, SHAKE-192f/SHA2-512/256), `slhdsa_siggen_ext.txt` 13
+    (all six 224-bit vectors of the 128f sets; SHA2-192s/SHA2-224, SHA2-192s/SHA2-256,
+    SHA2-256s/SHA3-224, SHAKE-192s/SHAKE-128, SHAKE-256s/SHA2-512/224, SHAKE-256s/SHA2-512/256,
+    SHAKE-128s/SHA2-224), `slhdsa_sigver.txt` 1 (tc 351, SHAKE-128s/SHA2-512/224, a valid
+    signature), `slhdsa_sigver_ext.txt` 5 (the five 224-bit vectors, one of them valid). The test
+    requires signing to fail on them (no RNG request, signature zeroed) and verification to fail
+    whatever the expected result, and checks the number per file, so none is dropped silently.
+    The pre-hash functions with a signed vector are the nine accepted on some set; the three
+    224-bit ones occur only as refusals.
+  - Status: all 210 vectors give the expected result (187 known answers, 23 refusals), on the hardware
+    and on the portable SHA-256 compression.
+- **Pre-hash strength policy**, every set × every pre-hash function (`prehash_policy`):
+  refused combinations fail in `hash_sign` and `hash_sign_deterministic` without an RNG request
+  (signature zeroed) and in `hash_verify` - on the `f` sets for a signature that FIPS 205 Alg. 25
+  without the rule accepts (`sign_internal` over M' = 1 || |ctx| || ctx || OID || PH(m) built by
+  the test with `nc_hash`, `verify_internal` accepts it); accepted combinations on the `f` sets
+  round-trip and verify with `verify_internal` over the test's M'. On the `s` sets only the
+  refusals run (a signature costs seconds); the accepted ones there are covered by the ACVP
+  vectors, and the rule depends on n only.
 - **Both SHA-256 compressions.** `slhdsa` runs all of the above on the compression the library
   selects and prints it (`hardware SHA-256 compression (nc_hash, used by slhdsa-c's SHA-256):
   x86-64 SHA-NI; selected ...`, or `NOT TESTED in this run` where there is none); where that is
@@ -214,8 +279,9 @@ of 3x to 4x for the SHA2-128 sets was an estimate; the values above are the meas
   for every call, and a copy of the context continued on either), and for each of the six SHA2
   sets keygen, deterministic and hedged signing (1 message for the `s` sets, 3 for the `f` sets)
   on both, which must give the same bytes, each signature verified on the other compression and
-  a modified one rejected on both; finally HashSLH-DSA with SHA2-224 and SHA2-256 on
-  SLH-DSA-SHA2-128f and SLH-DSA-SHAKE-128f (whose pre-hash uses the same SHA-256).
+  a modified one rejected on both; finally HashSLH-DSA with SHA2-256 on SLH-DSA-SHA2-128f and
+  SLH-DSA-SHAKE-128f (whose pre-hash uses the same SHA-256; SHA2-224, refused as a pre-hash, is
+  compared through slhdsa-c's SHA-224 itself).
   `slhdsa_cpu_env` runs the round trips and all vectors again with `NC_CPU_DISABLE=sha_ni,sha2`
   in its environment; the portable compression must then be selected.
 - `slhdsa_bench`: keygen, sign and verify of the six SHA2 sets on both compressions (fails only

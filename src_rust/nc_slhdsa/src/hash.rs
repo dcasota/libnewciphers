@@ -325,6 +325,17 @@ impl<'a> Ctx<'a> {
 }
 
 /// Pre-hash functions of HashSLH-DSA (FIPS 205 section 10.2.2; OIDs from the NIST CSOR).
+///
+/// A pre-hash with fewer than `8n` bits of collision strength (FIPS 202 Table 4) is refused by
+/// `hash_sign`, `hash_sign_deterministic` (`Err(NcError::InvalidInput)`) and `hash_verify`
+/// (`false`), as FIPS 205 section 10.2 asks for at least `8n` bits:
+///
+/// | pre-hash | collision strength | 128s/128f | 192s/192f | 256s/256f |
+/// |---|---|---|---|---|
+/// | `Sha2_224`, `Sha2_512_224`, `Sha3_224` | 112 bits | refused | refused | refused |
+/// | `Sha2_256`, `Sha2_512_256`, `Sha3_256`, `Shake128` | 128 bits | accepted | refused | refused |
+/// | `Sha2_384`, `Sha3_384` | 192 bits | accepted | accepted | refused |
+/// | `Sha2_512`, `Sha3_512`, `Shake256` | 256 bits | accepted | accepted | accepted |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Prehash {
     /// SHA-224.
@@ -354,6 +365,28 @@ pub enum Prehash {
 }
 
 impl Prehash {
+    /// Classical security strength in bits against collision attacks (FIPS 202 Table 4; SHAKE128
+    /// and SHAKE256 with the 256 / 512 output bits of FIPS 205 Algorithm 23).
+    pub(crate) fn collision_bits(self) -> usize {
+        match self {
+            Prehash::Sha2_224 | Prehash::Sha2_512_224 | Prehash::Sha3_224 => 112,
+            Prehash::Sha2_256 | Prehash::Sha2_512_256 | Prehash::Sha3_256 | Prehash::Shake128 => {
+                128
+            }
+            Prehash::Sha2_384 | Prehash::Sha3_384 => 192,
+            Prehash::Sha2_512 | Prehash::Sha3_512 | Prehash::Shake256 => 256,
+        }
+    }
+
+    /// FIPS 205 section 10.2: the digest "needs to be generated using an approved hash function
+    /// or XOF ... that provides at least 8n bits of classical security strength against both
+    /// collision and second preimage attacks". For these 12 functions the second-preimage
+    /// strength is never below the collision strength, so the collision strength decides; it is
+    /// the same rule as "digest at least `2n` bytes" (footnote 18). `n` in bytes.
+    pub(crate) fn strong_enough(self, n: usize) -> bool {
+        self.collision_bits() >= 8 * n
+    }
+
     /// The DER-encoded OID `2.16.840.1.101.3.4.2.x`.
     pub(crate) fn oid(self) -> [u8; 11] {
         let last = match self {

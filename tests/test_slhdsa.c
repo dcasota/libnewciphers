@@ -8,14 +8,21 @@
  *   2. NIST ACVP vectors (ACVP-Server v1.1.0.44, trimmed, the .txt files in tests/kat/slhdsa):
  *      keyGen (all 12 sets), sigGen (deterministic + hedged; pure, pre-hash and internal interface;
  *      all 12 sets; slhdsa_siggen_ext.txt adds all 12 pre-hash functions and every interface for
- *      the 192s / 256s sets), sigVer (valid and negative cases, all 12 sets).
+ *      the 192s / 256s sets), sigVer (valid and negative cases, all 12 sets). Vectors whose pre-hash
+ *      function is weaker than the parameter set (FIPS 205 Sect. 10.2: fewer than 8n bits of
+ *      collision strength) are expected refusals: hash_sign / hash_verify must fail on them; their
+ *      number per file is fixed below, so none is dropped silently.
+ *   1b. The pre-hash strength policy for every set x every pre-hash function: refused
+ *      combinations fail on signing (before any randomness is drawn) and on verification, also
+ *      of a signature that FIPS 205 Alg. 25 alone would accept (f sets); accepted ones round-trip
+ *      (f sets) and sign the M' the test builds itself.
  *   3. The SHA-256 compression of slhdsa-c (upstream/sha2_256.c), which runs the hardware
  *      compression of nc_hash (SHA-NI / ARMv8 SHA-256) where the processor has it: 1. and 2. run
  *      on the compression the library selects; where that is the hardware one, a differential
  *      test follows: the compression function itself on random states, slhdsa-c's SHA-224 /
  *      SHA-256 against nc_hash's portable code (one-shot, incremental, with the compression
  *      chosen at random for every call), and key generation, signing and verification of the
- *      six SHA2 sets (and HashSLH-DSA with SHA2-224 / SHA2-256 on a SHAKE set) on both, which
+ *      six SHA2 sets (and HashSLH-DSA with SHA2-256 on a SHA2 and a SHAKE set) on both, which
  *      must give the same bytes. The selection is printed, so that a CI log shows what ran.
  * Vector files are opened by fixed basename from the working directory that CTest sets to
  * tests/kat/slhdsa; no path is taken from the command line.
@@ -121,6 +128,23 @@ static int failing_rng(uint8_t *buf, size_t n) {
     memset(buf, 0xA5, n);
     return NC_ERR;
 }
+/* counts the requests and fails them: an operation refused for a bad argument makes none */
+static unsigned rng_calls;
+static int counting_rng(uint8_t *buf, size_t n) {
+    rng_calls++;
+    memset(buf, 0xA5, n);
+    return NC_ERR;
+}
+
+/* ---------------------------------------------------------------- pre-hash strength
+ * The test's own statement of the rule: digest length in bytes per nc_slhdsa_prehash id (SHAKE128 /
+ * SHAKE256 with the 256 / 512 output bits of FIPS 205 Alg. 23), accepted iff the digest is at least
+ * 2n bytes (FIPS 205 Sect. 10.2, footnote 18). The library states it as collision strength
+ * (FIPS 202 Table 4) >= 8n bits; for these 12 functions the two are the same. */
+static const size_t ph_dlen[13] = {0, 28, 32, 48, 64, 28, 32, 28, 32, 48, 64, 32, 64};
+static int ph_allowed(nc_slhdsa_prehash ph, size_t n) {
+    return (unsigned)ph >= 1 && (unsigned)ph <= 12 && ph_dlen[ph] >= 2 * n;
+}
 
 static int all_zero(const uint8_t *p, size_t n) {
     uint8_t acc = 0;
@@ -191,8 +215,8 @@ static int roundtrip(const ps_t *p) {
         if (p->hash_verify(sig, siglen, msg, mlen, ctx, 5, NC_SLHDSA_PH_SHA2_512, pk) != 0) fails++;
         if (p->hash_verify(sig, siglen, msg, mlen, ctx, 5, NC_SLHDSA_PH_SHA3_512, pk) == 0) fails++;
         if (p->verify_ctx(sig, siglen, msg, mlen, ctx, 5, pk) == 0) fails++;
-        if (p->hash_sign_det(sig, &siglen, msg, mlen, NULL, 0, NC_SLHDSA_PH_SHAKE_128, sk) != 0 ||
-            p->hash_verify(sig, siglen, msg, mlen, NULL, 0, NC_SLHDSA_PH_SHAKE_128, pk) != 0)
+        if (p->hash_sign_det(sig, &siglen, msg, mlen, NULL, 0, NC_SLHDSA_PH_SHAKE_256, sk) != 0 ||
+            p->hash_verify(sig, siglen, msg, mlen, NULL, 0, NC_SLHDSA_PH_SHAKE_256, pk) != 0)
             fails++;
         /* internal interface, explicit and deterministic randomness */
         if (p->sign_internal(sig, &siglen, msg, mlen, sk, ctx) != 0 ||
@@ -223,7 +247,7 @@ static int roundtrip(const ps_t *p) {
         !all_zero(sig, p->siglen))
         fails++;
     memset(sig, 0xAA, p->siglen); siglen = 1;
-    if (p->hash_sign(sig, &siglen, msg, mlen, ctx, 3, NC_SLHDSA_PH_SHA2_256, sk) == 0 ||
+    if (p->hash_sign(sig, &siglen, msg, mlen, ctx, 3, NC_SLHDSA_PH_SHA2_512, sk) == 0 ||
         siglen != 0 || !all_zero(sig, p->siglen))
         fails++;
     {
@@ -245,6 +269,107 @@ static int roundtrip(const ps_t *p) {
 }
 
 /* ---------------------------------------------------------------- vector file parsing */
+/* ---------------------------------------------------------------- pre-hash strength policy */
+/* PH(m) with an implementation other than the one the library's HashSLH-DSA uses where there is one
+ * (nc_hash; SHA-512/224 is not in nc_hash, slhdsa-c's own is used). Returns the digest length. */
+static size_t ph_digest(nc_slhdsa_prehash ph, uint8_t out[64], const uint8_t *m, size_t mlen) {
+    int r;
+    switch (ph) {
+    case NC_SLHDSA_PH_SHA2_224: r = nc_hash_sha224(out, m, mlen); break;
+    case NC_SLHDSA_PH_SHA2_256: r = nc_hash_sha256(out, m, mlen); break;
+    case NC_SLHDSA_PH_SHA2_384: r = nc_hash_sha384(out, m, mlen); break;
+    case NC_SLHDSA_PH_SHA2_512: r = nc_hash_sha512(out, m, mlen); break;
+    case NC_SLHDSA_PH_SHA2_512_224: sha2_512_224(out, m, mlen); r = 0; break;
+    case NC_SLHDSA_PH_SHA2_512_256: r = nc_hash_sha512_256(out, m, mlen); break;
+    case NC_SLHDSA_PH_SHA3_224: r = nc_hash_sha3_224(out, m, mlen); break;
+    case NC_SLHDSA_PH_SHA3_256: r = nc_hash_sha3_256(out, m, mlen); break;
+    case NC_SLHDSA_PH_SHA3_384: r = nc_hash_sha3_384(out, m, mlen); break;
+    case NC_SLHDSA_PH_SHA3_512: r = nc_hash_sha3_512(out, m, mlen); break;
+    case NC_SLHDSA_PH_SHAKE_128: r = nc_hash_shake128(out, 32, m, mlen); break;
+    case NC_SLHDSA_PH_SHAKE_256: r = nc_hash_shake256(out, 64, m, mlen); break;
+    default: return 0;
+    }
+    return r == 0 ? ph_dlen[ph] : 0;
+}
+
+/* Every pre-hash function on one set. Refused (digest shorter than 2n bytes): hash_sign and
+ * hash_sign_deterministic fail without asking the RNG, siglen 0, signature zeroed; hash_verify
+ * fails - on the f sets for a signature that FIPS 205 Alg. 25 without the policy accepts (signed
+ * with sign_internal over M' = 1 || |ctx| || ctx || OID || PH(m), built here; verify_internal
+ * accepts it), on the s sets (where a signature costs seconds) for a random one. Accepted (f sets):
+ * hash_sign_deterministic, hash_verify, and verify_internal of the same signature over the M'
+ * built here. On the s sets the accepted combinations are left to the ACVP sigGen vectors (every
+ * s set has a pre-hash vector there); the rule depends on n only, which an s set shares with an f
+ * set. A dummy key does for the s sets: a refusal comes before any use of the key. */
+static int prehash_policy(const ps_t *p) {
+    static const uint8_t oid[11] = {0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x00};
+    static const uint8_t oid_last[13] = {0, 4, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12};
+    uint8_t pk[64], sk[128], seeds[96], msg[50], ctx[7], mp[2 + 7 + 11 + 64];
+    uint8_t *sig = malloc(p->siglen);
+    size_t siglen = 0, mplen, i;
+    int fails = 0, nacc = 0, nrej = 0, id;
+
+    if (!sig) { printf("%s pre-hash policy: out of memory\n", p->name); return 1; }
+    for (i = 0; i < sizeof msg; i++) msg[i] = (uint8_t)(7 * i + 3);
+    for (i = 0; i < sizeof ctx; i++) ctx[i] = (uint8_t)(0xC0 + i);
+    for (i = 0; i < sizeof seeds; i++) seeds[i] = (uint8_t)(11 * i + 5);
+    memset(pk, 0x5C, sizeof pk);
+    memset(sk, 0x5C, sizeof sk);
+    if (!p->small && p->keypair_internal(pk, sk, seeds, seeds + 32, seeds + 64) != 0) fails++;
+    for (id = 1; id <= 12; id++) {
+        nc_slhdsa_prehash ph = (nc_slhdsa_prehash)id;
+        int bad = 0;
+        mp[0] = 1;
+        mp[1] = (uint8_t)sizeof ctx;
+        memcpy(mp + 2, ctx, sizeof ctx);
+        memcpy(mp + 2 + sizeof ctx, oid, 10);
+        mp[2 + sizeof ctx + 10] = oid_last[id];
+        mplen = 2 + sizeof ctx + 11;
+        if (ph_digest(ph, mp + mplen, msg, sizeof msg) != ph_dlen[id]) { fails++; continue; }
+        mplen += ph_dlen[id];
+        if (ph_allowed(ph, p->n)) {
+            if (p->small) continue;
+            nacc++;
+            if (p->hash_sign_det(sig, &siglen, msg, sizeof msg, ctx, sizeof ctx, ph, sk) != 0 ||
+                siglen != p->siglen ||
+                p->hash_verify(sig, siglen, msg, sizeof msg, ctx, sizeof ctx, ph, pk) != 0 ||
+                p->verify_internal(sig, siglen, mp, mplen, pk) != 0)
+                bad = 1;
+        } else {
+            nrej++;
+            rng_calls = 0;
+            nc_randombytes_set_hook(counting_rng);
+            memset(sig, 0xAA, p->siglen); siglen = 1;
+            if (p->hash_sign(sig, &siglen, msg, sizeof msg, ctx, sizeof ctx, ph, sk) == 0 ||
+                siglen != 0 || !all_zero(sig, p->siglen))
+                bad = 1;
+            memset(sig, 0xAA, p->siglen); siglen = 1;
+            if (p->hash_sign_det(sig, &siglen, msg, sizeof msg, ctx, sizeof ctx, ph, sk) == 0 ||
+                siglen != 0 || !all_zero(sig, p->siglen))
+                bad = 1;
+            nc_randombytes_set_hook(NULL);
+            if (rng_calls != 0) bad = 1;
+            if (!p->small) {
+                if (p->sign_internal(sig, &siglen, mp, mplen, sk, NULL) != 0 ||
+                    p->verify_internal(sig, siglen, mp, mplen, pk) != 0)
+                    bad = 1;
+            } else {
+                nc_randombytes(sig, p->siglen);
+            }
+            if (p->hash_verify(sig, p->siglen, msg, sizeof msg, ctx, sizeof ctx, ph, pk) == 0) bad = 1;
+        }
+        if (bad) {
+            printf("  %s pre-hash id %d: expected %s\n", p->name, id,
+                   ph_allowed(ph, p->n) ? "acceptance" : "refusal");
+            fails++;
+        }
+    }
+    free(sig);
+    printf("%s pre-hash strength policy (%d accepted%s, %d refused): %s\n", p->name, nacc,
+           p->small ? " - left to the ACVP vectors" : "", nrej, fails ? "FAIL" : "ok");
+    return fails;
+}
+
 static signed char hex_tab[256];
 static void hex_tab_init(void) {
     static const char digits[] = "0123456789abcdef", udigits[] = "0123456789ABCDEF";
@@ -396,6 +521,8 @@ static int kat_keygen_rec(int *done, int *perset) {
 }
 
 static unsigned ph_seen;            /* bit (id - 1): pre-hash function had a sigGen vector */
+static unsigned ph_refused;         /* bit (id - 1): ... had a vector refused as too weak */
+static int policy_refused;          /* vectors of the current file refused as too weak */
 static unsigned mode_seen[NSETS];   /* bit 2*interface + det, per parameter set */
 
 static int kat_siggen_rec(int *done, int *perset) {
@@ -415,6 +542,30 @@ static int kat_siggen_rec(int *done, int *perset) {
     ifk = !strcmp(iface, "pure") ? 0 : !strcmp(iface, "prehash") ? 1 : !strcmp(iface, "internal") ? 2 : -1;
     if (ifk < 0 || (ifk != 2 && !fields[F_CTX].present)) return 1;
     if (ifk == 1 && find_ph(txt(F_PH), &ph) != 0) return 1;
+
+    if (ifk == 1 && !ph_allowed(ph, p->n)) {
+        /* pre-hash weaker than the set (FIPS 205 Sect. 10.2): an expected refusal, before any
+         * randomness is drawn; the signature buffer is zeroed */
+        rng_calls = 0;
+        nc_randombytes_set_hook(counting_rng);
+        memset(sig, 0xAA, p->siglen);
+        siglen = 1;
+        r = det ? p->hash_sign_det(sig, &siglen, fields[F_MSG].buf, fields[F_MSG].len,
+                                   fields[F_CTX].buf, fields[F_CTX].len, ph, fields[F_SK].buf)
+                : p->hash_sign(sig, &siglen, fields[F_MSG].buf, fields[F_MSG].len,
+                               fields[F_CTX].buf, fields[F_CTX].len, ph, fields[F_SK].buf);
+        nc_randombytes_set_hook(NULL);
+        if (r == 0 || siglen != 0 || rng_calls != 0 || !all_zero(sig, p->siglen)) {
+            printf("  sigGen tc %s (%s %s): pre-hash too weak for the set, not refused\n", txt(F_TC),
+                   p->name, txt(F_PH));
+            return 1;
+        }
+        (*done)++;
+        perset[p - sets]++;
+        policy_refused++;
+        ph_refused |= 1u << ((unsigned)ph - 1);
+        return 0;
+    }
 
     if (!det) {   /* hedged external signing draws opt_rand from nc_randombytes */
         memcpy(fixed_rnd, fields[F_ADDRND].buf, p->n);
@@ -470,6 +621,21 @@ static int kat_sigver_rec(int *done, int *perset) {
     ifk = !strcmp(iface, "pure") ? 0 : !strcmp(iface, "prehash") ? 1 : !strcmp(iface, "internal") ? 2 : -1;
     if (ifk < 0 || (ifk != 2 && !fields[F_CTX].present)) return 1;
     if (ifk == 1 && find_ph(txt(F_PH), &ph) != 0) return 1;
+    if (ifk == 1 && !ph_allowed(ph, p->n)) {
+        /* pre-hash weaker than the set: refused whatever the signature (pass = 1 or 0) */
+        r = p->hash_verify(fields[F_SIG].buf, fields[F_SIG].len, fields[F_MSG].buf,
+                           fields[F_MSG].len, fields[F_CTX].buf, fields[F_CTX].len, ph,
+                           fields[F_PK].buf);
+        if (r == 0) {
+            printf("  sigVer tc %s (%s %s): pre-hash too weak for the set, accepted\n", txt(F_TC),
+                   p->name, txt(F_PH));
+            return 1;
+        }
+        (*done)++;
+        perset[p - sets]++;
+        policy_refused++;
+        return 0;
+    }
     if (ifk == 0)
         r = p->verify_ctx(fields[F_SIG].buf, fields[F_SIG].len, fields[F_MSG].buf, fields[F_MSG].len,
                           fields[F_CTX].buf, fields[F_CTX].len, fields[F_PK].buf);
@@ -490,8 +656,10 @@ static int kat_sigver_rec(int *done, int *perset) {
     return 0;
 }
 
-/* need_all: every parameter set must occur in the file; expect: exact number of vectors */
-static int run_file(const char *fname, const char *what, rec_fn fn, int need_all, int expect) {
+/* need_all: every parameter set must occur in the file; expect: exact number of vectors;
+ * refused: how many of them are expected refusals (pre-hash weaker than the set) */
+static int run_file(const char *fname, const char *what, rec_fn fn, int need_all, int expect,
+                    int refused) {
     FILE *f = fopen(fname, "r");
     char *line = malloc(LINECAP);
     int perset[NSETS] = {0};
@@ -502,6 +670,7 @@ static int run_file(const char *fname, const char *what, rec_fn fn, int need_all
         free(line);
         return 1;
     }
+    policy_refused = 0;
     while ((r = read_record(f, line)) == 1) fails += fn(&done, perset);
     if (r < 0) { printf("%s: malformed record in %s\n", what, fname); fails++; }
     fclose(f);
@@ -509,8 +678,12 @@ static int run_file(const char *fname, const char *what, rec_fn fn, int need_all
     for (size_t i = 0; need_all && i < NSETS; i++)
         if (perset[i] == 0) { printf("%s: no vector for %s\n", what, sets[i].name); fails++; }
     if (done != expect) { printf("%s: %d vectors passed, expected %d\n", what, done, expect); fails++; }
-    printf("ACVP %s (%s, %d vectors%s): %s\n", what, fname, done, need_all ? ", all 12 sets" : "",
-           fails ? "FAIL" : "ok");
+    if (policy_refused != refused) {
+        printf("%s: %d vectors refused as too weak, expected %d\n", what, policy_refused, refused);
+        fails++;
+    }
+    printf("ACVP %s (%s, %d vectors%s, %d of them refused: pre-hash weaker than the set): %s\n",
+           what, fname, done, need_all ? ", all 12 sets" : "", policy_refused, fails ? "FAIL" : "ok");
     return fails;
 }
 
@@ -519,18 +692,30 @@ static int suite(const char *what) {
     int fails = 0;
     printf("---- round trips and ACVP vectors, SHA-256 compression: %s\n", what);
     ph_seen = 0;
+    ph_refused = 0;
     memset(mode_seen, 0, sizeof mode_seen);
     for (size_t i = 0; i < NSETS; i++) fails += roundtrip(&sets[i]);
+    for (size_t i = 0; i < NSETS; i++) fails += prehash_policy(&sets[i]);
     if (fields_alloc() != 0) { printf("out of memory\n"); fields_free(); return 1; }
-    fails += run_file("slhdsa_keygen.txt", "keyGen", kat_keygen_rec, 1, 48);
-    fails += run_file("slhdsa_siggen.txt", "sigGen", kat_siggen_rec, 1, 60);
-    fails += run_file("slhdsa_siggen_ext.txt", "sigGen", kat_siggen_rec, 0, 46);
-    fails += run_file("slhdsa_sigver.txt", "sigVer", kat_sigver_rec, 1, 38);
-    fails += run_file("slhdsa_sigver_ext.txt", "sigVer", kat_sigver_rec, 0, 7);
-    /* Bit-exact sigGen coverage: every pre-hash function, and for every parameter set at
-     * least five of the six combinations {pure, pre-hash, internal} x {hedged, deterministic}
-     * including pure deterministic, pure hedged and one vector of each other interface. */
-    if (ph_seen != (1u << 12) - 1) { printf("sigGen: pre-hash coverage %03x\n", ph_seen); fails++; }
+    fails += run_file("slhdsa_keygen.txt", "keyGen", kat_keygen_rec, 1, 48, 0);
+    fails += run_file("slhdsa_siggen.txt", "sigGen", kat_siggen_rec, 1, 60, 4);
+    fails += run_file("slhdsa_siggen_ext.txt", "sigGen", kat_siggen_rec, 0, 57, 13);
+    fails += run_file("slhdsa_sigver.txt", "sigVer", kat_sigver_rec, 1, 38, 1);
+    fails += run_file("slhdsa_sigver_ext.txt", "sigVer", kat_sigver_rec, 0, 7, 5);
+    /* Bit-exact sigGen coverage: every pre-hash function the library accepts on some set (all
+     * but the three 224-bit ones, which are refused on every set and must occur as refusals),
+     * and for every parameter set at least five of the six combinations {pure, pre-hash,
+     * internal} x {hedged, deterministic} including pure deterministic, pure hedged and one
+     * vector of each other interface. */
+    {
+        unsigned usable = 0;
+        for (unsigned id = 1; id <= 12; id++)
+            if (ph_allowed((nc_slhdsa_prehash)id, 16)) usable |= 1u << (id - 1);
+        if (ph_seen != usable || (ph_seen | ph_refused) != (1u << 12) - 1) {
+            printf("sigGen: pre-hash coverage %03x, refused %03x\n", ph_seen, ph_refused);
+            fails++;
+        }
+    }
     for (size_t i = 0; i < NSETS; i++) {
         unsigned m = mode_seen[i];
         int n = 0;
@@ -686,10 +871,11 @@ static int diff_scheme_one(const ps_t *p, int nmsg) {
     return bad;
 }
 
-/* HashSLH-DSA with the pre-hash functions SHA2-224 / SHA2-256 (slhdsa-c's SHA-256), also on a
- * SHAKE set. */
+/* HashSLH-DSA with the pre-hash function SHA2-256 (slhdsa-c's SHA-256), also on a SHAKE set.
+ * (SHA2-224, the other user of that compression, is refused as a pre-hash on every set; slhdsa-c's
+ * SHA-224 itself is compared in diff_hash.) */
 static int diff_prehash(const ps_t *p) {
-    static const nc_slhdsa_prehash PH[2] = {NC_SLHDSA_PH_SHA2_224, NC_SLHDSA_PH_SHA2_256};
+    static const nc_slhdsa_prehash PH[1] = {NC_SLHDSA_PH_SHA2_256};
     uint8_t pk[64], sk[128], msg[300], ctx[20];
     uint8_t *sig[2];
     size_t siglen = 0;
@@ -702,7 +888,7 @@ static int diff_prehash(const ps_t *p) {
     prng_fill(sk, sizeof sk);
     select_path(0);
     if (p->keypair_internal(pk, sk, sk, sk + 32, sk + 64) != 0) bad++;
-    for (h = 0; h < 2; h++) {
+    for (h = 0; h < 1; h++) {
         for (path = 0; path < 2; path++) {
             select_path(path);
             if (p->hash_sign_det(sig[path], &siglen, msg, sizeof msg, ctx, sizeof ctx, PH[h], sk) != 0) bad++;
@@ -716,7 +902,7 @@ static int diff_prehash(const ps_t *p) {
     select_path(0);
     free(sig[0]);
     free(sig[1]);
-    printf("  %-20s HashSLH-DSA with SHA2-224 and SHA2-256, deterministic: %s\n", p->name, bad ? "FAIL" : "ok");
+    printf("  %-20s HashSLH-DSA with SHA2-256, deterministic: %s\n", p->name, bad ? "FAIL" : "ok");
     return bad;
 }
 

@@ -34,6 +34,42 @@ static const char *ph_name(nc_slhdsa_prehash ph) {
     }
 }
 
+/* Classical security strength in bits of each pre-hash function against collision attacks
+ * (FIPS 202, Table 4; SHAKE128 / SHAKE256 with the output lengths FIPS 205 Alg. 23 fixes, 256 and
+ * 512 bits: min(d/2, 128) = 128 and min(d/2, 256) = 256). FIPS 205 Sect. 10.2: the digest "needs
+ * to be generated using an approved hash function or XOF ... that provides at least 8n bits of
+ * classical security strength against both collision and second preimage attacks". For these 12
+ * functions the second-preimage strength of Table 4 is never below the collision strength, and the
+ * collision strength is 4 times the digest length in bytes, so the rule is the same as "digest at
+ * least 2n bytes" (FIPS 205 footnote 18). 0 = unknown id. */
+static unsigned ph_collision_bits(nc_slhdsa_prehash ph) {
+    switch (ph) {
+    case NC_SLHDSA_PH_SHA2_224: return 112;
+    case NC_SLHDSA_PH_SHA2_256: return 128;
+    case NC_SLHDSA_PH_SHA2_384: return 192;
+    case NC_SLHDSA_PH_SHA2_512: return 256;
+    case NC_SLHDSA_PH_SHA2_512_224: return 112;
+    case NC_SLHDSA_PH_SHA2_512_256: return 128;
+    case NC_SLHDSA_PH_SHA3_224: return 112;
+    case NC_SLHDSA_PH_SHA3_256: return 128;
+    case NC_SLHDSA_PH_SHA3_384: return 192;
+    case NC_SLHDSA_PH_SHA3_512: return 256;
+    case NC_SLHDSA_PH_SHAKE_128: return 128;
+    case NC_SLHDSA_PH_SHAKE_256: return 256;
+    default: return 0;
+    }
+}
+
+/* The pre-hash name for hash_slh_sign / hash_slh_verify, or NULL if ph is unknown or weaker than
+ * the parameter set (fewer than 8n bits of collision strength). Signing and verification both
+ * refuse a weak pre-hash: the verifier fails closed, so a signature over a digest an attacker
+ * could collide (a 112-bit digest on any set, a 128-bit one on a category 3 / 5 set) is never
+ * accepted. n and ph are public. */
+static const char *ph_name_for(nc_slhdsa_prehash ph, size_t n) {
+    if (ph_collision_bits(ph) < 8 * n) return NULL;
+    return ph_name(ph);
+}
+
 /* Valid (pointer, length) pair: a NULL pointer is only allowed with length 0. Returns a
  * non-NULL pointer usable by upstream (which may memcpy/hash 0 bytes from it). */
 static const uint8_t nc_slhdsa_empty[1] = {0};
@@ -93,8 +129,8 @@ static int sign_any(const slh_param_t *prm, size_t n, size_t sigbytes, int mode,
     m = buf_or_empty(m, mlen, &ok);
     ctx = buf_or_empty(ctx, ctxlen, &ok);
     if (mode == MODE_PREHASH) {
-        phs = ph_name(ph);
-        if (phs == NULL) ok = 0;
+        phs = ph_name_for(ph, n);
+        if (phs == NULL) ok = 0;   /* unknown, or too weak for this parameter set */
     }
     if (!ok) {
         nc_memzero(sig, sigbytes);
@@ -142,8 +178,8 @@ static int verify_any(const slh_param_t *prm, size_t n, size_t sigbytes, int mod
     m = buf_or_empty(m, mlen, &ok);
     ctx = buf_or_empty(ctx, ctxlen, &ok);
     if (mode == MODE_PREHASH) {
-        phs = ph_name(ph);
-        if (phs == NULL) ok = 0;
+        phs = ph_name_for(ph, n);
+        if (phs == NULL) ok = 0;   /* unknown, or too weak for this parameter set */
     }
     if (!ok) return NC_ERR;
     if (mode == MODE_PURE)
