@@ -30,6 +30,7 @@
 #include "crypto_xof_bitwrite16.h"
 
 #include "encrypt.h"
+#include "nc_common.h" /* libnewciphers: nc_memzero */
 
 static inline crypto_uint16 uint16_is_smaller_declassify(uint16_t t,uint16_t u)
 {
@@ -39,7 +40,7 @@ static inline crypto_uint16 uint16_is_smaller_declassify(uint16_t t,uint16_t u)
 }
 
 /* output: e, an error vector of weight t */
-static void gen_e(unsigned char *e)
+static int gen_e(unsigned char *e)
 {
 	int i, j, count;
 
@@ -55,7 +56,11 @@ static void gen_e(unsigned char *e)
 
 	while (1)
 	{
-		randombytes(buf.bytes, sizeof(buf));
+		if (randombytes(buf.bytes, sizeof(buf)) != 0) /* libnewciphers: the RNG can fail */
+		{
+			nc_memzero(&buf, sizeof buf);
+			return -1;
+		}
 
 		for (i = 0; i < SYS_T*2; i++)
 			buf.nums[i] = load_gf(buf.bytes + i*2);
@@ -88,6 +93,12 @@ static void gen_e(unsigned char *e)
 		crypto_uint16_store(indbytes+2*j,ind[j]);
 
 	crypto_xof_bitwrite16(e,SYS_N/8,indbytes,2*SYS_T);
+
+	/* libnewciphers: wipe the error positions */
+	nc_memzero(ind, sizeof ind);
+	nc_memzero(indbytes, sizeof indbytes);
+	nc_memzero(&buf, sizeof buf);
+	return 0;
 }
 
 /* input: public key pk, error vector e */
@@ -134,9 +145,11 @@ static void syndrome(unsigned char *s, const unsigned char *pk, unsigned char *e
 
 /* input: public key pk */
 /* output: error vector e, syndrome s */
-void pke_encrypt(unsigned char *s, const unsigned char *pk, unsigned char *e)
+int pke_encrypt(unsigned char *s, const unsigned char *pk, unsigned char *e)
 {
-	gen_e(e);
+	if (gen_e(e) != 0) /* libnewciphers: the RNG failed; s is not written */
+		return -1;
 	syndrome(s, pk, e);
+	return 0;
 }
 

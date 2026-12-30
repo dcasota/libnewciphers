@@ -8,7 +8,7 @@
 
 #include "gf.h"
 
-int pk_gen(unsigned char *, const unsigned char *, uint32_t *, int16_t *);
+int pk_gen(unsigned char *, const unsigned char *, uint32_t *, int16_t *, void *); /* libnewciphers: last argument: the matrix buffer */
 
 #endif
 

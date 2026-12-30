@@ -7,6 +7,7 @@
 // linker use pke_encrypt
 
 #include "operations.h"
+#include "nc_common.h" /* libnewciphers: nc_memzero */
 
 #include "hash.h"
 #include "encrypt.h"
@@ -46,7 +47,8 @@ int operation_enc(
 
 	padding_ok = check_pk_padding(pk);
 
-	pke_encrypt(c, pk, e);
+	if (pke_encrypt(c, pk, e) != 0) /* libnewciphers: the RNG failed */
+		return -1;
 
 	memcpy(one_ec + 1, e, SYS_N/8);
 	memcpy(one_ec + 1 + SYS_N/8, c, SYND_BYTES);
@@ -63,6 +65,10 @@ int operation_enc(
 
 	for (i = 0; i < 32; i++)
 		key[i] &= mask;
+
+	/* libnewciphers: wipe the error vector */
+	nc_memzero(e, sizeof e);
+	nc_memzero(one_ec, sizeof one_ec);
 
 	return padding_ok;
 }

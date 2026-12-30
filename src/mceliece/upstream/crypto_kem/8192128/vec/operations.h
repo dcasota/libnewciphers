@@ -17,10 +17,11 @@ int operation_dec(
        const unsigned char *sk
 );
 
-void operation_keypair
+int operation_keypair
 (
        unsigned char *pk,
-       unsigned char *sk 
+       unsigned char *sk,
+       void *nc_mat /* libnewciphers: heap buffer for the matrix of pk_gen() */
 );
 
 #endif
