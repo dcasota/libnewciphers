@@ -7,6 +7,7 @@
 // linker use decrypt
 
 #include "operations.h"
+#include "nc_common.h" /* libnewciphers: nc_memzero */
 
 #include "hash.h"
 #include "decrypt.h"
@@ -68,6 +69,10 @@ int operation_dec(
 
 	for (i = 0; i < 32; i++)
 		key[i] |= mask;
+
+	/* libnewciphers: wipe the error vector and the hash input */
+	nc_memzero(e, sizeof e);
+	nc_memzero(preimage, sizeof preimage);
 
 	return padding_ok;
 }

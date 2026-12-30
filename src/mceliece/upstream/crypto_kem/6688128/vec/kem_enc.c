@@ -6,6 +6,7 @@
 // linker use pke_encrypt
 
 #include "operations.h"
+#include "nc_common.h" /* libnewciphers: nc_memzero */
 
 #include "hash.h"
 #include "encrypt.h"
@@ -26,12 +27,17 @@ int operation_enc(
 
 	//
 
-	pke_encrypt(c, pk, e);
+	if (pke_encrypt(c, pk, e) != 0) /* libnewciphers: the RNG failed */
+		return -1;
 
 	memcpy(one_ec + 1, e, SYS_N/8);
 	memcpy(one_ec + 1 + SYS_N/8, c, SYND_BYTES);
 
 	crypto_hash_32b(key, one_ec, sizeof(one_ec));
+
+	/* libnewciphers: wipe the error vector */
+	nc_memzero(e, sizeof e);
+	nc_memzero(one_ec, sizeof one_ec);
 
 	return 0;
 }

@@ -154,7 +154,7 @@ static int mov_columns(uint64_t mat[][ 128 ], int16_t * pi, uint64_t * pivots)
 	return 0;
 }
 
-int pk_gen(unsigned char * pk, const unsigned char * irr, uint32_t * perm, int16_t * pi, uint64_t * pivots)
+int pk_gen(unsigned char * pk, const unsigned char * irr, uint32_t * perm, int16_t * pi, uint64_t * pivots, void * nc_mat)
 {
 	const int nblocks_H = (SYS_N + 63) / 64;
 	const int nblocks_I = (PK_NROWS + 63) / 64;
@@ -162,7 +162,7 @@ int pk_gen(unsigned char * pk, const unsigned char * irr, uint32_t * perm, int16
 	int i, j, k;
 	int row, c;
 	
-	uint64_t mat[ PK_NROWS ][ 128 ];
+	uint64_t (*mat)[ 128 ] = nc_mat; /* libnewciphers: PK_NROWS rows on the heap (up to 1.7 MB), not on the stack */
 
 	uint64_t mask;	
 

@@ -6,6 +6,7 @@
 // linker use controlbitsfrompermutation genpoly_gen pk_gen
 
 #include "operations.h"
+#include "nc_common.h" /* libnewciphers: nc_memzero */
 
 #include "controlbits.h"
 #include "randombytes.h"
@@ -18,10 +19,11 @@
 #include <stdint.h>
 #include <string.h>
 
-void operation_keypair
+int operation_keypair
 (
        unsigned char *pk,
-       unsigned char *sk 
+       unsigned char *sk,
+       void *nc_mat
 )
 {
 	int i;
@@ -35,7 +37,8 @@ void operation_keypair
 	uint32_t perm[ 1 << GFBITS ]; // random permutation as 32-bit integers
 	int16_t pi[ 1 << GFBITS ]; // random permutation
 
-	randombytes(seed+1, 32);
+	if (randombytes(seed+1, 32) != 0) /* libnewciphers: the RNG can fail */
+		return -1;
 
 	while (1)
 	{
@@ -71,7 +74,7 @@ void operation_keypair
 		for (i = 0; i < (1 << GFBITS); i++) 
 			perm[i] = load4(rp + i*4); 
 
-		if (pk_gen(pk, skp - IRR_BYTES, perm, pi, &pivots))
+		if (pk_gen(pk, skp - IRR_BYTES, perm, pi, &pivots, nc_mat))
 			continue;
 
 		controlbitsfrompermutation(skp, pi, GFBITS, 1 << GFBITS);
@@ -88,5 +91,15 @@ void operation_keypair
 
 		break;
 	}
+
+	/* libnewciphers: wipe the secret intermediate values */
+	nc_memzero(seed, sizeof seed);
+	nc_memzero(r, sizeof r);
+	nc_memzero(f, sizeof f);
+	nc_memzero(irr, sizeof irr);
+	nc_memzero(perm, sizeof perm);
+	nc_memzero(pi, sizeof pi);
+	nc_memzero(&pivots, sizeof pivots);
+	return 0;
 }
 

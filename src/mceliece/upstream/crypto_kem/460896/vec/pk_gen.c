@@ -79,7 +79,7 @@ static void to_bitslicing_2x(vec out0[][GFBITS], vec out1[][GFBITS], const uint6
 	}
 }
 
-int pk_gen(unsigned char * pk, const unsigned char * irr, uint32_t * perm, int16_t * pi)
+int pk_gen(unsigned char * pk, const unsigned char * irr, uint32_t * perm, int16_t * pi, void * nc_mat)
 {
 	const int nblocks_H = (SYS_N + 63) / 64;
 	const int nblocks_I = (PK_NROWS + 63) / 64;
@@ -89,8 +89,8 @@ int pk_gen(unsigned char * pk, const unsigned char * irr, uint32_t * perm, int16
 	int i, j, k;
 	int row, c;
 	
-	uint64_t mat[ PK_NROWS ][ nblocks_H ];
-	uint64_t ops[ PK_NROWS ][ nblocks_I ];
+	uint64_t (*mat)[ nblocks_H ] = nc_mat; /* libnewciphers: PK_NROWS rows on the heap (up to 1.7 MB), not on the stack */
+	uint64_t (*ops)[ nblocks_I ] = (void *) ((uint64_t *) nc_mat + (size_t) PK_NROWS * ((SYS_N + 63) / 64)); /* libnewciphers: on the heap after mat */
 
 	uint64_t mask;	
 

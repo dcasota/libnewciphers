@@ -7,7 +7,7 @@
 #define ENCRYPT_H
 #define pke_encrypt CRYPTO_NAMESPACE(pke_encrypt)
 
-void pke_encrypt(unsigned char *, const unsigned char *, unsigned char *);
+int pke_encrypt(unsigned char *, const unsigned char *, unsigned char *); /* libnewciphers: returns -1 if the RNG fails */
 
 #endif
 
