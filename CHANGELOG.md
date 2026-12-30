@@ -58,7 +58,7 @@ The full list of commits is on the release page of each version.
   tested as expected refusals (counted per file), and 11 ACVP sigGen vectors with strong
   enough pre-hashes are added to `slhdsa_siggen_ext.txt` so that every set keeps bit-exact
   pre-hash coverage. Table and reasoning: `src/slhdsa/README.md`, "Minimum strength of the
-  pre-hash"; LIMITATIONS.md.
+  pre-hash"; LIMITATIONS.md. (PR #47)
 
 ## [0.1.2] - 2026-12-27
 
