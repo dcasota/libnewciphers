@@ -1,4 +1,7 @@
 /* tpm-seal: command line. Usage: README.md, or `tpm-seal --help`. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "tpm_seal.h"
 
 #include <stdio.h>
@@ -454,6 +457,17 @@ int main(int argc, char **argv)
         return TS_USAGE;
     if (ts_harden_process() != 0)
         return TS_ERR;
+    /* tpm2-tss writes session keys (ESAPI, debug level) and command and response buffers
+     * (trace level) to its log when TSS2_LOG asks for it. Fix the level at "error" for every
+     * module before the first tpm2-tss call, whatever the environment says. */
+#ifdef _WIN32
+    if (_putenv_s("TSS2_LOG", "all+error") != 0) {
+#else
+    if (setenv("TSS2_LOG", "all+error", 1) != 0) {
+#endif
+        ts_err("cannot set TSS2_LOG");
+        return TS_ERR;
+    }
     if (strcmp(o.cmd, "seal") == 0)
         return cmd_seal(&o);
     if (strcmp(o.cmd, "check") == 0)
