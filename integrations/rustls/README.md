@@ -348,12 +348,33 @@ natively), on the PATH or named by `NC_RUSTLS_OPENSSL`; TCP on 127.0.0.1. Result
   (`handshake_failure`); a client with `ALL_KX_GROUPS` and `ALL_CIPHER_SUITES` connects to
   the same servers (the classical ones after a HelloRetryRequest).
 
+### Interoperability with openHiTLS (CI only)
+
+The workflow `interop-openhitls` (`.github/workflows/interop-openhitls.yml`, described in
+`docs/CI.md`, "The workflow interop-openhitls") runs this provider against
+[openHiTLS](https://github.com/openHiTLS/openHiTLS), an independent TLS implementation, built
+in CI from a pinned commit (tag `openhitls-0.4.0-alpha21`). This crate's side is the test-only
+example `examples/interop_peer.rs` (a one-connection client or server over 127.0.0.1 with the
+key exchange restricted to the groups on its command line; it prints the negotiated group and
+the signature scheme of the server's CertificateVerify). Not a required check.
+
+Result of run 52762118130 (2026-12-30, Linux x86_64, Rust 1.100.1), all passing: X25519MLKEM768,
+SecP256r1MLKEM768 and SecP384r1MLKEM1024 x ML-DSA-44 / -65 / -87 certificates (signature
+schemes 0x0904 / 0x0905 / 0x0906), this crate as client and as server, the group and the
+scheme reported by both sides, application data in both directions: 18 connections; openHiTLS'
+`hitls s_server` and `hitls s_client` with their defaults (X25519MLKEM768, ML-DSA-65): 2;
+refused without a fallback (2): a server with SecP256r1MLKEM768 only against `hitls
+s_client`'s defaults, which include x25519 (`NoKxGroupsInCommon`), and a client with
+SecP256r1MLKEM768 only against an openHiTLS server offering X25519MLKEM768 and x25519
+(`handshake_failure` alert).
+
 ### Not tested
 
 Constant-time behaviour (see below); TLS 1.2 and QUIC (not provided); early data (0-RTT);
 stateless tickets; ECH; certificate revocation; behaviour under memory exhaustion; other TLS
-implementations than rustls+ring and OpenSSL 3.5.8; platforms other than
-x86_64-pc-windows-gnu (Rust 1.97).
+implementations than rustls+ring, OpenSSL 3.5.8 and (in CI only, see above) openHiTLS;
+platforms other than x86_64-pc-windows-gnu (Rust 1.97) and, for the openHiTLS cases,
+x86_64 Linux.
 
 ## Performance
 

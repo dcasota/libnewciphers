@@ -690,13 +690,33 @@ for an ncprovider client, and both again over DTLS 1.3. Run against the provider
 before the schemes were registered, the new handshakes fail (the ClientHello lacks the code
 point).
 
+### Interoperability with openHiTLS (CI only)
+
+The workflow `interop-openhitls` (`.github/workflows/interop-openhitls.yml`, described in
+`docs/CI.md`, "The workflow interop-openhitls") runs `openssl s_server` / `s_client` with
+ncprovider loaded and preferred (the configuration of `tests/test_cli.sh`) against
+[openHiTLS](https://github.com/openHiTLS/openHiTLS), an independent TLS implementation, built
+in CI from a pinned commit (tag `openhitls-0.4.0-alpha21`). The ML-DSA certificates of the
+job are made with ncprovider. Not a required check.
+
+Result of run 52762118130 (2026-12-30, Linux x86_64, OpenSSL 3.5.10), all passing:
+X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 x ML-DSA-44 / -65 / -87 certificates
+(signature schemes 0x0904 / 0x0905 / 0x0906), ncprovider as client and as server, the group
+and the scheme reported by openHiTLS and by OpenSSL (`Negotiated TLS1.3 group`, `Peer
+signature type`, `Peer Temp Key`), application data in both directions: 18 connections;
+openHiTLS' `hitls s_server` and `hitls s_client` with their defaults (X25519MLKEM768,
+ML-DSA-65): 2; refused without a fallback (2): `s_server -groups SecP256r1MLKEM768` against
+`hitls s_client`'s defaults, which include x25519 (`no suitable key share`), and `s_client
+-groups SecP256r1MLKEM768` against an openHiTLS server offering X25519MLKEM768 and x25519
+(`handshake_failure` alert).
+
 ### What was not tested
 
 - OpenSSL 3.1 and 3.3; LibreSSL, BoringSSL, AWS-LC (they have no provider interface).
 - macOS; MSVC. Windows only as described under "Results".
 - `-DNCPROV_USE_INSTALLED_NEWCIPHERS=ON` (building against an installed libnewciphers).
-- Interoperability with other TLS implementations (only OpenSSL on the other side) and with
-  other post-quantum providers (oqs-provider) loaded at the same time.
+- Interoperability with other TLS implementations than OpenSSL and (in CI only, see above)
+  openHiTLS, and with other post-quantum providers (oqs-provider) loaded at the same time.
 - Client certificates (mutual TLS) with ML-DSA or SLH-DSA; certificate chains longer than a self-signed
   certificate; OCSP, CRLs; `openssl cms`, `openssl ca`, PKCS#12.
 - DTLS 1.3 beyond what "DTLS 1.3" above lists: no packet loss, reordering or retransmission,

@@ -19,6 +19,7 @@ The workflow builds and publishes nothing. Releases are made by `release.yml`, s
 - [The workflow integration-hardening](#the-workflow-integration-hardening)
 - [The workflow ct-binsec](#the-workflow-ct-binsec)
 - [The workflow tpm-seal](#the-workflow-tpm-seal)
+- [The workflow interop-openhitls](#the-workflow-interop-openhitls)
 - [Known defects found by this workflow](#known-defects-found-by-this-workflow)
 - [Measured run](#measured-run)
 - [Security of the workflow](#security-of-the-workflow)
@@ -498,6 +499,157 @@ Visual Studio solution that needs a file the release does not contain; no vcpkg 
 package; swtpm does not run on Windows). The tool README, section "Windows", has the details.
 The Ubuntu packages the job installs (build tools and development headers) come from the
 runner's package mirror and are not pinned, as in the other workflows.
+
+## The workflow interop-openhitls
+
+`.github/workflows/interop-openhitls.yml` checks TLS 1.3 interoperability of both TLS
+integrations with [openHiTLS](https://github.com/openHiTLS/openHiTLS), a TLS implementation
+that shares no code with libnewciphers, rustls or OpenSSL. It covers the hybrid groups
+X25519MLKEM768 (4588), SecP256r1MLKEM768 (4587) and SecP384r1MLKEM1024 (4589) and ML-DSA
+certificates with the signature schemes mldsa44, mldsa65 and mldsa87 (0x0904 to 0x0906), in
+both directions. It is **not a required check and must not become one**, and nothing in
+`ci.yml` or "PR CI result" depends on it: it builds a third-party project at a pre-release
+commit, so a failure there needs a person to read it.
+
+When it runs: on pull requests that change `integrations/**`, `tools/ci/interop-openhitls/**`
+or the workflow itself; weekly (Monday 04:17 UTC); and by hand (`workflow_dispatch`, once the
+file is on the default branch). Not on pushes. One job, `ubuntu-24.04`, about 15 minutes
+with a cold cache.
+
+| Step | What |
+|---|---|
+| openHiTLS | `tools/ci/interop-openhitls/build-openhitls.sh`: `git fetch --depth 1 origin <commit>` from the GitHub mirror (by commit id only, no tags, no submodules), then the fetched commit must be `HITLS_COMMIT` and its tree `HITLS_TREE`; CMake with openHiTLS' default ("full") profile and `-DHITLS_BUILD_EXE=ON` (the command-line tool, option documented in `docs/en/4_User Guide/1_Build and Installation Guide.md` at that commit), installed into a prefix that is cached under a key of commit, tree and the script |
+| OpenSSL provider | OpenSSL 3.5.10 from the release archive (`tools/ci/build-openssl.sh`, the cache entry of the provider job in `ci.yml`), `ncprovider.so` built against it |
+| rustls provider | Rust 1.100.1 (`tools/ci/install-rust.sh`), `cargo build --release --locked --example interop_peer` in `integrations/rustls` |
+| openHiTLS peer | `tools/ci/interop-openhitls/hitls_peer.c` compiled with `-Wall -Wextra -Werror` against the headers and static libraries of the openHiTLS build |
+| matrix | `tools/ci/interop-openhitls/run.sh`: makes an ML-DSA-44, -65 and -87 CA and server certificate (`CN=localhost`, SAN `DNS:localhost, IP:127.0.0.1`) with the OpenSSL provider, then runs every case below; the table of results goes to the page of the run |
+| artifact | `interop-openhitls-logs`: the output of both sides of every connection and `summary.md` (no keys, no openHiTLS files) |
+
+**The two sides.** libnewciphers: the rustls provider through `integrations/rustls/examples/interop_peer.rs`
+(a test-only example; one connection, the key exchange restricted to the groups named on its
+command line, the provider's defaults otherwise), or the OpenSSL provider through `openssl
+s_server` / `s_client` with ncprovider loaded with `overlap = on` and preferred
+(`default_properties = ?provider=ncprovider`), the configuration of
+`integrations/openssl-provider/tests/test_cli.sh`. That configuration makes OpenSSL prefer
+ncprovider's implementations; the in-process test `test_tls` of the provider is the one that
+proves with operation counters which implementation ran, this job does not repeat that.
+openHiTLS: `hitls_peer`, or openHiTLS' own `hitls s_server` / `hitls s_client`
+(`apps/src/app_server.c`, `app_client.c`). At the pinned commit those two have no option for
+the groups or the signature schemes (their option tables) and print only the protocol version
+after a handshake. `hitls_peer` is a small program of this repository on openHiTLS' public API
+(`HITLS_CFG_SetGroups`, `HITLS_CFG_SetSignature`, `HITLS_GetNegotiateGroup`,
+`HITLS_GetPeerSignScheme` / `HITLS_GetLocalSignScheme`), written after openHiTLS' demo
+`testcode/demo/example_tls_tls13_hybrid_pq.c`; the tools themselves run with their defaults.
+
+**Cases** (each one TLS 1.3 connection over 127.0.0.1; every server binds to 127.0.0.1 only):
+
+- for each libnewciphers side, each of the three groups and each ML-DSA level: `hitls_peer`
+  server with that group and signature scheme against the libnewciphers client, and the
+  libnewciphers server against `hitls_peer` client (2 x 3 x 3 x 2 = 36 connections);
+- for each libnewciphers side: `hitls s_server` with its defaults and the ML-DSA-65
+  certificate against the libnewciphers client restricted to X25519MLKEM768, and the
+  libnewciphers server restricted to X25519MLKEM768 against `hitls s_client` with its
+  defaults (4 connections);
+- negative, for each libnewciphers side: the libnewciphers server takes SecP256r1MLKEM768
+  only, `hitls s_client` offers its defaults (X25519MLKEM768 and the classical x25519,
+  secp256r1, secp384r1, secp521r1, ffdhe*); and `hitls_peer` server offers X25519MLKEM768
+  and x25519, the libnewciphers client SecP256r1MLKEM768 only (4 connections).
+
+**What a pass means.** Not only "connected": the handshake completed on both sides; the
+negotiated group and the signature scheme of the server's CertificateVerify are the expected
+ones on every side that reports them (`hitls_peer` and `interop_peer` always do, as code
+points; `openssl s_client` prints `Negotiated TLS1.3 group` and `Peer signature type`;
+`openssl s_server -rev` prints `Peer Temp Key: <group>`, which must name the expected group;
+`openssl s_server` in its plain mode and the openHiTLS tools print no group, there the other
+side's report counts); the client's certificate check succeeded (`localhost` against the
+SAN); and one line of application data went each way, each side printing what it received.
+A negative case passes only if both sides report a failed handshake and no side reports a
+negotiated group; a classical group in such a report fails the case as a **classical
+fallback**.
+
+**Known gaps.** `KNOWN_GAPS` in `run.sh` lists cases that fail for a reason outside
+libnewciphers (case id and reason). Such a case is shown as "expected failure"; if it
+passes, the run fails, so the list cannot go stale. A failure of any other case is triaged
+before anything is changed: a defect of libnewciphers is reported and fixed in its own pull
+request, a defect of openHiTLS becomes an entry of `KNOWN_GAPS` with the evidence in this
+section (nothing is filed upstream from this repository's automation), a defect of the test
+is fixed in the test. The list is empty: see the results below.
+
+### Results
+
+Run [52762118130](https://github.com/dcasota/libnewciphers/actions/runs/52762118130)
+(2026-12-30, openHiTLS `15278e2a`, OpenSSL 3.5.10, Rust 1.100.1): **44 of 44 cases pass, no
+expected failure.** Every row below holds for both libnewciphers sides (rustls provider and
+OpenSSL provider) and both directions; the code points are those both sides reported.
+
+| Group | mldsa44 (0x0904) | mldsa65 (0x0905) | mldsa87 (0x0906) |
+|---|---|---|---|
+| X25519MLKEM768 (0x11EC) | pass x 4 | pass x 4 | pass x 4 |
+| SecP256r1MLKEM768 (0x11EB) | pass x 4 | pass x 4 | pass x 4 |
+| SecP384r1MLKEM1024 (0x11ED) | pass x 4 | pass x 4 | pass x 4 |
+
+"x 4": openHiTLS server with the rustls client, rustls server with the openHiTLS client, and
+the same two with the OpenSSL provider. Cipher suite in every connection: TLS_AES_256_GCM_SHA384
+(0x1302), the first choice of all three implementations. Also passing: `hitls s_server` and
+`hitls s_client` with their defaults against both libnewciphers sides (X25519MLKEM768, ML-DSA-65,
+4 connections). Negative cases (4), all refused on both sides without a fallback:
+rustls server `NoKxGroupsInCommon` and OpenSSL `s_server` `no suitable key share` against
+`hitls s_client`'s defaults (which include x25519 and the NIST curves); rustls client
+`HandshakeFailure` alert and OpenSSL `s_client` `alert handshake failure` from `hitls_peer`
+offering X25519MLKEM768 and x25519. No defect of libnewciphers or of openHiTLS was found; the
+failures of the first runs of the job were in the test (the OpenSSL command lines) and are
+fixed in it.
+
+### The pin
+
+`HITLS_COMMIT` = `15278e2ad6dbec337515444f4c022df97999270d`, tree
+`da767126e53cda6b52455f1b04f4db4a3ad1c2c8`: the commit of the tag `openhitls-0.4.0-alpha21`
+of the GitHub mirror (a lightweight tag on `main`, 2026-12-29, "fix(tls): Preserve writes
+across send retries"). Verified on 2026-12-30 with `collect.py verify openhitls` (GitHub API:
+the commit exists, the tag names it, it is an ancestor of `main`, two commits behind it) and
+with `git rev-parse` on a bare clone of the mirror (commit and tree); `build-openhitls.sh`
+checks both again after every fetch. The pin is the entry `openhitls` of
+`.claude/skills/upstream-drift-review/reference/upstreams.yml` (kind `reference`, source this
+workflow), so check 7 of `tools/ci/check-tree.sh` holds the workflow and the pin list
+together and the upstream drift review covers openHiTLS like the other upstreams.
+
+Why a pre-release tag and not a release: the newest release, `openhitls-0.3.3`
+(`dd08164cb161b3d1ba7253f96db40e726ed921ce`, a commit of 2026-05-27, released on 2026-07-16), has the three hybrid groups but no
+ML-DSA signature schemes in TLS (no `CERT_SIG_SCHEME_MLDSA*` in `include/tls/` at that tag;
+`tls/config/src/config_sign.c` lists none), so it cannot run half of the matrix. It also lies
+on a branch of its own: it is not an ancestor of `main` or of any `openhitls-0.4.0-alpha*` tag,
+so "reachable from 0.3.3" cannot hold for any commit with ML-DSA in TLS. The first tag with
+the ML-DSA schemes is `openhitls-0.4.0-alpha3`; `alpha21` is the newest tag at the time of the
+pin. `hitls version` of the build reports "openHiTLS 0.4.0 31 Mar. 2026".
+
+**To move the pin:** change `HITLS_COMMIT` and `HITLS_TREE` in the workflow, the commit, tag
+and date of the entry `openhitls` in `upstreams.yml` and this section together; run
+`collect.py verify openhitls` and record the result in the entry's `verified`; the new commit
+builds anew (new cache key). Read the upstream changes to `tls/`, `apps/src/app_*.c` and the
+build first (upstream-drift-review skill), and re-check `KNOWN_GAPS`.
+
+### Licence and supply chain
+
+**Licence.** openHiTLS is under the Mulan Permissive Software License, Version 2 (Mulan PSL
+v2; `LICENSE` of the mirror, SPDX `MulanPSL-2.0`). Its conditions attach to redistribution
+(section 4: give recipients a copy of the licence and keep the notices). This job only fetches,
+builds and runs openHiTLS inside the runner: no openHiTLS file is committed to this repository,
+none is part of a release or of an uploaded artifact (the artifact holds the job's logs), and
+the build exists only in the job and in the Actions cache of this repository, which is not a
+public download. No Mulan PSL v2 obligation is triggered. `hitls_peer.c` is libnewciphers' own
+code under MIT; it includes openHiTLS' public headers only when it is compiled in the job. If
+openHiTLS binaries or sources are ever shipped, this has to be revisited.
+
+**Supply chain.** openHiTLS is developed on GitCode (`gitcode.com/openhitls/openhitls`, the
+openHiTLS community, started by Huawei); the GitHub repository is a mirror. The job takes the
+mirror at one commit id and checks commit and tree after the fetch, so the mirror cannot
+substitute other content for the pinned id; it does not show that the mirror equals GitCode,
+and the commit is a pre-release. Building openHiTLS runs its CMake files and compiler on the
+runner, that is third-party code: the job has a read-only token, no secrets, nothing
+it produces is used by another workflow, and it is not a required check, so the most such code
+can do is change this job's result or its own cache entry (a cache written by a pull request
+is visible to that pull request only). The OpenSSL archive, Rust and Ninja are pinned by
+SHA-256 as in `ci.yml`; the actions by commit id.
 
 ## Known defects found by this workflow
 
