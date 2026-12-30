@@ -67,6 +67,7 @@
 #include "nc_slhdsa.h"
 #include "nc_ascon.h"
 #include "nc_hqc.h"
+#include "nc_frodokem.h"
 #include "nc_faest.h"
 #include "nc_mayo.h"
 #include "nc_uov.h"
@@ -475,6 +476,28 @@ static int setup_hqc(void) {
 static uint8_t hqc_wsk[NC_HQC_1_SECRETKEYBYTES];
 static void prep_hqc(int i) { memcpy(hqc_wsk, hqc_sk[i], sizeof hqc_wsk); }
 static void op_hqc(void) { nc_hqc_1_decaps(hqc_ss, hqc_ct, hqc_wsk); }
+
+/* ---- FrodoKEM-640-SHAKE decaps: secret = secret key, fixed public ciphertext encapsulated to
+ * key 0; for keys 1..POOL decaps takes the implicit-rejection path (F(ct || s)), which must take
+ * the same time: the re-encryption is always computed, the comparison and the selection of k' or
+ * s are masked (util.c ct_verify / ct_select). */
+#define FRODO_P(x) NC_FRODOKEM_640_SHAKE_##x
+static uint8_t *frodo_sk[POOL + 1], *frodo_pk, *frodo_ct, frodo_ss[FRODO_P(BYTES)], *frodo_wsk;
+static int setup_frodo(void) {
+    nc_randombytes_set_hook(NULL);
+    frodo_pk = malloc(FRODO_P(PUBLICKEYBYTES));
+    frodo_ct = malloc(FRODO_P(CIPHERTEXTBYTES));
+    frodo_wsk = malloc(FRODO_P(SECRETKEYBYTES));
+    if (!frodo_pk || !frodo_ct || !frodo_wsk) return -1;
+    for (int i = 0; i <= POOL; i++) {
+        frodo_sk[i] = malloc(FRODO_P(SECRETKEYBYTES));
+        if (!frodo_sk[i] || nc_frodokem_640_shake_keypair(frodo_pk, frodo_sk[i]) != 0) return -1;
+    }
+    nc_frodokem_640_shake_keypair(frodo_pk, frodo_sk[0]);
+    return nc_frodokem_640_shake_encaps(frodo_ct, frodo_ss, frodo_pk);
+}
+static void prep_frodo(int i) { memcpy(frodo_wsk, frodo_sk[i], FRODO_P(SECRETKEYBYTES)); }
+static void op_frodo(void) { nc_frodokem_640_shake_decaps(frodo_ss, frodo_ct, frodo_wsk); }
 
 /* ---- ML-KEM-768 decaps: secret = secret key; for keys 1..POOL the ciphertext is "foreign", so
  * decaps takes the implicit-rejection path - which must take the same time (FIPS 203 Alg. 18). */
@@ -1364,6 +1387,7 @@ static const target_t TARGETS[] = {
     {"ascon_aead128_ex_enc", sym_setup, prep_sym, op_ascon_ex_enc, 1},
     {"ascon_aead128_ex_dec", dec_setup_ascon_ex, prep_dec, op_ascon_ex_dec, 1},
     {"hqc_1_keygen", setup_hqc_keygen, prep_hqc_keygen, op_hqc_keygen, 10},
+    {"frodokem_640_shake_decaps", setup_frodo, prep_frodo, op_frodo, 20},
     {"qruov_q7_sign", setup_nc_qruov_1q7l10_aes, prep_sign, op_sign, 50},
     {"mldsa_65_hash_sign_digest", setup_mldsa_65_portable, prep_sign, op_mldsa_hsign, 10},
     {"mldsa_65_sign_extmu", setup_mldsa_65_portable, prep_sign, op_mldsa_extmu, 10},

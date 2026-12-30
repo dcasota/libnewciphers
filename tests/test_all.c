@@ -9,6 +9,7 @@
 #include "nc_slhdsa.h"
 #include "nc_ascon.h"
 #include "nc_hqc.h"
+#include "nc_frodokem.h"
 #include "nc_faest.h"
 #include "nc_mayo.h"
 #include "nc_uov.h"
@@ -276,6 +277,18 @@ int main(void) {
         failures += !ok;
         free(pk); free(sk); free(ct);
     }
+    /* FrodoKEM-640-AES KEM */
+    {
+        uint8_t *pk = malloc(NC_FRODOKEM_640_AES_PUBLICKEYBYTES), *sk = malloc(NC_FRODOKEM_640_AES_SECRETKEYBYTES);
+        uint8_t *ct = malloc(NC_FRODOKEM_640_AES_CIPHERTEXTBYTES);
+        uint8_t ss1[NC_FRODOKEM_640_AES_BYTES], ss2[NC_FRODOKEM_640_AES_BYTES];
+        int ok = pk && sk && ct && nc_frodokem_640_aes_keypair(pk, sk) == 0 &&
+                 nc_frodokem_640_aes_encaps(ct, ss1, pk) == 0 && nc_frodokem_640_aes_decaps(ss2, ct, sk) == 0 &&
+                 memcmp(ss1, ss2, sizeof ss1) == 0;
+        printf("%-22s %s\n", "FrodoKEM-640-AES", ok ? "OK  " : "FAIL");
+        failures += !ok;
+        free(pk); free(sk); free(ct);
+    }
     /* ML-KEM-768 (FIPS 203) */
     {
         uint8_t pk[NC_MLKEM_768_PUBLICKEYBYTES], sk[NC_MLKEM_768_SECRETKEYBYTES];
@@ -468,6 +481,8 @@ int main(void) {
         RNG_FAIL_ENCAPS("ML-KEM-768", nc_mlkem_768, NC_MLKEM_768);
         RNG_FAIL_KEYPAIR("HQC-1", nc_hqc_1, NC_HQC_1);
         RNG_FAIL_ENCAPS("HQC-1", nc_hqc_1, NC_HQC_1);
+        RNG_FAIL_KEYPAIR("FrodoKEM-640-AES", nc_frodokem_640_aes, NC_FRODOKEM_640_AES);
+        RNG_FAIL_ENCAPS("FrodoKEM-640-AES", nc_frodokem_640_aes, NC_FRODOKEM_640_AES);
         RNG_FAIL_KEYPAIR("ML-DSA-65", nc_mldsa_65, NC_MLDSA_65);
         RNG_FAIL_KEYPAIR("SLH-DSA-SHA2-128f", nc_slhdsa_sha2_128f, NC_SLHDSA_SHA2_128F);
         RNG_FAIL_KEYPAIR("SLH-DSA-SHAKE-128f", nc_slhdsa_shake_128f, NC_SLHDSA_SHAKE_128F);

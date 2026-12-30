@@ -207,3 +207,19 @@ independently reviewed**.
 `faest_declassify()` is still routed through `NC_CT_DECLASSIFY` (`upstream/macros.h`, marked
 change), so strict mode and audit mode see all of these. What was run under Valgrind after the
 update is in `docs/CT_EVIDENCE.md`, section "FAEST after the update to faest-ref 3.1.0".
+
+## FrodoKEM (added 2026-12-30)
+
+One site, in the vendored upstream code (`src/frodokem/upstream/FrodoKEM/src/kem.c:65`, marked
+`libnewciphers`), compiled once per parameter set (six sets: six copies in the object code). Not in
+the totals above, not seen by the independent reviewers.
+
+| Site | Value | Why it is public |
+|---|---|---|
+| `src/frodokem/upstream/FrodoKEM/src/kem.c:65` (`crypto_kem_keypair`) | `seed_A` (16 bytes) = SHAKE(z), z drawn from the RNG | It is the first part of the public key: key generation writes it to `pk[0..16)` and nothing secret is derived from it. The matrix A is expanded from it by the table-based AES-128 of `common/aes/aes_c.c` (key `seed_A`, plaintexts the public row and column indices) or by SHAKE128; upstream states that this AES is only safe with public keys and data (comment at the top of `aes_c.c`). z itself is not used again. Upstream's own Valgrind annotations (`DO_VALGRIND_CHECK`, not compiled here) leave `seed_A` defined for the same reason. |
+
+The harness side: `tests/ct/ct_check.c` (`frodokem_<n>_<aes|shake>`) marks the public key, the
+copy of the public key inside the secret key and `H(pk)` (the last bytes of the secret key)
+public; the secret value `s`, the secret matrix `S`, all randomness, `mu`, the shared secret and
+the comparison result of decapsulation stay secret. `tests/ct/ct_audit.c` (`frodokem_640_aes`,
+`frodokem_640_shake`) checks that the marked bytes appear in the public key.
