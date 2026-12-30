@@ -15,6 +15,20 @@ The full list of commits is on the release page of each version.
   platform. No leak of a secret was found. The deliberately public points are listed:
   among them the SLH-DSA WOTS+ chain length and the AEAD tag verdict. They are recorded in
   docs/CT_EVIDENCE.md section 15, with the crates that are not covered yet. (PR #43)
+- **`tools/tpm-seal`, an optional tool that keeps the key-encryption key of `nc_keys` in a
+  TPM 2.0.** It seals a 32-byte KEK from `nc_randombytes` under an ECC P-384 storage key with
+  AES-256-CFB (no fallback to AES-128; a persistent parent without AES-256 is refused) and a
+  PCR policy the user must choose (`--pcrs sha256:0,2,4,7`), with an optional authorization
+  value read from a file; the sealed object has fixedTPM, fixedParent, no userWithAuth and
+  dictionary-attack protection. The KEK crosses the bus only inside salted sessions with
+  AES-256-CFB parameter encryption, is never written or printed, and is wiped on every path.
+  `wrap` and `unwrap` hand it to the AES-256-KWP container. It is its own CMake project on
+  tpm2-tss (ESAPI), not built by default; the library, the provider and the ports do not link
+  it, and the library itself still has no TPM access. The session salt is classical
+  (ECDH / RSA), used for storage and transport of the KEK only; the data's post-quantum
+  protection comes from `nc_keys` (README of the tool, LIMITATIONS.md). Linux, tested against
+  swtpm in the new workflow `tpm-seal` (not a required check), with pinned and signature-checked
+  tpm2-tss 4.2.3, libtpms 0.10.3 and swtpm 0.10.2; Windows untested. (PR #44)
 
 ## [0.1.2] - 2026-12-27
 

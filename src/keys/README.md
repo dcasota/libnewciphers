@@ -497,16 +497,20 @@ backend nothing is constant time.
 
 ## Storage back ends: where the KEK lives
 
-Nothing here talks to an HSM, a TPM, an OS key store or a cloud KMS; no such access is
-implemented. The layer is built so that the *one* operation on the long-term key can be done by
-such a device while everything else stays in this library:
+Nothing in the library talks to an HSM, a TPM, an OS key store or a cloud KMS; no such access
+is implemented here. The layer is built so that the *one* operation on the long-term key can be
+done by such a device while everything else stays in this library. For the TPM 2.0 row there
+is an optional, separately built program, [`tools/tpm-seal`](../../tools/tpm-seal/README.md)
+(tpm2-tss; Linux, Windows untested): it seals a KEK from `nc_randombytes` under an ECC P-384
+storage key with AES-256-CFB and a PCR policy, unseals it through a salted, parameter-encrypted
+session and hands it to `nc_keys_wrap` / `nc_keys_unwrap`; the library does not link it.
 
 | KEK held in | Operation inside the device | What leaves the device | What this library does |
 |---|---|---|---|
 | **PKCS#11 token / HSM**, AES-256 key with `CKA_WRAP` / `CKA_UNWRAP` | `C_WrapKey` / `C_UnwrapKey` or `C_Encrypt` / `C_Decrypt` with `CKM_AES_KEY_WRAP_KWP` (PKCS#11 v3.0 and later; RFC 5649) on `SHA-384(header) \|\| key` | wrap: the KWP ciphertext; unwrap with `C_Decrypt`: `SHA-384(header) \|\| key` in host memory (then compare the hash and use the key); unwrap with `C_UnwrapKey`: nothing - but the token then holds an object whose value is hash plus key, which only a token-side convention can use | builds and parses the header (`nc_keys_wrapped_parse`), computes `SHA-384(header)`, compares it. The KWP container method is exactly this split: `ct` = token output. |
 | **PKCS#11 token**, the *master key* of the hierarchy | `C_DeriveKey` with `CKM_HKDF_DERIVE` (PKCS#11 v3.0) and `info` from `nc_keys_derive_info` | the derived subkey (if extractable), or a handle to it | `nc_keys_derive_info` produces the public `info` octets; the subkey equals `nc_keys_derive` |
 | **PKCS#11 token**, ML-KEM private key | KEM decapsulation | the KEM shared secret | *not usable as is*: `nc_hpke` takes the private key itself, not a decapsulation callback, so an HPKE recipient key must be in process memory. PKCS#11 v3.2 defines `C_EncapsulateKey` / `C_DecapsulateKey` and ML-KEM mechanisms; the latest stage of v3.2 that could be confirmed for this text (web search, 19 December 2026) is Committee Specification Draft 01 of 16 April 2025, and no notice that v3.2 has become an OASIS Standard was found - check the OASIS site before relying on it. |
-| **TPM 2.0** | `TPM2_Unseal` / `TPM2_Load` of a sealed 32-byte KEK under the storage root key, optionally bound to PCR policy; or `TPM2_EncryptDecrypt` where the TPM offers AES | the KEK itself (unseal), for the lifetime of the process | wraps and unwraps with the unsealed KEK and wipes it. The TPM protects the KEK at rest and gates its release; it does not keep it out of process memory. (TPM 2.0 has no AES-KWP command.) |
+| **TPM 2.0** | `TPM2_Unseal` / `TPM2_Load` of a sealed 32-byte KEK under the storage root key, optionally bound to PCR policy; or `TPM2_EncryptDecrypt` where the TPM offers AES | the KEK itself (unseal), for the lifetime of the process | wraps and unwraps with the unsealed KEK and wipes it. The TPM protects the KEK at rest and gates its release; it does not keep it out of process memory. (TPM 2.0 has no AES-KWP command.) Implemented outside the library by `tools/tpm-seal`; its session salt is ECDH / RSA, classical, for transport of the KEK only (its README, "What is protected by what"). |
 | **Windows DPAPI / CNG** | `CryptProtectData` / `NCryptProtectSecret` over the 32-byte KEK (bound to the user or machine); or a CNG key store provider key used with `NCryptEncrypt` | the KEK itself after unprotecting | as for the TPM: the OS protects the KEK at rest. For a KEK that never leaves a CNG provider, use the provider's own AES key wrap if it has one (`BCRYPT_KEY_WRAP` family) on `SHA-384(header) \|\| key`; whether a given provider's wrap format is RFC 5649 must be checked per provider - not verified here. |
 | **Cloud KMS** | the service's `Encrypt` / `Decrypt` (or wrap / unwrap) under a customer master key | the plaintext KEK or data key returned over TLS to the caller | classic envelope encryption with one more level: the KMS encrypts a 32-byte KEK (stored next to the data as the KMS's own ciphertext blob), this library wraps the data keys under that KEK in its container. Put the KMS key identifier or the blob's reference into `kek_id`. KMS ciphertext formats are proprietary and are not produced or parsed here. |
 

@@ -8,9 +8,10 @@
 # and stops it at the end. Every case prints "ok" or "FAIL"; the exit status is 1 if one failed.
 set -uo pipefail
 
-tool="${1:?usage: e2e.sh <tpm-seal> <tpm-seal-testhelper> <libnewciphers root>}"
-helper="${2:?usage: e2e.sh <tpm-seal> <tpm-seal-testhelper> <libnewciphers root>}"
-root="${3:?usage: e2e.sh <tpm-seal> <tpm-seal-testhelper> <libnewciphers root>}"
+abs() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd)" "$(basename "$1")"); }
+tool="$(abs "${1:?usage: e2e.sh <tpm-seal> <tpm-seal-testhelper> <libnewciphers root>}")"
+helper="$(abs "${2:?usage: e2e.sh <tpm-seal> <tpm-seal-testhelper> <libnewciphers root>}")"
+root="$(cd "${3:?usage: e2e.sh <tpm-seal> <tpm-seal-testhelper> <libnewciphers root>}" && pwd)"
 swtpm="${SWTPM:-swtpm}"
 port="${TPMSEAL_TEST_PORT:-2321}"
 tcti="swtpm:host=127.0.0.1,port=$port"
@@ -20,8 +21,10 @@ work="$(mktemp -d)"
 state="$work/state"
 mkdir "$state"
 bad=0
+pid=""
 
 start_tpm() {
+  rm -f "$work/swtpm.pid"
   "$swtpm" socket --tpm2 --tpmstate dir="$state" \
     --server type=tcp,bindaddr=127.0.0.1,port="$port" \
     --ctrl type=tcp,bindaddr=127.0.0.1,port="$((port + 1))" \
@@ -31,15 +34,17 @@ start_tpm() {
     [ -s "$work/swtpm.pid" ] && break
     sleep 0.1
   done
+  pid="$(cat "$work/swtpm.pid" 2>/dev/null || true)"
+  [ -n "$pid" ] || { echo "swtpm did not start"; cat "$work/swtpm.log"; exit 1; }
 }
 stop_tpm() {
-  if [ -s "$work/swtpm.pid" ]; then
-    kill "$(cat "$work/swtpm.pid")" 2>/dev/null || true
+  if [ -n "$pid" ]; then
+    kill "$pid" 2>/dev/null || true
     for _ in $(seq 1 50); do
-      kill -0 "$(cat "$work/swtpm.pid")" 2>/dev/null || break
+      kill -0 "$pid" 2>/dev/null || break
       sleep 0.1
     done
-    rm -f "$work/swtpm.pid"
+    pid=""
   fi
 }
 cleanup() { stop_tpm; rm -rf "$work"; }

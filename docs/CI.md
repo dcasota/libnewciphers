@@ -18,6 +18,7 @@ The workflow builds and publishes nothing. Releases are made by `release.yml`, s
 - [What no job covers](#what-no-job-covers)
 - [The workflow integration-hardening](#the-workflow-integration-hardening)
 - [The workflow ct-binsec](#the-workflow-ct-binsec)
+- [The workflow tpm-seal](#the-workflow-tpm-seal)
 - [Known defects found by this workflow](#known-defects-found-by-this-workflow)
 - [Measured run](#measured-run)
 - [Security of the workflow](#security-of-the-workflow)
@@ -113,6 +114,7 @@ writes a table with the result on the page of the run.
 | `.github/`, `tools/ci/` | runs | runs | runs | runs | runs |
 | `*.md` anywhere, `docs/`, `LICENSE`, `.gitignore`, `.gitattributes` | | | | | |
 | `tools/release/`, `tools/ct/` | | | | | |
+| `tools/tpm-seal/` (its own workflow `tpm-seal`) | | | | | |
 | anything else | runs | runs | runs | runs | runs |
 
 Why the dependencies are what they are:
@@ -473,6 +475,29 @@ module's file into itself (`#[path]`, or `include!` of the copy that `common/inc
 makes in its build script, inside a module that adds forwarding functions); the library is
 not changed. Rust: the channel in `rust-toolchain.toml` and
 `RUST_TOOLCHAIN` together. Each change starts a new cache.
+
+## The workflow tpm-seal
+
+`.github/workflows/tpm-seal.yml` builds and tests the optional tool `tools/tpm-seal` (a TPM 2.0
+holds the key-encryption key of `nc_keys`; [`tools/tpm-seal/README.md`](../tools/tpm-seal/README.md)).
+It is **not a required check**: the tool is not part of the library, and nothing in `ci.yml` and
+in **PR CI result** depends on it. `tools/ci/changes.sh` maps `tools/tpm-seal/` to no job of
+`ci.yml`; the page of the run says so.
+
+When it runs: on pull requests that change `tools/tpm-seal/`, the workflow itself,
+`tools/ci/fetch.sh`, or the library parts the tool builds (`src/keys/`, `src/common/`,
+`src/hash/`, `src/kdf/`, `src/aead/`, `src/hpke/`, their headers, `CMakeLists.txt`), and by hand
+(`workflow_dispatch`, once the file is on the default branch). Not on pushes.
+
+| Job | What |
+|---|---|
+| `tpm-seal / swtpm, linux-x86_64` | builds libtpms 0.10.3, swtpm 0.10.2 and tpm2-tss 4.2.3 from their releases into a cached prefix (`tools/tpm-seal/ci/build-deps.sh`; each archive checked by SHA-256 **and** by its OpenPGP signature with the pinned key, pins in `tools/tpm-seal/ci/pins.sh`), builds the tool with `-DNC_WERROR=ON`, and runs `tools/tpm-seal/test/e2e.sh`: swtpm on 127.0.0.1 only, with a state directory under a temporary directory; seal, check, wrap, unwrap with byte-identical round trips; the negative cases (extended PCR, wrong and missing authorization value, AES-128 parent, modified and truncated sealed file, another KEK); a restart of the TPM |
+
+No Windows job: tpm2-tss cannot be built reproducibly there (its TBS interface only through a
+Visual Studio solution that needs a file the release does not contain; no vcpkg or MSYS2
+package; swtpm does not run on Windows). The tool README, section "Windows", has the details.
+The Ubuntu packages the job installs (build tools and development headers) come from the
+runner's package mirror and are not pinned, as in the other workflows.
 
 ## Known defects found by this workflow
 
