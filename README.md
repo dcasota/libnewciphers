@@ -50,6 +50,7 @@ provider).
 | **ML-KEM** | `nc_mlkem` | Key exchange (lattice KEM) | FIPS 203 | 512, 768, 1024 |
 | **ML-DSA** | `nc_mldsa` | Signatures (lattice) | FIPS 204 | 44, 65, 87 |
 | **SLH-DSA** | `nc_slhdsa` | Signatures (hash-based) | FIPS 205 | all 12 |
+| **LMS / HSS** | `nc_lms` | Signature **verification only** (stateful hash-based; no key generation, no signing, by decision: see `include/nc_lms.h`) | SP 800-208, RFC 8554 | all 20 LMS and 16 LM-OTS sets (SHA-256, SHA-256/192, SHAKE256/256, SHAKE256/192), HSS with 1 to 8 levels |
 | **Ascon** | `nc_ascon` | Lightweight AEAD, hash, XOF, CXOF | SP 800-232 | AEAD128, Hash256, XOF128, CXOF128 |
 
 ### Selected, standard in preparation
@@ -137,6 +138,7 @@ upstream code.
 | SDitH | SDitH v3.0.0 | Apache-2.0 |
 | SQIsign | the-sqisign `nist-v3` (no GMP) | Apache-2.0 |
 | Rijndael-256, wGCM, Accordion | Written for this library (HCTR2 checked against Google's vectors) | MIT |
+| LMS / HSS verification (`nc_lms`) | Written for this library from RFC 8554 and SP 800-208, over `nc_hash` | MIT |
 | `nc_hash`, `nc_kdf`, `nc_aead`, `nc_hybrid`, `nc_hpke`, `nc_keys` | Written for this library. `nc_aead` follows two published designs without copying code: the bitsliced AES of BearSSL's `aes_ct64` with the S-box circuit of Boyar and Peralta, and the carry-less multiplication of BearSSL's `ghash_ctmul64` (see `src/aead/README.md`) | MIT |
 | `nc_x25519` | Ladder and API written for this library; field arithmetic from fiat-crypto @88d4884b1206953d47654a6d91b0fab7849a4866, unchanged | MIT; fiat-crypto: MIT OR Apache-2.0 OR BSD-1-Clause, used under MIT |
 | `nc_ecdh` | Group law, scalar multiplication and API written for this library; field arithmetic from fiat-crypto, the same commit, unchanged | MIT; fiat-crypto: MIT OR Apache-2.0 OR BSD-1-Clause, used under MIT |
@@ -159,7 +161,10 @@ upstream code.
   unsupported.
 - The curves P-521, X448 and Ed448, and with them DHKEM(P-521) and DHKEM(X448) of RFC 9180:
   no hybrid of the library uses them.
-- The stateful hash-based signatures LMS and XMSS.
+- The stateful hash-based signatures: LMS / HSS verification only; XMSS not implemented.
+  Signing a stateful scheme needs a guarantee that no one-time key is ever used twice, also
+  after a crash or a restore from a backup, which a software library cannot give (SP 800-208
+  Section 8.1 places it in a hardware module); `nc_lms` therefore only verifies.
 - Areas where NIST runs no evaluation rounds yet: format-preserving encryption (SP 800-38G
   revision), fully homomorphic encryption, multi-party and threshold schemes (IR 8214C),
   zero-knowledge proofs, private set intersection.
@@ -199,7 +204,7 @@ security systems (NSS). The suite is short:
 | | ML-KEM | FIPS 203 | ML-KEM-1024 |
 | | ML-DSA, for signatures in any use case, including firmware and software signing | FIPS 204 | ML-DSA-87 |
 | | SHA | FIPS 180-4 | SHA-384 or SHA-512 |
-| Allowed in specific applications | LMS and XMSS, for signing firmware and software | SP 800-208 | all parameter sets |
+| Allowed in specific applications | LMS and XMSS, for signing firmware and software (this library: LMS / HSS verification only; XMSS not implemented) | SP 800-208 | all parameter sets |
 | | SHA-3, for internal hardware functionality only (for example boot-up integrity checks) | FIPS 202 | SHA3-384 or SHA3-512 |
 
 The same document answers questions about algorithms that are in this library but not in the
@@ -262,7 +267,7 @@ reference.
 | Disk and sector encryption | AES-XTS, AES-CBC-ESSIV | Not quantum: XTS works on 16-byte blocks, so an attacker sees which block changed and can tamper block by block; per-key data limits | **HCTR2** over AES-256 (Accordion); **CHCTR2** for very large volumes | Wide-block: the whole sector is one block, so any change scrambles all of it. Same length as the plaintext. 256-bit key against **Grover**; CHCTR2 goes beyond the birthday bound | No: AES with 256-bit keys is in the suite, but HCTR2 and CHCTR2 are proposals, not standards |
 | Wrapping file, backup and database keys | RSA-OAEP, ECIES; AES key wrap under a symmetric key | **Shor** for the public-key methods; stored data is the classic "harvest now" target and often must stay secret for decades | **AES-256-KWP** (SP 800-38F) under a symmetric key: a final standard and quantum-safe, the fail-safe choice for keys that must stay readable for decades. To wrap to a public key: HPKE with the default suite of `nc_keys`, **MLKEM1024-P384 with HKDF-SHA384 and AES-256-GCM** (**provisional**). `nc_keys` packs either into a container | The data key stays symmetric; only the wrapping changes. Re-wrap old archives (`nc_keys_rewrap`), because copies made today stay breakable. No choice is both final and post-quantum for public-key wrapping: the HPKE binding of the default suite follows Internet-Drafts, so use it where the system can re-wrap | AES-256-KWP uses AES with 256-bit keys, which is in the suite. ML-KEM-1024, the post-quantum half of the default suite: yes; the hybrid KEM MLKEM1024-P384 itself: no (NSA counts only a hybrid it has identified itself). The NSA document mentions neither HPKE nor a container format |
 | Encrypting the files themselves | AES-256-GCM, AES-256-CBC with HMAC | **Grover** only; fine with 256-bit keys | Keep **AES-256-GCM** (`nc_aead`); wGCM later | No urgent change. Check that no 128-bit keys or short tags remain, and keep to the nonce and data limits of GCM | AES-256-GCM: AES with 256-bit keys is in the suite. wGCM: no |
-| Firmware, software and document signatures | RSA, ECDSA | **Shor**; signatures must stay valid for the lifetime of the product | **SLH-DSA** (FIPS 205) in one of its 256-bit sets (SLH-DSA-SHA2-256s, -SHA2-256f, -SHAKE-256s, -SHAKE-256f), or **ML-DSA-87** | SLH-DSA relies only on hash functions, the most conservative assumption; its signatures are large (29,792 bytes for the 256s sets and 49,856 bytes for the 256f sets; the smallest sets, 128s, have 7,856 bytes) and signing is slow, which matters little for firmware | ML-DSA-87: yes, also for firmware and software signing. SLH-DSA: no; it "is not part of CNSA and is not approved for any use in NSS". LMS and XMSS (SP 800-208) are allowed for firmware and software signing; this library does not implement them |
+| Firmware, software and document signatures | RSA, ECDSA | **Shor**; signatures must stay valid for the lifetime of the product | **SLH-DSA** (FIPS 205) in one of its 256-bit sets (SLH-DSA-SHA2-256s, -SHA2-256f, -SHAKE-256s, -SHAKE-256f), or **ML-DSA-87** | SLH-DSA relies only on hash functions, the most conservative assumption; its signatures are large (29,792 bytes for the 256s sets and 49,856 bytes for the 256f sets; the smallest sets, 128s, have 7,856 bytes) and signing is slow, which matters little for firmware | ML-DSA-87: yes, also for firmware and software signing. SLH-DSA: no; it "is not part of CNSA and is not approved for any use in NSS". LMS and XMSS (SP 800-208) are allowed for firmware and software signing; this library implements LMS / HSS verification only (`nc_lms`, for checking such signatures; signing belongs in a hardware module), XMSS not at all |
 | Integrity, fingerprints, password hashing input | SHA-256, SHA-3 | **Grover** and quantum collision search reduce the margin of short hashes | Keep SHA-2 and SHA-3 with at least 256 bits, **SHA-384** or SHA-512 for the highest level (all in `nc_hash`); **Ascon-Hash256** on small devices | No break; only output length matters | SHA-384, SHA-512: yes. SHA-256: no. SHA-3 and SHAKE: not approved as a general-purpose hash (SHA3-384 and SHA3-512 only for internal hardware functionality). Ascon-Hash256: no |
 
 ### Data in use
@@ -293,7 +298,8 @@ Not everything a deployment needs is in the library, but more than the algorithm
   container, a key hierarchy and re-wrapping).
 - **Through an integration:** TLS. The library has no TLS stack of its own, on purpose; it
   plugs into OpenSSL 3 and rustls, see [TLS integrations](#tls-integrations).
-- **Not in the library:** the stateful hash-based signatures LMS and XMSS; RSA, ECDSA and
+- **Not in the library:** LMS / HSS signing and key generation (`nc_lms` verifies only) and
+  XMSS; RSA, ECDSA and
   Ed25519 (no classical signature scheme at all);
   X.509 certificates, CMS and encrypted PKCS#8; password-based key derivation; access to an HSM, a
   TPM or a cloud key service (the library itself has no TPM access; the optional, separately
@@ -756,7 +762,7 @@ python -c "from newciphers import backend; backend.require_native(); print(backe
   select it by name (`NEWCIPHERS_BACKEND=pure` or `backend.select("pure")`).
 - **The binding is generated from the C headers** and checked by the C compiler and by a hash
   at load time, so a wrong prototype or buffer size stops the build or the import. It binds
-  all 757 functions of the scheme headers and the four of `nc_common.h`, 761 in all.
+  all 759 functions of the scheme headers and the four of `nc_common.h`, 763 in all.
 - **On Windows** use a build directory with a plain ASCII path outside OneDrive.
 - The tests read their vectors from `tests/kat/`, so they need the whole repository.
 
@@ -1351,10 +1357,10 @@ passed. The timing measurements themselves are in
 
 ## Python and Rust ports
 
-All 16 schemes and the eight libraries added around them are also available in Python and
+All 16 schemes, LMS / HSS verification and the eight libraries added around them are also available in Python and
 Rust, with every parameter set and function of the C library. Both reproduce the same test
-vectors as the C code, bit for bit. The Python native backend binds all 761 functions of the
-C headers (757 generated from the scheme headers, the four of `nc_common.h` by hand).
+vectors as the C code, bit for bit. The Python native backend binds all 763 functions of the
+C headers (759 generated from the scheme headers, the four of `nc_common.h` by hand).
 
 | Port | Where | Notes |
 |---|---|---|
@@ -1403,7 +1409,7 @@ next to the sources, in `src/<scheme>/`, and the table under
 [What is inside](#what-is-inside) gives an overview.
 
 The code written for this library is under the **MIT licence**, see [`LICENSE`](LICENSE):
-Rijndael-256, wGCM, Accordion, `nc_hash`, `nc_kdf`, `nc_aead`, `nc_hybrid`, `nc_hpke`,
+Rijndael-256, wGCM, Accordion, `nc_lms`, `nc_hash`, `nc_kdf`, `nc_aead`, `nc_hybrid`, `nc_hpke`,
 `nc_keys`, the parts of `nc_x25519` and `nc_ecdh` outside their `fiat/` directories, the
 common code, the wrappers and headers, the tests, the tools, the integrations, the
 documentation, and the Python and Rust ports. The ports of third-party schemes are

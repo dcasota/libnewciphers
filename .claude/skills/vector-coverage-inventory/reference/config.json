@@ -69,6 +69,9 @@
   {"glob": "tests/kat/keys/negative/*.pem", "source": "self-generated"},
   {"glob": "tests/kat/keys/variant/*.pem", "source": "self-generated"},
   {"glob": "tests/kat/keys/envelope/*", "source": "self-generated"},
+  {"glob": "tests/kat/lms/rfc8554_testcases.txt", "source": "RFC"},
+  {"glob": "tests/kat/lms/draft_fluhrer_lms_more_parm_sets_19.txt", "source": "IETF draft"},
+  {"glob": "tests/kat/lms/acvp_*.txt", "source": "NIST ACVP"},
   {"glob": "tests/kat/mayo/PQCsignKAT_*.rsp", "source": "upstream KAT"},
   {"glob": "tests/kat/mayo/SHA256SUMS", "source": "upstream KAT digests"},
   {"glob": "tests/kat/mldsa/mldsa_*.txt", "source": "NIST ACVP"},
@@ -189,6 +192,9 @@
    "wycheproof": ["^hmac_", "^hkdf_"],
    "acvp": ["^HMAC-", "^KDA-HKDF-"]
   },
+  "lms": {
+   "acvp": ["^LMS-"]
+  },
   "mldsa": {
    "wycheproof": ["^mldsa_"],
    "acvp": ["^ML-DSA-"]
@@ -235,6 +241,7 @@
   "acvp:HMAC-SHA-1-2.0": {"status": "not applicable", "reason": "SHA-1 is not implemented (include/nc_hash.h)"},
   "acvp:HMAC-SHA2-512-224-1.0": {"status": "not applicable", "reason": "SHA-512/224 is not implemented (include/nc_hash.h)"},
   "acvp:HMAC-SHA2-512-224-2.0": {"status": "not applicable", "reason": "SHA-512/224 is not implemented (include/nc_hash.h)"},
+  "acvp:LMS-keyGen-1.0": {"status": "not applicable", "reason": "LMS key generation is not implemented, on purpose: the scheme is stateful and the library verifies only (include/nc_lms.h, src/lms/README.md)"},
   "acvp:X-WING-encapDecap-1.0": {"status": "not imported (defect in the upstream data)", "reason": "ACVP-Server c719d09 test generator defect, the library follows FIPS 203 and draft-11: the 10 modified-ciphertext tests (tcId 26-30, 32, 33, 36, 39, 40) expect the shared secret of the unmodified ciphertext (the generator never decapsulates the modified one, so 'modified ctM' expects no implicit rejection); in the 25 encapsulation tests eseed[0..31] is zero, not the m that made ct (tests/kat/hybrid/README.md)"}
  },
  "external_suites_none": {

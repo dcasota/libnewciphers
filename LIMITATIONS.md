@@ -610,7 +610,7 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   `arc4random_buf` path of `nc_randombytes`. No BSD system was used; that path was otherwise
   compiled and run on Linux only. MSVC is not supported.
 - **On macOS the export table rests on symbol visibility, not on a linker export list.**
-  `libnewciphers` (`-DNC_BUILD_SHARED=ON`) exports exactly the 761 functions of
+  `libnewciphers` (`-DNC_BUILD_SHARED=ON`) exports exactly the 763 functions of
   `include/nc_*.h` on every platform (list `src/common/nc_exports.txt`; checked in CI on
   Windows and Linux and in the release dry run on all six platforms). zig's Mach-O linker, the
   release toolchain, ignores `-exported_symbols_list`, so the dylib is restricted by the
@@ -637,6 +637,30 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   switch to accept weaker pre-hashes.
 
 ## Classical primitives, hybrids, HPKE and key management
+
+**LMS / HSS verification (`nc_lms`)**
+
+Added after the audit; own code (`src/lms/README.md`), not covered by the audit of the
+sixteen schemes.
+
+- **Verification only, by decision.** No key generation, no signing, no LMS private key. LMS
+  is stateful; signing safely needs a guarantee that a one-time key is never used twice, also
+  after a crash, a backup restore or a cloned machine, and SP 800-208 Section 8.1 allows it
+  only in hardware modules. A user who needs LMS signatures has to produce them with an HSM or
+  another product that carries that guarantee. XMSS and XMSS^MT are not implemented at all.
+- **Not constant-time, on purpose.** Every input (public key, message, signature) is public;
+  the code has no secret, and the timing checks of the library (Valgrind, dudect, BINSEC) do
+  not cover it.
+- **External vectors do not reach every parameter set.** RFC 8554, draft-fluhrer-lms-more-parm-sets-19
+  and NIST ACVP (c719d09) together cover SHA-256 (H5, H10; w = 4, 8), SHA-256/192 (H5, H10,
+  H20; w = 1, 2, 4, 8) and SHAKE256/256 and SHAKE256/192 only with H5 and w = 8, and HSS with
+  one and two levels. Heights 15 and 25, SHAKE with w = 1, 2 or 4 and HSS with three to eight
+  levels run through the same code and table but have no third-party signature
+  (`tests/kat/lms/README.md`).
+- **Raw XDR encodings only.** The functions take the byte strings of RFC 8554 Section 3.3;
+  `nc_keys` does not read the RFC 9708 SubjectPublicKeyInfo (id-alg-hss-lms-hashsig), and the
+  OpenSSL provider and the rustls integration do not offer LMS.
+- **No streaming interface.** The message is passed whole; there is no incremental hash API.
 
 The limits of the eight libraries added after the audit. Each page `src/<name>/README.md`
 has the details and the sources.

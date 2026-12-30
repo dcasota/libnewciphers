@@ -9,6 +9,18 @@ The full list of commits is on the release page of each version.
 
 ### Added
 
+- **LMS / HSS signature verification (`nc_lms`, RFC 8554 and NIST SP 800-208), verification
+  only.** New header `include/nc_lms.h` with `nc_lms_verify` (one LMS signature) and
+  `nc_lms_hss_verify` (HSS with 1 to 8 levels), all 20 LMS and 16 LM-OTS parameter sets
+  (SHA-256, SHA-256/192, SHAKE256/256, SHAKE256/192), the XDR encodings of RFC 8554. Strict
+  parsing: unknown typecodes, inexact lengths, a signature whose types differ from the key's,
+  mixed hash functions and bad level counts are rejected. There is no key generation and no
+  signing, by decision: LMS is stateful, and a software library cannot guarantee that a
+  one-time key is never reused after a crash or a restore. Own code over `nc_hash`; the same
+  in Rust (`nc_lms::verify`, `nc_lms::hss_verify`) and Python (`newciphers.lms`). Tested with
+  the test cases of RFC 8554 and of draft-fluhrer-lms-more-parm-sets-19 and the NIST ACVP LMS
+  sigVer and sigGen files (`tests/kat/lms`), negative tests and a mutation fuzzer. The shared
+  library now exports 763 functions (761 before). Not in the OpenSSL provider or rustls yet.
 - The BINSEC constant-time job (ct-binsec) now also checks the machine code of the Rust
   ML-KEM, SLH-DSA, HQC (by components), ChaCha20-Poly1305, AES-256-GCM, Ascon-AEAD128,
   HMAC / HKDF, Rijndael-256, X25519, X-Wing and HPKE crates, in one job per driver and
