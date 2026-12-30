@@ -517,6 +517,48 @@ upstreams:
       - .github/
     message_regex: "secur|CVE|socket|bind|state"
 
+  - name: openhitls
+    kind: reference
+    repo: https://github.com/openHiTLS/openHiTLS
+    default_branch: main
+    # Not vendored and not redistributed: an independent TLS 1.3 peer, built and run only in the
+    # CI job .github/workflows/interop-openhitls.yml (docs/CI.md, "openHiTLS interoperability"),
+    # against both TLS integrations. The GitHub repository is a mirror; development happens on
+    # GitCode (gitcode.com/openhitls/openhitls). What concerns the job: the TLS 1.3 handshake,
+    # the hybrid groups and ML-DSA in TLS, the X.509 / PKCS#8 decoding of ML-DSA keys, the
+    # command-line tools hitls s_client / s_server, and the build.
+    # The pin is a pre-release tag: openhitls-0.3.3 (the newest release, 2026-07-16) has no
+    # ML-DSA signature schemes in TLS and lies on a branch of its own (not an ancestor of main
+    # or of this tag); see docs/CI.md.
+    pins:
+      - commit: 15278e2ad6dbec337515444f4c022df97999270d
+        tag: openhitls-0.4.0-alpha21
+        date: 2026-12-29
+        source: .github/workflows/interop-openhitls.yml
+        verified:
+          result: verified
+          on: 2026-12-30
+          how: "collect.py verify: GitHub API, commit exists, tag openhitls-0.4.0-alpha21 names it, ancestor of main; tree da767126e53cda6b52455f1b04f4db4a3ad1c2c8 (git rev-parse on a bare clone of the mirror, checked again by build-openhitls.sh after the fetch by id)"
+    watch_paths:
+      - tls/
+      - include/tls/
+      - crypto/mlkem/
+      - crypto/mldsa/
+      - crypto/hybridkem/
+      - crypto/codecskey/
+      - pki/
+      - apps/src/app_client.c
+      - apps/src/app_server.c
+      - apps/src/app_tls_common.c
+      - CMakeLists.txt
+      - cmake/
+    ignore_paths:
+      - .github/
+      - .gitcode/
+      - testcode/
+      - docs/zh/
+    message_regex: "secur|CVE|vulnerab|ML-?KEM|ML-?DSA|hybrid|X25519|key ?share|HelloRetry|HRR|signature ?scheme|sigalg|TLS ?1\\.3|tls13|s_client|s_server|interop"
+
   # ---- external vector sources ----------------------------------------------------------------
   - name: wycheproof
     kind: vectors
