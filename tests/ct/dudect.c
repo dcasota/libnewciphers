@@ -68,6 +68,7 @@
 #include "nc_ascon.h"
 #include "nc_hqc.h"
 #include "nc_frodokem.h"
+#include "nc_mceliece.h"
 #include "nc_faest.h"
 #include "nc_mayo.h"
 #include "nc_uov.h"
@@ -498,6 +499,26 @@ static int setup_frodo(void) {
 }
 static void prep_frodo(int i) { memcpy(frodo_wsk, frodo_sk[i], FRODO_P(SECRETKEYBYTES)); }
 static void op_frodo(void) { nc_frodokem_640_shake_decaps(frodo_ss, frodo_ct, frodo_wsk); }
+/* ---- Classic McEliece mceliece348864 decaps, the same construction as hqc_1_decaps: the
+ * ciphertext is encapsulated to key 0; for keys 1..POOL decaps decodes a foreign ciphertext and
+ * takes the implicit-rejection path (Classic McEliece spec, Decap step 7), which must take the
+ * same time. The decoder (syndrome, Berlekamp-Massey, root finding, weight check) is the same
+ * code in every parameter set; 348864 has the smallest keys and the fastest setup. */
+static uint8_t *mce_sk[POOL + 1], *mce_pk, mce_ct[NC_MCELIECE_348864_CIPHERTEXTBYTES], mce_ss[NC_MCELIECE_348864_BYTES];
+static int setup_mceliece(void) {
+    nc_randombytes_set_hook(NULL); /* the system RNG, not the replay hook of hqc_1_keygen */
+    mce_pk = malloc(NC_MCELIECE_348864_PUBLICKEYBYTES);
+    if (!mce_pk) return -1;
+    for (int i = 0; i <= POOL; i++) {
+        mce_sk[i] = malloc(NC_MCELIECE_348864_SECRETKEYBYTES);
+        if (!mce_sk[i] || nc_mceliece_348864_keypair(mce_pk, mce_sk[i]) != 0) return -1;
+    }
+    nc_mceliece_348864_keypair(mce_pk, mce_sk[0]);
+    return nc_mceliece_348864_encaps(mce_ct, mce_ss, mce_pk);
+}
+static uint8_t mce_wsk[NC_MCELIECE_348864_SECRETKEYBYTES];
+static void prep_mceliece(int i) { memcpy(mce_wsk, mce_sk[i], sizeof mce_wsk); }
+static void op_mceliece(void) { nc_mceliece_348864_decaps(mce_ss, mce_ct, mce_wsk); }
 
 /* ---- ML-KEM-768 decaps: secret = secret key; for keys 1..POOL the ciphertext is "foreign", so
  * decaps takes the implicit-rejection path - which must take the same time (FIPS 203 Alg. 18). */
@@ -1388,6 +1409,7 @@ static const target_t TARGETS[] = {
     {"ascon_aead128_ex_dec", dec_setup_ascon_ex, prep_dec, op_ascon_ex_dec, 1},
     {"hqc_1_keygen", setup_hqc_keygen, prep_hqc_keygen, op_hqc_keygen, 10},
     {"frodokem_640_shake_decaps", setup_frodo, prep_frodo, op_frodo, 20},
+    {"mceliece348864_decaps", setup_mceliece, prep_mceliece, op_mceliece, 10},
     {"qruov_q7_sign", setup_nc_qruov_1q7l10_aes, prep_sign, op_sign, 50},
     {"mldsa_65_hash_sign_digest", setup_mldsa_65_portable, prep_sign, op_mldsa_hsign, 10},
     {"mldsa_65_sign_extmu", setup_mldsa_65_portable, prep_sign, op_mldsa_extmu, 10},

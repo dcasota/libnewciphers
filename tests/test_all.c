@@ -10,6 +10,7 @@
 #include "nc_ascon.h"
 #include "nc_hqc.h"
 #include "nc_frodokem.h"
+#include "nc_mceliece.h"
 #include "nc_faest.h"
 #include "nc_mayo.h"
 #include "nc_uov.h"
@@ -289,6 +290,16 @@ int main(void) {
         failures += !ok;
         free(pk); free(sk); free(ct);
     }
+    /* Classic McEliece mceliece348864f (the fastest key generation of the ten sets) */
+    {
+        uint8_t *pk = malloc(NC_MCELIECE_348864F_PUBLICKEYBYTES), *sk = malloc(NC_MCELIECE_348864F_SECRETKEYBYTES);
+        uint8_t ct[NC_MCELIECE_348864F_CIPHERTEXTBYTES], ss1[NC_MCELIECE_348864F_BYTES], ss2[NC_MCELIECE_348864F_BYTES];
+        int ok = pk && sk && nc_mceliece_348864f_keypair(pk, sk) == 0 && nc_mceliece_348864f_encaps(ct, ss1, pk) == 0 &&
+                 nc_mceliece_348864f_decaps(ss2, ct, sk) == 0 && memcmp(ss1, ss2, sizeof ss1) == 0;
+        printf("%-22s %s\n", "mceliece348864f", ok ? "OK  " : "FAIL");
+        failures += !ok;
+        free(pk); free(sk);
+    }
     /* ML-KEM-768 (FIPS 203) */
     {
         uint8_t pk[NC_MLKEM_768_PUBLICKEYBYTES], sk[NC_MLKEM_768_SECRETKEYBYTES];
@@ -483,6 +494,8 @@ int main(void) {
         RNG_FAIL_ENCAPS("HQC-1", nc_hqc_1, NC_HQC_1);
         RNG_FAIL_KEYPAIR("FrodoKEM-640-AES", nc_frodokem_640_aes, NC_FRODOKEM_640_AES);
         RNG_FAIL_ENCAPS("FrodoKEM-640-AES", nc_frodokem_640_aes, NC_FRODOKEM_640_AES);
+        RNG_FAIL_KEYPAIR("mceliece348864f", nc_mceliece_348864f, NC_MCELIECE_348864F);
+        RNG_FAIL_ENCAPS("mceliece348864f", nc_mceliece_348864f, NC_MCELIECE_348864F);
         RNG_FAIL_KEYPAIR("ML-DSA-65", nc_mldsa_65, NC_MLDSA_65);
         RNG_FAIL_KEYPAIR("SLH-DSA-SHA2-128f", nc_slhdsa_sha2_128f, NC_SLHDSA_SHA2_128F);
         RNG_FAIL_KEYPAIR("SLH-DSA-SHAKE-128f", nc_slhdsa_shake_128f, NC_SLHDSA_SHAKE_128F);
