@@ -131,6 +131,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nc_lms"
+version = "0.1.2"
+dependencies = [
+ "nc_common",
+]
+
+[[package]]
 name = "nc_mayo"
 version = "0.1.2"
 dependencies = [
