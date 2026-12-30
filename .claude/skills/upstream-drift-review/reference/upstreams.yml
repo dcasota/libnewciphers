@@ -595,6 +595,7 @@ upstreams:
           - tests/kat/mlkem/acvp_mlkem.txt
           - tests/kat/hybrid/acvp_xwing_keygen.txt
           - tests/kat/ascon
+          - tests/kat/lms
         verified:
           result: verified
           on: 2026-12-22
@@ -624,7 +625,8 @@ upstreams:
       - gen-val/json-files/X-WING-*
       - gen-val/json-files/Ascon-*
       - gen-val/json-files/ASCON-*
-    message_regex: "ML-?KEM|ML-?DSA|SLH-?DSA|X-?WING|Ascon"
+      - gen-val/json-files/LMS-*
+    message_regex: "ML-?KEM|ML-?DSA|SLH-?DSA|X-?WING|Ascon|LMS"
 
   - name: google-hctr2
     kind: vectors
@@ -734,6 +736,15 @@ upstreams:
     sources:
       - include/nc_hybrid.h
       - tests/kat/hybrid/README.md
+
+  - name: draft-lms-more-parm-sets
+    kind: draft
+    draft: draft-fluhrer-lms-more-parm-sets
+    rev: "19"
+    sources:
+      - include/nc_lms.h
+      - tests/kat/lms/README.md
+    notes: "The parameter sets are those of NIST SP 800-208 Section 4 (IANA registry \"Leighton-Micali Signatures (LMS)\"); the draft supplies the test cases of tests/kat/lms. Revision 19 (2025-02-12) was the last on 2026-12-30."
 
   - name: draft-tls-mldsa
     kind: draft

@@ -52,6 +52,9 @@ Read / present vector files per source category. *Reduced default run*: a test s
 | keys | interop sample (OpenSSL) | 34 | 34/34 | 34/34 | 34/34 |
 | keys | manifest | 3 | 3/3 | 3/3 | 3/3 |
 | keys | self-generated | 98 | 98/98 | 98/98 | 98/98 |
+| lms | IETF draft | 1 | 1/1 | 1/1 | 1/1 |
+| lms | NIST ACVP | 4 | 4/4 | 4/4 | 4/4 |
+| lms | RFC | 1 | 1/1 | 1/1 | 1/1 |
 | mayo | upstream KAT | 4 | 4/4 | 4/4 | 4/4 |
 | mayo | upstream KAT digests | 1 | - | 1/1 | 1/1 |
 | mldsa | NIST ACVP | 5 | 5/5 | 5/5 | 5/5 |
@@ -97,7 +100,7 @@ Reduced default runs:
 | Python | `src_python/tests/test_keys_env.py` | reads NC_FULL_KAT | aead, keys |
 | Python | `src_python/tests/test_mayo.py` | reads NC_FULL_KAT | mayo |
 | Python | `src_python/tests/test_mqom.py` | reads NC_FULL_KAT | mqom |
-| Python | `src_python/tests/test_native_cross.py` | reads NC_FULL_KAT | - |
+| Python | `src_python/tests/test_native_cross.py` | reads NC_FULL_KAT | lms |
 | Python | `src_python/tests/test_qruov.py` | reads NC_FULL_KAT | qruov |
 | Python | `src_python/tests/test_sdith.py` | reads NC_FULL_KAT | sdith |
 | Python | `src_python/tests/test_slhdsa.py` | reads NC_FULL_KAT | slhdsa |
@@ -227,6 +230,11 @@ Per algorithm, the catalogue entries that `external_suites` in the configuration
 | kdf | ACVP | `HMAC-SHA3-512-2.0` | available, not in repository | not judged yet |
 | kdf | ACVP | `KDA-HKDF-Sp800-56Cr1` | available, not in repository | not judged yet |
 | kdf | ACVP | `KDA-HKDF-Sp800-56Cr2` | available, not in repository | not judged yet |
+| lms | ACVP | `LMS-keyGen-1.0` | not applicable | LMS key generation is not implemented, on purpose: the scheme is stateful and the library verifies only (include/nc_lms.h, src/lms/README.md) |
+| lms | ACVP | `LMS-sigGen-1.0` | in repository, read | tests/kat/lms/acvp_lms_siggen.txt |
+| lms | ACVP | `LMS-sigGen-SP800-208` | in repository, read | tests/kat/lms/acvp_lms_siggen_sp800208.txt |
+| lms | ACVP | `LMS-sigVer-1.0` | in repository, read | tests/kat/lms/acvp_lms_sigver.txt |
+| lms | ACVP | `LMS-sigVer-SP800-208` | in repository, read | tests/kat/lms/acvp_lms_sigver_sp800208.txt |
 | mldsa | Wycheproof | `mldsa_44_sign_noseed_test.json` | in repository, read | tests/kat/mldsa/wycheproof_mldsa_44_sign_noseed_test.txt |
 | mldsa | Wycheproof | `mldsa_44_sign_seed_test.json` | in repository, read | tests/kat/mldsa/wycheproof_mldsa_44_sign_seed_test.txt |
 | mldsa | Wycheproof | `mldsa_44_verify_test.json` | in repository, read | tests/kat/mldsa/wycheproof_mldsa_44_verify_test.txt |
@@ -659,6 +667,17 @@ Per vector file: source category and the test sources that read it, per language
 | `tests/kat/keys/variant/pem_width_1.pem` | self-generated | `keys/negative.txt` (manifest) | `keys/negative.txt` (manifest) | `keys/negative.txt` (manifest) |
 | `tests/kat/keys/variant/pem_width_76.pem` | self-generated | `keys/negative.txt` (manifest) | `keys/negative.txt` (manifest) | `keys/negative.txt` (manifest) |
 
+### lms
+
+| File | Source | C | Rust | Python |
+|---|---|---|---|---|
+| `tests/kat/lms/acvp_lms_siggen.txt` | NIST ACVP | `test_lms.c` | `nc_lms/tests/kat.rs` | `test_lms.py` |
+| `tests/kat/lms/acvp_lms_siggen_sp800208.txt` | NIST ACVP | `test_lms.c` | `nc_lms/tests/kat.rs` | `test_lms.py` |
+| `tests/kat/lms/acvp_lms_sigver.txt` | NIST ACVP | `test_lms.c` | `nc_lms/tests/kat.rs` | `test_lms.py` |
+| `tests/kat/lms/acvp_lms_sigver_sp800208.txt` | NIST ACVP | `test_lms.c` | `nc_lms/tests/kat.rs` | `test_lms.py` |
+| `tests/kat/lms/draft_fluhrer_lms_more_parm_sets_19.txt` | IETF draft | `test_lms.c` | `nc_lms/tests/kat.rs` | `test_lms.py`, `test_native_cross.py` |
+| `tests/kat/lms/rfc8554_testcases.txt` | RFC | `test_lms.c` | `nc_lms/tests/kat.rs` | `test_lms.py`, `test_native_cross.py` |
+
 ### mayo
 
 | File | Source | C | Rust | Python |
@@ -887,6 +906,9 @@ Per vector file: source category and the test sources that read it, per language
 | `tests/kat/hybrid/tools/gen_openssl_interop.py` | converter or generator of the vector files (tests/kat/<alg>/README.md) |
 | `tests/kat/kdf/README.md` | documentation of the directory |
 | `tests/kat/keys/README.md` | documentation of the directory |
+| `tests/kat/lms/LICENSE.acvp` | licence of the vector files next to it |
+| `tests/kat/lms/README.md` | documentation of the directory |
+| `tests/kat/lms/tools/convert_lms.py` | converter or generator of the vector files (tests/kat/<alg>/README.md) |
 | `tests/kat/mldsa/LICENSE.wycheproof` | licence of the vector files next to it |
 | `tests/kat/mldsa/README.md` | documentation of the directory |
 | `tests/kat/mlkem/LICENSE.wycheproof` | licence of the vector files next to it |

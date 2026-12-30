@@ -307,7 +307,7 @@ set_randombytes_hook(None)                              # back to the system RNG
 
 The table describes the pure port; `newciphers/<scheme>/README.md` is the authoritative, more
 detailed source for each scheme. The native backend covers every function and parameter set of
-`../include/nc_*.h` (757 functions at the time of writing; `tests/test_native_cross.py` fails if
+`../include/nc_*.h` (759 functions at the time of writing; `tests/test_native_cross.py` fails if
 one is not reachable through the Python API).
 
 | Scheme | Status of the pure port (default test run; more with `NC_FULL_KAT=1`) |
@@ -315,6 +315,7 @@ one is not reachable through the Python API).
 | mlkem | complete: 512/768/1024, 240 ACVP vectors, all 1725 Project Wycheproof tests |
 | mldsa | complete: 44/65/87 with HashML-DSA, external mu and secret-key validation, 228 ACVP vectors, all 1138 Project Wycheproof tests (about 10 minutes with the pure backend on the development machine, about 5 on a GitHub runner) |
 | slhdsa | complete: all 12 sets and all 12 pre-hash functions; bit-exact key generation, signing and verification vectors for every set (about 5 minutes) |
+| lms | complete (verification only, like the C library): `lms_verify`, `lms_hss_verify`, all 20 LMS and 16 LM-OTS sets; 6 IETF and 78 ACVP vectors |
 | ascon | complete: all official vectors, incremental hashing, truncated tags and nonce masking |
 | hqc | complete: HQC-1/3/5, 100 vectors per set (5 field by field, the rest by checksum) |
 | rijndael256 | complete: 576 vectors |

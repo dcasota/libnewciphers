@@ -95,6 +95,7 @@ allocation fails, safe Rust aborts the process, where the C library returns an e
 | `nc_mlkem` | complete: 512/768/1024, 240 ACVP vectors, 1725 Wycheproof tests (1665 run; 60 seeds of a wrong length cannot be passed to `&[u8; 64]`) |
 | `nc_mldsa` | complete: 44/65/87 with HashML-DSA, external mu and secret-key validation, 228 ACVP vectors, 1138 Wycheproof tests (1129 run; 9 seeds of a wrong length cannot be passed to `&[u8; 32]`) |
 | `nc_slhdsa` | complete: all 12 sets and all 12 pre-hash functions, 199 ACVP vectors |
+| `nc_lms` | complete (verification only, like the C library): LMS and HSS, all 20 LMS and 16 LM-OTS sets; 6 IETF and 78 ACVP vectors, negative tests, mutation fuzzer |
 | `nc_ascon` | complete: all official vectors, incremental hashing, truncated tags and nonce masking |
 | `nc_hqc` | complete: HQC-1/3/5, 100 vectors per set (5 field by field, the rest by checksum) |
 | `nc_rijndael256` | complete: 576 vectors |
