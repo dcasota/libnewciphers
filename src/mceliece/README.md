@@ -179,13 +179,17 @@ All figures from the code (array sizes) or measured with `-fstack-usage` (MinGW-
 - The rejection steps of key generation and of the error-vector sampler are declassified by
   upstream (`crypto_declassify`, 58 sites in the ten sets); the list with the argument for each
   is in `docs/CT_DECLASSIFICATIONS.md`, section "Classic McEliece". Decapsulation has none.
-- Checked here: `tests/ct/ct_check` targets `mceliece348864` to `mceliece8192128f` under
-  Valgrind (key generation, encapsulation, decapsulation of the valid and of a modified
-  ciphertext; secret: all RNG output and the secret key), in the workflow `ct-evidence`; the
-  dudect target `mceliece348864_decaps` (decapsulation with 17 keys, implicit-rejection path
-  for 16 of them); the `ct_audit` targets of the ten sets (run by hand). Results:
-  `docs/CT_EVIDENCE.md`, section 16. Not done: BINSEC, strict mode (all markings ignored),
-  dudect of key generation and of the larger sets.
+- Checked here, in the workflow `ct-evidence` of the pull request (run 52794303912):
+  `tests/ct/ct_check` targets `mceliece348864` to `mceliece8192128f` under Valgrind (key
+  generation, encapsulation, decapsulation of the valid and of a modified ciphertext; secret: all
+  RNG output and the secret key): 0 errors from 0 contexts for all ten sets in all four entries
+  (linux-x86_64 and linux-arm64, GCC 13.3 and zig, `-O2`). The dudect target
+  `mceliece348864_decaps` (decapsulation with 17 keys, the implicit-rejection path for 16 of
+  them): no evidence of a leak on the platforms of the workflow. Figures: `docs/CT_EVIDENCE.md`,
+  section 17.
+- Not done: BINSEC, the strict mode (all markings ignored), dudect of key generation and of the
+  larger sets, and `ct_audit` (the targets `mceliece348864` to `mceliece8192128f` exist in
+  `tests/ct/ct_audit.c` but have not been run; the tool is run by hand).
 
 ## Known answers and tests
 
@@ -196,6 +200,34 @@ official file; round trips with tampered ciphertexts and keys; RNG failure in `k
 `encaps` (also after rejected draws); the padding checks of 6960119{,f}; allocation failure.
 `tests/test_all.c` has a round trip and the RNG-failure checks of mceliece348864f.
 The Python native backend exposes the ten sets (`newciphers.mceliece`, native only).
+
+## Run times in CI
+
+Wall time in seconds of each ctest `mceliece_<set>` in run 52794304040 (pull request #49,
+GitHub-hosted runners, `ctest -j <processors>`, so the tests shared the processors with the rest
+of the suite). One test is the whole of `tests/test_mceliece.c` for one set: in the four
+Release entries the 10 KAT records (10 key generations, encapsulations and decapsulations, plus
+the decapsulation of the official ciphertext) and one more key generation for the round trip
+(the RNG-failure and allocation-failure checks stop before the work); in the sanitizer
+entries 2 KAT records (`NC_MCELIECE_KAT_RECORDS=2`) and the same checks.
+
+| Set | gcc linux-x86_64 | clang linux-x86_64 | gcc linux-arm64 | MinGW gcc windows-x86_64 | ASan, 2 records | UBSan, 2 records |
+|---|---|---|---|---|---|---|
+| 348864 | 0.72 | 0.82 | 0.52 | 0.93 | 0.36 | 0.28 |
+| 348864f | 0.52 | 0.60 | 0.35 | 0.67 | 0.24 | 0.24 |
+| 460896 | 2.81 | 3.47 | 2.08 | 3.99 | 0.86 | 0.88 |
+| 460896f | 1.61 | 1.72 | 1.04 | 2.42 | 0.72 | 0.93 |
+| 6688128 | 6.78 | 8.66 | 5.15 | 9.60 | 3.12 | 3.10 |
+| 6688128f | 3.13 | 3.47 | 2.16 | 3.54 | 1.56 | 1.57 |
+| 6960119 | 5.93 | 6.99 | 4.81 | 7.91 | 1.71 | 1.61 |
+| 6960119f | 2.83 | 3.15 | 1.93 | 3.27 | 1.37 | 1.81 |
+| 8192128 | 5.85 | 6.48 | 4.39 | 7.22 | 3.45 | 2.32 |
+| 8192128f | 3.59 | 4.05 | 2.36 | 4.04 | 1.73 | 2.08 |
+
+The ten tests together take 24.8 (gcc linux-arm64) to 43.6 seconds (MinGW) of a Release entry; the whole
+suite of such an entry took 255 to 460 seconds of wall time in that run. The Python tests of
+the set (`src_python/tests/test_mceliece.py`, 2 records per set and a round trip) took 9.0 s
+(Python 3.11) and 12.2 s (Python 3.14) in the native-backend entries.
 
 ## Notes for callers
 
