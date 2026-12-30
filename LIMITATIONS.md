@@ -468,6 +468,27 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 - **Stack and heap needs.** MAYO-5 needs a thread stack of at least 512 KB, HQC-5 about
   210 KB and SQIsign level 5 about 256 KB. SDitH allocates up to 4 MB and FAEST up to 13 MB
   per signature.
+- **FrodoKEM (`nc_frodokem`).**
+  - Only the standard (salted) FrodoKEM. The ephemeral eFrodoKEM, whose draft forbids
+    applications where one public key may produce 2^8 ciphertexts or more, is not offered: a
+    library cannot enforce that limit.
+  - FrodoKEM-640 is meant for short-term security (draft-longa-cfrg-frodokem-04, section 10);
+    use 976 or 1344 otherwise, and preferably in combination with a classical scheme.
+  - Keys and ciphertexts are 10 to 43 KB, and every operation regenerates the matrix A. The AES
+    sets use upstream's portable byte-wise AES with lookup tables; it only ever processes
+    public data (key `seed_A`, block indices). No AES-NI or AVX2 code of upstream is compiled.
+  - The large matrices were moved from the stack to a heap workspace of up to 150,880 bytes per
+    call (FrodoKEM-1344 decapsulation), wiped before it is freed; an allocation failure makes the
+    call fail with zeroed outputs. The deepest stack path needs below 50 KB
+    (`src/frodokem/README.md`).
+  - Constant-time evidence: Valgrind in normal mode on all six sets with GCC 13.3 and clang 22.1
+    on linux-x86_64 and linux-arm64, and dudect on one target (FrodoKEM-640-SHAKE
+    decapsulation) on the six CI platforms (`docs/CT_EVIDENCE.md`, section 16). No strict
+    mode, no `ct_audit` run, no BINSEC driver, no independent review of the one marking.
+  - Not exposed by the OpenSSL provider or the rustls integration: no TLS or other protocol
+    code points for FrodoKEM are standardised.
+  - The pure-Python port is not constant-time and is slow (0.1 to 1.1 s per operation); the
+    native backend is the default.
 - **FAEST:** local variables of the upstream code are not wiped from the stack, except the
   buffers upstream clears itself (round keys, the unpacked key, `rho`). Heap memory is wiped.
   FAEST's upstream code (faest-ref 3.1.0) selects AES-NI / AVX2 code on x86-64 and ARMv8 AES /
