@@ -29,6 +29,17 @@ The full list of commits is on the release page of each version.
   protection comes from `nc_keys` (README of the tool, LIMITATIONS.md). Linux, tested against
   swtpm in the new workflow `tpm-seal` (not a required check), with pinned and signature-checked
   tpm2-tss 4.2.3, libtpms 0.10.3 and swtpm 0.10.2; Windows untested. (PR #44)
+- **TLS 1.3 interoperability with openHiTLS, an independent TLS implementation (CI
+  only).** A new, non-required workflow, `interop-openhitls`, builds openHiTLS in CI from a
+  pinned commit of its GitHub mirror (tag `openhitls-0.4.0-alpha21`, commit and tree
+  checked). Nothing of openHiTLS is committed or redistributed. The workflow runs it against
+  the rustls provider (new test-only example `interop_peer`) and against the OpenSSL
+  provider. Covered: the three RFC 10024 hybrid groups with ML-DSA-44/-65/-87 certificates
+  and signature schemes, in both directions; openHiTLS' command-line tools with their
+  defaults; and two negative cases that must be refused without a classical fallback.
+  First run: 44 of 44 cases pass, no known gap. Licence and supply-chain position: docs/CI.md,
+  "The workflow interop-openhitls". The pin is in the upstream drift review
+  (`upstreams.yml`, entry `openhitls`). (PR #45)
 
 ## [0.1.2] - 2026-12-27
 
