@@ -9,6 +9,17 @@ The full list of commits is on the release page of each version.
 
 ### Added
 
+- **FrodoKEM (`nc_frodokem`, Rust crate `nc_frodokem`, Python `newciphers.frodokem`).** The
+  standard (salted) FrodoKEM of ISO/IEC 18033-2:2006/Amd 2:2026 and
+  draft-longa-cfrg-frodokem-04: FrodoKEM-640, -976 and -1344, each with AES-128 or SHAKE128
+  for the matrix A, 18 new C functions `nc_frodokem_<n>_<aes|shake>_keypair/encaps/decaps`
+  (the shared library now exports 781 functions). The C code is the official implementation
+  PQCrypto-LWEKE v1.1 (MIT), portable code, with the large matrices moved from the stack to a
+  wiped heap workspace; the outputs are zeroed when a call fails. The ephemeral eFrodoKEM is
+  not included (it allows fewer than 2^8 ciphertexts per public key, which a library cannot
+  enforce). C, Rust and Python reproduce the upstream KAT files of all six sets; new
+  constant-time targets in `ct_check`, `ct_dudect` and `ct_audit`. No TLS or provider
+  exposure: no code points are standardised. (src/frodokem/README.md)
 - **LMS / HSS signature verification (`nc_lms`, RFC 8554 and NIST SP 800-208), verification
   only.** New header `include/nc_lms.h` with `nc_lms_verify` (one LMS signature) and
   `nc_lms_hss_verify` (HSS with 1 to 8 levels), all 20 LMS and 16 LM-OTS parameter sets

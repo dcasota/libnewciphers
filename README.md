@@ -59,6 +59,12 @@ provider).
 |---|---|---|---|
 | **HQC** | `nc_hqc` | Key exchange (code-based KEM), HQC-1, -3, -5 | Selected by NIST in March 2025; draft FIPS in progress |
 
+### ISO standard, not selected by NIST
+
+| Scheme | Library | What it does | Status |
+|---|---|---|---|
+| **FrodoKEM** | `nc_frodokem` | Key exchange (KEM on plain, unstructured LWE), FrodoKEM-640, -976, -1344, each with AES or SHAKE for the matrix A; the standard (salted) variant only, not eFrodoKEM | ISO/IEC 18033-2:2006/Amd 2:2026; draft-longa-cfrg-frodokem-04 (individual draft). Recommended by BSI (976, 1344) and ENISA; NIST round-3 alternate, not selected. Keys and ciphertexts of 10 to 43 KB ([`src/frodokem/README.md`](src/frodokem/README.md)) |
+
 ### Round-3 signature candidates (NIST IR 8610)
 
 | Scheme | Library | Family | Parameter sets |
@@ -129,6 +135,7 @@ upstream code.
 | SLH-DSA | slhdsa-c @4d41884 | Apache-2.0 / ISC / MIT |
 | Ascon | ascon-c @446347f | CC0 |
 | HQC | pqc-hqc v5.1.1 | Public domain |
+| FrodoKEM | PQCrypto-LWEKE v1.1 (portable FAST_GENERIC code, standard FrodoKEM only) | MIT (AES and SHA-3 files: public domain) |
 | FAEST | faest-ref v3.1.0 (release package of 2026-12-19; FAEST specification v3.0, the round-3 version) | MIT |
 | MAYO | MAYO-C @eb67d6a (round-3 parameters) | Apache-2.0 |
 | UOV | pqov `round3` @7409e03 | CC0 / Apache-2.0 |
@@ -1105,6 +1112,7 @@ answers and then runs round-trip and tamper tests.
 | ML-KEM, ML-DSA | NIST ACVP vectors; Project Wycheproof (1725 tests for ML-KEM, 1138 for ML-DSA: key generation from the seed, encapsulation and decapsulation, signing and verification, invalid keys, ciphertexts and signatures, context strings; see `tests/kat/mlkem/README.md` and `tests/kat/mldsa/README.md` for what each language runs). ML-DSA also: the signing masks recovered from signatures are checked for reuse and for the low-entropy patterns of two known bug classes (C, Rust, Python), and key generation, signing and verification run on a small fixed stack (C, Rust) |
 | SLH-DSA | NIST ACVP vectors |
 | HQC, FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH, SQIsign | Official known-answer tests of the submissions, reproduced with the NIST CTR_DRBG |
+| FrodoKEM | The upstream KAT files of PQCrypto-LWEKE v1.1 (all six sets, 100 vectors each through the SHA-256 of the regenerated file, 2 per set field by field), reproduced with the NIST CTR_DRBG; implicit rejection checked against F(ct \|\| s) |
 | Ascon | Official ascon-c vectors; Project Wycheproof (252 Ascon-AEAD128 tests); NIST ACVP sample sets (the 17 of 420 tests with whole-byte lengths; the others give lengths in bits and are counted as not applicable; `tests/kat/ascon/README.md`) |
 | Accordion, HCTR2 over AES | Google's HCTR2 vectors |
 | Accordion, CHCTR2 | Three third-party vectors (hctr2-rs) plus vectors from an independent model written for this library |
@@ -1357,7 +1365,7 @@ passed. The timing measurements themselves are in
 
 ## Python and Rust ports
 
-All 16 schemes, LMS / HSS verification and the eight libraries added around them are also available in Python and
+All 17 schemes, LMS / HSS verification and the eight libraries added around them are also available in Python and
 Rust, with every parameter set and function of the C library. Both reproduce the same test
 vectors as the C code, bit for bit. The Python native backend binds all 781 functions of the
 C headers (777 generated from the scheme headers, the four of `nc_common.h` by hand).

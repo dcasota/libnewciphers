@@ -36,6 +36,7 @@ Read / present vector files per source category. *Reduced default run*: a test s
 | ecdh | Wycheproof | 1 | 1/1 | 1/1 | 1/1 |
 | ecdh | self-generated | 1 | 1/1 | 1/1 | 1/1 |
 | faest | upstream KAT | 12 | 12/12 | 12/12 | 12/12 |
+| frodokem | upstream KAT | 6 | 6/6 | 6/6 | 6/6 |
 | hash | NIST CAVP | 35 | 35/35 | 35/35 | 35/35 |
 | hash | published values (di-mgt.com.au table) | 1 | 1/1 | 1/1 | 1/1 |
 | hpke | IETF draft | 1 | 1/1 | 1/1 | 1/1 |
@@ -95,6 +96,7 @@ Reduced default runs:
 | Rust | `src_rust/nc_x25519/tests/kat.rs` | reads NC_FULL_KAT | x25519 |
 | Python | `src_python/tests/test_aead.py` | reads NC_FULL_KAT | aead |
 | Python | `src_python/tests/test_faest.py` | reads NC_FULL_KAT | faest |
+| Python | `src_python/tests/test_frodokem.py` | reads NC_FULL_KAT | frodokem |
 | Python | `src_python/tests/test_hpke.py` | reads NC_FULL_KAT | hpke |
 | Python | `src_python/tests/test_keys.py` | reads NC_FULL_KAT | keys |
 | Python | `src_python/tests/test_keys_env.py` | reads NC_FULL_KAT | aead, keys |
@@ -284,6 +286,7 @@ Algorithms without a catalogue mapping:
 |---|---|
 | accordion | no Wycheproof file or ACVP directory of the catalogue concerns HCTR2 or its variants |
 | faest | no Wycheproof file or ACVP directory of the catalogue concerns FAEST |
+| frodokem | no Wycheproof file or ACVP directory of the catalogue concerns FrodoKEM |
 | hqc | no Wycheproof file or ACVP directory of the catalogue concerns HQC |
 | keys | the key encodings are covered per algorithm (the Wycheproof *_pem / *_asn files are mapped to x25519 and ecdh); no catalogue entry concerns ML-KEM, ML-DSA or SLH-DSA key encodings |
 | mayo | no Wycheproof file or ACVP directory of the catalogue concerns MAYO |
@@ -388,6 +391,17 @@ Per vector file: source category and the test sources that read it, per language
 | `tests/kat/faest/PQCsignKAT_faest_em_192s.rsp` | upstream KAT | `test_faest.c` (pattern) | `nc_faest/tests/kat.rs` (composed) | `test_faest.py` (composed) |
 | `tests/kat/faest/PQCsignKAT_faest_em_256f.rsp` | upstream KAT | `test_faest.c` (composed) | `nc_faest/tests/kat.rs` (composed) | `test_faest.py` (composed) |
 | `tests/kat/faest/PQCsignKAT_faest_em_256s.rsp` | upstream KAT | `test_faest.c` (pattern) | `nc_faest/tests/kat.rs` (composed) | `test_faest.py` (composed) |
+
+### frodokem
+
+| File | Source | C | Rust | Python |
+|---|---|---|---|---|
+| `tests/kat/frodokem/PQCkemKAT_19888.rsp` | upstream KAT | `test_frodokem.c` | `nc_frodokem/tests/kat.rs` | `test_frodokem.py` |
+| `tests/kat/frodokem/PQCkemKAT_19888_shake.rsp` | upstream KAT | `test_frodokem.c` | `nc_frodokem/tests/kat.rs` | `test_frodokem.py` |
+| `tests/kat/frodokem/PQCkemKAT_31296.rsp` | upstream KAT | `test_frodokem.c` | `nc_frodokem/tests/kat.rs` | `test_frodokem.py` |
+| `tests/kat/frodokem/PQCkemKAT_31296_shake.rsp` | upstream KAT | `test_frodokem.c` | `nc_frodokem/tests/kat.rs` | `test_frodokem.py` |
+| `tests/kat/frodokem/PQCkemKAT_43088.rsp` | upstream KAT | `test_frodokem.c` | `nc_frodokem/tests/kat.rs` | `test_frodokem.py` |
+| `tests/kat/frodokem/PQCkemKAT_43088_shake.rsp` | upstream KAT | `test_frodokem.c` | `nc_frodokem/tests/kat.rs` | `test_frodokem.py` |
 
 ### hash
 
