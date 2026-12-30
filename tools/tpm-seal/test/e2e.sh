@@ -81,8 +81,9 @@ start_tpm
 cd "$work" || exit 1
 
 # A real private key: ML-KEM-1024 in PKCS#8 (seed and expanded key), from the OpenSSL 3.5.8
-# vectors of the repository, converted from PEM to DER.
-sed '/-----/d' "$root/tests/kat/keys/openssl-3.5.8/mlkem_1024_both.pem" | base64 -d > key.der
+# vectors of the repository, converted from PEM to DER (the file is stored with CRLF line ends).
+sed '/-----/d' "$root/tests/kat/keys/openssl-3.5.8/mlkem_1024_both.pem" | tr -d '\r\n' |
+  base64 -d > key.der || { echo "cannot convert the PEM key"; exit 1; }
 head -c 64 /dev/urandom > opaque.bin
 printf 'correct horse battery staple\n' > auth
 printf 'wrong\n' > auth.wrong
