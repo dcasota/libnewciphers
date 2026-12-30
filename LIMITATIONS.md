@@ -610,7 +610,7 @@ Details and numbers are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
   `arc4random_buf` path of `nc_randombytes`. No BSD system was used; that path was otherwise
   compiled and run on Linux only. MSVC is not supported.
 - **On macOS the export table rests on symbol visibility, not on a linker export list.**
-  `libnewciphers` (`-DNC_BUILD_SHARED=ON`) exports exactly the 761 functions of
+  `libnewciphers` (`-DNC_BUILD_SHARED=ON`) exports exactly the 779 functions of
   `include/nc_*.h` on every platform (list `src/common/nc_exports.txt`; checked in CI on
   Windows and Linux and in the release dry run on all six platforms). zig's Mach-O linker, the
   release toolchain, ignores `-exported_symbols_list`, so the dylib is restricted by the
