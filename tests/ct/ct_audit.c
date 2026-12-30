@@ -27,6 +27,7 @@
 #include "nc_slhdsa.h"
 #include "nc_hqc.h"
 #include "nc_frodokem.h"
+#include "nc_mceliece.h"
 #include "nc_faest.h"
 #include "nc_mayo.h"
 #include "nc_uov.h"
@@ -324,6 +325,7 @@ typedef struct {
     int (*enc)(uint8_t *, uint8_t *, const uint8_t *);
     int (*dec)(uint8_t *, const uint8_t *, const uint8_t *);
     size_t pk, sk, ct;
+    int iters; /* iterations per level step; 0 = 40 */
 } kemt;
 static const kemt HQCS[] = {
     {"hqc_1", nc_hqc_1_keypair, nc_hqc_1_encaps, nc_hqc_1_decaps,
@@ -343,6 +345,20 @@ static const kemt FRODOS[] = {
      NC_FRODOKEM_640_SHAKE_PUBLICKEYBYTES, NC_FRODOKEM_640_SHAKE_SECRETKEYBYTES, NC_FRODOKEM_640_SHAKE_CIPHERTEXTBYTES},
 };
 
+/* Classic McEliece: key generation takes 0.1 s to seconds, so 4 iterations per level step (12 key
+ * pairs of each class at "normal") instead of 40. The declassified values are the outcomes of
+ * the rejection steps of key generation and the count of usable error positions in encaps. */
+#define MCE(set, SET)                                                                    \
+    {"mceliece" #set, nc_mceliece_##set##_keypair, nc_mceliece_##set##_encaps,          \
+     nc_mceliece_##set##_decaps, NC_MCELIECE_##SET##_PUBLICKEYBYTES,                    \
+     NC_MCELIECE_##SET##_SECRETKEYBYTES, NC_MCELIECE_##SET##_CIPHERTEXTBYTES, 4}
+static const kemt MCELIECES[] = {
+    MCE(348864, 348864),   MCE(348864f, 348864F),   MCE(460896, 460896),   MCE(460896f, 460896F),
+    MCE(6688128, 6688128), MCE(6688128f, 6688128F), MCE(6960119, 6960119), MCE(6960119f, 6960119F),
+    MCE(8192128, 8192128), MCE(8192128f, 8192128F),
+};
+#undef MCE
+
 static int run_hqc(const kemt *k) {
     uint8_t *fpk = malloc(k->pk), *fsk = malloc(k->sk), *pk = malloc(k->pk), *sk = malloc(k->sk);
     uint8_t *pub = malloc(k->pk + k->ct), ss[64];
@@ -352,7 +368,7 @@ static int run_hqc(const kemt *k) {
     nc_randombytes_set_hook(det_rng);
     if (k->kp(fpk, fsk)) return 2;
     collect("keygen", 0, fpk, k->pk);
-    for (int it = 0; it < 40 * level_mult; it++)
+    for (int it = 0; it < (k->iters ? k->iters : 40) * level_mult; it++)
         for (int cls = 0; cls < 2; cls++) {
             const uint8_t *usk = fsk, *upk = fpk;
             if (cls == 1) {
@@ -499,6 +515,7 @@ int main(int argc, char **argv) {
         puts("faest_128f_validate_keypair");
         for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++) puts(HQCS[i].name);
         for (size_t i = 0; i < sizeof FRODOS / sizeof *FRODOS; i++) puts(FRODOS[i].name);
+        for (size_t i = 0; i < sizeof MCELIECES / sizeof *MCELIECES; i++) puts(MCELIECES[i].name);
         for (size_t i = 0; i < sizeof AEADS / sizeof *AEADS; i++) puts(AEADS[i]);
         return 0;
     }
@@ -511,6 +528,8 @@ int main(int argc, char **argv) {
         if (!strcmp(which, "all") || !strcmp(which, HQCS[i].name)) { found = 1; rc |= run_hqc(&HQCS[i]); fflush(stdout); }
     for (size_t i = 0; i < sizeof FRODOS / sizeof *FRODOS; i++)
         if (!strcmp(which, "all") || !strcmp(which, FRODOS[i].name)) { found = 1; rc |= run_hqc(&FRODOS[i]); fflush(stdout); }
+    for (size_t i = 0; i < sizeof MCELIECES / sizeof *MCELIECES; i++)
+        if (!strcmp(which, "all") || !strcmp(which, MCELIECES[i].name)) { found = 1; rc |= run_hqc(&MCELIECES[i]); fflush(stdout); }
     for (size_t i = 0; i < sizeof AEADS / sizeof *AEADS; i++)
         if (!strcmp(which, "all") || !strcmp(which, AEADS[i])) { found = 1; rc |= run_aead(AEADS[i]); fflush(stdout); }
     if (!found) { fprintf(stderr, "unknown target\n"); return 2; }

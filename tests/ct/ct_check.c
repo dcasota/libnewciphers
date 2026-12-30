@@ -34,6 +34,9 @@
  *                         not have the implementation. Any faest_ target takes a suffix.
  *   ascon_aead128_ex      Ascon-AEAD128 options: nonce masking (32-byte key) and truncated tag
  *   ascon_hash_inc        incremental Ascon-Hash256 / XOF128 / CXOF128 on secret input
+ *   mceliece348864, ..., mceliece8192128f
+ *                         Classic McEliece keygen + encaps + decaps + decaps of a modified
+ *                         ciphertext, every parameter set (the ten of include/nc_mceliece.h)
  *   mlkem512, mlkem768, mlkem1024
  *                         ML-KEM keygen + encaps + decaps + decaps of a modified ciphertext on the
  *                         PORTABLE build of nc_mlkem (the native build's CPU features are masked)
@@ -101,6 +104,7 @@
 #include "nc_ascon.h"
 #include "nc_hqc.h"
 #include "nc_frodokem.h"
+#include "nc_mceliece.h"
 #include "nc_mlkem.h"
 #include "nc_mldsa.h"
 #include "nc_slhdsa.h"
@@ -369,6 +373,23 @@ out:
     free(pk); free(sk); free(ct);
     return r;
 }
+/* Classic McEliece, every parameter set: keygen, encaps, decaps of the valid ciphertext and
+ * decaps of a modified ciphertext (implicit rejection), the same steps as HQC (run_hqc). Secret:
+ * all RNG output and the whole secret key; public: pk, ct and the return values. The public
+ * outcomes inside key generation and encapsulation (a rejected Goppa polynomial, a matrix
+ * without systematic form, a repeated permutation value, the count of usable error positions)
+ * are declassified by upstream's crypto_declassify (NC_CT_DECLASSIFY, src/mceliece/shim,
+ * docs/CT_DECLASSIFICATIONS.md); decaps has no declassification. */
+#define MCE(set, SET)                                                                    \
+    {"mceliece" #set, nc_mceliece_##set##_keypair, nc_mceliece_##set##_encaps,          \
+     nc_mceliece_##set##_decaps, NC_MCELIECE_##SET##_PUBLICKEYBYTES,                    \
+     NC_MCELIECE_##SET##_SECRETKEYBYTES, NC_MCELIECE_##SET##_CIPHERTEXTBYTES}
+static const struct kemt MCELIECES[] = {
+    MCE(348864, 348864),   MCE(348864f, 348864F),   MCE(460896, 460896),   MCE(460896f, 460896F),
+    MCE(6688128, 6688128), MCE(6688128f, 6688128F), MCE(6960119, 6960119), MCE(6960119f, 6960119F),
+    MCE(8192128, 8192128), MCE(8192128f, 8192128F),
+};
+#undef MCE
 
 /* ML-DSA functions beyond keypair/sign (FIPS 204 deterministic variant, HashML-DSA with a
  * caller-supplied digest, external mu, public key from secret key). Secret: the whole sk and all
@@ -1540,6 +1561,7 @@ int main(int argc, char **argv) {
         printf("slhdsa_sha2_128f_hw\n");
         for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++) printf("%s\n", HQCS[i].name);
         for (size_t i = 0; i < sizeof FRODOS / sizeof *FRODOS; i++) printf("%s\n", FRODOS[i].name);
+        for (size_t i = 0; i < sizeof MCELIECES / sizeof *MCELIECES; i++) printf("%s\n", MCELIECES[i].name);
         for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++) printf("%s\n", MLKEMS[i].name);
         for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++) printf("%s_native\n", MLKEMS[i].name);
         for (size_t i = 0; i < sizeof SYM / sizeof *SYM; i++) printf("%s\n", SYM[i]);
@@ -1555,6 +1577,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], HQCS[i].name)) return run_hqc(&HQCS[i]);
     for (size_t i = 0; i < sizeof FRODOS / sizeof *FRODOS; i++)
         if (!strcmp(argv[1], FRODOS[i].name)) return run_frodo(&FRODOS[i]);
+    for (size_t i = 0; i < sizeof MCELIECES / sizeof *MCELIECES; i++)
+        if (!strcmp(argv[1], MCELIECES[i].name)) return run_hqc(&MCELIECES[i]);
     for (size_t i = 0; i < sizeof MLDSAXS / sizeof *MLDSAXS; i++)
         if (!strcmp(argv[1], MLDSAXS[i].name)) return run_mldsa_ext(&MLDSAXS[i]);
     if (!strcmp(argv[1], "faest_128f_ext")) return run_faest_ext();
