@@ -21,6 +21,7 @@ The full list of commits is on the release page of each version.
   the test cases of RFC 8554 and of draft-fluhrer-lms-more-parm-sets-19 and the NIST ACVP LMS
   sigVer and sigGen files (`tests/kat/lms`), negative tests and a mutation fuzzer. The shared
   library now exports 763 functions (761 before). Not in the OpenSSL provider or rustls yet.
+  (PR #48)
 - The BINSEC constant-time job (ct-binsec) now also checks the machine code of the Rust
   ML-KEM, SLH-DSA, HQC (by components), ChaCha20-Poly1305, AES-256-GCM, Ascon-AEAD128,
   HMAC / HKDF, Rijndael-256, X25519, X-Wing and HPKE crates, in one job per driver and
