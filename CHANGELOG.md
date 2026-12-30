@@ -33,6 +33,19 @@ The full list of commits is on the release page of each version.
   sigVer and sigGen files (`tests/kat/lms`), negative tests and a mutation fuzzer. The shared
   library now exports 763 functions (761 before). Not in the OpenSSL provider or rustls yet.
   (PR #48)
+- **Classic McEliece, a code-based KEM (`nc_mceliece`, `include/nc_mceliece.h`).** Ten
+  parameter sets: mceliece348864, 460896, 6688128, 6960119, 8192128 and their f variants (the
+  f variants differ only in key generation and have their own known answers); not the pc and
+  pcf variants. The code is the vec implementation of libmceliece-20260622, the official
+  Classic McEliece software (public domain), with local changes for failing RNG calls, wiping,
+  and the matrices of key generation on the heap (411,648 to 2,050,048 bytes per call) instead
+  of the stack. 30 new functions; the shared library now exports 811. Tests: all ten official
+  round-4 known answers of every set (digests of the official files in `tests/kat/mceliece/`),
+  round trips, implicit rejection, the padding checks of 6960119, RNG and allocation failure.
+  Python: `newciphers.mceliece`, native backend only. No Rust port, no TLS exposure yet.
+  Constant time: Valgrind targets for all ten sets, a dudect target for mceliece348864
+  decapsulation. Details and limits: `src/mceliece/README.md`, LIMITATIONS.md, "Classic
+  McEliece".
 - The BINSEC constant-time job (ct-binsec) now also checks the machine code of the Rust
   ML-KEM, SLH-DSA, HQC (by components), ChaCha20-Poly1305, AES-256-GCM, Ascon-AEAD128,
   HMAC / HKDF, Rijndael-256, X25519, X-Wing and HPKE crates, in one job per driver and

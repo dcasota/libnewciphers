@@ -240,6 +240,16 @@ paths the tests do not reach.
 The AddressSanitizer entry and the UndefinedBehaviorSanitizer entry of the other tests also
 print the output of the ctest `mldsa_stack`, the stack peaks of ML-DSA under the sanitizer.
 
+**Classic McEliece in the C jobs.** The ten ctests `mceliece_<set>` (`tests/test_mceliece.c`)
+regenerate the official known answers, and their time is mostly key generation. In the four
+entries of "C library" (Release builds) every test runs all 10 records of its set and compares
+the SHA-256 of the whole regenerated `.rsp` with that of the official file. The three sanitizer
+entries set `NC_MCELIECE_KAT_RECORDS=2` (`.github/workflows/ci.yml`): each test regenerates the
+first 2 records only, field by field, without the whole-file digest; the round trips, the
+rejection, padding, RNG-failure and allocation-failure checks run in full. The ten tests run
+in the AddressSanitizer entry and in the UndefinedBehaviorSanitizer entry of the other tests.
+The release workflow runs all 10 records on every platform (`tools/release/run_tests.py`).
+
 ### Rust port
 
 Covers: `cargo test --workspace --release --locked` in `src_rust`, that is every crate of

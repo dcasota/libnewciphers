@@ -58,6 +58,7 @@
   {"glob": "tests/kat/hpke/wycheproof_*", "source": "Wycheproof"},
   {"glob": "tests/kat/hqc/PQCkemKAT_*.rsp", "source": "upstream KAT"},
   {"glob": "tests/kat/frodokem/PQCkemKAT_*.rsp", "source": "upstream KAT"},
+  {"glob": "tests/kat/mceliece/kat_*.txt", "source": "upstream KAT"},
   {"glob": "tests/kat/hybrid/xwing_draft11.txt", "source": "IETF draft"},
   {"glob": "tests/kat/hybrid/openssl_interop.txt", "source": "interop sample (OpenSSL)"},
   {"glob": "tests/kat/hybrid/acvp_*", "source": "NIST ACVP"},
@@ -117,7 +118,8 @@
     "tests/kat/qruov/KAT_SHA256SUMS.txt",
     "tests/kat/snova/KATs",
     "tests/kat/uov/nc_uov_first_vectors.h",
-    "tests/kat/mlkem/hol_light_kernels.txt"
+    "tests/kat/mlkem/hol_light_kernels.txt",
+    "tests/kat/mceliece/kat_*.txt"
    ]
   },
   {
@@ -154,6 +156,11 @@
    "glob": "tests/kat/mlkem/hol_light_kernels.txt",
    "languages": ["c"],
    "reason": "machine code of the assembly kernels of the C native build, compared with the bytes of upstream's HOL Light proofs (tests/test_mlkem.c, header item 6); Rust and Python have no such build"
+  },
+  {
+   "glob": "tests/kat/mceliece/kat_*.txt",
+   "languages": ["c", "python"],
+   "reason": "Classic McEliece has no Rust port yet; the Python test runs the C library (native only, src_python/tests/test_mceliece.py). Digests of the official round-4 KAT files (tests/kat/mceliece/README.md)"
   },
   {
    "glob": "src_rust/*/tests/data/**",
@@ -250,6 +257,7 @@
   "faest": "no Wycheproof file or ACVP directory of the catalogue concerns FAEST",
   "hqc": "no Wycheproof file or ACVP directory of the catalogue concerns HQC",
   "frodokem": "no Wycheproof file or ACVP directory of the catalogue concerns FrodoKEM",
+  "mceliece": "no Wycheproof file or ACVP directory of the catalogue concerns Classic McEliece",
   "keys": "the key encodings are covered per algorithm (the Wycheproof *_pem / *_asn files are mapped to x25519 and ecdh); no catalogue entry concerns ML-KEM, ML-DSA or SLH-DSA key encodings",
   "mayo": "no Wycheproof file or ACVP directory of the catalogue concerns MAYO",
   "mqom": "no Wycheproof file or ACVP directory of the catalogue concerns MQOM",

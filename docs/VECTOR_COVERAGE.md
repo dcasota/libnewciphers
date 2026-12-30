@@ -58,6 +58,7 @@ Read / present vector files per source category. *Reduced default run*: a test s
 | lms | RFC | 1 | 1/1 | 1/1 | 1/1 |
 | mayo | upstream KAT | 4 | 4/4 | 4/4 | 4/4 |
 | mayo | upstream KAT digests | 1 | - | 1/1 | 1/1 |
+| mceliece | upstream KAT | 10 | 10/10 | - | 10/10 |
 | mldsa | NIST ACVP | 5 | 5/5 | 5/5 | 5/5 |
 | mldsa | Wycheproof | 9 | 9/9 | 9/9 | 9/9 |
 | mlkem | NIST ACVP | 1 | 1/1 | 1/1 | 1/1 |
@@ -101,6 +102,7 @@ Reduced default runs:
 | Python | `src_python/tests/test_keys.py` | reads NC_FULL_KAT | keys |
 | Python | `src_python/tests/test_keys_env.py` | reads NC_FULL_KAT | aead, keys |
 | Python | `src_python/tests/test_mayo.py` | reads NC_FULL_KAT | mayo |
+| Python | `src_python/tests/test_mceliece.py` | reads NC_FULL_KAT | mceliece |
 | Python | `src_python/tests/test_mqom.py` | reads NC_FULL_KAT | mqom |
 | Python | `src_python/tests/test_native_cross.py` | reads NC_FULL_KAT | lms |
 | Python | `src_python/tests/test_qruov.py` | reads NC_FULL_KAT | qruov |
@@ -290,6 +292,7 @@ Algorithms without a catalogue mapping:
 | hqc | no Wycheproof file or ACVP directory of the catalogue concerns HQC |
 | keys | the key encodings are covered per algorithm (the Wycheproof *_pem / *_asn files are mapped to x25519 and ecdh); no catalogue entry concerns ML-KEM, ML-DSA or SLH-DSA key encodings |
 | mayo | no Wycheproof file or ACVP directory of the catalogue concerns MAYO |
+| mceliece | no Wycheproof file or ACVP directory of the catalogue concerns Classic McEliece |
 | mqom | no Wycheproof file or ACVP directory of the catalogue concerns MQOM |
 | qruov | no Wycheproof file or ACVP directory of the catalogue concerns QR-UOV |
 | rijndael256 | no Wycheproof file or ACVP directory of the catalogue concerns Rijndael-256 |
@@ -702,6 +705,21 @@ Per vector file: source category and the test sources that read it, per language
 | `tests/kat/mayo/PQCsignKAT_40_MAYO_5.rsp` | upstream KAT | `test_mayo.c` | `nc_mayo/tests/kat.rs` | `test_common.py`, `test_mayo.py` |
 | `tests/kat/mayo/SHA256SUMS` | upstream KAT digests | - | `nc_mayo/tests/kat.rs` | `test_mayo.py` |
 
+### mceliece
+
+| File | Source | C | Rust | Python |
+|---|---|---|---|---|
+| `tests/kat/mceliece/kat_348864.txt` | upstream KAT | `test_mceliece.c` (pattern) | - | `test_mceliece.py` |
+| `tests/kat/mceliece/kat_348864f.txt` | upstream KAT | `test_mceliece.c` (pattern) | - | `test_mceliece.py` |
+| `tests/kat/mceliece/kat_460896.txt` | upstream KAT | `test_mceliece.c` (pattern) | - | `test_mceliece.py` |
+| `tests/kat/mceliece/kat_460896f.txt` | upstream KAT | `test_mceliece.c` (pattern) | - | `test_mceliece.py` |
+| `tests/kat/mceliece/kat_6688128.txt` | upstream KAT | `test_mceliece.c` (pattern) | - | `test_mceliece.py` |
+| `tests/kat/mceliece/kat_6688128f.txt` | upstream KAT | `test_mceliece.c` (pattern) | - | `test_mceliece.py` |
+| `tests/kat/mceliece/kat_6960119.txt` | upstream KAT | `test_mceliece.c` (pattern) | - | `test_mceliece.py` |
+| `tests/kat/mceliece/kat_6960119f.txt` | upstream KAT | `test_mceliece.c` (pattern) | - | `test_mceliece.py` |
+| `tests/kat/mceliece/kat_8192128.txt` | upstream KAT | `test_mceliece.c` (pattern) | - | `test_mceliece.py` |
+| `tests/kat/mceliece/kat_8192128f.txt` | upstream KAT | `test_mceliece.c` (pattern) | - | `test_mceliece.py` |
+
 ### mldsa
 
 | File | Source | C | Rust | Python |
@@ -923,6 +941,8 @@ Per vector file: source category and the test sources that read it, per language
 | `tests/kat/lms/LICENSE.acvp` | licence of the vector files next to it |
 | `tests/kat/lms/README.md` | documentation of the directory |
 | `tests/kat/lms/tools/convert_lms.py` | converter or generator of the vector files (tests/kat/<alg>/README.md) |
+| `tests/kat/mceliece/README.md` | documentation of the directory |
+| `tests/kat/mceliece/tools/digest_rsp.py` | converter or generator of the vector files (tests/kat/<alg>/README.md) |
 | `tests/kat/mldsa/LICENSE.wycheproof` | licence of the vector files next to it |
 | `tests/kat/mldsa/README.md` | documentation of the directory |
 | `tests/kat/mlkem/LICENSE.wycheproof` | licence of the vector files next to it |

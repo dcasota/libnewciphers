@@ -851,6 +851,11 @@ def build(root, name_map, modules=None):
                 problems.append(("python-only", "%s.%s is pure-only (no C counterpart)" % (scheme, qual)))
         for qual in rep["native_only"]:
             c_names = [n for n, e in entries.items() if qual in e["python"]]
+            whole = re.match(r"^%s_(\w+) \(whole parameter set\)$" % re.escape(scheme), qual)
+            if whole:
+                # a parameter set without a pure port: the C functions behind its operations
+                c_names = [n for n, e in entries.items()
+                           if any(q.startswith("%s.%s." % (scheme, whole.group(1))) for q in e["python"])]
             if not any(n in name_map["python_absent"] for n in c_names):
                 problems.append(("no-python", "%s: %s is native-only (no pure-Python counterpart)" % (scheme, qual)))
 

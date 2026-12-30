@@ -223,6 +223,9 @@ jobs:
       NC_SANITIZER: ${{ matrix.sanitizer }}
       NC_TESTS: ${{ matrix.tests }}
       NC_SLOW_TESTS: ^(uov|qruov_spec_kat)$
+      # Classic McEliece: 2 of the 10 official KAT records per parameter set under the
+      # sanitizers (key generation dominates); the Release jobs above run all 10 (docs/CI.md)
+      NC_MCELIECE_KAT_RECORDS: 2
       ASAN_OPTIONS: detect_leaks=1
       UBSAN_OPTIONS: print_stacktrace=1
     steps:

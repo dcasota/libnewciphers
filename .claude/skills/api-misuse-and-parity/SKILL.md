@@ -1,6 +1,6 @@
 ---
 name: api-misuse-and-parity
-description: Find API misuse gaps and C/Rust/Python differences in libnewciphers - map the public API of the three languages onto each other (781 exported C functions), generate misuse cases from stated limits (lengths, NULL and empty inputs, aliasing, reuse and state, error codes, zeroisation on error), run them in C, Rust and Python and compare, and hold the result against the conformance matrix docs/conformance/<module>.md. Use when a function is added, renamed or removed in one language, when a length check, an error path or a header limit changes, when reviewing a port, before a release, or when the API surface check of tools/ci/check-tree.sh fails.
+description: Find API misuse gaps and C/Rust/Python differences in libnewciphers - map the public API of the three languages onto each other (811 exported C functions), generate misuse cases from stated limits (lengths, NULL and empty inputs, aliasing, reuse and state, error codes, zeroisation on error), run them in C, Rust and Python and compare, and hold the result against the conformance matrix docs/conformance/<module>.md. Use when a function is added, renamed or removed in one language, when a length check, an error path or a header limit changes, when reviewing a port, before a release, or when the API surface check of tools/ci/check-tree.sh fails.
 ---
 
 # API misuse and parity
