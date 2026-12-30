@@ -219,6 +219,37 @@ upstreams:
       - .gitlab-ci.yml
     message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|leak|zeroi[sz]|sampl"
 
+  - name: pqcrypto-lweke
+    kind: vendored
+    repo: https://github.com/microsoft/PQCrypto-LWEKE
+    default_branch: master
+    pins:
+      - commit: c62e52498779ef52d567e0d65f9fa5cf808c7c8c
+        tag: v1.1
+        date: 2026-12-16
+        source: src/frodokem/README.md
+        local_paths:
+          - src/frodokem/upstream
+          - tests/kat/frodokem
+        verified:
+          result: verified
+          on: 2026-12-30
+          how: "collect.py verify: GitHub API, commit exists, tag v1.1 names it, master has 0 commits since the pin; archive SHA-256 bf00d05f... computed on download"
+    # Libnewciphers builds the standard FrodoKEM (FrodoKEM/src, FAST_GENERIC, standalone AES) and
+    # takes its KAT files from FrodoKEM/KAT. eFrodoKEM/, the AVX2 code, OpenSSL AES and the
+    # Python reference are not imported; their changes matter only where they show a bug that
+    # is shared with FrodoKEM/src.
+    watch_paths:
+      - FrodoKEM/src/
+      - FrodoKEM/KAT/
+      - common/aes/aes_c.c
+      - common/aes/aes.h
+      - common/sha3/fips202.c
+      - common/sha3/fips202.h
+      - common/random/random.h
+    message_regex: "secur|fix|bug|overflow|constant[- ]time|timing|leak|zeroi[sz]|valgrind|sampl|KAT"
+    notes: "Archive SHA-256 of the pinned commit: bf00d05f3762338e63d629ad03d8481b9280093a222accf7a4baea70358d98a9 (src/frodokem/README.md)."
+
   - name: mayo-c
     kind: vendored
     repo: https://github.com/PQCMayo/MAYO-C
@@ -728,6 +759,15 @@ upstreams:
     rev: "04"
     sources:
       - include/nc_hpke.h
+
+  - name: draft-frodokem
+    kind: draft
+    draft: draft-longa-cfrg-frodokem
+    rev: "04"
+    sources:
+      - include/nc_frodokem.h
+      - src/frodokem/README.md
+    notes: "Individual draft; the standard itself is ISO/IEC 18033-2:2006/Amd 2:2026, which is not freely available."
 
   - name: draft-xwing
     kind: draft

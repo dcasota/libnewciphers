@@ -26,6 +26,7 @@
 #include "nc_mldsa.h"
 #include "nc_slhdsa.h"
 #include "nc_hqc.h"
+#include "nc_frodokem.h"
 #include "nc_faest.h"
 #include "nc_mayo.h"
 #include "nc_uov.h"
@@ -332,6 +333,15 @@ static const kemt HQCS[] = {
     {"hqc_5", nc_hqc_5_keypair, nc_hqc_5_encaps, nc_hqc_5_decaps,
      NC_HQC_5_PUBLICKEYBYTES, NC_HQC_5_SECRETKEYBYTES, NC_HQC_5_CIPHERTEXTBYTES},
 };
+/* FrodoKEM: the one declassification (seed_A in key generation, upstream kem.c) must be part of
+ * the public key. Run by run_hqc() below, which collects pk and pk || ct. The 640 sets only:
+ * the site and its argument are the same code for every size. */
+static const kemt FRODOS[] = {
+    {"frodokem_640_aes", nc_frodokem_640_aes_keypair, nc_frodokem_640_aes_encaps, nc_frodokem_640_aes_decaps,
+     NC_FRODOKEM_640_AES_PUBLICKEYBYTES, NC_FRODOKEM_640_AES_SECRETKEYBYTES, NC_FRODOKEM_640_AES_CIPHERTEXTBYTES},
+    {"frodokem_640_shake", nc_frodokem_640_shake_keypair, nc_frodokem_640_shake_encaps, nc_frodokem_640_shake_decaps,
+     NC_FRODOKEM_640_SHAKE_PUBLICKEYBYTES, NC_FRODOKEM_640_SHAKE_SECRETKEYBYTES, NC_FRODOKEM_640_SHAKE_CIPHERTEXTBYTES},
+};
 
 static int run_hqc(const kemt *k) {
     uint8_t *fpk = malloc(k->pk), *fsk = malloc(k->sk), *pk = malloc(k->pk), *sk = malloc(k->sk);
@@ -488,6 +498,7 @@ int main(int argc, char **argv) {
         puts("mldsa_65_pk_from_sk");
         puts("faest_128f_validate_keypair");
         for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++) puts(HQCS[i].name);
+        for (size_t i = 0; i < sizeof FRODOS / sizeof *FRODOS; i++) puts(FRODOS[i].name);
         for (size_t i = 0; i < sizeof AEADS / sizeof *AEADS; i++) puts(AEADS[i]);
         return 0;
     }
@@ -498,6 +509,8 @@ int main(int argc, char **argv) {
     if (!strcmp(which, "all") || !strcmp(which, "faest_128f_validate_keypair")) { found = 1; rc |= run_faest_validate(); fflush(stdout); }
     for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++)
         if (!strcmp(which, "all") || !strcmp(which, HQCS[i].name)) { found = 1; rc |= run_hqc(&HQCS[i]); fflush(stdout); }
+    for (size_t i = 0; i < sizeof FRODOS / sizeof *FRODOS; i++)
+        if (!strcmp(which, "all") || !strcmp(which, FRODOS[i].name)) { found = 1; rc |= run_hqc(&FRODOS[i]); fflush(stdout); }
     for (size_t i = 0; i < sizeof AEADS / sizeof *AEADS; i++)
         if (!strcmp(which, "all") || !strcmp(which, AEADS[i])) { found = 1; rc |= run_aead(AEADS[i]); fflush(stdout); }
     if (!found) { fprintf(stderr, "unknown target\n"); return 2; }

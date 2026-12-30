@@ -1,7 +1,7 @@
 /* libnewciphers - FrodoKEM (standard, salted variant)
  *
  * Lattice-based KEM built on the plain (unstructured) Learning With Errors problem, standardised
- * in ISO/IEC 18033-2:2006/Amd 2:2026 and described in draft-longa-cfrg-frodokem. Backed by the
+ * in ISO/IEC 18033-2:2006/Amd 2:2026 and described in draft-longa-cfrg-frodokem-04. Backed by the
  * official FrodoKEM implementation of the FrodoKEM team / Microsoft Research
  * (PQCrypto-LWEKE v1.1, MIT licence), portable "FAST_GENERIC" code.
  *

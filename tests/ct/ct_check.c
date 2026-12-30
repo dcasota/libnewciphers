@@ -52,6 +52,8 @@
  *                         (the nc_aead AES targets force the portable backend; aead_aes_gcm_hw and
  *                         aead_aes_kw_hw run the hardware backend where there is one;
  *                         aead_aes_gcm_hw also on a 300-byte message with 200 bytes of AAD)
+ *   frodokem_<n>_<aes|shake>  FrodoKEM keygen + encaps + decaps + decaps of a modified ciphertext;
+ *                         the public parts of the secret key (pk, H(pk)) are public
  *   x25519                X25519 keypair, public_from_private, shared_secret (accept and reject),
  *                         shared_secret_raw, scalarmult, check_nonzero; private keys secret
  *   ecdh_p256, ecdh_p384  nc_ecdh keypair (with a rejected candidate),
@@ -98,6 +100,7 @@
 #include "nc_common.h"
 #include "nc_ascon.h"
 #include "nc_hqc.h"
+#include "nc_frodokem.h"
 #include "nc_mlkem.h"
 #include "nc_mldsa.h"
 #include "nc_slhdsa.h"
@@ -302,6 +305,55 @@ static int run_hqc(const struct kemt *k) {
     PUBLIC(&r, sizeof r);
     if (r) { r = 2; goto out; }
     PUBLIC(pk, k->pk);
+    fprintf(stderr, "[ct] encaps\n");
+    r = k->enc(ct, ss1, pk);
+    PUBLIC(ct, k->ct); PUBLIC(&r, sizeof r);
+    if (r) { r = 2; goto out; }
+    fprintf(stderr, "[ct] decaps\n");
+    r = k->dec(ss2, ct, sk);
+    fprintf(stderr, "[ct] decaps (modified ciphertext, implicit rejection)\n");
+    ct[k->ct / 2] ^= 0x01;
+    r2 = k->dec(ss3, ct, sk);
+    PUBLIC(&r, sizeof r); PUBLIC(&r2, sizeof r2);
+    r = (r == 0 && r2 == 0) ? 0 : 2;
+out:
+    free(pk); free(sk); free(ct);
+    return r;
+}
+
+/* FrodoKEM (standard, salted): keygen, encaps, decaps of the valid ciphertext and decaps of a
+ * modified ciphertext (implicit rejection). Secret: all RNG output and the secret key except its
+ * public parts. The secret key is s || pk || S || pkh: pk (seed_A || b) and pkh = H(pk) are
+ * public. seed_A is declassified inside keygen (upstream kem.c, marked libnewciphers): A is
+ * generated from it by a table-based AES-128 or by SHAKE128. */
+#define FRODO_KEMT(lbl, P, p)                                                                     \
+    {lbl, nc_frodokem_##p##_keypair, nc_frodokem_##p##_encaps, nc_frodokem_##p##_decaps,          \
+     NC_FRODOKEM_##P##_PUBLICKEYBYTES, NC_FRODOKEM_##P##_SECRETKEYBYTES,                         \
+     NC_FRODOKEM_##P##_CIPHERTEXTBYTES}
+static const struct kemt FRODOS[] = {
+    FRODO_KEMT("frodokem_640_aes", 640_AES, 640_aes),
+    FRODO_KEMT("frodokem_640_shake", 640_SHAKE, 640_shake),
+    FRODO_KEMT("frodokem_976_aes", 976_AES, 976_aes),
+    FRODO_KEMT("frodokem_976_shake", 976_SHAKE, 976_shake),
+    FRODO_KEMT("frodokem_1344_aes", 1344_AES, 1344_aes),
+    FRODO_KEMT("frodokem_1344_shake", 1344_SHAKE, 1344_shake),
+};
+
+static int run_frodo(const struct kemt *k) {
+    uint8_t *pk = malloc(k->pk), *sk = malloc(k->sk);
+    uint8_t *ct = malloc(k->ct), ss1[32], ss2[32], ss3[32];
+    /* shared secret length: sk = s || pk || S || pkh with |s| = |pkh| = |ss| and |S| = (|sk| -
+     * |pk| - 2 |ss|), S being 2 * n * 8 bytes */
+    size_t ssl = k->sk == NC_FRODOKEM_640_AES_SECRETKEYBYTES ? 16 : k->sk == NC_FRODOKEM_976_AES_SECRETKEYBYTES ? 24 : 32;
+    int r = 2, r2;
+    if (!pk || !sk || !ct) goto out;
+    fprintf(stderr, "[ct] keypair\n");
+    r = k->kp(pk, sk);
+    PUBLIC(&r, sizeof r);
+    if (r) { r = 2; goto out; }
+    PUBLIC(pk, k->pk);
+    PUBLIC(sk + ssl, k->pk);                 /* pk inside sk */
+    PUBLIC(sk + k->sk - ssl, ssl);           /* pkh = H(pk) */
     fprintf(stderr, "[ct] encaps\n");
     r = k->enc(ct, ss1, pk);
     PUBLIC(ct, k->ct); PUBLIC(&r, sizeof r);
@@ -1487,6 +1539,7 @@ int main(int argc, char **argv) {
         printf("hash\nkdf_hmac\nkdf_hkdf\nhash_hw\nkdf_hmac_hw\nkdf_hkdf_hw\n");
         printf("slhdsa_sha2_128f_hw\n");
         for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++) printf("%s\n", HQCS[i].name);
+        for (size_t i = 0; i < sizeof FRODOS / sizeof *FRODOS; i++) printf("%s\n", FRODOS[i].name);
         for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++) printf("%s\n", MLKEMS[i].name);
         for (size_t i = 0; i < sizeof MLKEMS / sizeof *MLKEMS; i++) printf("%s_native\n", MLKEMS[i].name);
         for (size_t i = 0; i < sizeof SYM / sizeof *SYM; i++) printf("%s\n", SYM[i]);
@@ -1500,6 +1553,8 @@ int main(int argc, char **argv) {
     if (!strncmp(argv[1], "faest_", 6) && faest_select(argv[1])) return 2;
     for (size_t i = 0; i < sizeof HQCS / sizeof *HQCS; i++)
         if (!strcmp(argv[1], HQCS[i].name)) return run_hqc(&HQCS[i]);
+    for (size_t i = 0; i < sizeof FRODOS / sizeof *FRODOS; i++)
+        if (!strcmp(argv[1], FRODOS[i].name)) return run_frodo(&FRODOS[i]);
     for (size_t i = 0; i < sizeof MLDSAXS / sizeof *MLDSAXS; i++)
         if (!strcmp(argv[1], MLDSAXS[i].name)) return run_mldsa_ext(&MLDSAXS[i]);
     if (!strcmp(argv[1], "faest_128f_ext")) return run_faest_ext();
