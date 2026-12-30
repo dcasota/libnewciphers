@@ -82,10 +82,12 @@ jobs:
         run: |
           python -m pip install --require-hashes --only-binary=:all: -r tools/ci/requirements-ninja.txt
 
-      # Keyed by the pinned commit: a new pin builds anew. A cache written by a pull request
-      # can only be read by later runs of the same pull request.
-      - name: Cache of the openHiTLS build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Keyed by the pinned commit: a new pin builds anew. Restored and saved in two steps, so
+      # that a build is kept also when the matrix fails afterwards. A cache written by a pull
+      # request can only be read by later runs of the same pull request.
+      - name: Restore the openHiTLS build
+        id: hitls-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/nc-openhitls/${{ env.HITLS_COMMIT }}
           key: nc-openhitls-${{ env.HITLS_COMMIT }}-${{ env.HITLS_TREE }}-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('tools/ci/interop-openhitls/build-openhitls.sh') }}
@@ -98,8 +100,17 @@ jobs:
           bash tools/ci/interop-openhitls/build-openhitls.sh "$HITLS_COMMIT" "$HITLS_TREE" "$prefix"
           echo "HITLS_PREFIX=$prefix" >> "$GITHUB_ENV"
 
-      - name: Cache of the OpenSSL build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Save the openHiTLS build
+        if: steps.hitls-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/nc-openhitls/${{ env.HITLS_COMMIT }}
+          key: ${{ steps.hitls-cache.outputs.cache-primary-key }}
+
+      # The same key as the provider job of ci.yml: runs on main write it, every run reads it.
+      - name: Restore the OpenSSL build
+        id: openssl-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/nc-openssl/${{ env.NC_OPENSSL }}
           key: nc-openssl-${{ env.NC_OPENSSL }}-${{ env.NC_OPENSSL_SHA256 }}-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('tools/ci/build-openssl.sh', 'tools/ci/fetch.sh') }}
@@ -107,7 +118,17 @@ jobs:
       - name: Build OpenSSL from the release archive
         run: |
           bash tools/ci/build-openssl.sh "$NC_OPENSSL" "$NC_OPENSSL_SHA256" "$HOME/nc-openssl/$NC_OPENSSL"
-          echo "NC_OPENSSL_ROOT=$HOME/nc-openssl/$NC_OPENSSL" >> "$GITHUB_ENV"
+          {
+            echo "NC_OPENSSL_ROOT=$HOME/nc-openssl/$NC_OPENSSL"
+            echo "OPENSSL=$HOME/nc-openssl/$NC_OPENSSL/bin/openssl"
+          } >> "$GITHUB_ENV"
+
+      - name: Save the OpenSSL build
+        if: steps.openssl-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/nc-openssl/${{ env.NC_OPENSSL }}
+          key: ${{ steps.openssl-cache.outputs.cache-primary-key }}
 
       - name: Build the OpenSSL provider
         run: |
