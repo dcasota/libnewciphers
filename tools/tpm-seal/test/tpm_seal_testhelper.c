@@ -2,8 +2,9 @@
  * swtpm by test/e2e.sh). It does what the end-to-end test needs besides tpm-seal itself:
  *
  *   tpm-seal-testhelper <tcti> mkparent aes128|aes256 <persistent handle>
- *       creates an ECC primary storage key under the owner hierarchy (P-256 with AES-128-CFB,
- *       the usual SRK, or P-384 with AES-256-CFB) and makes it persistent at the handle
+ *       creates an ECC P-384 primary storage key under the owner hierarchy with AES-128-CFB or
+ *       AES-256-CFB and makes it persistent at the handle (the same curve for both, so that
+ *       the AES-128 case tests the symmetric rule of tpm-seal and nothing else)
  *   tpm-seal-testhelper <tcti> extend sha256|sha384|sha512 <pcr>
  *       extends one PCR of one bank with a fixed digest (changes its value)
  *
@@ -47,7 +48,7 @@ static int mkparent(ESYS_CONTEXT *e, int aes256, TPMI_DH_PERSISTENT handle)
     tmpl.publicArea.parameters.eccDetail.symmetric.keyBits.aes = aes256 ? 256 : 128;
     tmpl.publicArea.parameters.eccDetail.symmetric.mode.aes = TPM2_ALG_CFB;
     tmpl.publicArea.parameters.eccDetail.scheme.scheme = TPM2_ALG_NULL;
-    tmpl.publicArea.parameters.eccDetail.curveID = aes256 ? TPM2_ECC_NIST_P384 : TPM2_ECC_NIST_P256;
+    tmpl.publicArea.parameters.eccDetail.curveID = TPM2_ECC_NIST_P384;
     tmpl.publicArea.parameters.eccDetail.kdf.scheme = TPM2_ALG_NULL;
     rc = Esys_CreatePrimary(e, ESYS_TR_RH_OWNER, ESYS_TR_PASSWORD, ESYS_TR_NONE, ESYS_TR_NONE,
                             &insens, &tmpl, &outside, &pcr, &obj, NULL, NULL, NULL, NULL);
