@@ -1,0 +1,162 @@
+# TLS 1.3 interoperability of libnewciphers' two TLS integrations with openHiTLS, an
+# independent TLS implementation: the hybrid groups X25519MLKEM768 (4588), SecP256r1MLKEM768
+# (4587) and SecP384r1MLKEM1024 (4589), ML-DSA certificates and the signature schemes
+# mldsa44 / mldsa65 / mldsa87 (0x0904 to 0x0906), in both directions, against
+#   - the rustls provider (integrations/rustls, its test-only example interop_peer), and
+#   - the OpenSSL provider (integrations/openssl-provider, openssl s_server / s_client with
+#     ncprovider loaded and preferred, OpenSSL 3.5.10 built from the release archive).
+# The matrix, the assertions and the known gaps: tools/ci/interop-openhitls/run.sh; the job,
+# its licence and supply-chain position: docs/CI.md, "openHiTLS interoperability".
+#
+# openHiTLS (Mulan PSL v2; developed on GitCode, mirrored to GitHub) is built here from one
+# pinned commit of the GitHub mirror, fetched by its id, with its tree id checked
+# (tools/ci/interop-openhitls/build-openhitls.sh), and used only inside this job. Nothing of
+# it enters the repository or a release; the build is kept only in the Actions cache of this
+# repository. The pin is recorded in .claude/skills/upstream-drift-review/reference/upstreams.yml
+# (entry "openhitls", checked by tools/ci/check-tree.sh), so the upstream drift review covers it.
+#
+# Not a required status check and not part of "PR CI result" (ci.yml): it depends on a third-
+# party project at a pre-release commit and on its build. A failure is information for a
+# person (the report says whether a defect is in libnewciphers, in openHiTLS or in the test).
+#
+# Triggers: pull requests that change an integration, this file or its scripts; a weekly run;
+# "Run workflow" by hand. The event runs with a read-only token and without secrets, also for
+# a pull request from a fork; this workflow uses neither. Every server binds to 127.0.0.1.
+# Hardening as in ci.yml: actions pinned by commit, no workflow expression inside a shell
+# command (values go through env), downloads pinned by SHA-256 (tools/ci/fetch.sh).
+name: interop-openhitls
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"
+  pull_request:
+    paths:
+      - "integrations/**"
+      - "tools/ci/interop-openhitls/**"
+      - ".github/workflows/interop-openhitls.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: interop-openhitls-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # openHiTLS: tag openhitls-0.4.0-alpha21 of the GitHub mirror (a lightweight tag on main),
+  # commit 15278e2ad6dbec337515444f4c022df97999270d of 2026-12-29, tree
+  # da767126e53cda6b52455f1b04f4db4a3ad1c2c8. Why this commit and not the release
+  # openhitls-0.3.3: docs/CI.md.
+  HITLS_COMMIT: 15278e2ad6dbec337515444f4c022df97999270d
+  HITLS_TREE: da767126e53cda6b52455f1b04f4db4a3ad1c2c8
+  # The OpenSSL of the blocking entry of the provider job in ci.yml (same cache entry).
+  NC_OPENSSL: "3.5.10"
+  NC_OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+  # The stable Rust of the rustls job in ci.yml.
+  NC_RUST: "1.100.1"
+  NC_RUST_SHA256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  interop:
+    name: openHiTLS interop (rustls provider, OpenSSL provider)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Ninja
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tools/ci/requirements-ninja.txt
+
+      # Keyed by the pinned commit: a new pin builds anew. A cache written by a pull request
+      # can only be read by later runs of the same pull request.
+      - name: Cache of the openHiTLS build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/nc-openhitls/${{ env.HITLS_COMMIT }}
+          key: nc-openhitls-${{ env.HITLS_COMMIT }}-${{ env.HITLS_TREE }}-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('tools/ci/interop-openhitls/build-openhitls.sh') }}
+
+      - name: Build openHiTLS at the pinned commit
+        run: |
+          gcc --version | head -n 1
+          cmake --version | head -n 1
+          prefix="$HOME/nc-openhitls/$HITLS_COMMIT"
+          bash tools/ci/interop-openhitls/build-openhitls.sh "$HITLS_COMMIT" "$HITLS_TREE" "$prefix"
+          echo "HITLS_PREFIX=$prefix" >> "$GITHUB_ENV"
+
+      - name: Cache of the OpenSSL build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/nc-openssl/${{ env.NC_OPENSSL }}
+          key: nc-openssl-${{ env.NC_OPENSSL }}-${{ env.NC_OPENSSL_SHA256 }}-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('tools/ci/build-openssl.sh', 'tools/ci/fetch.sh') }}
+
+      - name: Build OpenSSL from the release archive
+        run: |
+          bash tools/ci/build-openssl.sh "$NC_OPENSSL" "$NC_OPENSSL_SHA256" "$HOME/nc-openssl/$NC_OPENSSL"
+          echo "NC_OPENSSL_ROOT=$HOME/nc-openssl/$NC_OPENSSL" >> "$GITHUB_ENV"
+
+      - name: Build the OpenSSL provider
+        run: |
+          cmake -S integrations/openssl-provider -B "$RUNNER_TEMP/ncprov" -G Ninja -DCMAKE_C_COMPILER=gcc \
+                -DOPENSSL_ROOT_DIR="$NC_OPENSSL_ROOT" 2>&1 | tee "$RUNNER_TEMP/ncprov-configure.log"
+          cmake --build "$RUNNER_TEMP/ncprov" --target ncprovider
+          so="$(find "$RUNNER_TEMP/ncprov" -name ncprovider.so -print -quit)"
+          if [ -z "$so" ]; then echo "::error::ncprovider.so not found"; exit 1; fi
+          echo "NCPROV_DIR=$(dirname "$so")" >> "$GITHUB_ENV"
+
+      - name: Install the pinned Rust
+        run: |
+          bin="$(bash tools/ci/install-rust.sh "$NC_RUST" "$NC_RUST_SHA256" "$RUNNER_TEMP/rust" | tail -n 1)"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Build the rustls peer (example interop_peer)
+        working-directory: integrations/rustls
+        run: |
+          cargo --version
+          cargo build --release --locked --example interop_peer
+          echo "NC_RUSTLS=$PWD/target/release/examples/interop_peer" >> "$GITHUB_ENV"
+
+      - name: Build the openHiTLS peer (hitls_peer, against the openHiTLS build)
+        run: |
+          inc="$HITLS_PREFIX/include/hitls"
+          lib="$HITLS_PREFIX/lib"
+          gcc -O2 -std=c99 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror \
+              -I"$inc/bsl" -I"$inc/crypto" -I"$inc/tls" -I"$inc/pki" \
+              -o "$RUNNER_TEMP/hitls_peer" tools/ci/interop-openhitls/hitls_peer.c \
+              "$lib/libhitls_tls.a" "$lib/libhitls_pki.a" "$lib/libhitls_crypto.a" "$lib/libhitls_bsl.a" \
+              -lpthread -ldl -lm
+          {
+            echo "HITLS_PEER=$RUNNER_TEMP/hitls_peer"
+            echo "HITLS_BIN=$HITLS_PREFIX/bin/hitls"
+            # the hitls tool uses the shared libraries of the prefix
+            echo "LD_LIBRARY_PATH=$lib"
+          } >> "$GITHUB_ENV"
+
+      - name: Interoperability matrix
+        run: |
+          "$HITLS_BIN" version || true
+          bash tools/ci/interop-openhitls/run.sh "$RUNNER_TEMP/interop"
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: interop-openhitls-logs
+          path: |
+            ${{ runner.temp }}/interop/*.log
+            ${{ runner.temp }}/interop/summary.md
+          if-no-files-found: ignore
