@@ -179,14 +179,15 @@ All figures from the code (array sizes) or measured with `-fstack-usage` (MinGW-
 - The rejection steps of key generation and of the error-vector sampler are declassified by
   upstream (`crypto_declassify`, 58 sites in the ten sets); the list with the argument for each
   is in `docs/CT_DECLASSIFICATIONS.md`, section "Classic McEliece". Decapsulation has none.
-- Checked here, in the workflow `ct-evidence` of the pull request (run 52794303912):
+- Checked here, in the workflow `ct-evidence` of the pull request (run 52820577505):
   `tests/ct/ct_check` targets `mceliece348864` to `mceliece8192128f` under Valgrind (key
   generation, encapsulation, decapsulation of the valid and of a modified ciphertext; secret: all
   RNG output and the secret key): 0 errors from 0 contexts for all ten sets in all four entries
   (linux-x86_64 and linux-arm64, GCC 13.3 and zig, `-O2`). The dudect target
   `mceliece348864_decaps` (decapsulation with 17 keys, the implicit-rejection path for 16 of
-  them): no evidence of a leak on the platforms of the workflow. Figures: `docs/CT_EVIDENCE.md`,
-  section 17.
+  them): 17 of 18 runs on the six platforms below 4.5; one of the three runs on windows-arm64
+  reached max|t| = 4.75 (a slower phase of that machine; unresolved). Figures:
+  `docs/CT_EVIDENCE.md`, section 17.
 - Not done: BINSEC, the strict mode (all markings ignored), dudect of key generation and of the
   larger sets, and `ct_audit` (the targets `mceliece348864` to `mceliece8192128f` exist in
   `tests/ct/ct_audit.c` but have not been run; the tool is run by hand).

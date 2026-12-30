@@ -678,7 +678,8 @@ Added on 2026-12-30 (`src/mceliece/README.md`).
 - **Only the vec implementation.** The AVX2 implementation of libmceliece is not imported, so
   x86-64 runs the portable 64-bit code, without vector instructions.
 - **Timing evidence:** Valgrind on all ten sets and dudect on mceliece348864 decapsulation (see
-  `docs/CT_EVIDENCE.md`, section 17); no BINSEC, no strict mode, no `ct_audit` run, no dudect
+  `docs/CT_EVIDENCE.md`, section 17; one of 18 dudect runs, on windows-arm64, reached
+  max|t| = 4.75 and was not repeated); no BINSEC, no strict mode, no `ct_audit` run, no dudect
   of key generation.
   The 58 declassifications are upstream's and were not independently reviewed
   (`docs/CT_DECLASSIFICATIONS.md`).
