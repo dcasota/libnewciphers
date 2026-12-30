@@ -193,8 +193,13 @@ int ts_tpm_open(ts_tpm *t, const char *spec)
     if (strcmp(name, "tbs") == 0)
         init = Tss2_Tcti_Tbs_Init;
 #else
-    if (strcmp(name, "device") == 0)
+    if (strcmp(name, "device") == 0) {
         init = Tss2_Tcti_Device_Init;
+        /* tpm2-tss would take /dev/tpm0 (no resource manager); the kernel's resource manager
+         * is the safe default for a program that shares the TPM with others. */
+        if (conf == NULL)
+            conf = "/dev/tpmrm0";
+    }
 #endif
     if (strcmp(name, "swtpm") == 0 || strcmp(name, "mssim") == 0) {
         init = strcmp(name, "swtpm") == 0 ? Tss2_Tcti_Swtpm_Init : Tss2_Tcti_Mssim_Init;
