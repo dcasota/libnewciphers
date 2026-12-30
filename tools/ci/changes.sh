@@ -36,13 +36,15 @@
 #   tools/release/ tools/ct/              no job of this workflow: these are exercised by the
 #                                         dry run of the release workflow and by the manual
 #                                         constant-time runs; the summary says so
+#   tools/tpm-seal/                       no job of this workflow: the optional TPM tool has its
+#                                         own workflow, tpm-seal.yml; the summary says so
 #   anything else                         everything
 set -euo pipefail
 
 c=false; rust=false; rustls=false; python=false; provider=false
 all_reason=""
 n=0
-ci_paths=(); unknown=(); release_only=()
+ci_paths=(); unknown=(); release_only=(); tpm_only=()
 
 if [ "${1:-}" = "--all" ]; then
   all_reason="${2:?usage: changes.sh --all <reason>}"
@@ -62,6 +64,7 @@ else
       integrations/openssl-provider/*) provider=true ;;
       tools/release/check_exports.py)  c=true; release_only+=("$f") ;;
       tools/release/*|tools/ct/*)      release_only+=("$f") ;;
+      tools/tpm-seal/*)                tpm_only+=("$f") ;;
       *)                               unknown+=("$f") ;;
     esac
   done
@@ -115,5 +118,12 @@ summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
     echo "repeat the constant-time runs of \`docs/CT_EVIDENCE.md\` for \`tools/ct/\`."
     echo
     for f in "${release_only[@]}"; do echo "- \`$(show "$f")\`"; done
+  fi
+  if [ "${#tpm_only[@]}" -gt 0 ]; then
+    echo
+    echo "**Not covered by this workflow:** the following files belong to the optional tool"
+    echo "\`tools/tpm-seal/\`. Its own workflow \`tpm-seal\` (not a required check) builds and tests it."
+    echo
+    for f in "${tpm_only[@]}"; do echo "- \`$(show "$f")\`"; done
   fi
 } >> "$summary"
