@@ -1,4 +1,4 @@
-# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 1a and 5e added 2026-12-20: arm64, and all six platforms on GitHub-hosted runners; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code; section 9 the same day for the native ML-KEM build and section 10 for the ML-DSA native backends; section 11 added 2026-12-22 for the hardware SHA-224 / SHA-256 compression, section 12 the same day for Arm DIT and section 13 for the use of the hardware SHA-256 compression by the SHA2 sets of SLH-DSA; section 14 added 2026-12-27: BINSEC on the Rust ML-DSA port)
+# Constant-time evidence (re-measured 2026-12-18 / 19, after the production-readiness audit; section 6 added 2026-12-19 for the libraries added since; sections 1a and 5e added 2026-12-20: arm64, and all six platforms on GitHub-hosted runners; sections 7 and 8 added 2026-12-20 for the ML-DSA range check and for the replaced FAEST code; section 9 the same day for the native ML-KEM build and section 10 for the ML-DSA native backends; section 11 added 2026-12-22 for the hardware SHA-224 / SHA-256 compression, section 12 the same day for Arm DIT and section 13 for the use of the hardware SHA-256 compression by the SHA2 sets of SLH-DSA; section 14 added 2026-12-27: BINSEC on the Rust ML-DSA port; section 16 added 2026-12-30 for FrodoKEM)
 
 **FAEST:** the FAEST code was replaced on 2026-12-20 (faest-ref 3.1.0). Everything that sections
 1 to 6 say about FAEST was measured on the code before that and is superseded by section 8,
@@ -3777,6 +3777,45 @@ SECURE. The commit was removed before the final run.
 **Not covered.** As in section 14: other compilers, flags and targets, Cortex-M, power,
 electromagnetic and fault attacks, timing of operations BINSEC treats as constant time.
 
+## 16. FrodoKEM (2026-12-30)
+
+`nc_frodokem` (PQCrypto-LWEKE v1.1, `src/frodokem/README.md`), measured in the CI of PR #46,
+ct-evidence run 52788727233 on commit `c90209e`. One marking site: `seed_A` after key generation
+(`docs/CT_DECLASSIFICATIONS.md`, section "FrodoKEM").
+
+**Valgrind, normal mode** (`ct_check`, targets `frodokem_<n>_<aes|shake>`: key generation,
+encapsulation, decapsulation of a valid ciphertext and of a modified one; the public key, its
+copy in the secret key and `H(pk)` marked public by the harness):
+
+| Configuration | 640-AES | 640-SHAKE | 976-AES | 976-SHAKE | 1344-AES | 1344-SHAKE |
+|---|---|---|---|---|---|---|
+| linux-x86_64, GCC 13.3, -O2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| linux-x86_64, zig (clang 22.1.8), -O2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| linux-arm64, GCC 13.3, -O2 | 0 | 0 | 0 | 0 | 0 | 0 |
+| linux-arm64, zig (clang 22.1.8), -O2 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+(contexts reported by memcheck; all four jobs: "0 not acceptable" of 115 targets.)
+
+**dudect** (`frodokem_640_shake_decaps`: one fixed ciphertext, valid for key 0 of the pool and
+implicitly rejected under the other keys, so the classes differ in the secret key and in the
+outcome of the comparison; level `normal`, 1,000 measurements, three passes, priming on):
+
+| Platform | max\|t\| of the three passes |
+|---|---|
+| linux-x86_64 | 0.78, 0.86, 1.90 |
+| linux-arm64 | 1.69, 1.67, 1.89 |
+| macos-x86_64 | 2.41, 1.03, 2.84 |
+| macos-arm64 | 1.03, 1.37, 1.06 |
+| windows-x86_64 | 1.43, 0.80, 1.46 |
+| windows-arm64 | 1.75, 1.60, 0.73 |
+
+All below the 4.5 of "suspicious". At 1,000 measurements this detects only large differences.
+
+**Not done.** Strict mode, `ct_audit` (targets `frodokem_640_aes`, `frodokem_640_shake` exist in
+`tests/ct/ct_audit.c`, not run), an independent review of the marking, dudect for other sets,
+for key generation or encapsulation, or with more measurements, BINSEC (no driver), dedicated
+hardware. The Rust and Python ports are not covered by these runs.
+
 ## Residual leakage (known, documented)
 
 | Item | Status |
@@ -3785,6 +3824,7 @@ electromagnetic and fault attacks, timing of operations BINSEC treats as constan
 | SQIsign secret-key validation in signing (`secret_key_from_bytes_checked`, new) | runs the same variable-time big-integer code on the secret ideal and branches between its individual checks (8 contexts in `encode_secret.c` / `ec.c:181`); every check is true for an honestly generated key. Part of the count above. Not fixed. |
 | SQIsign `ideal.c:825/835` rejection flags | **accepted with argument** (was: reviewer UNSURE). Both flags are functions of a freshly drawn candidate that is discarded on rejection, so only the acceptance *rate* can leak. At `:825` the rate depends on the secret basis only through the slight non-uniformity of [−m, m] modulo 2; at `:835` only through the logarithm of the size of the norm (about 1 % relative variation). The audit statistic shows no key dependence (z between −0.36 and 1.10). This is an argument, not a proof; there is no published analysis. |
 | QR-UOV secret-key re-expansion rejection count | **removed.** Secret seeds are expanded by a constant-time sampler; Valgrind 0 and, with the remaining marking removed, findings only in the message hash (section 1). |
+| FrodoKEM (`nc_frodokem`) | Valgrind normal mode on all six sets with two compilers on two architectures, dudect on one target; no strict mode, no audit run, no independent review, no BINSEC (section 16) |
 | HQC draw count of the secret-key re-expansion (`vector.c:120`) | **removed.** Fixed number of draws; the only marking is the completion flag at `vector.c:173/177`, which is 1 except with probability below 2^-256 per call (argument in the code and in `src/hqc/README.md`; observed: always 1). |
 | QR-UOV rank bit `qruov_common.c:131`, q = 127 and q = 31 parameter sets | too rare to test statistically (1 to 4 events in 120–360 signatures); covered by argument and review only |
 | Eight marking values added after the independent review | written argument and mechanical checks only (section 4) |
