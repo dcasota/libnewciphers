@@ -15,12 +15,13 @@ provider).
 
 > [!WARNING]
 > **Know what you are deploying.**
-> Of the newer schemes, only ML-KEM, ML-DSA, SLH-DSA and Ascon are final standards. The other
-> post-quantum and symmetric schemes are candidates or pre-drafts that can still change or be
-> broken; do not protect long-lived data with them. The classical primitives and HPKE in its
-> base form follow final standards and RFCs, but X25519 and ECDH are not post-quantum on
-> their own. X-Wing and the post-quantum HPKE suites follow Internet-Drafts and are
-> provisional.
+> Of the newer schemes, only ML-KEM, ML-DSA, SLH-DSA, LMS / HSS (verification only) and Ascon
+> are final NIST standards; FrodoKEM and Classic McEliece are ISO standards that NIST has not
+> selected. The other post-quantum and symmetric schemes are candidates or pre-drafts that can
+> still change or be broken; do not protect long-lived data with them. The classical
+> primitives and HPKE in its base form follow final standards and RFCs, but X25519 and ECDH
+> are not post-quantum on their own. X-Wing and the post-quantum HPKE suites follow
+> Internet-Drafts and are provisional.
 > The code has been tested and checked for timing leaks as described below, but it has had
 > no independent external security audit. See [Security notes](#security-notes) and the
 > complete list in [`LIMITATIONS.md`](LIMITATIONS.md).
@@ -426,8 +427,9 @@ packs the same files into a `.zip` and a `.tar.gz`.
 
 Release archives (`libnewciphers-<version>-<platform>.zip` and `.tar.gz`: static libraries,
 the shared library, headers, the CMake package and the licences, for six platforms) are made
-by the procedure in [`docs/RELEASING.md`](docs/RELEASING.md). The release workflow has run
-as a dry run only and has published nothing yet; what is known about the binaries is in
+by the procedure in [`docs/RELEASING.md`](docs/RELEASING.md) and published as pre-releases
+on the [releases page](https://github.com/dcasota/libnewciphers/releases) (since v0.1.0 of
+2026-12-20); what is known about the binaries is in
 [`LIMITATIONS.md`](LIMITATIONS.md), section "Release binaries".
 
 Each scheme has exactly one public header, `include/nc_<scheme>.h`. Every exported symbol
@@ -725,13 +727,16 @@ crates run every official vector.
 
 #### Security statement
 
-- **Timing was not measured, except for ML-DSA.** Every crate is built with
-  `#![forbid(unsafe_code)]` and keeps the constant-time structure of the C code (no branches
-  or table indices that depend on secrets, masks instead of `if`, the same markings), but the
-  port has **not** been checked with Valgrind or dudect: what the compiler makes of it is
-  unknown. The exception is `nc_mldsa`, whose machine code BINSEC analyses on x86-64 and
-  aarch64 Linux (`docs/CT_EVIDENCE.md`, section 14); its first finding, a branch on a secret
-  in `decompose`, is fixed.
+- **Timing was not measured; part of the machine code is analysed with BINSEC.** Every
+  crate is built with `#![forbid(unsafe_code)]` and keeps the constant-time structure of the
+  C code (no branches or table indices that depend on secrets, masks instead of `if`, the
+  same markings), but the port has **not** been checked with Valgrind or dudect. BINSEC
+  analyses the machine code of `nc_mldsa`, `nc_mlkem`, `nc_slhdsa`, `nc_hqc` (by
+  components), `nc_aead` (ChaCha20-Poly1305, AES-256-GCM), `nc_ascon`, `nc_kdf`,
+  `nc_rijndael256`, `nc_x25519`, `nc_hybrid` (X-Wing) and `nc_hpke` on x86-64 and aarch64
+  Linux, for the analysed entry points (`docs/CT_EVIDENCE.md`, sections 14 and 15); its first
+  finding, a branch on a secret in `decompose` of ML-DSA, is fixed. For the other crates what
+  the compiler makes of the code is unknown.
 - **Wiping is best-effort.** Safe Rust has no volatile writes, so wiping relies on
   `std::hint::black_box`. Keys and shared secrets returned as `Vec` or array are the caller's
   to wipe.
@@ -1185,7 +1190,7 @@ check it. The full results are in [`docs/CT_EVIDENCE.md`](docs/CT_EVIDENCE.md).
 | **Marking audit** | Records every value that the code marks as public, checks that it really appears in the public output, and tests rejection decisions for key dependence | `tests/ct/ct_audit.c` |
 | **Review** | Written justification for every marking. 104 sites were checked by independent reviewers; 8 values added since then carry a written argument and the mechanical checks only; the 16 sites of the eight new libraries carry a written argument and the Valgrind check in normal mode only | `docs/CT_DECLASSIFICATIONS.md`, `docs/ct_review/` |
 | **dudect** | Measures real running times with fixed and random secrets and compares them statistically | `tests/ct/dudect.c` |
-| **BINSEC** (Rust ML-DSA only) | Symbolic analysis of the machine code of the Rust ML-DSA port: shows, for all secret values and for the analysed entry points and binary, that no branch or memory address depends on them, or reports where one does (x86-64 and aarch64 Linux; not a required check) | `src_rust/ct_binsec/`, `.github/workflows/ct-binsec.yml` |
+| **BINSEC** (Rust port only, eleven crates) | Symbolic analysis of the machine code of eleven Rust crates (ML-DSA, ML-KEM, SLH-DSA, HQC, AEAD, Ascon, KDF, Rijndael-256, X25519, X-Wing, HPKE; `docs/CT_EVIDENCE.md`, section 15 lists the crates not covered): shows, for all secret values and for the analysed entry points and binary, that no branch or memory address depends on them, or reports where one does (x86-64 and aarch64 Linux; not a required check) | `src_rust/ct_binsec/`, `.github/workflows/ct-binsec.yml` |
 
 Run the Valgrind check on Linux:
 

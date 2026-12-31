@@ -1,9 +1,10 @@
 > [!WARNING]
 > **Pre-release. Know what you are deploying.**
-> Of the post-quantum and new symmetric schemes in this library, only four are final NIST
-> standards: **ML-KEM** (FIPS 203), **ML-DSA** (FIPS 204), **SLH-DSA** (FIPS 205) and
-> **Ascon** (SP 800-232). The other schemes of that kind are candidates or follow pre-drafts,
-> and can still change or be broken.
+> Of the post-quantum and new symmetric schemes in this library, only five are final NIST
+> standards: **ML-KEM** (FIPS 203), **ML-DSA** (FIPS 204), **SLH-DSA** (FIPS 205),
+> **LMS / HSS** (SP 800-208, verification only) and **Ascon** (SP 800-232). **FrodoKEM** and
+> **Classic McEliece** are ISO standards that NIST has not selected. The other schemes of
+> that kind are candidates or follow pre-drafts, and can still change or be broken.
 > The classical primitives (SHA-2, SHA-3, HMAC, HKDF, AES-GCM, ChaCha20-Poly1305, AES key
 > wrap, X25519, ECDH on P-256 and P-384) follow final standards and RFCs; X25519 and ECDH are
 > not post-quantum and are in the library as the classical halves of the hybrids. There is no
@@ -18,8 +19,9 @@
 
 | Status | Schemes |
 |---|---|
-| Final standard | ML-KEM, ML-DSA, SLH-DSA, Ascon |
+| Final standard | ML-KEM, ML-DSA, SLH-DSA, LMS / HSS (verification only), Ascon |
 | Selected by NIST, standard not published | HQC |
+| ISO standard, not selected by NIST | FrodoKEM (ISO/IEC 18033-2:2006/Amd 2:2026), Classic McEliece (ISO, June 2026, without mceliece348864) |
 | Round-3 signature candidates | FAEST, MAYO, UOV, QR-UOV, SNOVA, MQOM, SDitH, SQIsign |
 | Pre-drafts and experiments | Rijndael-256, wGCM, Accordion (HCTR2, CHCTR2, HCTR2 over Rijndael-256) |
 | Classical primitives, final standards and RFCs | SHA-2 and SHA-3 with SHAKE (FIPS 180-4, FIPS 202), HMAC (FIPS 198-1), HKDF (RFC 5869), AES-GCM (SP 800-38D), ChaCha20-Poly1305 (RFC 8439), AES key wrap KW and KWP (SP 800-38F), X25519 (RFC 7748), ECDH on P-256 and P-384 (SP 800-56A Rev. 3). X25519 and ECDH are **not post-quantum**; they are the classical halves of the hybrids and the DHKEMs of plain HPKE |
