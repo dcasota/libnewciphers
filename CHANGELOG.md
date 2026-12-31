@@ -7,19 +7,17 @@ The full list of commits is on the release page of each version.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-31
+
+The pull request each entry comes from is named at its end. **Behaviour change:**
+HashSLH-DSA now refuses a pre-hash function weaker than the parameter set, also when
+verifying, so HashSLH-DSA signatures over such pre-hash / parameter-set pairs, made by this
+library before or by other implementations, no longer verify (PR #47, see "Changed"). New
+schemes: LMS / HSS verification, FrodoKEM and Classic McEliece; the shared library exports
+811 functions (761 in 0.1.2).
+
 ### Added
 
-- **FrodoKEM (`nc_frodokem`, Rust crate `nc_frodokem`, Python `newciphers.frodokem`).** The
-  standard (salted) FrodoKEM of ISO/IEC 18033-2:2006/Amd 2:2026 and
-  draft-longa-cfrg-frodokem-04: FrodoKEM-640, -976 and -1344, each with AES-128 or SHAKE128
-  for the matrix A, 18 new C functions `nc_frodokem_<n>_<aes|shake>_keypair/encaps/decaps`
-  (the shared library now exports 781 functions). The C code is the official implementation
-  PQCrypto-LWEKE v1.1 (MIT), portable code, with the large matrices moved from the stack to a
-  wiped heap workspace; the outputs are zeroed when a call fails. The ephemeral eFrodoKEM is
-  not included (it allows fewer than 2^8 ciphertexts per public key, which a library cannot
-  enforce). C, Rust and Python reproduce the upstream KAT files of all six sets; new
-  constant-time targets in `ct_check`, `ct_dudect` and `ct_audit`. No TLS or provider
-  exposure: no code points are standardised. (src/frodokem/README.md)
 - **LMS / HSS signature verification (`nc_lms`, RFC 8554 and NIST SP 800-208), verification
   only.** New header `include/nc_lms.h` with `nc_lms_verify` (one LMS signature) and
   `nc_lms_hss_verify` (HSS with 1 to 8 levels), all 20 LMS and 16 LM-OTS parameter sets
@@ -30,28 +28,33 @@ The full list of commits is on the release page of each version.
   one-time key is never reused after a crash or a restore. Own code over `nc_hash`; the same
   in Rust (`nc_lms::verify`, `nc_lms::hss_verify`) and Python (`newciphers.lms`). Tested with
   the test cases of RFC 8554 and of draft-fluhrer-lms-more-parm-sets-19 and the NIST ACVP LMS
-  sigVer and sigGen files (`tests/kat/lms`), negative tests and a mutation fuzzer. The shared
-  library now exports 763 functions (761 before). Not in the OpenSSL provider or rustls yet.
+  sigVer and sigGen files (`tests/kat/lms`), negative tests and a mutation fuzzer. Two new
+  functions (761 exported before, 763 after). Not in the OpenSSL provider or rustls yet.
   (PR #48)
+- **FrodoKEM (`nc_frodokem`, Rust crate `nc_frodokem`, Python `newciphers.frodokem`).** The
+  standard (salted) FrodoKEM of ISO/IEC 18033-2:2006/Amd 2:2026 and
+  draft-longa-cfrg-frodokem-04: FrodoKEM-640, -976 and -1344, each with AES-128 or SHAKE128
+  for the matrix A, 18 new C functions `nc_frodokem_<n>_<aes|shake>_keypair/encaps/decaps`
+  (763 exported functions before, 781 after). The C code is the official implementation
+  PQCrypto-LWEKE v1.1 (MIT), portable code, with the large matrices moved from the stack to a
+  wiped heap workspace; the outputs are zeroed when a call fails. The ephemeral eFrodoKEM is
+  not included (it allows fewer than 2^8 ciphertexts per public key, which a library cannot
+  enforce). C, Rust and Python reproduce the upstream KAT files of all six sets; new
+  constant-time targets in `ct_check`, `ct_dudect` and `ct_audit`. No TLS or provider
+  exposure: no code points are standardised. (src/frodokem/README.md) (PR #46)
 - **Classic McEliece, a code-based KEM (`nc_mceliece`, `include/nc_mceliece.h`).** Ten
   parameter sets: mceliece348864, 460896, 6688128, 6960119, 8192128 and their f variants (the
   f variants differ only in key generation and have their own known answers); not the pc and
   pcf variants. The code is the vec implementation of libmceliece-20260622, the official
   Classic McEliece software (public domain), with local changes for failing RNG calls, wiping,
   and the matrices of key generation on the heap (411,648 to 2,050,048 bytes per call) instead
-  of the stack. 30 new functions; the shared library now exports 811. Tests: all ten official
+  of the stack. 30 new functions (781 exported before, 811 after). Tests: all ten official
   round-4 known answers of every set (digests of the official files in `tests/kat/mceliece/`),
   round trips, implicit rejection, the padding checks of 6960119, RNG and allocation failure.
   Python: `newciphers.mceliece`, native backend only. No Rust port, no TLS exposure yet.
   Constant time: Valgrind targets for all ten sets, a dudect target for mceliece348864
   decapsulation. Details and limits: `src/mceliece/README.md`, LIMITATIONS.md, "Classic
-  McEliece".
-- The BINSEC constant-time job (ct-binsec) now also checks the machine code of the Rust
-  ML-KEM, SLH-DSA, HQC (by components), ChaCha20-Poly1305, AES-256-GCM, Ascon-AEAD128,
-  HMAC / HKDF, Rijndael-256, X25519, X-Wing and HPKE crates, in one job per driver and
-  platform. No leak of a secret was found. The deliberately public points are listed:
-  among them the SLH-DSA WOTS+ chain length and the AEAD tag verdict. They are recorded in
-  docs/CT_EVIDENCE.md section 15, with the crates that are not covered yet. (PR #43)
+  McEliece". (PR #49)
 - **`tools/tpm-seal`, an optional tool that keeps the key-encryption key of `nc_keys` in a
   TPM 2.0.** It seals a 32-byte KEK from `nc_randombytes` under an ECC P-384 storage key with
   AES-256-CFB (no fallback to AES-128; a persistent parent without AES-256 is refused) and a
@@ -66,24 +69,14 @@ The full list of commits is on the release page of each version.
   protection comes from `nc_keys` (README of the tool, LIMITATIONS.md). Linux, tested against
   swtpm in the new workflow `tpm-seal` (not a required check), with pinned and signature-checked
   tpm2-tss 4.2.3, libtpms 0.10.3 and swtpm 0.10.2; Windows untested. (PR #44)
-- **TLS 1.3 interoperability with openHiTLS, an independent TLS implementation (CI
-  only).** A new, non-required workflow, `interop-openhitls`, builds openHiTLS in CI from a
-  pinned commit of its GitHub mirror (tag `openhitls-0.4.0-alpha21`, commit and tree
-  checked). Nothing of openHiTLS is committed or redistributed. The workflow runs it against
-  the rustls provider (new test-only example `interop_peer`) and against the OpenSSL
-  provider. Covered: the three RFC 10024 hybrid groups with ML-DSA-44/-65/-87 certificates
-  and signature schemes, in both directions; openHiTLS' command-line tools with their
-  defaults; and two negative cases that must be refused without a classical fallback.
-  First run: 44 of 44 cases pass, no known gap. Licence and supply-chain position: docs/CI.md,
-  "The workflow interop-openhitls". The pin is in the upstream drift review
-  (`upstreams.yml`, entry `openhitls`). (PR #45)
 
 ### Changed
 
-- **HashSLH-DSA refuses a pre-hash function weaker than the parameter set** (C library, Rust
-  and Python ports). FIPS 205 section 10.2: the signed digest "needs to be generated using an
-  approved hash function or XOF ... that provides at least 8n bits of classical security
-  strength against both collision and second preimage attacks". `nc_slhdsa_*_hash_sign`,
+- **Behaviour change: HashSLH-DSA refuses a pre-hash function weaker than the parameter
+  set, on signing and on verification** (C library, Rust and Python ports). FIPS 205
+  section 10.2: the signed digest "needs to be generated using an approved hash function or
+  XOF ... that provides at least 8n bits of classical security strength against both
+  collision and second preimage attacks". `nc_slhdsa_*_hash_sign`,
   `_hash_sign_deterministic` and `_hash_verify` now return `NC_ERR` for a pre-hash with less
   collision strength (FIPS 202 Table 4): SHA2-224, SHA2-512/224 and SHA3-224 on every set;
   SHA2-256, SHA2-512/256, SHA3-256 and SHAKE128 on the 192 and 256 sets; SHA2-384 and SHA3-384
@@ -96,6 +89,26 @@ The full list of commits is on the release page of each version.
   enough pre-hashes are added to `slhdsa_siggen_ext.txt` so that every set keeps bit-exact
   pre-hash coverage. Table and reasoning: `src/slhdsa/README.md`, "Minimum strength of the
   pre-hash"; LIMITATIONS.md. (PR #47)
+
+### Development (no change to the library's behaviour)
+
+- The BINSEC constant-time job (ct-binsec) now also checks the machine code of the Rust
+  ML-KEM, SLH-DSA, HQC (by components), ChaCha20-Poly1305, AES-256-GCM, Ascon-AEAD128,
+  HMAC / HKDF, Rijndael-256, X25519, X-Wing and HPKE crates, in one job per driver and
+  platform. No leak of a secret was found. The deliberately public points are listed:
+  among them the SLH-DSA WOTS+ chain length and the AEAD tag verdict. They are recorded in
+  docs/CT_EVIDENCE.md section 15, with the crates that are not covered yet. (PR #43)
+- **TLS 1.3 interoperability with openHiTLS, an independent TLS implementation (CI
+  only).** A new, non-required workflow, `interop-openhitls`, builds openHiTLS in CI from a
+  pinned commit of its GitHub mirror (tag `openhitls-0.4.0-alpha21`, commit and tree
+  checked). Nothing of openHiTLS is committed or redistributed. The workflow runs it against
+  the rustls provider (new test-only example `interop_peer`) and against the OpenSSL
+  provider. Covered: the three RFC 10024 hybrid groups with ML-DSA-44/-65/-87 certificates
+  and signature schemes, in both directions; openHiTLS' command-line tools with their
+  defaults; and two negative cases that must be refused without a classical fallback.
+  First run: 44 of 44 cases pass, no known gap. Licence and supply-chain position: docs/CI.md,
+  "The workflow interop-openhitls". The pin is in the upstream drift review
+  (`upstreams.yml`, entry `openhitls`). (PR #45)
 
 ## [0.1.2] - 2026-12-27
 
@@ -550,7 +563,8 @@ The pull request each entry comes from is named at its end.
 The first pre-release. What it contains, what is verified and what is not is described in
 `README.md` and `LIMITATIONS.md` of the tag `v0.1.0`.
 
-[Unreleased]: https://github.com/dcasota/libnewciphers/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/dcasota/libnewciphers/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/dcasota/libnewciphers/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/dcasota/libnewciphers/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/dcasota/libnewciphers/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/dcasota/libnewciphers/releases/tag/v0.1.0

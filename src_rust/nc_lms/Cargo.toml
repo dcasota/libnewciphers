@@ -1,6 +1,6 @@
 [package]
 name = "nc_lms"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 rust-version = "1.83"
 description = "Native Rust port of libnewciphers LMS / HSS signature verification (RFC 8554, NIST SP 800-208). Verification only."

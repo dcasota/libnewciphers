@@ -13,6 +13,6 @@ Two backends sit behind one API (``newciphers.backend``):
   secrets, and has to be selected explicitly (``NEWCIPHERS_BACKEND=pure``).
 """
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 from . import backend  # noqa: E402,F401  (validates NEWCIPHERS_BACKEND at import)

@@ -11,7 +11,7 @@
 # tss2-tcti-mssim everywhere). Set PKG_CONFIG_PATH to a prefix of your own to choose another
 # tpm2-tss. CI builds tpm2-tss 4.2.3 from its signed release (ci/pins.sh).
 cmake_minimum_required(VERSION 3.16)
-project(tpm_seal VERSION 0.1.2 LANGUAGES C)
+project(tpm_seal VERSION 0.1.3 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
